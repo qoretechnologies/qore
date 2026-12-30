@@ -1,0 +1,1227 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+
+%exec-class SearchTransactionWritesTest
+
+#! A datasource that loses its transaction with an error, as with a driver that notices the end of the connection
+class LosingDatasource inherits Datasource {
+    public {
+        #! does the next operation lose the transaction?
+        bool lose_write = False;
+        #! does the next read lose the transaction?
+        bool lose_read = False;
+    }
+
+    constructor(string connstr) : Datasource(connstr) {
+    }
+
+    auto vexec(string sql, *softlist<auto> args) {
+        loseTransaction(\lose_write);
+        return Datasource::vexec(sql, args);
+    }
+
+    auto exec(string sql) {
+        loseTransaction(\lose_write);
+        return Datasource::vexec(sql, argv);
+    }
+
+    AbstractSQLStatement getSQLStatement() {
+        return new LosingStatement(self);
+    }
+
+    loseTransaction(reference<bool> lose) {
+        if (lose) {
+            lose = False;
+            rollback();
+            throw "TEST-CONNECTION-LOST", "the connection was lost";
+        }
+    }
+}
+
+#! A datasource of a class of the caller, whose methods wait or give what another datasource gives
+class ForeignDatasource inherits Datasource {
+    public {
+        #! reached when a call waits
+        Counter waiting(1);
+        #! ends the wait
+        Counter go(1);
+        #! the number of the call that waits for each method, if any
+        hash<string, int> hold = {};
+        #! has a call waited?
+        bool held = False;
+        #! the datasource whose identity and number are given, if any
+        *AbstractDatasource other;
+        #! reached when the object is destroyed
+        *Counter destroyed;
+    }
+
+    constructor(string connstr) : Datasource(connstr) {
+    }
+
+    destructor() {
+        if (destroyed) {
+            destroyed.dec();
+        }
+    }
+
+    int currentThreadTransactionId() {
+        wait("currentThreadTransactionId");
+        return other ? other.currentThreadTransactionId() : Datasource::currentThreadTransactionId();
+    }
+
+    string uniqueHash() {
+        wait("uniqueHash");
+        return other ? other.uniqueHash() : "foreign";
+    }
+
+    private wait(string method) {
+        if (hold{method} && !--hold{method}) {
+            held = True;
+            waiting.dec();
+            go.waitForZero();
+        }
+    }
+}
+
+#! A statement of a @ref LosingDatasource
+class LosingStatement inherits SQLStatement {
+    private {
+        LosingDatasource lds;
+    }
+
+    constructor(LosingDatasource ds) : SQLStatement(ds) {
+        lds = ds;
+    }
+
+    bool next() {
+        lds.loseTransaction(\lds.lose_read);
+        return SQLStatement::next();
+    }
+
+    hash<auto> fetchColumns(softint rows = -1) {
+        lds.loseTransaction(\lds.lose_read);
+        return SQLStatement::fetchColumns(rows);
+    }
+
+    ColumnarResult fetchColumnar(softint rows = -1) {
+        lds.loseTransaction(\lds.lose_read);
+        return SQLStatement::fetchColumnar(rows);
+    }
+}
+
+#! Changes that are made while a search is open are stored with its end, or their loss is reported (qore#10446)
+/** Each case runs with a table search and with SQL text, with rows and with blocks, over a Datasource and over a
+    DatasourcePool; another connection reads what was stored.
+
+    SQLite is always tested; PostgreSQL runs when \c QORE_DB_CONNSTR_PGSQL gives a connection string.
+*/
+class SearchTransactionWritesTest inherits QUnit::Test {
+    private {
+        #! the connection strings, keyed by driver
+        hash<string, string> connh;
+
+        #! the datasources that search and change, keyed by driver and class
+        hash<string, hash<string, AbstractDatasource>> dsh;
+
+        #! the connections that check what was stored, keyed by driver
+        hash<string, Datasource> checkh;
+
+        #! the reasons that test cases are skipped for a driver
+        hash<string, string> skip_reasons;
+
+        #! the directory of the SQLite database
+        TmpDir tmp();
+
+        const TableName = "search_write_test";
+
+        #! the number of rows in the table
+        const RowCount = 5;
+
+        #! the statement of the searches with SQL text
+        const Sql = "select id, st from " + TableName + " order by id";
+
+        #! a condition that no database evaluates, so that the rows are filtered in this process
+        const ClientCondition = '(any @value == "NEW", split(@st, ","))';
+    }
+
+    constructor() : Test("SearchTransactionWrites", "1.0") {
+        on_exit {
+            cleanup();
+        }
+        foreach string label in ("sqlite3", "pgsql") {
+            try {
+                connect(label);
+            } catch (hash<ExceptionInfo> ex) {
+                skip_reasons{label} = sprintf("cannot set up %s: %s: %s", label, ex.err, ex.desc);
+                remove dsh{label};
+            }
+            hash<string, code> cases = {
+                "stored at the end": \storedTest(),
+                "each kind of change": \kindTest(),
+                "an exception in the caller's loop": \exceptionTest(),
+                "changes that the caller makes directly": \directTest(),
+                "a failed change": \failedWriteTest(),
+                "a failed change that a savepoint undid": \undoneWriteTest(),
+                "the error of the commit": \commitErrorTest(),
+                "a lost connection": \lostConnectionTest(),
+                "a transaction lost with the connection": \lostTransactionTest(),
+                "a change while an exception unwinds": \unwindTest(),
+                "a transaction of the caller": \callerTest(),
+                "the caller ends the transaction": \callerEndTest(),
+                "a new transaction of the caller": \nextTransactionTest(),
+                "the caller keeps the transaction": \keepTest(),
+                "blocks from a row iterator": \handOverTest(),
+                "a description before the first read": \describeTest(),
+                "an error while reading": \readErrorTest(),
+                "two searches": \twoSearchesTest(),
+                "a search that was not read": \notReadTest(),
+                "another thread": \threadTest(),
+                "the end of the thread": \threadEndTest(),
+                "a cancelled thread": \cancelTest(),
+                "code whose time is over": \timeLimitTest(),
+            };
+            foreach hash<auto> i in (cases.pairIterator()) {
+                addTestCase(label + ": " + i.key, \forEach(), (label, i.value));
+            }
+        }
+        addTestCase("a datasource whose methods wait holds up no other", \waitingDatasourceTest());
+        addTestCase("a datasource that names another one changes nothing for it", \namingDatasourceTest());
+        addTestCase("searches whose transactions have the same number", \sameNumberTest());
+        addTestCase("a search keeps its datasource only while it is open", \datasourceReleasedTest());
+        set_return_value(main());
+    }
+
+    private connect(string label) {
+        string connstr;
+        if (label == "sqlite3") {
+            try {
+                load_module("sqlite3");
+            } catch (hash<ExceptionInfo> ex) {
+                skip_reasons{label} = "the sqlite3 driver is not available";
+                return;
+            }
+            connstr = "sqlite3:@" + join_paths(tmp.path, "test.db");
+        } else {
+            # live-provider-optin: the QORE_DB_CONNSTR_ variable of a local database server
+            *string value = ENV.QORE_DB_CONNSTR_PGSQL;
+            if (!value) {
+                skip_reasons{label} = "QORE_DB_CONNSTR_PGSQL is not set";
+                return;
+            }
+            PgsqlRunSchema::setup(value, "SearchTransactionWrites");
+            connstr = value;
+        }
+        Datasource ds(connstr);
+        ds.exec("create table " + TableName + " (id integer not null primary key, st varchar(20), "
+            "num integer check (num < 100))");
+        map ds.exec("insert into " + TableName + " values (%v, 'NEW', 0)", $1), xrange(1, RowCount + 1);
+        ds.commit();
+        dsh{label} = {"Datasource": ds, "DatasourcePool": new DatasourcePool(connstr)};
+        connh{label} = connstr;
+        checkh{label} = new Datasource(connstr);
+    }
+
+    private cleanup() {
+        map $1.rollback(), checkh.iterator();
+        map $1.close(), checkh.iterator();
+        foreach hash<auto> h in (dsh.iterator()) {
+            map $1.rollback(), h.iterator();
+        }
+        if (dsh.pgsql) {
+            PgsqlRunSchema::teardown();
+        }
+    }
+
+    #! Runs a case with both datasource classes
+    private forEach(string label, code test) {
+        if (!dsh{label}) {
+            testSkip(skip_reasons{label});
+        }
+        foreach hash<auto> i in (dsh{label}.pairIterator()) {
+            AbstractDatasource ds = i.value;
+            on_exit {
+                ds.rollback();
+                checkh{label}.rollback();
+                ds.exec("delete from " + TableName + " where id > %v", RowCount);
+                ds.exec("update " + TableName + " set st = 'NEW', num = 0");
+                ds.commit();
+            }
+            test(label, ds, i.key);
+            assertFalse(ds.currentThreadInTransaction(), i.key + ": no transaction is left");
+        }
+    }
+
+    private static DbTableDataProvider getProvider(AbstractDatasource ds) {
+        return new DbTableDataProvider((new SqlUtil::Table(ds, TableName)).getTable());
+    }
+
+    #! Returns code that makes each kind of search with an implicit transaction
+    private static hash<string, code> getSearches(AbstractDatasource ds, *hash<auto> opts) {
+        DbTableDataProvider prov = getProvider(ds);
+        hash<auto> table_opts = {"orderby": ("id",)} + opts;
+        return {
+            "rows of a table": auto sub () { return prov.searchRecords(NOTHING, table_opts); },
+            "blocks of a table": auto sub () { return prov.searchRecordsBulk(2, NOTHING, table_opts); },
+            "filtered rows": auto sub () { return prov.searchRecords(ClientCondition,
+                table_opts + {"allow_client_side_filter": True}); },
+            "rows of SQL text": auto sub () { return new DbSelectRecordIterator(ds, NOTHING, {"sql": Sql} + opts); },
+            "blocks of SQL text": auto sub () { return new DbSelectBulkRecordInterface(2, ds, NOTHING,
+                {"sql": Sql} + opts); },
+        };
+    }
+
+    #! Returns the IDs of the next row or block
+    private static *list<auto> readNext(auto search) {
+        if (search instanceof AbstractDataProviderBulkRecordInterface) {
+            *hash<auto> block = search.getValue();
+            return block.id ? (map $1, block.id) : NOTHING;
+        }
+        return search.next() ? (search.getValue().id,) : NOTHING;
+    }
+
+    #! Returns what another connection reads in the given row
+    private *string stored(string label, int id) {
+        on_exit checkh{label}.rollback();
+        *hash<auto> row = checkh{label}.selectRow("select st from " + TableName + " where id = %v", id);
+        return row.st;
+    }
+
+    #! Returns the errors of an exception, the first one first
+    private static list<string> getErrors(code c) {
+        list<string> rv = ();
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<ExceptionInfo> next = ex;
+            while (next) {
+                push rv, next.err;
+                next = next.next;
+            }
+        }
+        return rv;
+    }
+
+    #! Checks that a search has no transaction and that a later change is stored
+    private checkAfter(string label, AbstractDatasource ds, string name) {
+        assertFalse(ds.currentThreadInTransaction(), name + ": no transaction");
+        assertEq(1, getProvider(ds).updateRecords({"st": "AFTER"}, {"id": 5}), name);
+        assertEq("AFTER", stored(label, 5), name + ": a later change");
+    }
+
+    #! The change is stored with the last record, or when the search is given up
+    private storedTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        # a limit that ends the search with its last record, all records, and a search that is given up
+        hash<string, list<auto>> ends = {
+            "limit": ({"limit": 4}, 4),
+            "all": ({}, 5),
+            "given up": ({}, NOTHING),
+        };
+        int count = 0;
+        foreach hash<auto> e in (ends.pairIterator()) {
+            foreach hash<auto> i in (getSearches(ds, e.value[0]).pairIterator()) {
+                string name = sprintf("%s: %s: %s", dsname, i.key, e.key);
+                string val = sprintf("V%d", ++count);
+                # the filter selects the rows with "NEW"
+                prov.updateRecords({"st": "NEW"});
+                auto search = i.value();
+                list<auto> ids = readNext(search);
+                assertEq(1, prov.updateRecords({"st": val}, {"id": 1}), name);
+                # not yet: a commit would close the statement of the search
+                assertNeq(val, stored(label, 1), name + ": while the search is open");
+                assertTrue(ds.currentThreadInTransaction(), name);
+                if (e.value[1]) {
+                    # one change for each block or row, as a loop of a caller does
+                    bool changed = False;
+                    while (*list<auto> more = readNext(search)) {
+                        ids += more;
+                        if (ds.currentThreadInTransaction()) {
+                            changed = True;
+                            prov.updateRecords({"st": val}, {"id": 2});
+                        }
+                    }
+                    assertEq((map $1, xrange(1, e.value[1] + 1)), ids, name + ": each record once");
+                    assertFalse(ds.currentThreadInTransaction(), name + ": ended with the last record");
+                    if (changed) {
+                        assertEq(val, stored(label, 2), name);
+                    }
+                }
+                delete search;
+                assertEq(val, stored(label, 1), name + ": stored");
+                checkAfter(label, ds, name);
+            }
+        }
+    }
+
+    #! Each operation that commits by itself is stored
+    private kindTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        DbDataProvider db({"datasource": ds});
+        hash<string, list<auto>> kinds = {
+            "create": (sub () { prov.createRecord({"id": 11, "st": "A", "num": 0}); }, 11, "A"),
+            "create in bulk": (sub () { prov.createRecordsBulk({"id": (12, 13), "st": ("A", "B"), "num": (0, 0)}); }, 13, "B"),
+            "upsert": (sub () { prov.upsertRecord({"id": 14, "st": "A", "num": 0}); }, 14, "A"),
+            "upsert in bulk": (sub () { prov.upsertRecordsBulk({"id": (14, 15), "st": ("C", "D"), "num": (0, 0)}); }, 15, "D"),
+            "update one": (sub () { prov.updateSingleRecord({"st": "ONE"}, {"id": 2}); }, 2, "ONE"),
+            "update": (sub () { prov.updateRecords({"st": "MANY"}, {"id": 3}); }, 3, "MANY"),
+            "update with a maximum": (sub () { prov.updateRecords({"st": "MAX"}, {"id": 3}, {"max_records": 1}); }, 3,
+                "MAX"),
+            "delete": (sub () { prov.deleteRecords({"id": 11}); }, 11, NOTHING),
+            "delete with a maximum": (sub () { prov.deleteRecords({"id": 12}, {"max_records": 1}); }, 12, NOTHING),
+            "an SQL statement": (sub () { db.getChildProviderEx("exec-sql").doRequest(
+                {"sql": "update " + TableName + " set st = 'SQL' where id = 4"}); }, 4, "SQL"),
+        };
+        foreach hash<auto> k in (kinds.pairIterator()) {
+            AbstractDataProviderBulkRecordInterface search = prov.searchRecordsBulk(2);
+            assertTrue(readNext(search).val());
+            k.value[0]();
+            delete search;
+            assertEq(k.value[2], stored(label, k.value[1]), dsname + ": " + k.key);
+        }
+    }
+
+    #! An exception in the loop of the caller gives up the search, but not the changes
+    private exceptionTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            string name = sprintf("%s: %s", dsname, i.key);
+            prov.updateRecords({"st": "NEW"}, {"id": 1});
+            assertEq(("CALLER-ERROR",), getErrors(sub () {
+                auto search = i.value();
+                readNext(search);
+                prov.updateRecords({"st": "DONE"}, {"id": 1});
+                throw "CALLER-ERROR", "the loop ends";
+            }), name);
+            assertEq("DONE", stored(label, 1), name);
+            checkAfter(label, ds, name);
+        }
+    }
+
+    #! What the caller changes in the search's transaction is stored with the change of a data provider, not alone
+    private directTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            foreach bool changed in (True, False) {
+                string name = sprintf("%s: %s: %y", dsname, i.key, changed);
+                prov.updateRecords({"st": "NEW"});
+                auto search = i.value();
+                readNext(search);
+                ds.exec("update " + TableName + " set st = 'DIRECT' where id = 2");
+                if (changed) {
+                    prov.updateRecords({"st": "DONE"}, {"id": 1});
+                }
+                assertEq((), getErrors(sub () { delete search; }), name);
+                assertEq(changed ? "DIRECT" : "NEW", stored(label, 2), name);
+                checkAfter(label, ds, name);
+            }
+        }
+    }
+
+    #! A failed change makes the end of the search say that earlier ones were not stored
+    private failedWriteTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        code fail = sub () { prov.updateRecords({"num": 200}, {"id": 2}); };
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            string name = sprintf("%s: %s", dsname, i.key);
+            # the caller handles the error of the failed change
+            auto search = i.value();
+            readNext(search);
+            prov.updateRecords({"st": "LOST"}, {"id": 1});
+            assertEq(1, getErrors(fail).size(), name);
+            assertEq(("SEARCH-CHANGES-LOST",), getErrors(sub () { delete search; }), name);
+            assertEq("NEW", stored(label, 1), name);
+            checkAfter(label, ds, name);
+
+            # the error of the failed change ends the search as well
+            list<string> errors = getErrors(sub () {
+                auto search0 = i.value();
+                readNext(search0);
+                prov.updateRecords({"st": "LOST"}, {"id": 1});
+                fail();
+            });
+            assertEq(2, errors.size(), name);
+            assertEq("SEARCH-CHANGES-LOST", errors[1], name);
+            assertEq("NEW", stored(label, 1), name);
+
+            # with no earlier change, there is nothing more to say
+            search = i.value();
+            readNext(search);
+            assertEq(1, getErrors(fail).size(), name);
+            assertEq((), getErrors(sub () { delete search; }), name);
+            checkAfter(label, ds, name);
+        }
+    }
+
+    #! An operation that a savepoint undid does not affect earlier changes
+    private undoneWriteTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        hash<string, list<auto>> cases = {
+            "more than one record": ("UPDATE-SINGLE-RECORD-ERROR",
+                sub () { prov.updateSingleRecord({"num": 1}, {"num": 0}); }),
+            "more than the maximum": ("MAX-RECORDS-EXCEEDED",
+                sub () { prov.updateRecords({"num": 1}, {"num": 0}, {"max_records": 1}); }),
+            "more than the maximum deleted": ("MAX-RECORDS-EXCEEDED",
+                sub () { prov.deleteRecords({"num": 0}, {"max_records": 1}); }),
+            "an error of the database": (NOTHING, sub () { prov.updateSingleRecord({"num": 200}, {"id": 2}); }),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            prov.updateRecords({"st": "NEW"}, {"id": 1});
+            AbstractDataProviderBulkRecordInterface search = prov.searchRecordsBulk(2);
+            readNext(search);
+            prov.updateRecords({"st": "KEPT"}, {"id": 1});
+            list<string> errors = getErrors(i.value[1]);
+            assertEq(1, errors.size(), dsname + ": " + i.key);
+            if (i.value[0]) {
+                assertEq(i.value[0], errors[0], dsname);
+            }
+            assertEq((), getErrors(sub () { delete search; }), dsname + ": " + i.key);
+            assertEq("KEPT", stored(label, 1), dsname + ": " + i.key);
+            hash<auto> row = checkh{label}.selectRow("select count(1) cnt, max(num) num from " + TableName);
+            checkh{label}.rollback();
+            assertEq((RowCount, 0), (row.cnt, row.num), dsname + ": " + i.key);
+        }
+    }
+
+    #! The error of the commit reaches the caller, with the last record and with the deletion of the search
+    private commitErrorTest(string label, AbstractDatasource ds, string dsname) {
+        if (label != "pgsql") {
+            # PostgreSQL has constraints that only the commit checks
+            assertEq("sqlite3", ds.getDriverName());
+            return;
+        }
+        string other = TableName + "_d";
+        ds.exec("create table " + other + " (id integer primary key, ref integer references " + TableName
+            + " (id) deferrable initially deferred)");
+        ds.commit();
+        on_exit {
+            ds.rollback();
+            ds.exec("drop table " + other);
+            ds.commit();
+        }
+        DbTableDataProvider prov = new DbTableDataProvider((new SqlUtil::Table(ds, other)).getTable());
+        foreach hash<auto> i in (getSearches(ds, {"limit": 4}).pairIterator()) {
+            foreach bool to_end in (True, False) {
+                string name = sprintf("%s: %s: %y", dsname, i.key, to_end);
+                auto search = i.value();
+                readNext(search);
+                prov.createRecord({"id": 1, "ref": 99});
+                bool after = False;
+                list<string> errors = getErrors(sub () {
+                    if (to_end) {
+                        while (readNext(search)) {
+                        }
+                    } else {
+                        delete search;
+                    }
+                    after = True;
+                });
+                assertEq(1, errors.size(), name);
+                assertFalse(after, name);
+                assertEq((), getErrors(sub () { delete search; }), name + ": reported once");
+                assertEq(0, checkh{label}.selectRow("select count(1) cnt from " + other).cnt, name);
+                checkh{label}.rollback();
+                checkAfter(label, ds, name);
+            }
+
+            # while an exception unwinds, the error follows it
+            list<string> errors = getErrors(sub () {
+                auto search = i.value();
+                readNext(search);
+                prov.createRecord({"id": 1, "ref": 99});
+                throw "CALLER-ERROR", "the loop ends";
+            });
+            assertEq((2, "CALLER-ERROR"), (errors.size(), errors[0]), dsname + ": " + i.key);
+        }
+
+        # also after the error of the search itself
+        DbTableDataProvider main = getProvider(ds);
+        foreach bool bulk in (False, True) {
+            auto search = bulk ? main.searchRecordsBulk(2, NOTHING, {"max_records": 3})
+                : main.searchRecords(NOTHING, {"max_records": 3});
+            readNext(search);
+            prov.createRecord({"id": 1, "ref": 99});
+            list<string> errors = getErrors(sub () {
+                while (readNext(search)) {
+                }
+            });
+            assertEq((2, "MAX-RECORDS-EXCEEDED"), (errors.size(), errors[0]), sprintf("%s: bulk: %y", dsname, bulk));
+        }
+    }
+
+    #! A connection that is lost takes the changes with it: the end of the search says so
+    private lostConnectionTest(string label, AbstractDatasource ds, string dsname) {
+        if (label != "pgsql") {
+            # SQLite has no connection to a server
+            assertEq("sqlite3", ds.getDriverName());
+            return;
+        }
+        DbTableDataProvider prov = getProvider(ds);
+        code disconnect = sub () {
+            int pid = ds.selectRow("select pg_backend_pid() pid").pid;
+            assertTrue(checkh{label}.selectRow("select pg_terminate_backend(%v) ok", pid).ok);
+            # the server ends the process after its answer
+            while (checkh{label}.selectRow("select count(1) cnt from pg_stat_activity where pid = %v", pid).cnt) {
+                checkh{label}.rollback();
+            }
+            checkh{label}.rollback();
+        };
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            string name = sprintf("%s: %s", dsname, i.key);
+            # the next change finds it
+            auto search = i.value();
+            readNext(search);
+            prov.updateRecords({"st": "LOST"}, {"id": 1});
+            disconnect();
+            assertGe(1, getErrors(sub () { prov.updateRecords({"st": "LOST"}, {"id": 2}); }).size(), name);
+            assertEq(("SEARCH-CHANGES-LOST",), getErrors(sub () { delete search; }), name);
+            assertEq(("NEW", "NEW"), (stored(label, 1), stored(label, 2)), name);
+            checkAfter(label, ds, name);
+
+            # the end of the search finds it
+            search = i.value();
+            readNext(search);
+            prov.updateRecords({"st": "LOST"}, {"id": 1});
+            disconnect();
+            assertGe(1, getErrors(sub () { delete search; }).size(), name);
+            assertEq("NEW", stored(label, 1), name);
+            checkAfter(label, ds, name);
+
+            # nothing was changed: no changes are reported as lost
+            search = i.value();
+            readNext(search);
+            disconnect();
+            assertFalse(inlist("SEARCH-CHANGES-LOST", getErrors(sub () { delete search; })), name);
+            checkAfter(label, ds, name);
+        }
+    }
+
+    #! Changes are reported as lost also if the transaction is over at the end of the search
+    private lostTransactionTest(string label, AbstractDatasource ds, string dsname) {
+        if (dsname != "Datasource") {
+            # the case has a datasource of its own
+            assertTrue(ds instanceof DatasourcePool);
+            return;
+        }
+        LosingDatasource lds(connh{label});
+        on_exit lds.rollback();
+        DbTableDataProvider prov = getProvider(lds);
+        foreach hash<auto> i in (getSearches(lds).pairIterator()) {
+            # a later change finds it, with and without changes before it
+            foreach bool changed in ((True, False)) {
+                string name = sprintf("%s: a change: %y", i.key, changed);
+                auto search = i.value();
+                readNext(search);
+                if (changed) {
+                    prov.updateRecords({"st": "LOST"}, {"id": 1});
+                }
+                lds.lose_write = True;
+                assertGe(1, getErrors(sub () { prov.updateRecords({"st": "LOST"}, {"id": 2}); }).size(), name);
+                assertFalse(lds.lose_write, name);
+                assertEq(changed ? ("SEARCH-CHANGES-LOST",) : (), getErrors(sub () { delete search; }), name);
+                assertEq("NEW", stored(label, 1), name);
+                checkAfter(label, lds, name);
+            }
+
+            # the next read finds it
+            if (i.key !~ /SQL text/) {
+                continue;
+            }
+            foreach bool changed in ((True, False)) {
+                string name = sprintf("%s: a read: %y", i.key, changed);
+                auto search = i.value();
+                readNext(search);
+                if (changed) {
+                    prov.updateRecords({"st": "LOST"}, {"id": 1});
+                }
+                lds.lose_read = True;
+                list<string> errors = getErrors(sub () { readNext(search); });
+                assertEq("TEST-CONNECTION-LOST", errors[0], name);
+                assertFalse(lds.lose_read, name);
+                assertEq(changed, inlist("SEARCH-CHANGES-LOST", errors), name);
+                assertEq((), getErrors(sub () { delete search; }), name);
+                assertEq("NEW", stored(label, 1), name);
+                checkAfter(label, lds, name);
+            }
+        }
+    }
+
+    #! A change in code that runs while an exception is active is not taken for a failed one
+    private unwindTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach bool with_search in (False, True) {
+            prov.updateRecords({"st": "NEW"}, {"id": 1});
+            assertEq(("CALLER-ERROR",), getErrors(sub () {
+                *AbstractDataProviderBulkRecordInterface search;
+                if (with_search) {
+                    search = prov.searchRecordsBulk(2);
+                    readNext(search);
+                }
+                on_error prov.updateRecords({"st": "ERROR"}, {"id": 1});
+                throw "CALLER-ERROR", "the loop ends";
+            }));
+            assertEq("ERROR", stored(label, 1), sprintf("%s: %y", dsname, with_search));
+        }
+    }
+
+    #! Nothing is committed in a transaction that the caller began
+    private callerTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            string name = sprintf("%s: %s", dsname, i.key);
+            foreach bool to_end in (True, False) {
+                ds.beginTransaction();
+                auto search = i.value();
+                readNext(search);
+                prov.updateRecords({"st": "MINE"}, {"id": 1});
+                while (to_end && readNext(search)) {
+                }
+                delete search;
+                assertTrue(ds.currentThreadInTransaction(), name);
+                assertEq("NEW", stored(label, 1), name);
+                ds.rollback();
+                assertEq("NEW", stored(label, 1), name);
+            }
+
+            # the search is made before the transaction of the caller, and read in it
+            auto search = i.value();
+            if (!ds.currentThreadInTransaction()) {
+                ds.beginTransaction();
+                ds.exec("update " + TableName + " set st = 'MINE' where id = 1");
+                readNext(search);
+                delete search;
+                assertTrue(ds.currentThreadInTransaction(), name);
+                assertEq("NEW", stored(label, 1), name);
+                ds.commit();
+                assertEq("MINE", stored(label, 1), name);
+                prov.updateRecords({"st": "NEW"}, {"id": 1});
+            } else {
+                delete search;
+            }
+        }
+    }
+
+    #! After a commit or a rollback of the caller, the next read raises an error and does not start again
+    private callerEndTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach bool commit in (True, False) {
+            foreach bool mine in (True, False) {
+                foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+                    string name = sprintf("%s: %s: commit: %y, transaction of the caller: %y", dsname, i.key, commit,
+                        mine);
+                    prov.updateRecords({"st": "NEW"}, {"id": 1});
+                    if (mine) {
+                        ds.beginTransaction();
+                    }
+                    auto search = i.value();
+                    readNext(search);
+                    prov.updateRecords({"st": "DONE"}, {"id": 1});
+                    commit ? ds.commit() : ds.rollback();
+                    assertEq(("SEARCH-TRANSACTION-ENDED",), getErrors(sub () { readNext(search); }), name);
+                    assertEq(("SEARCH-TRANSACTION-ENDED",), getErrors(sub () { readNext(search); }), name);
+                    assertFalse(ds.currentThreadInTransaction(), name);
+                    if (i.key == "rows of SQL text" || i.key == "rows of a table") {
+                        assertEq(("SEARCH-TRANSACTION-ENDED",), getErrors(sub () { search.getValue(); }), name);
+                    }
+                    if (i.key =~ /SQL text/) {
+                        assertEq(("SEARCH-TRANSACTION-ENDED",), getErrors(sub () { search.getRecordType(); }), name);
+                    }
+                    assertFalse(ds.currentThreadInTransaction(), name);
+                    assertEq((), getErrors(sub () { delete search; }), name);
+                    assertEq(commit ? "DONE" : "NEW", stored(label, 1), name);
+                }
+            }
+        }
+    }
+
+    #! The search does not end the next transaction of the caller
+    private nextTransactionTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            foreach bool change in (False, True) {
+                string name = sprintf("%s: %s: change: %y", dsname, i.key, change);
+                prov.updateRecords({"st": "NEW"}, {"id": 1});
+                auto search = i.value();
+                readNext(search);
+                if (change) {
+                    prov.updateRecords({"st": "FIRST"}, {"id": 1});
+                }
+                ds.commit();
+                ds.beginTransaction();
+                prov.updateRecords({"st": "SECOND"}, {"id": 1});
+                assertEq(("SEARCH-TRANSACTION-ENDED",), getErrors(sub () { readNext(search); }), name);
+                delete search;
+                assertTrue(ds.currentThreadInTransaction(), name);
+                assertEq(change ? "FIRST" : "NEW", stored(label, 1), name);
+                ds.commit();
+                assertEq("SECOND", stored(label, 1), name);
+            }
+        }
+    }
+
+    #! After keepTransactionLock(), the transaction is the caller's, also with the changes made before
+    private keepTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            string name = sprintf("%s: %s", dsname, i.key);
+            if (i.key == "filtered rows") {
+                continue;
+            }
+            auto search = i.value();
+            readNext(search);
+            prov.updateRecords({"st": "KEEP"}, {"id": 1});
+            search.keepTransactionLock();
+            prov.updateRecords({"st": "KEEP"}, {"id": 2});
+            delete search;
+            assertTrue(ds.currentThreadInTransaction(), name);
+            assertEq("NEW", stored(label, 1), name);
+            ds.commit();
+            assertEq(("KEEP", "KEEP"), (stored(label, 1), stored(label, 2)), name);
+            prov.updateRecords({"st": "NEW"}, {"st": "KEEP"});
+        }
+    }
+
+    #! A change made before the blocks are taken from a row iterator belongs to the blocks
+    private handOverTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            if (i.key !~ /^rows/) {
+                continue;
+            }
+            foreach int rows in (0, 1) {
+                string name = sprintf("%s: %s: %d", dsname, i.key, rows);
+                prov.updateRecords({"st": "NEW"}, {"id": 1});
+                auto search = i.value();
+                map readNext(search), xrange(0, rows);
+                # the description of SQL text takes the transaction, but does not execute the statement
+                search.getRecordType();
+                bool in_trans = ds.currentThreadInTransaction();
+                prov.updateRecords({"st": "BEFORE"}, {"id": 1});
+                assertEq(in_trans ? "NEW" : "BEFORE", stored(label, 1), name);
+                AbstractDataProviderBulkRecordInterface bulk = search.getBulkApi(2);
+                # the row iterator gives the blocks if rows were read from it
+                remove search;
+                list<auto> ids = ();
+                while (*list<auto> more = readNext(bulk)) {
+                    ids += more;
+                }
+                assertEq((map $1, xrange(rows + 1, RowCount + 1)), ids, name);
+                assertEq("BEFORE", stored(label, 1), name);
+                delete bulk;
+                checkAfter(label, ds, name);
+            }
+        }
+    }
+
+    #! The search begins with its first read if the transaction of its description was ended before
+    private describeTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            if (i.key !~ /SQL text/) {
+                continue;
+            }
+            foreach bool mine in (False, True) {
+                string name = sprintf("%s: %s: %y", dsname, i.key, mine);
+                prov.updateRecords({"st": "NEW"}, {"id": 1});
+                auto search = i.value();
+                search.getRecordType();
+                assertTrue(ds.currentThreadInTransaction(), name);
+                ds.commit();
+                if (mine) {
+                    ds.beginTransaction();
+                }
+                list<auto> ids = readNext(search);
+                prov.updateRecords({"st": "DONE"}, {"id": 1});
+                while (*list<auto> more = readNext(search)) {
+                    ids += more;
+                }
+                assertEq((1, 2, 3, 4, 5), ids, name);
+                assertEq(mine, ds.currentThreadInTransaction(), name);
+                assertEq(mine ? "NEW" : "DONE", stored(label, 1), name);
+                ds.rollback();
+                delete search;
+
+                # not read at all: the transaction of the description ends with the search
+                search = i.value();
+                search.getRecordType();
+                delete search;
+                assertFalse(ds.currentThreadInTransaction(), name);
+            }
+        }
+    }
+
+    #! An error of the database while reading ends the search of the thread that owns the transaction
+    private readErrorTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        # the fourth row raises an error
+        string sql = label == "pgsql"
+            ? "select id, st, 1 / (4 - id) x from " + TableName + " order by id"
+            : "select id, st, case when id = 4 then abs(-9223372036854775807 - 1) else 1 end x from " + TableName
+                + " order by id";
+        hash<string, code> searches = {
+            "rows": auto sub () { return new DbSelectRecordIterator(ds, NOTHING, {"sql": sql}); },
+            "blocks": auto sub () { return new DbSelectBulkRecordInterface(1, ds, NOTHING, {"sql": sql}); },
+        };
+        foreach hash<auto> i in (searches.pairIterator()) {
+            foreach bool change in (False, True) {
+                string name = sprintf("%s: %s: change: %y", dsname, i.key, change);
+                auto search = i.value();
+                bool changed = False;
+                list<string> errors = getErrors(sub () {
+                    while (readNext(search)) {
+                        if (change) {
+                            prov.updateRecords({"st": "LOST"}, {"id": 1});
+                            changed = True;
+                        }
+                    }
+                });
+                # a driver can read the row before the first one is given: no change was made then
+                assertEq(changed ? 2 : 1, errors.size(), name);
+                if (changed) {
+                    assertEq("SEARCH-CHANGES-LOST", errors[1], name);
+                }
+                assertFalse(ds.currentThreadInTransaction(), name);
+                assertNothing(readNext(search), name);
+                assertEq("NEW", stored(label, 1), name);
+                checkAfter(label, ds, name);
+                delete search;
+                assertEq("AFTER", stored(label, 5), name);
+            }
+        }
+    }
+
+    #! A search in the transaction of another search does not end it
+    private twoSearchesTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            string name = sprintf("%s: %s", dsname, i.key);
+            prov.updateRecords({"st": "NEW"}, {"id": 1});
+            auto outer = i.value();
+            list<auto> ids = readNext(outer);
+            do {
+                auto inner = i.value();
+                readNext(inner);
+                prov.updateRecords({"st": "BOTH"}, {"id": 1});
+                while (readNext(inner)) {
+                }
+                delete inner;
+                assertTrue(ds.currentThreadInTransaction(), name);
+                assertEq("NEW", stored(label, 1), name);
+                break;
+            } while (True);
+            while (*list<auto> more = readNext(outer)) {
+                ids += more;
+            }
+            assertEq((1, 2, 3, 4, 5), ids, name);
+            assertEq("BOTH", stored(label, 1), name);
+            delete outer;
+        }
+    }
+
+    #! A search whose statement was not executed does not end the transaction of the caller
+    private notReadTest(string label, AbstractDatasource ds, string dsname) {
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            string name = sprintf("%s: %s", dsname, i.key);
+            auto search = i.value();
+            if (ds.currentThreadInTransaction()) {
+                delete search;
+                assertFalse(ds.currentThreadInTransaction(), name);
+                continue;
+            }
+            ds.beginTransaction();
+            ds.exec("update " + TableName + " set st = 'MINE' where id = 1");
+            delete search;
+            assertTrue(ds.currentThreadInTransaction(), name);
+            ds.commit();
+            assertEq("MINE", stored(label, 1), name);
+        }
+    }
+
+    #! A change of another thread with its own transaction is stored at once, and does not mark the search
+    private threadTest(string label, AbstractDatasource ds, string dsname) {
+        if (dsname != "DatasourcePool" || label != "pgsql") {
+            # another thread waits for the transaction of a Datasource, and SQLite locks the whole database
+            return;
+        }
+        DbTableDataProvider prov = getProvider(ds);
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            string name = sprintf("%s: %s", dsname, i.key);
+            auto search = i.value();
+            readNext(search);
+            Queue q();
+            background sub () {
+                q.push(getErrors(sub () {
+                    prov.updateRecords({"st": "OTHER"}, {"id": 2});
+                    prov.updateRecords({"num": 200}, {"id": 2});
+                }).size());
+            }();
+            assertEq(1, q.get(), name);
+            assertEq("OTHER", stored(label, 2), name);
+            prov.updateRecords({"st": "MINE"}, {"id": 1});
+            assertEq((), getErrors(sub () { delete search; }), name);
+            assertEq("MINE", stored(label, 1), name);
+            prov.updateRecords({"st": "NEW"}, {"id": 2});
+        }
+    }
+
+    #! A search that ends in a cancelled thread stores the changes and leaves no transaction
+    private cancelTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            string name = sprintf("%s: %s", dsname, i.key);
+            string val = sprintf("C%d", $#);
+            Queue ready();
+            Queue go();
+            Queue done();
+            background sub () {
+                auto search = i.value();
+                readNext(search);
+                prov.updateRecords({"st": val}, {"id": 1});
+                ready.push(gettid());
+                defer_thread_cancel(sub () { go.get(); });
+                list<string> errors = getErrors(sub () { delete search; });
+                defer_thread_cancel(sub () {
+                    done.push({"errors": errors, "trans": ds.currentThreadInTransaction()});
+                });
+            }();
+            cancel_thread(ready.get(), "test");
+            go.push(True);
+            assertEq({"errors": (), "trans": False}, done.get(), name);
+            assertEq(val, stored(label, 1), name);
+            checkAfter(label, ds, name);
+            prov.updateRecords({"st": "NEW"});
+        }
+    }
+
+    #! A search of sandboxed code that is over its time limit leaves no transaction
+    /** The changes are stored only if the driver can still commit then: SQLite does, and the PostgreSQL driver may not
+        use the network any more.  The caller gets the time limit as the error in both cases, and only once, as the
+        refused commit reports the same limit again
+    */
+    private timeLimitTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setWallTimeLimit(500);
+        p.setSandboxManager(sm);
+        p.parse("sub run(object prov) { object search = prov.searchRecords(); search.next(); "
+            "prov.updateRecords({'st': 'LIMIT'}, {'id': 1}); while (True) {} }", "run");
+        list<string> errors = getErrors(sub () { p.callFunction("run", prov); });
+        assertEq(("SANDBOX-TIMEOUT",), errors, dsname);
+        assertFalse(ds.currentThreadInTransaction(), dsname);
+        assertEq(label == "pgsql" ? "NEW" : "LIMIT", stored(label, 1), dsname);
+        checkAfter(label, ds, dsname);
+    }
+
+    #! Returns the connection string of a database of its own with the table of the test
+    private string makeDatabase(string name) {
+        try {
+            load_module("sqlite3");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("the sqlite3 driver is not available");
+        }
+        string connstr = "sqlite3:@" + join_paths(tmp.path, name);
+        Datasource ds(connstr);
+        ds.exec("create table " + TableName + " (id integer not null primary key, st varchar(20))");
+        map ds.exec("insert into " + TableName + " values (%v, 'NEW')", $1), xrange(1, 4);
+        ds.commit();
+        return connstr;
+    }
+
+    #! The methods of a datasource class of the caller are not called with the lock that all programs share
+    private waitingDatasourceTest() {
+        string mine = makeDatabase("waiting.db");
+        Datasource ds(makeDatabase("other.db"));
+        DbTableDataProvider prov = getProvider(ds);
+        # a search, a change that fails and the end of the search: each call of the methods in turn
+        foreach string method in ("currentThreadTransactionId", "uniqueHash") {
+            for (int call = 1; call < 20; ++call) {
+                string name = sprintf("%s: call %d", method, call);
+                ForeignDatasource fds(mine);
+                DbTableDataProvider fprov = getProvider(fds);
+                Counter done(1);
+                background sub () {
+                    on_exit {
+                        fds.rollback();
+                        done.dec();
+                    }
+                    fds.hold{method} = call;
+                    AbstractDataProviderRecordIterator search = fprov.searchRecords();
+                    search.next();
+                    getErrors(sub () { fprov.createRecord({"id": 1, "st": "DUPLICATE"}); });
+                    getErrors(sub () { delete search; });
+                    # the method is not called as often as this
+                    if (!fds.held) {
+                        remove fds.hold;
+                        fds.waiting.dec();
+                    }
+                }();
+                fds.waiting.waitForZero();
+                bool held = fds.held;
+                Counter other(1);
+                background sub () {
+                    on_exit other.dec();
+                    AbstractDataProviderRecordIterator search = prov.searchRecords();
+                    search.next();
+                    prov.updateRecords({"st": name}, {"id": 1});
+                }();
+                # the time limit is only for the error
+                int rc = other.waitForZero(20s);
+                fds.go.dec();
+                done.waitForZero();
+                other.waitForZero();
+                assertEq(0, rc, name);
+                if (!held) {
+                    # the identity is not asked for at all, and the number several times
+                    if (method == "uniqueHash") {
+                        assertEq(1, call, method);
+                    } else {
+                        assertGt(3, call, method);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    #! The changes of a search are found with the datasource object, not with what its methods return
+    private namingDatasourceTest() {
+        Datasource ds(makeDatabase("named.db"));
+        DbTableDataProvider prov = getProvider(ds);
+        ForeignDatasource fds(makeDatabase("naming.db"));
+        DbTableDataProvider fprov = getProvider(fds);
+        fds.beginTransaction();
+        on_exit fds.rollback();
+
+        AbstractDataProviderRecordIterator search = prov.searchRecords();
+        search.next();
+        prov.updateRecords({"st": "STORED"}, {"id": 1});
+        fds.other = ds;
+        assertGe(1, getErrors(sub () { fprov.createRecord({"id": 1, "st": "DUPLICATE"}); }).size());
+        remove fds.other;
+        assertEq((), getErrors(sub () { delete search; }), "the failure belongs to the other datasource");
+        assertEq("STORED", ds.selectRow("select st from " + TableName + " where id = 1").st);
+        ds.rollback();
+    }
+
+    #! The number of a transaction is one of its datasource: two open searches can have the same one
+    private sameNumberTest() {
+        list<Datasource> l = map new Datasource(makeDatabase("same-" + $1 + ".db")), xrange(0, 2);
+        list<auto> searches = ();
+        foreach Datasource ds in (l) {
+            AbstractDataProviderRecordIterator search = getProvider(ds).searchRecords();
+            search.next();
+            getProvider(ds).updateRecords({"st": "STORED"}, {"id": 1});
+            push searches, search;
+        }
+        assertEq(l[0].currentThreadTransactionId(), l[1].currentThreadTransactionId());
+        foreach Datasource ds in (l) {
+            AbstractDataProviderRecordIterator search = shift searches;
+            assertEq((), getErrors(sub () { delete search; }));
+            assertFalse(ds.currentThreadInTransaction());
+            assertEq("STORED", ds.selectRow("select st from " + TableName + " where id = 1").st);
+            ds.rollback();
+        }
+    }
+
+    #! Nothing of a search that has ended is left: its datasource is destroyed with the last reference of the caller
+    private datasourceReleasedTest() {
+        string connstr = makeDatabase("released.db");
+        hash<string, code> ends = {
+            "all records": sub (auto search) { while (readNext(search)) {} },
+            "given up": sub (auto search) { readNext(search); },
+            "not read": sub (auto search) {},
+            "kept transaction": sub (auto search) {
+                readNext(search);
+                # not for filtered rows
+                if (has_callable_method(search, "keepTransactionLock")) {
+                    search.keepTransactionLock();
+                }
+            },
+            "handed over": sub (auto search) {
+                readNext(search);
+                if (search instanceof AbstractDataProviderRecordIterator) {
+                    AbstractDataProviderBulkRecordInterface bulk = search.getBulkApi(2);
+                    remove search;
+                    readNext(bulk);
+                }
+            },
+            "handed over before the first read": sub (auto search) {
+                search.getRecordType();
+                if (search instanceof AbstractDataProviderRecordIterator) {
+                    AbstractDataProviderBulkRecordInterface bulk = search.getBulkApi(2);
+                    remove search;
+                    readNext(bulk);
+                }
+            },
+        };
+        Datasource keys_ds(connstr);
+        foreach string kind in (keys getSearches(keys_ds)) {
+            foreach hash<auto> i in (ends.pairIterator()) {
+                Counter destroyed(1);
+                {
+                    ForeignDatasource fds(connstr);
+                    fds.destroyed = destroyed;
+                    {
+                        auto search = getSearches(fds){kind}();
+                        i.value(search);
+                    }
+                    fds.rollback();
+                }
+                assertEq(0, destroyed.getCount(), kind + ": " + i.key);
+            }
+        }
+    }
+
+    #! The end of a thread with an open search raises the error of its transaction; nothing ends a later one
+    private threadEndTest(string label, AbstractDatasource ds, string dsname) {
+        DbTableDataProvider prov = getProvider(ds);
+        foreach hash<auto> i in (getSearches(ds).pairIterator()) {
+            string name = sprintf("%s: %s", dsname, i.key);
+            auto search = i.value();
+            readNext(search);
+            prov.updateRecords({"st": "ENDED"}, {"id": 1});
+            # what the end of a thread does with the transactions that it has left
+            assertGe(1, getErrors(sub () { throw_thread_resource_exceptions(); }).size(), name);
+            assertFalse(ds.currentThreadInTransaction(), name);
+            assertEq("NEW", stored(label, 1), name);
+            assertEq(("SEARCH-TRANSACTION-ENDED",), getErrors(sub () { readNext(search); }), name);
+            assertEq((), getErrors(sub () { delete search; }), name);
+            checkAfter(label, ds, name);
+        }
+    }
+}

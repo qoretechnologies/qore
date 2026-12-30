@@ -57,6 +57,32 @@ class DatagramStreamHandle inherits HttpClientIo::Http1ClientStreamHandle {
     }
 }
 
+#! The request and its datagram queue can end independently.
+class EndingDatagramHandle inherits DatagramStreamHandle {
+    public {
+        Queue messages();
+        Queue reading();
+        Promise anchor();
+        Future answer;
+    }
+
+    constructor() : DatagramStreamHandle(binary()) {
+        answer = anchor.getFuture();
+    }
+
+    *binary readDatagram(timeout timeout_ms = 30s) {
+        reading.push(True);
+        return messages.get(timeout_ms);
+    }
+
+    cancel() {
+        if (!answer.isDone()) {
+            anchor.setError("HTTPCLIENT-CANCELLED", "closed");
+            messages.push(NOTHING);
+        }
+    }
+}
+
 class TestableClientStream inherits ConnectClientStream {
     constructor(AbstractConnectCodec codec, int max_message_size, *string recv_encoding,
             int max_decompressed_body_size = 0)
@@ -110,6 +136,8 @@ class ConnectStreamLimitsTest inherits QUnit::Test {
         addTestCase("CBOR parser-reported stats and cumulative stream reference budget (bytes + nodes + derived codec)",
             \cborStreamBudgetTest());
         addTestCase("a CBOR stream uses its budget completely", \cborBudgetUsedTest());
+        addTestCase("queued datagrams precede an anchor failure", \datagramEndTest());
+        addTestCase("closing a datagram stream during read", \datagramCloseTest());
         addTestCase("the limit of a compressed datagram", \datagramClientLimitTest());
         addTestCase("a CBOR stream budget ends with its frame, also if the thread is cancelled", \cborBudgetEndTest());
         addTestCase("ConnectClient max_decompressed_body_size reaches ConnectClientStream over loopback",
@@ -562,6 +590,45 @@ class ConnectStreamLimitsTest inherits QUnit::Test {
             assertEq(i * charge, budget.cbor_bytes_left);
         }
         assertThrows("CBOR-LIMIT-ERROR", \codec.deserializeStreamFrame(), (doc, \budget));
+    }
+
+    datagramEndTest() {
+        foreach bool refused in ((False, True)) {
+            EndingDatagramHandle handle();
+            ConnectDatagramStream stream(handle, new JsonConnectCodec(), 1000, NOTHING, handle.answer);
+            handle.messages.push(ConnectHelper::frameDatagramMessage(binary('"first"'), 0, 0));
+            handle.messages.push(NOTHING);
+            if (refused) {
+                handle.anchor.set({"status_code": 404});
+                assertFalse(stream.isOpen());
+                assertThrows("CONNECT-DATAGRAM-ERROR", "HTTP 404", \stream.send(), "late");
+            } else {
+                handle.anchor.setError("HTTPCLIENT-CLOSED", "closed");
+            }
+            assertEq("first", stream.read(5s));
+            if (refused) {
+                assertThrows("CONNECT-DATAGRAM-ERROR", "HTTP 404", \stream.read(), 5s);
+            } else {
+                assertNothing(stream.read(5s));
+            }
+        }
+    }
+
+    datagramCloseTest() {
+        EndingDatagramHandle handle();
+        ConnectDatagramStream stream(handle, new JsonConnectCodec(), 1000, NOTHING, handle.answer);
+        Queue result();
+        background sub () {
+            try {
+                result.push(stream.read(10s));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        handle.reading.get(5s);
+        stream.close();
+        assertNothing(result.get(5s));
+        assertFalse(stream.isOpen());
     }
 
     #! the client's datagram stream decompresses a message up to its maximum message size

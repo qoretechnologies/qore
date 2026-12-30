@@ -136,6 +136,7 @@ sub call(code c) {
         addTestCase("a child process", \forkTest());
         addTestCase("the end of the process", \endTest());
         addTestCase("deliveries that follow each other at the end of the process", \endChainTest());
+        addTestCase("a cancelled thread at the end of the process", \endCancelledTest());
         addTestCase("a delivery of a destructor at the end of the process", \endDestructorTest());
         addTestCase("threads that are released at the end of the process", \endReleaseTest());
         set_return_value(main());
@@ -456,7 +457,8 @@ begun.waitForZero();
         File f();
         f.open2(dir.path + "/ADeliveryEnd.qm", O_CREAT | O_WRONLY | O_TRUNC);
         f.write("%modern\n%requires AsyncSocketIo\nmodule ADeliveryEnd {\n    version = \"1.0\"; desc = \"test\"; "
-            "author = \"test\"; url = \"https://qore.org\"; license = \"MIT\"; domains = \"TERMINAL_IO\";\n"
+            "author = \"test\"; url = \"https://qore.org\"; license = \"MIT\"; "
+            "domains = \"TERMINAL_IO,THREAD_CONTROL\";\n"
             "    del = sub () { " + del_code + " };\n}\npublic namespace ADeliveryEnd {\n" + mod_code + "\n}\n");
         f.close();
         string script = dir.path + "/end.q";
@@ -539,6 +541,81 @@ public class Holder {
     }
 }
 thread_local *Held data;"));
+    }
+
+    # a cancellation of the main thread is pending when the module ends its threads: it waits for them nevertheless
+    endCancelledTest() {
+        string module = "public class Slow {
+    public {
+        static Data data();
+    }
+
+    #! Returns when the delivery runs and has cancelled the calling thread, which does not notice it here
+    /** Called at the end of the process, after its other waits
+    */
+    static start(int n) {
+        int tid = gettid();
+        defer_thread_cancel(sub () {
+            Counter begun(1);
+            Slow::next(new ApplicationDelivery(), n, sub () { cancel_thread(tid); begun.dec(); });
+            begun.waitForZero();
+        });
+    }
+
+    static next(ApplicationDelivery d, int n, *code<nothing()> begin) {
+        d.submit(sub () {
+            if (begin) {
+                begin();
+            }
+            # the end of the process waits meanwhile
+            usleep(300ms);
+            print(\" delivered\");
+            if (n) {
+                Slow::next(d, n - 1);
+            }
+        }, sub () { print(\" dropped\"); });
+    }
+}
+
+public class Data {
+    destructor() {
+        print(\" data\");
+    }
+}";
+        # the data of the module is destroyed after the delivery has ended
+        assertEq("main del delivered data", runWithModule("print(\" del\"); ADeliveryEnd::Slow::start(0);", module));
+        # the next delivery gets new threads, which are ended too
+        assertEq("main del delivered delivered data",
+            runWithModule("print(\" del\"); ADeliveryEnd::Slow::start(1);", module),
+            "deliveries that follow each other");
+
+        # another thread ends the threads of an application without clients: the module waits for it too
+        assertEq("main del data", runWithModule(
+            "ADeliveryEnd::Held::start(); print(\" del\"); ADeliveryEnd::Held::end();",
+            "public class Held {
+    public {
+        static Counter go(1);
+    }
+    destructor() {
+        go.waitForZero();
+        usleep(300ms);
+        print(\" data\");
+        flush();
+    }
+    static start() {
+        int tid = gettid();
+        defer_thread_cancel(sub () {
+            Counter ended(1);
+            ApplicationDelivery d();
+            d.submit(sub () { data = new Held(); cancel_thread(tid); ended.dec(); }, sub () {});
+            ended.waitForZero();
+        });
+    }
+    static end() {
+        defer_thread_cancel(sub () { go.dec(); });
+    }
+}
+thread_local *Held data;"), "threads that are released");
     }
 
     forkTest() {

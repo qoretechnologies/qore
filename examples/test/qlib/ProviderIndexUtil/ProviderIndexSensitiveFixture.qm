@@ -1,0 +1,177 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! Fixture module registering an app and action with sensitive_entries declarations for provider index tests
+
+%modern
+
+%requires DataProvider
+%requires ConnectionProvider
+%requires Mime
+
+module ProviderIndexSensitiveFixture {
+    version = "1.0";
+    desc = "fixture module for ProviderIndexSensitiveEntries.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        ProviderIndexSensitiveFixture::register();
+    };
+}
+
+public namespace ProviderIndexSensitiveFixture {
+public const App = "ProviderIndexSensitiveFixtureApp";
+public const Action = "send-request";
+
+public const CustomEntries = <SensitiveEntriesInfo>{
+    "rule": SensitiveOptionEntries::RuleHttpHeaders,
+    "names": ("x-custom-secret", "x-tenant-key"),
+    "names_option": "extra_sensitive_headers",
+};
+
+public const FieldEntries = <SensitiveEntriesInfo>{
+    "rule": SensitiveOptionEntries::RuleHttpHeaders,
+    "names": ("x-field-secret",),
+};
+
+public const OptMessages = (
+    <UiMessageInfo>{
+        "title": "Headers",
+        "intent": "info",
+        "content": "Custom headers sent with the request",
+    },
+);
+
+public const PresSources = {
+    "display_name": <ConnectionPresentationSource>{
+        "domain": "connection:test",
+        "message_id": "opt.headers.display_name",
+        "source_locale": "en-US",
+        "source": "Headers",
+    },
+};
+
+public const ReadOnlyOpts = (
+    <DataProviderReadOnlyOption>{
+        "path": ("mode",),
+        "values": ("read",),
+        "allow_missing": True,
+        "allow_missing_parent": False,
+    },
+);
+
+public sub register() {
+    if (DataProviderActionCatalog::getApp(App)) {
+        return;
+    }
+
+    DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+        "name": App,
+        "display_name": "Sensitive Index Fixture App",
+        "short_desc": "Fixture app for testing sensitive_entries in provider index",
+        "desc": "Fixture app for testing sensitive_entries in provider index",
+        "groups": (AppGroup::DataTransformation,),
+        "logo": "<svg/>",
+        "logo_mime_type": MimeTypeSvg,
+        "logo_file_name": "sensitive-fixture.svg",
+        "connection_options": {
+            "conn_headers": <ConnectionOptionInfo>{
+                "display_name": "Connection Headers",
+                "short_desc": "HTTP headers for the connection",
+                "desc": "HTTP headers for the connection",
+                "type": "hash",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+                "messages": OptMessages,
+                "presentation_sources": PresSources,
+            },
+            "conn_client_opts": <ConnectionOptionInfo>{
+                "display_name": "Client Options",
+                "short_desc": "Nested client options",
+                "desc": "Nested client options",
+                "type": "hash",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
+            },
+        },
+    });
+
+    HashDataType nested_type("SensitiveFixtureFieldType");
+    nested_type.addField(new QoreDataField({
+        "name": "nested_headers",
+        "display_name": "Nested Headers",
+        "short_desc": "Headers inside a structured option",
+        "desc": "Headers inside a structured option",
+        "type": AbstractDataProviderTypeMap."hash",
+        "attr": {
+            "sensitive_entries": FieldEntries,
+        },
+    }));
+
+    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        "app": App,
+        "action": Action,
+        "path": "/send/{id}",
+        "path_vars": {
+            "id": <DataProviderPathVarInfo>{
+                "display_name": "ID",
+                "short_desc": "Target ID",
+                "desc": "Target ID",
+                "example_value": "42",
+            },
+        },
+        "display_name": "Send Request",
+        "short_desc": "Sends a request with sensitive_entries options",
+        "desc": "Sends a request with sensitive_entries options",
+        "action_code": DPAT_API,
+        "read_only_options": ReadOnlyOpts,
+        "options": {
+            "http_headers": <ActionOptionInfo>{
+                "display_name": "HTTP Headers",
+                "short_desc": "HTTP headers with default credential rule",
+                "desc": "HTTP headers with default credential rule",
+                "type": AbstractDataProviderTypeMap."hash",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+                "messages": OptMessages,
+            },
+            "client_options": <ActionOptionInfo>{
+                "display_name": "Client Options",
+                "short_desc": "Client options with client-options rule",
+                "desc": "Client options with client-options rule",
+                "type": AbstractDataProviderTypeMap."hash",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
+            },
+            "custom_headers": <ActionOptionInfo>{
+                "display_name": "Custom Headers",
+                "short_desc": "HTTP headers with custom sensitive names",
+                "desc": "HTTP headers with custom sensitive names",
+                "type": AbstractDataProviderTypeMap."hash",
+                "sensitive_entries": CustomEntries,
+            },
+            "extra_sensitive_headers": <ActionOptionInfo>{
+                "display_name": "Extra Sensitive Headers",
+                "short_desc": "Names of additional sensitive headers",
+                "desc": "Names of additional sensitive headers",
+                "type": AbstractDataProviderTypeMap."list",
+            },
+            "structured_opt": <ActionOptionInfo>{
+                "display_name": "Structured Option",
+                "short_desc": "Structured option with a sensitive_entries field",
+                "desc": "Structured option with a sensitive_entries field",
+                "type": nested_type,
+            },
+        },
+        "data_provider_info": <DataProviderInfo>{
+            "name": "sensitive-dp",
+            "type": "SensitiveFixtureDataProvider",
+            "constructor_options": {
+                "dp_headers": <DataProviderOptionInfo>{
+                    "display_name": "DP Headers",
+                    "short_desc": "Headers on nested provider info",
+                    "desc": "Headers on nested provider info",
+                    "type": AbstractDataProviderTypeMap."hash",
+                    "sensitive_entries": CustomEntries,
+                    "messages": OptMessages,
+                },
+            },
+        },
+    });
+}
+}

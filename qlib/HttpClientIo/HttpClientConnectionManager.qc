@@ -1826,9 +1826,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         the caller; the options of the manager are read in the step.
 
         The connections, their submission, the pool and the watches of the races must be made here: requests of other
-        callers fail otherwise.  The other objects (the notifiers, the waiters for a slot, the authenticators, the
-        async races and their timers) are made here as a rule for all that the manager keeps, although no failure is
-        known if a caller makes them.
+        callers fail otherwise.  The timers of the races are added here, so only a step can cancel them for every caller
+        (see @ref cancelOwnTimer()).  The other objects (the notifiers, the waiters for a slot, the authenticators and
+        the async races) are made here as a rule for all that the manager keeps, although no failure is known if a
+        caller makes them.
 
         @param step the step; see @ref runOwnerStep()
         @param args the arguments of the step
@@ -1840,6 +1841,18 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             return defer_thread_cancel(owner_call, self, step, args);
         }
         return runStep(step, args);
+    }
+
+    #! Cancels a timer of a race, if it has not fired
+    /** The timers are added in steps of @ref ownerStep(), so they belong to the owner of the manager: the controller
+        refuses their cancellation by the code of a sandboxed caller, and they are cancelled in such a step as well
+    */
+    private:internal cancelOwnTimer(int timer_id) {
+        try {
+            ownerStep("cancel-timer", timer_id);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::DEBUG, "cancelTimer error: %s", log_get_masked_exception_summary(ex));
+        }
     }
 
     #! Returns True if a step of @ref ownerStep() must run in @ref owner_call for the calling code
@@ -1925,6 +1938,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 return armAsyncRaceStaggerTimerIntern(args[0], args[1]);
             case "recheck-timer":
                 return armAsyncRaceRecheckTimerIntern(args[0]);
+            case "cancel-timer":
+                return controller.cancelTimer(args[0]);
             case "watch-async-race":
                 return heWatchAsyncRaceIntern(args[0]);
             case "watch-background-race":
@@ -4130,7 +4145,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         if (proxy_auth) {
             hash<UrlInfo> info = parseRequestUrl(origin);
             if (info.protocol == "http" && !isUnixSocketTarget(info)
-                    && !(select keys hdr, $1 =~ /^proxy-authorization$/i)) {
+                    && !(select keys hdr, HTTPClient::isProxyAuthorizationHeader($1))) {
                 if (proxy_auth.hasDigestChallenge()) {
                     # the request target of a request through a proxy is the absolute URL
                     # (an IPv6 address literal in brackets; qore#8645)
@@ -4931,7 +4946,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             }
             foreach hash<auto> race in (races) {
                 if (race.safety_timer) {
-                    controller.cancelTimer(race.safety_timer);
+                    cancelOwnTimer(race.safety_timer);
                 }
                 heCloseLegs(race.h3conn, race.h2conn, race.h1conn);
             }
@@ -5100,11 +5115,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # outside the lock, as in closeAllIntern(); closing a closed candidate does nothing
         foreach hash<auto> race in (races) {
             if (race.safety_timer) {
-                try {
-                    controller.cancelTimer(race.safety_timer);
-                } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::DEBUG, "closeAll: cancelTimer error: %s", log_get_masked_exception_summary(ex));
-                }
+                cancelOwnTimer(race.safety_timer);
             }
             heCloseLegs(race.h3conn, race.h2conn, race.h1conn);
         }
@@ -8090,11 +8101,12 @@ printf("%d connection(s) migrated\n", migrated);
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline (see
             # @ref Qore::AsyncIoController::submit() "AsyncIoController::submit()"); the watch operation submitted
             # above is canceled then, and its onComplete() takes the step of the race, which the safety timer only
-            # backs up (qore#7027)
-            if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
+            # backs up (qore#7027); if the sandbox of the manager has too many timers, the watch operation takes the
+            # step at its timeout as well
+            if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR" && ex.err != "SANDBOX-QUEUE-LIMIT") {
                 rethrow;
             }
-            log(LoggerLevel::DEBUG, "background race safety timer not armed at the end of the process: %s",
+            log(LoggerLevel::DEBUG, "background race safety timer not armed: %s",
                 log_get_masked_exception_summary(ex));
             return;
         }
@@ -8189,7 +8201,7 @@ printf("%d connection(s) migrated\n", migrated);
                 log(LoggerLevel::WARN, "happy eyeballs: the watch of the race for %s that went on in the background "
                     "did not complete in time; stepping the race", http_client_msg_key(key));
             } else if (safety_timer) {
-                controller.cancelTimer(safety_timer);
+                cancelOwnTimer(safety_timer);
             }
             race_notifier.acknowledge();
             while (True) {
@@ -9647,11 +9659,12 @@ printf("%d connection(s) migrated\n", migrated);
         } catch (hash<ExceptionInfo> ex) {
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline; the
             # watch submitted above is canceled then, and its onComplete() takes the step (see
-            # heWatchBackgroundRace())
-            if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
+            # heWatchBackgroundRace()); if the sandbox of the manager has too many timers, the watch takes the step at
+            # its timeout as well
+            if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR" && ex.err != "SANDBOX-QUEUE-LIMIT") {
                 rethrow;
             }
-            log(LoggerLevel::DEBUG, "async race safety timer not armed at the end of the process: %s",
+            log(LoggerLevel::DEBUG, "async race safety timer not armed: %s",
                 log_get_masked_exception_summary(ex));
             return;
         }
@@ -9783,12 +9796,7 @@ printf("%d connection(s) migrated\n", migrated);
             log(LoggerLevel::WARN, "happy eyeballs (async): the watch of the race for %s did not complete in time; "
                 "stepping the race", http_client_msg_key(race.key));
         } else if (safety_timer) {
-            try {
-                controller.cancelTimer(safety_timer);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s",
-                    log_get_masked_exception_summary(ex));
-            }
+            cancelOwnTimer(safety_timer);
         }
         # a race that ended (won, failed, abandoned or closed) has nothing left to step
         current = async_races{race.key} === race;
@@ -9939,12 +9947,7 @@ printf("%d connection(s) migrated\n", migrated);
     /** @note Caller holds async_race_lock. */
     private heAbandonTimers(AsyncRace race) {
         if (race.stagger_timer_id) {
-            try {
-                controller.cancelTimer(race.stagger_timer_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG,
-                    "happy eyeballs (async): cancelTimer error: %s", log_get_masked_exception_summary(ex));
-            }
+            cancelOwnTimer(race.stagger_timer_id);
             remove race.stagger_timer_id;
         }
         heAbandonRaceRecheckTimer(race);
@@ -9954,12 +9957,7 @@ printf("%d connection(s) migrated\n", migrated);
     /** @note Caller holds async_race_lock. */
     private heAbandonRaceRecheckTimer(AsyncRace race) {
         if (race.race_recheck_timer_id) {
-            try {
-                controller.cancelTimer(race.race_recheck_timer_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG,
-                    "happy eyeballs (async): cancelTimer error: %s", log_get_masked_exception_summary(ex));
-            }
+            cancelOwnTimer(race.race_recheck_timer_id);
             remove race.race_recheck_timer_id;
         }
     }
@@ -10424,12 +10422,7 @@ printf("%d connection(s) migrated\n", migrated);
         }
         heAbandonTimers(race);
         if (*int safety_timer = remove race.safety_timer) {
-            try {
-                controller.cancelTimer(safety_timer);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s",
-                    log_get_masked_exception_summary(ex));
-            }
+            cancelOwnTimer(safety_timer);
         }
     }
 
@@ -10631,18 +10624,24 @@ printf("%d connection(s) migrated\n", migrated);
                 }
                 removeConnectionFromPool(key, conn);
             }
-            recordClose(conn, sprintf("its I/O operation failed: %s", log_get_masked_exception_summary(result.ex)));
-            recordH3FamilyFailure(key, conn, result.ex.err);
+            # everything that later requests need is remembered before the first message is logged: an error of the
+            # logger must not make the next request repeat the attempt that failed
+            hash<auto> close_entry = recordClose(conn, sprintf("its I/O operation failed: %s",
+                log_get_masked_exception_summary(result.ex)), False);
+            bool h1_fallback = conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(result.ex);
             # Cache the h1 fallback only on a definitive refusal of HTTP/2 by
             # the endpoint; see isDefinitiveH2AlpnRefusal() for why the broader
             # isH2cIncompatible() set must not be used here (this callback runs
             # on the I/O thread and cannot see the sibling H3 candidate)
-            if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(result.ex)) {
-                {
-                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                    on_exit HttpClientDeferredLog::writeUnlock(al);
-                    cacheProtocol(key, "h1");
-                }
+            if (h1_fallback) {
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
+                cacheProtocol(key, "h1");
+            }
+            # logs its message after the family is remembered
+            recordH3FamilyFailure(key, conn, result.ex.err);
+            logRecordedClose(close_entry);
+            if (h1_fallback) {
                 log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
             }
             log(LoggerLevel::ERROR, "connection %d error: %s",
@@ -10664,16 +10663,19 @@ printf("%d connection(s) migrated\n", migrated);
             # Cache the h1 fallback only on a definitive ALPN refusal (see the
             # result.ex branch above and isDefinitiveH2AlpnRefusal())
             *hash<auto> op_err = op.getError();
-            recordClose(conn, op_err
+            # remembered before the first message is logged, as above
+            hash<auto> close_entry = recordClose(conn, op_err
                 ? sprintf("its I/O operation closed: %s", log_get_masked_exception_summary(op_err))
-                : "its I/O operation closed");
+                : "its I/O operation closed", False);
+            bool h1_fallback = conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err);
+            if (h1_fallback) {
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
+                cacheProtocol(key, "h1");
+            }
             recordH3FamilyFailure(key, conn, op_err.err);
-            if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err)) {
-                {
-                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                    on_exit HttpClientDeferredLog::writeUnlock(al);
-                    cacheProtocol(key, "h1");
-                }
+            logRecordedClose(close_entry);
+            if (h1_fallback) {
                 log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
             }
             log(LoggerLevel::DEBUG, "connection %d closed", conn.getConnectionId());
@@ -10763,8 +10765,8 @@ printf("%d connection(s) migrated\n", migrated);
           @ref isRefusedRequestErrorStatic()), if it was not submitted, or if it was never written because the
           server closed the pooled HTTP/1.1 connection just before (see @ref isUnsentRequestErrorStatic()), also
           when the server's data came before the first request on a connection taken from the pool
-        - once, if its HTTP/3 connection closed or failed to read, and it was not submitted, its method is idempotent,
-          or the transport proves that it was not processed
+        - once, if its HTTP/3 connection closed or failed to read, and it was not submitted, its method is idempotent
+          (RFC 9110 section 9.2.2), or it was never written (see @ref isUnsentRequestErrorStatic())
         - if its connection failed or was at capacity, and it was not submitted, or its method is idempotent
 
         All of them are bounded by the \c max_request_retries option, except that an attempt that failed only because
@@ -10948,11 +10950,14 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: checks if a failed request may be retried safely
     /** Connection-only failures can be retried for any method.  After stream
-        submission, only idempotent methods are retried automatically, unless
-        the transport itself proves the peer never processed the request (see
-        @ref isUnprocessedOnReusedConnection()), the request was never written (see
-        @ref isUnsentRequestErrorStatic()), or the server refused it (see
-        @ref isRefusedRequestErrorStatic()).
+        submission, only idempotent methods are retried automatically (RFC 9110
+        section 9.2.2), unless the request was provably never written (see
+        @ref isUnsentRequestErrorStatic()) or the server explicitly refused it
+        without processing it (see @ref isRefusedRequestErrorStatic()).  No
+        connection-level close error — including @c HTTP3-IDLE-CLOSE, which can
+        fire after the server has acknowledged and started processing the
+        request without answering — proves that a submitted request was not
+        processed, so none of them widens retries beyond idempotent methods.
 
         @param method the request method
         @param stream the failed stream handle, if any
@@ -10976,7 +10981,6 @@ printf("%d connection(s) migrated\n", migrated);
         }
         *string err = ex.err;
         return isConnectionOnlyFailure(stream) || isIdempotentMethod(method)
-            || isUnprocessedOnReusedConnection(err, stream)
             || (err.val() && isRefusedRequestErrorStatic(err))
             || (ex && isUnsentRequestErrorStatic(ex));
     }
@@ -11029,39 +11033,6 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private bool isUnsentOnPooledConnection(hash<ExceptionInfo> ex, *HttpClientStreamHandle stream) {
         return stream && stream.wasConnectionReused() && isUnsentRequestErrorStatic(ex);
-    }
-
-    #! Internal: True when a pooled connection died before the peer processed the request
-    /** A connection taken from the pool can already have been discarded by the
-        peer: the reuse is a race the client cannot win by inspection.  When
-        such a reused connection fails with an error whose definition is "no
-        response data arrived", the request was never processed, so replaying
-        it on a fresh connection cannot duplicate a side effect and is safe for
-        any method - including non-idempotent ones, which carry the LLM and
-        other API request bodies that would otherwise fail permanently on one
-        stale pooled connection.
-
-        A fresh connection is deliberately excluded: there the same error means
-        the peer really is unreachable, and replaying a non-idempotent request
-        would add nothing but a duplicate risk.
-    */
-    private bool isUnprocessedOnReusedConnection(*string err,
-            *HttpClientStreamHandle stream) {
-        return err.val() && stream && stream.wasConnectionReused()
-            && isUnprocessedTransportErrorStatic(err);
-    }
-
-    #! Returns True for transport errors that prove the peer sent nothing at all
-    /** @c HTTP3-IDLE-CLOSE is raised only when the local QUIC idle timer
-        expired before any response data arrived.  QUIC acknowledges received
-        packets, so a local idle expiry means not even an acknowledgement came
-        back: the peer never took delivery of the request.
-
-        @param err the transport error code
-        @return True when the error proves the request was not processed
-    */
-    static bool isUnprocessedTransportErrorStatic(string err) {
-        return err == "HTTP3-IDLE-CLOSE";
     }
 
     #! Internal: checks if an error indicates a dead connection
@@ -12116,7 +12087,8 @@ printf("%d connection(s) migrated\n", migrated);
         "getSensitiveHeaders()".
 
         Names can only be added: a declaration makes the manager send less to another origin, never more, so there is
-        no caller check.  \c Proxy-Authorization is never stripped, as it is meant for the proxy.
+        no caller check.  \c Proxy-Authorization is never stripped, as it is meant for the proxy; the connection
+        sends it only to a proxy (see @ref Qore::HTTPClient "HTTPClient").
 
         @param names the header names; matched without regard to case
 

@@ -2595,6 +2595,30 @@
           "source": "Fires whenever the status of a SendCloud parcel changes. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
           "message": "SendCloud の小包のステータスが変更されるたびに実行されます。ポーリング間隔は設定可能ですが、SendCloud API の制限を遵守するため最小間隔が強制されます。"
         },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "ポーリング間隔（秒）"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "ポーリング間隔（秒単位、最小 `30`、デフォルト `60`）"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "この日付より後のイベントのみを通知します"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "この日時より後のイベントのみを通知します。指定しない場合は現在から開始します。"
+        },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.display_name": {
           "source": "Return updated",
           "message": "返品更新時"
@@ -2606,6 +2630,30 @@
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.desc": {
           "source": "Fires whenever a return record is created or updated in SendCloud. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
           "message": "SendCloud で返品レコードが作成または更新されるたびに実行されます。ポーリング間隔は設定可能ですが、SendCloud API の制限を遵守するため最小間隔が強制されます。"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "ポーリング間隔（秒）"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "ポーリング間隔（秒単位、最小 `30`、デフォルト `60`）"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events after this date",
+          "message": "この日付より後のイベントのみを通知します"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events after this date/time. If not provided, starts from now.",
+          "message": "この日時より後のイベントのみを通知します。指定しない場合は現在から開始します。"
         }
       }
     }

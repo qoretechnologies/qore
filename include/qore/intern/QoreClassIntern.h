@@ -7817,7 +7817,7 @@ public:
         its time once; the destructors of classes of other Programs (host classes, also as base classes of a class of
         the sandbox) are not, and the native part of a builtin class and the release of the members always run
     */
-    DLLLOCAL QORE_INTERN_NOINLINE bool deletionTimeOver() const;
+    DLLLOCAL QORE_INTERN_NOINLINE bool deletionTimeOver(ExceptionSink* xsink = nullptr) const;
 
     //! Returns true if a sandbox governs the Program of the class (qore#9751)
     /** A class whose Program cannot be referenced (it is being deleted, or released by its last reference) counts as
@@ -7843,6 +7843,15 @@ public:
     DLLLOCAL bool destructorIsQoreCode() const {
         return destructor && destructor->isUser();
     }
+
+    //! Returns true if any class in this class's hierarchy has a destructor part and at least one class in the
+    //! hierarchy is governed by a sandbox (qore#9788)
+    DLLLOCAL QORE_INTERN_NOINLINE bool hasGovernedHierarchyDestructor() const;
+
+    //! Checks whether constructing/copying/deserializing an instance of this class is refused after a sandbox's
+    //! cleanup budget expired; raises SANDBOX-TIMEOUT and returns true if refused (qore#9788)
+    DLLLOCAL QORE_INTERN_NOINLINE bool checkPostExpiryConstruction(ExceptionSink* xsink,
+            const char* operation) const;
 
     //! Returns true if sandboxed code declared the class (qore#6843)
     /** For a committed class, the state of its Program when it was committed (sandbox_ctx); for a class being parsed,

@@ -57,8 +57,29 @@ members on, or deleting host or library objects published across Programs (`Sand
 |`runSharedUpdate()`|`lib/QoreObject.cpp`|`qore_program_is_restricted(own_pgm)` / `qore_program_is_restricted_for_shared_scope(run_pgm)`|Refuses sandboxed `own_pgm` (`#7737`) and PO-restricted non-module `run_pgm` while allowing unsandboxed module methods to update caches on subclasses of a PO-restricted Program
 |`qore_caller_may_share_objects()`|`lib/QoreObject.cpp`|`qore_caller_is_restricted_for_shared_objects()`|Refuses direct `shareObject()` from PO-restricted frames while letting user modules share objects they build
 |`qore_shared_object_caller_desc()`|`lib/QoreObject.cpp`|`qore_caller_is_restricted()` vs. functional-domain restriction|Emits `"code that is sandboxed or acts for sandboxed code"` for sandboxed callers and `"code that is restricted in a functional domain"` for unsandboxed PO-restricted callers
-|`qore_thread_sandboxed_entered_since(marker, false)`|`lib/thread.cpp`|`qore_program_is_restricted_for_shared_scope(pgm)`|Prevents a PO-restricted non-module callback called inside an update scope from mutating the shared object while keeping unsandboxed module frames allowed; `governed=true` branch unchanged
+|`qore_thread_sandboxed_entered_since(marker)`|`lib/thread.cpp`|`qore_program_is_restricted_for_shared_scope(pgm)`|Prevents a PO-restricted non-module callback called inside an update scope from mutating the shared object while keeping unsandboxed module frames allowed; `QoreEnteredCode::GOVERNED` unchanged; process control under a grant asks with `QoreEnteredCode::RESTRICTED`, which does not count such a Program
 |`qore_scope_note_restricted_entry()`|`lib/thread.cpp`|`qore_program_is_restricted_for_shared_scope(pgm)`|Tracks PO-restricted non-module entry for `qore_thread_restricted_entered_since()` (`inProgramUpdateScope()`)
+
+### Builtin Methods That the Rule Reaches
+
+A builtin method is refused only if it calls one of the checks above. These do:
+
+- `Logger` and its appenders: the setters (level, additivity, parent, appenders, filters, layout, pattern, file name),
+  `open()`, `close()`, `rotate()` and `processEvent()`, unless the appender's own code runs them in an update scope.
+  Logging through a shared logger is no change of it, and stays allowed.
+- `LoggerAppenderQueue`: `process()`, and `getEvent()` for its subclasses. The call is refused before an event is taken,
+  so the event stays queued for code that may process it.
+- `ThreadPool`: `stop()`, `stopWait()`, the setters of the task callbacks, and `submit()` outside an update scope of the
+  pool's own Program.
+- `DataFrame`: adding, dropping and renaming a column.
+- the classes of the `ml` module: fitting and updating a model or transformer, and the calls that change the state of
+  the ONNX classes (bindings, run options, statistics, leases).
+
+`Queue`, `Channel` and `TreeMap` are not among them. Their methods that change the object (`Queue::clear()`,
+`Channel::close()`, `TreeMap::put()`, `TreeMap::take()`) ask only `registeredCallerDecision()`, which refuses sandboxed
+callers, and passing values through a queue or channel is its use. An unsandboxed Program with restricting parse options
+therefore uses a shared `Queue`, `Channel` or `TreeMap` as unrestricted code does
+(`examples/test/qore/security/shared-object-write-domains.qtest`).
 
 ## 4. Cost
 

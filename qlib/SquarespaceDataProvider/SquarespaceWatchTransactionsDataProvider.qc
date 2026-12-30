@@ -63,12 +63,12 @@ public class SquarespaceWatchTransactionsDataProvider inherits SquarespaceWatchD
         return new SquarespaceTransactionDataType();
     }
 
-    #! Fetches records modified since the given date
-    /** @param since the date to fetch records modified after
+    #! Fetches the records that were modified at or after the given date
+    /** @param since the start of the records
     */
     private list<hash<auto>> fetchRecords(date since) {
         return fetchAllPages("1.0/commerce/transactions", "documents",
-            {"modifiedAfter": formatDateTime(since)});
+            getWatchParams(since));
     }
 
     #! Returns fake example data for transactions

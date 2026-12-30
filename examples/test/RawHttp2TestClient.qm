@@ -161,11 +161,6 @@ public class RawHttp2Client {
         return stream_id;
     }
 
-    #! Returns True if bytes are available to read on the underlying socket within @p to
-    bool isDataAvailable(timeout to) {
-        return sock.isDataAvailable(to);
-    }
-
     #! Sends a GET request for @p path with one more header field, given literally (a malformed name is sent as it is); returns its stream ID
     int getWithHeader(string path, string name, string value) {
         int stream_id = next_stream_id;
@@ -399,9 +394,7 @@ public class RawHttp2Client {
                 }
                 next_grant_us += tick * 1000;
             }
-            # a TLS socket is closed by a write that failed because the server closed or reset the connection if
-            # OpenSSL refuses every operation after that (Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE is False, with
-            # OpenSSL 4): nothing can be read from it, and the server has closed the connection (qore#9150)
+            # nothing can be read from a socket that was closed by an error (qore#9150)
             if (!sock.isOpen()) {
                 return rv;
             }

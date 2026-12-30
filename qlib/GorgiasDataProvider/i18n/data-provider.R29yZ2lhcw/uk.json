@@ -2931,6 +2931,30 @@
           "source": "Fires when a new ticket is created in Gorgias",
           "message": "Спрацьовує, коли в Gorgias створюється новий тікет"
         },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу. Якщо не вказано, починається з поточного моменту."
+        },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.display_name": {
           "source": "Ticket updated",
           "message": "Тікет оновлено"
@@ -2942,6 +2966,30 @@
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.desc": {
           "source": "Fires when a ticket is modified in Gorgias",
           "message": "Спрацьовує, коли в Gorgias змінюється тікет"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Повідомляти лише про події, починаючи з цієї дати/часу. Якщо не вказано, починається з поточного моменту."
         }
       }
     }

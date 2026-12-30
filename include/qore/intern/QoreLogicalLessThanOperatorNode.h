@@ -55,6 +55,17 @@ public:
         return pfunc != nullptr;
     }
 
+    //! returns NT_INT or NT_FLOAT if parse initialization specialized the comparison to int or float, NT_NOTHING otherwise
+    DLLLOCAL qore_type_t getNumericSpecialization() const {
+        if (pfunc == &QoreLogicalLessThanOperatorNode::bigIntLessThan) {
+            return NT_INT;
+        }
+        if (pfunc == &QoreLogicalLessThanOperatorNode::floatLessThan) {
+            return NT_FLOAT;
+        }
+        return NT_NOTHING;
+    }
+
     DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return typeInfo;
     }

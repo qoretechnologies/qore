@@ -1,0 +1,304 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    qoretechnologies/qore#10238: the REST and DataStream clients raise the error that a server reports with the
+    server's code only if it has the form of an error code; with any other text, and with a code that tells that the
+    calling code itself was stopped, they raise a code of their own, and the text is in the description
+
+    All servers are on the loopback address and all credentials are invented
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires json
+%requires yaml
+
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires HttpServer
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires OneDriveRestClient
+%requires ServiceNowRestClient
+%requires CdsRestClient
+%requires ../../LiveProviderTest.qm
+
+%exec-class RemoteErrorCodesTest
+
+#! Gives the answer that the test has set
+class AnswerHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        #! the body of the answer
+        auto answer;
+        #! more headers of the answer
+        *hash<auto> headers;
+        int status = 409;
+    }
+
+    hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(status, make_json(answer), {"Content-Type": "application/json"} + headers);
+    }
+}
+
+class RemoteErrorCodesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        AnswerHandler handler();
+        string url;
+
+        #! texts that are no code
+        const Texts = ("the item was not found", "Some-Error", "SOME-ERROR\nX", "404", strmul("A", 200)) + StopCodes;
+
+        #! codes that tell that the calling code itself was stopped
+        const StopCodes = ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "LLM-CANCELLED", "SANDBOX-TIMEOUT",
+            "SANDBOX-MEMORY-LIMIT", "STACK-LIMIT-EXCEEDED");
+    }
+
+    constructor() : Test("RemoteErrorCodes", "1.0", \ARGV) {
+        addTestCase("REST clients", \restTest());
+        addTestCase("DataStream clients", \dataStreamTest());
+        addTestCase("streams of the DataStream clients", \streamTest());
+        addTestCase("OneDrive", \oneDriveTest());
+        addTestCase("CDS", \cdsTest());
+        addTestCase("ServiceNow", \serviceNowTest());
+        addTestCase("the text of an error is masked as the description", \maskTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("answers", handler);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+        }).port);
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        server.stop();
+        delete server;
+    }
+
+    private hash<auto> getOptions(*hash<auto> opts) {
+        return {"url": url, "data": "json"} + opts;
+    }
+
+    #! Returns options of a client of a service: every URL of the client is that of the server of this test
+    private hash<auto> getServiceOptions() {
+        return getOptions({
+            "token": "invented",
+            "oauth2_client_id": "invented-id",
+            "oauth2_client_secret": "invented-secret",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_token_url": url + "/token",
+            "oauth2_auth_url": url + "/auth",
+        });
+    }
+
+    #! Returns the exception raised for an answer
+    private hash<ExceptionInfo> getError(auto answer, code request) {
+        handler.answer = answer;
+        try {
+            request();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", sprintf("no exception raised for %y", answer);
+    }
+
+    #! Runs a request of a synchronous client as a poll operation
+    private static poll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+        op.getOutput();
+    }
+
+    #! Checks the errors of a client of a server that reports an error with "err", "desc" and "arg"
+    /** @param label the client
+        @param own_code the code that the client raises for a text that is no code
+        @param request makes a request
+    */
+    private check(string label, string own_code, code request) {
+        hash<ExceptionInfo> ex = getError({"err": "SOME-ERROR", "desc": "a reason", "arg": {"n": 1}}, request);
+        assertEq("SOME-ERROR", ex.err, label);
+        assertRegex("a reason", ex.desc, label);
+        assertFalse(regex(ex.desc, "SOME-ERROR"), label);
+        assertEq(1, ex.arg.n, label);
+
+        # the error of a database driver of a server that is written in Qore
+        ex = getError({"err": "DBI:PGSQL:ERROR", "desc": "a reason", "arg": {"n": 1}}, request);
+        assertEq("DBI:PGSQL:ERROR", ex.err, label);
+        assertEq(1, ex.arg.n, label);
+
+        # the name of an exception class of a server in another language
+        ex = getError({"err": "java.lang.IllegalStateException", "desc": "a reason", "arg": {"n": 1}}, request);
+        assertEq("java.lang.IllegalStateException", ex.err, label);
+        assertEq(1, ex.arg.n, label);
+
+        foreach string text in (Texts) {
+            ex = getError({"err": text, "desc": "a reason", "arg": {"n": 1}}, request);
+            string info = sprintf("%s: %y", label, text);
+            assertEq(own_code, ex.err, info);
+            assertTrue(ex.desc.find(text + ": a reason") >= 0, info + ": " + ex.desc);
+            assertEq(handler.status, ex.arg.status_code, info);
+        }
+    }
+
+    #! An error without a description
+    private checkNoDescription(string label, string own_code, code request) {
+        hash<ExceptionInfo> ex = getError({"err": "no reason"}, request);
+        assertEq(own_code, ex.err, label);
+        assertRegex("no reason", ex.desc, label);
+        ex = getError({"err": {"id": 5}, "desc": "a reason"}, request);
+        assertEq(own_code, ex.err, label);
+        assertRegex("5.*a reason", ex.desc, label);
+    }
+
+    restTest() {
+        RestClient::RestClient client(getOptions(), True);
+        code request = sub () { client.get("/"); };
+        check("RestClient", "REST-RESPONSE-ERROR", request);
+        checkNoDescription("RestClient", "REST-RESPONSE-ERROR", request);
+        # the server's argument is in the body of the answer
+        hash<ExceptionInfo> ex = getError({"err": "no code", "desc": "a reason", "arg": {"n": 1}}, request);
+        assertEq(1, ex.arg.body.arg.n);
+
+        # with an asynchronous request of the synchronous client
+        check("RestClient async", "REST-RESPONSE-ERROR", sub () {
+            RemoteErrorCodesTest::poll(client.startPollGet("/"));
+        });
+
+        RestClientIo::RestClientIo io(getOptions());
+        request = sub () { io.restGet("/"); };
+        check("RestClientIo", "REST-RESPONSE-ERROR", request);
+        checkNoDescription("RestClientIo", "REST-RESPONSE-ERROR", request);
+        ex = getError({"err": "no code", "desc": "a reason", "arg": {"n": 1}}, request);
+        assertEq(1, ex.arg.body.arg.n);
+        assertRegex("^HTTP 409 response received: no code: a reason", ex.desc);
+    }
+
+    dataStreamTest() {
+        DataStreamClient client(getOptions(), True);
+        on_exit client.disconnect();
+        code request = sub () { client.get("/"); };
+        check("DataStreamClient", "DATASTREAM-CLIENT-RECEIVE-ERROR", request);
+
+        # the location of the exception, which a server gives with debugging
+        hash<ExceptionInfo> ex = getError({"err": "no code", "desc": "a reason", "file": "x.q", "line": 5,
+            "endline": 5, "source": "", "offset": 0, "callstack": ()}, request);
+        assertEq("DATASTREAM-CLIENT-RECEIVE-ERROR", ex.err);
+        assertRegex("x\\.q.*no code: a reason", ex.desc);
+
+        # the answer in the form of the DataStream protocol, which is not chunked
+        handler.headers = {DataStreamContentType: "application/json"};
+        on_exit handler.headers = NOTHING;
+        check("DataStreamClient, DataStream answer", "DATASTREAM-CLIENT-RECEIVE-ERROR", request);
+        handler.headers = NOTHING;
+
+        DataStreamClientIo io(getOptions());
+        check("DataStreamClientIo", "DATASTREAM-CLIENT-RECEIVE-ERROR", sub () { io.restGet("/"); });
+    }
+
+    streamTest() {
+        code<auto()> end = auto sub () {};
+        DataStreamClient client(getOptions({"protocol": "datastream"}), True);
+        on_exit client.disconnect();
+        check("DataStreamClient", "DATASTREAM-CLIENT-RECEIVE-ERROR", sub () {
+            client.sendDataStream(end, "POST", "/");
+        });
+
+        foreach hash<auto> i in ((
+            {"protocol": "datastream", "err": "DATASTREAM-CLIENT-RECEIVE-ERROR"},
+            {"protocol": "connect", "err": "CONNECT-HTTP-ERROR"},
+        )) {
+            DataStreamClientIo io(getOptions({"protocol": i.protocol}));
+            check("DataStreamClientIo " + i.protocol, i.err, sub () { io.sendDataStream(end, "POST", "/"); });
+        }
+
+        DataStreamClient connect(getOptions({"protocol": "connect"}), True);
+        on_exit connect.disconnect();
+        check("DataStreamClient connect", "CONNECT-HTTP-ERROR", sub () {
+            connect.sendDataStream(end, "POST", "/");
+        });
+    }
+
+    #! Checks the errors of a client of a service, whose codes have their own forms
+    private checkService(string label, string own_code, code<auto(string)> make, code request, string code) {
+        hash<ExceptionInfo> ex = getError(make(code), request);
+        assertEq(code, ex.err, label);
+        assertRegex("^a reason", ex.desc, label);
+        assertEq("kept", ex.arg.more, label);
+        foreach string text in (("the item was not found", "", "a:b", strmul("a", 200)) + StopCodes) {
+            ex = getError(make(text), request);
+            assertEq(own_code, ex.err, label + ": " + text);
+            assertTrue(ex.desc.find(text + ": a reason") >= 0, label + ": " + ex.desc);
+            assertEq("kept", ex.arg.more, label + ": " + text);
+        }
+    }
+
+    private static auto makeServiceError(string code) {
+        return {"error": {"code": code, "message": "a reason", "more": "kept"}};
+    }
+
+    oneDriveTest() {
+        OneDriveRestClient client(getServiceOptions(), True);
+        checkService("OneDriveRestClient", "ONEDRIVE-REST-RESPONSE-ERROR", \RemoteErrorCodesTest::makeServiceError(),
+            sub () {
+                hash<auto> info;
+                client.doRequest("GET", "/", NOTHING, \info);
+            }, "itemNotFound");
+    }
+
+    cdsTest() {
+        CdsRestClient client(getServiceOptions(), True);
+        checkService("CdsRestClient", "CDS-REST-RESPONSE-ERROR", \RemoteErrorCodesTest::makeServiceError(), sub () {
+            hash<auto> info;
+            client.doRequest("GET", "/", NOTHING, \info);
+        }, "0x80060888");
+        CdsRestClientIo io(getServiceOptions());
+        checkService("CdsRestClientIo", "CDS-REST-RESPONSE-ERROR", \RemoteErrorCodesTest::makeServiceError(), sub () {
+            io.restGet("/");
+        }, "0x80060888");
+    }
+
+    serviceNowTest() {
+        code<auto(string)> make = auto sub (string code) {
+            return {"error": code, "error_description": "a reason", "more": "kept"};
+        };
+        ServiceNowRestClient client(getServiceOptions(), True);
+        checkService("ServiceNowRestClient", "SERVICENOW-REST-RESPONSE-ERROR", make, sub () {
+            hash<auto> info;
+            client.doRequest("GET", "/", NOTHING, \info);
+        }, "access_denied");
+        ServiceNowRestClientIo io(getServiceOptions());
+        checkService("ServiceNowRestClientIo", "SERVICENOW-REST-RESPONSE-ERROR", make, sub () {
+            io.restGet("/");
+        }, "access_denied");
+    }
+
+    maskTest() {
+        # a server that gives the login of the request back as the code of its error
+        string secret = "invented-secret-4711";
+        hash<auto> hdr = {"Authorization": "Bearer " + secret};
+        RestClient::RestClient client(getOptions(), True);
+        RestClientIo::RestClientIo io(getOptions());
+        foreach code request in ((
+            sub () { client.doRequest("GET", "/", NOTHING, NOTHING, NOTHING, hdr); },
+            sub () { io.restDoRequestWithOptions("GET", "/", NOTHING, hdr, {}); },
+        )) {
+            hash<ExceptionInfo> ex = getError({"err": "refused: " + secret, "desc": "a reason"}, request);
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertRegex("refused: ", ex.desc);
+            assertFalse(sprintf("%y", ex{"err", "desc", "arg"}).find(secret) >= 0);
+        }
+    }
+}

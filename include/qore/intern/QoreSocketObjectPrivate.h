@@ -35,8 +35,6 @@
 #include <qore/Qore.h>
 #include <qore/QoreSocketObject.h>
 
-#include <atomic>
-#include <memory>
 #include <utility>
 #include "qore/intern/QC_Socket.h"
 
@@ -300,10 +298,6 @@ public:
             bool (*closed)(const SocketPollOperationBase* polled_op), const char* cname, ExceptionSink* xsink);
     //! Writes pending HTTP/2 session output once without blocking on any thread (qore#9816)
     DLLLOCAL int flushHttp2PendingDataNonBlocking(ExceptionSink* xsink);
-    //! Submits a lightweight flush operation on the current I/O thread when HTTP/2 output remains after a step
-    //! completes a request (qore#9967)
-    DLLLOCAL void submitHttp2SessionFlushOnIoThread(int initial_events,
-            std::shared_ptr<std::atomic<bool>> cancelled);
 
     //! Internal async-poll helper for HTTP/2 stream DATA enqueue.
     /** Public synchronous callers must use @ref sendHttp2StreamData(), which
@@ -795,6 +789,12 @@ public:
     //! Debug-only: returns true, once for each connection set with dbgForceAcceptSetupError(), if the setup of a
     //! connection accepted from the listening socket is to fail
     DLLLOCAL bool dbgTakeAcceptSetupError();
+
+    //! Debug-only: the next write of the TLS transport fails with the given error number without writing
+    DLLLOCAL void dbgForceTlsTransportWriteError(int err);
+
+    //! Debug-only: the write of a TLS 1.3 server's session tickets fails with the given error number without writing
+    DLLLOCAL void dbgForceTlsTicketWriteError(int err);
 
     //! Debug-only: the next TLS write stages its ciphertext, as with a full socket buffer, and the drain of it fails as
     //! when the peer reset the connection

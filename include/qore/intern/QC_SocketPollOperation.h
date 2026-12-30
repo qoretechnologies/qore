@@ -444,10 +444,10 @@ private:
     DLLLOCAL void closeSocket();
 };
 
-class SocketShutdownPollOperation : public SocketPollSocketOperationBase {
+//! Shuts down the sending side of a connection only (a half-close)
+class SocketShutdownWritePollOperation : public SocketPollSocketOperationBase {
 public:
-    //! Creates the operation; @p write_only shuts down the sending side only (a half-close)
-    DLLLOCAL SocketShutdownPollOperation(QoreSocketObject* sock, bool write_only = false);
+    DLLLOCAL SocketShutdownWritePollOperation(QoreSocketObject* sock);
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
@@ -482,8 +482,6 @@ public:
 private:
     int rc = 0;
     bool done = false;
-    //! true to shut down the sending side only, in which case an error is raised as an exception
-    bool write_only;
 };
 
 class SocketSetupPollOperation : public SocketPollSocketOperationBase {

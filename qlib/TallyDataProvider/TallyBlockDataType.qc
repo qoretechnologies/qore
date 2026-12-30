@@ -129,7 +129,7 @@ public class TallyBlockDataType inherits HashDataType {
                     "```json\n"
                     "{\"isRequired\": false, \"isHidden\": false, \"placeholder\": \"Enter your name\"}\n"
                     "```",
-                "type": AbstractDataProviderTypeMap."auto",
+                "type": AbstractDataProviderTypeMap."hash",
                 "required": True,
             },
         };
@@ -137,6 +137,26 @@ public class TallyBlockDataType inherits HashDataType {
 
     #! Creates the object
     constructor(*Type base_type) : HashDataType(base_type ?? AutoHashType) {
+        addQoreFields(Fields);
+    }
+}
+
+#! Block of a form that Tally returns
+/** An answer is accepted whatever its payload is
+
+    @since TallyDataProvider 1.6
+*/
+public class TallyFormBlockDataType inherits HashDataType {
+    public {
+        const Fields = TallyBlockDataType::Fields + {
+            "payload": TallyBlockDataType::Fields.payload - "required" + {
+                "type": AbstractDataProviderTypeMap."auto",
+            },
+        };
+    }
+
+    #! Creates the object
+    constructor() {
         addQoreFields(Fields);
     }
 }

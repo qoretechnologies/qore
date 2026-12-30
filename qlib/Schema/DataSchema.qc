@@ -1001,7 +1001,7 @@ public class DataSchema inherits AbstractVersionedSchema {
         @return a complete SQL UPDATE statement and the values it binds, ready for execution
 
         @throw POPULATE-ERROR the populate value has no form given above; a field is not a column; an expression has
-        more than @ref DataProvider::DpqlMaxExpressionLevels levels
+        more levels or places than allowed (@ref dpql_levels, @ref dpql_places)
     */
     private hash<SqlCommandInfo> renderPopulateUpdate(AbstractTable table, string col_name, auto populate_val) {
         string tname = table.getSqlName();
@@ -1054,10 +1054,9 @@ public class DataSchema inherits AbstractVersionedSchema {
         # {exp: name, args: [...]} — DPQL expression
         if (ph.hasKey("exp")) {
             # the methods below call themselves for each level
-            if (DpqlParser::hasTooManyLevels(ph)) {
-                throw "POPULATE-ERROR", sprintf("table %y column %y: the populate expression has too many levels: at "
-                    "most %d expressions can be inside each other", table.getName(), col_name,
-                    DpqlMaxExpressionLevels);
+            if (*string problem = DpqlParser::getLevelProblem(ph)) {
+                throw "POPULATE-ERROR", sprintf("table %y column %y: the populate expression cannot be used: %s",
+                    table.getName(), col_name, problem);
             }
 
             # try the SqlUtil expression map first (server-side SQL rendering)

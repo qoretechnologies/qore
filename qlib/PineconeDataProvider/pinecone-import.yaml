@@ -28,7 +28,7 @@
 #   oauth        - token issuance handled by PineconeAdminRestClient; not an application action
 documents:
   - name: Pinecone Database Control Plane
-    source: https://raw.githubusercontent.com/pinecone-io/pinecone-api/70a7509d34958cde7154efa3b76372bd5dacce8e/2026-07/db_control_2026-07.oas.yaml
+    source: https://raw.githubusercontent.com/pinecone-io/pinecone-api/ba55db9f1929c2783009b98280f04586fb63f5a9/2026-07/db_control_2026-07.oas.yaml
     output: pinecone-db-control.yaml
     manifest: PineconeDataProvider:PineconeManifest::ControlManifest
     provenance: PineconeSchema.qc
@@ -42,14 +42,14 @@ documents:
     const: DataProvenance
 
   - name: Pinecone Inference
-    source: https://raw.githubusercontent.com/pinecone-io/pinecone-api/70a7509d34958cde7154efa3b76372bd5dacce8e/2026-07/inference_2026-07.oas.yaml
+    source: https://raw.githubusercontent.com/pinecone-io/pinecone-api/ba55db9f1929c2783009b98280f04586fb63f5a9/2026-07/inference_2026-07.oas.yaml
     output: pinecone-inference.yaml
     manifest: PineconeDataProvider:PineconeManifest::InferenceManifest
     provenance: PineconeSchema.qc
     const: InferenceProvenance
 
   - name: Pinecone Admin
-    source: https://raw.githubusercontent.com/pinecone-io/pinecone-api/70a7509d34958cde7154efa3b76372bd5dacce8e/2026-07/admin_2026-07.oas.yaml
+    source: https://raw.githubusercontent.com/pinecone-io/pinecone-api/ba55db9f1929c2783009b98280f04586fb63f5a9/2026-07/admin_2026-07.oas.yaml
     output: pinecone-admin.yaml
     manifest: PineconeDataProvider:PineconeAdminManifest::Manifest
     provenance: PineconeSchema.qc

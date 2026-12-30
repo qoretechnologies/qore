@@ -4227,6 +4227,30 @@
           "source": "Fires when a new payment is detected on a sale via polling.",
           "message": "Se activa cuando se detecta un nuevo pago en una venta mediante sondeo."
         },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalo de sondeo en segundos"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "El intervalo de sondeo en segundos (mínimo 30, predeterminado 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Devolver los registros modificados desde esta fecha"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Devolver solo los registros modificados después de esta fecha/hora. Si no se indica, se empieza desde ahora."
+        },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.display_name": {
           "source": "New sale credit note authorized",
           "message": "Nueva nota de crédito de venta autorizada"
@@ -4238,6 +4262,30 @@
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.desc": {
           "source": "Fires when a new sale credit note is authorized via polling.",
           "message": "Se activa cuando se autoriza una nueva nota de crédito de venta mediante sondeo."
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalo de sondeo en segundos"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "El intervalo de sondeo en segundos (mínimo 30, predeterminado 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Devolver los registros modificados desde esta fecha"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Devolver solo los registros modificados después de esta fecha/hora. Si no se indica, se empieza desde ahora."
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.display_name": {
           "source": "New sale invoice authorized",
@@ -4251,6 +4299,30 @@
           "source": "Fires when a new sale invoice is authorized via polling.",
           "message": "Se activa cuando se autoriza una nueva factura de venta mediante sondeo."
         },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalo de sondeo en segundos"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "El intervalo de sondeo en segundos (mínimo 30, predeterminado 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Devolver los registros modificados desde esta fecha"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Devolver solo los registros modificados después de esta fecha/hora. Si no se indica, se empieza desde ahora."
+        },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.display_name": {
           "source": "Sale tracking changed",
           "message": "Seguimiento de venta modificado"
@@ -4262,6 +4334,30 @@
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.desc": {
           "source": "Fires when sale tracking or shipment information changes via polling.",
           "message": "Se activa cuando la información de seguimiento o envío de una venta cambia mediante sondeo."
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalo de sondeo en segundos"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "El intervalo de sondeo en segundos (mínimo 30, predeterminado 120)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Devolver los registros modificados desde esta fecha"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Devolver solo los registros modificados después de esta fecha/hora. Si no se indica, se empieza desde ahora."
         },
         "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.display_name": {
           "source": "Sale voided",
@@ -4275,6 +4371,30 @@
           "source": "Fires when a sale order is voided via polling.",
           "message": "Se activa cuando se anula un pedido de venta mediante sondeo."
         },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalo de sondeo en segundos"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "El intervalo de sondeo en segundos (mínimo 30, predeterminado 120)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Devolver los registros modificados desde esta fecha"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Devolver solo los registros modificados después de esta fecha/hora. Si no se indica, se empieza desde ahora."
+        },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.display_name": {
           "source": "Stock level update",
           "message": "Actualización de nivel de existencias"
@@ -4286,6 +4406,30 @@
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.desc": {
           "source": "Fires when product stock/inventory levels change via polling.",
           "message": "Se activa cuando cambian los niveles de existencias/inventario de productos mediante sondeo."
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalo de sondeo en segundos"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "El intervalo de sondeo en segundos (mínimo 30, predeterminado 120)"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Devolver los registros modificados desde esta fecha"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Devolver solo los registros modificados después de esta fecha/hora. Si no se indica, se empieza desde ahora."
         },
         "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.display_name": {
           "source": "Customer updated",
@@ -4299,6 +4443,30 @@
           "source": "Fires when a customer is created or modified via polling.",
           "message": "Se activa cuando se crea o modifica un cliente mediante sondeo."
         },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalo de sondeo en segundos"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "El intervalo de sondeo en segundos (mínimo 30, predeterminado 120)"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Devolver los registros modificados desde esta fecha"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Devolver solo los registros modificados después de esta fecha/hora. Si no se indica, se empieza desde ahora."
+        },
         "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.display_name": {
           "source": "Supplier updated",
           "message": "Proveedor actualizado"
@@ -4310,6 +4478,30 @@
         "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.desc": {
           "source": "Fires when a supplier is created or modified via polling.",
           "message": "Se activa cuando se crea o modifica un proveedor mediante sondeo."
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalo de sondeo en segundos"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "El intervalo de sondeo en segundos (mínimo 30, predeterminado 120)"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Devolver los registros modificados desde esta fecha"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Devolver solo los registros modificados después de esta fecha/hora. Si no se indica, se empieza desde ahora."
         }
       }
     }

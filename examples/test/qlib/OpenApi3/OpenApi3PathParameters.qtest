@@ -143,6 +143,40 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
 
         const IntArray = {"type": "array", "items": {"type": "integer", "minimum": 1}, "maxItems": 3};
         const StringArray = {"type": "array", "items": {"type": "string"}};
+        const IntOrNull = {"anyOf": ({"type": "integer"}, {"type": "null"})};
+
+        #! Header schemas without a single type, and a value that their check refuses
+        const NoSingleType = (
+            (IntOrNull, "5"),
+            (IntOrNull, ("5", "6")),
+            ({"type": ("integer", "string")}, "abc"),
+            ({"type": ("integer", "string")}, "5"),
+            ({"type": ("integer", "string")}, ("a", "b")),
+            ({"type": ("number", "string")}, "1.5"),
+            ({"type": ("boolean", "string")}, "true"),
+            ({"oneOf": ({"type": "number"}, {"type": "boolean"})}, "1.5"),
+            ({"anyOf": ({"type": "array", "items": {"type": "integer"}}, {"type": "null"})}, "3,4"),
+            ({"anyOf": ({"type": "array", "items": {"type": "integer"}}, {"type": "null"})}, ("3", "4")),
+            ({"anyOf": ({"type": "object", "properties": {"R": {"type": "integer"}}}, {"type": "null"})}, "R,1"),
+            ({"type": "array", "items": IntOrNull}, "3,4"),
+            ({"type": "object", "properties": {"R": IntOrNull}}, "R,1"),
+            ({"const": 1}, "1"),
+            ({"enum": (1, 2)}, "3"),
+        );
+
+        #! Header parameters declared without items or properties: the schema, the received field and its value
+        const NoItems = (
+            ({"type": "array"}, "3, 4", ("3", "4")),
+            ({"type": "array"}, ("3", "4, 5"), ("3", "4", "5")),
+            ({"type": "array"}, "", ()),
+            ({"type": "array", "items": True}, "3,4", ("3", "4")),
+            ({"type": "array", "items": {"type": "array"}}, "3,4", (("3",), ("4",))),
+            ({"type": "array", "items": {"type": "array"}}, ("3", "4"), (("3",), ("4",))),
+            ({"type": "array", "items": {"type": "array"}}, "", ()),
+            ({"type": "object"}, "R,1", {"R": "1"}),
+            ({"type": "object"}, "", {}),
+        );
+
         const Rgb = {
             "type": "object",
             "required": ("R",),
@@ -180,6 +214,19 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
                 (";v=3,4", ";v=3;w=4", ";v=3;4", ";v=3;v=x", ";v=3;")),
             ("matrix", False, Rgb, {";v=R,100,on,true,name,a%2Cb": RgbValue}, (";R=1", ";v=R", ";v=R,x")),
             ("matrix", True, Rgb, {";R=100;on=true;name=a%2Cb": RgbValue}, (";v=R,1", ";R", ";R=x", "R=1")),
+        );
+
+        #! Schema, the accepted texts of a header with their values, and the refused texts
+        const Headers = (
+            ({"type": "integer"}, {"5": 5, "-5": -5, "+7": 7},
+                ("abc", "1abc", "", "5.0", "9223372036854775808", "%35", "2024-01-02")),
+            ({"type": "number"}, {"1.5": 1.5, "2e1": 20.0}, ("x", "nan", "")),
+            ({"type": "boolean"}, {"true": True, "false": False}, ("maybe", "")),
+            ({"type": "string"}, {"a,b": "a,b", "%41": "%41"}, ()),
+            (IntArray, {"3": (3,), "3,4": (3, 4), " 3 , 4": (3, 4)}, ("a", "3,b", "3,,4", "1,2,3,4")),
+            (StringArray, {"a, b%2C": ("a", "b%2C")}, ()),
+            (Rgb, {"R,1": {"R": 1}, "R,1, on,true": {"R": 1, "on": True}}, ("R", "R,x", "R=1")),
+            (Rgb, {"R=1, on=true": {"R": 1, "on": True}}, ("R,1", "R=x"), True),
         );
 
         #! Location, schema, the accepted texts with their values, and the refused texts; all as before qore#10342
@@ -227,6 +274,31 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         addTestCase("path parameters with content", \contentTest());
         addTestCase("OpenAPI 3.1 types", \nullableTest());
         addTestCase("lists of several types", \severalTypesTest());
+        addTestCase("header parameters", \headerTest());
+        addTestCase("header fields in several lines", \headerLinesTest());
+        foreach list<auto> row in (NoSingleType) {
+            addTestCase(sprintf("header without a single type: %y %y", row[0], row[1]), \noSingleTypeHeaderTest(), row);
+        }
+        foreach string name in ("X-V", "x-v") {
+            foreach list<auto> row in (NoItems) {
+                addTestCase(sprintf("%s without items: %y %y", name, row[0], row[1]), \noItemsServerTest(),
+                    (name, row[0], row[1], row[2]));
+                if (row[1].typeCode() == NT_STRING) {
+                    addTestCase(sprintf("%s without items: %y client text %y", name, row[0], row[1]),
+                        \noItemsClientTest(), (name, row[0], row[1]));
+                    addTestCase(sprintf("%s without items: %y client value %y", name, row[0], row[2]),
+                        \noItemsClientTest(), (name, row[0], row[2]));
+                }
+            }
+        }
+        addTestCase("client header without a single type", \noSingleTypeClientTest());
+        addTestCase("header content that cannot be read", \contentHeaderTest());
+        addTestCase("header content without a schema", \contentNoSchemaTest());
+        addTestCase("header parameters checked in any case", \checkedHeaderTest());
+        addTestCase("required header parameters", \requiredHeaderTest());
+        addTestCase("ignored header parameters", \ignoredHeaderTest());
+        addTestCase("unknown query parameters", \unknownQueryTest());
+        addTestCase("undescribed status codes", \undescribedStatusTest());
         addTestCase("server and client", \serverTest());
         set_return_value(main());
     }
@@ -382,6 +454,316 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             }}},
         }, {"try_import": string sub (string name) { return "{\"Id\": {\"type\": [\"integer\", \"string\"]}}"; }});
         check(schema, "/a/", {"abc": 0, "5": 5}, (), "external reference");
+    }
+
+    #! Header parameters are converted like path parameters and found without regard to the case of their names
+    headerTest() {
+        foreach list<auto> row in (Headers) {
+            OpenApi3Schema schema = getSchema("header", {"schema": row[0]} + (row[3] ? {"explode": True} : {}));
+            string label = sprintf("%y", row[0]);
+            foreach hash<auto> i in ((row[1] + (map {$1: Refused}, row[2])).pairIterator()) {
+                *string expected = i.value === Refused ? Refused : NOTHING;
+                foreach string name in ("v", "V") {
+                    # the fields of a request are under "headers", or at the top level of a hash made by user code
+                    foreach bool fields in (True, False) {
+                        hash<auto> hdr = fields ? {"headers": {name: i.key}} : {name: i.key};
+                        string text = sprintf("%s %s %y fields: %y", label, name, i.key, fields);
+                        assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }),
+                            "server " + text);
+                        if (!expected) {
+                            auto value = fields ? hdr.headers{name} : hdr{name};
+                            assertEq(i.value, value, "server " + text);
+                            assertEq(i.value.typeCode(), value.typeCode(), "server type " + text);
+                        }
+                    }
+                    # a client gives the text or the value
+                    assertEq(expected, getError(sub () {
+                        schema.processRequest("GET", "/a", NOTHING, {name: i.key});
+                    }), "client " + label + " " + i.key);
+                    if (!expected) {
+                        assertNothing(getError(sub () {
+                            schema.processRequest("GET", "/a", NOTHING, {name: i.value});
+                        }), "client value " + label + " " + i.key);
+                    }
+                }
+            }
+        }
+
+        # the lines of a field have the elements of one array
+        hash<auto> hdr = {"headers": {"v": ("3", "4, 5")}};
+        getSchema("header", {"schema": IntArray}).parseRequest("GET", "/a", NOTHING, \hdr);
+        assertEq((3, 4, 5), hdr.headers.v);
+    }
+
+    #! The lines of a field are one text for a parameter that is not an array
+    headerLinesTest() {
+        list<auto> rows = (
+            ({"schema": {"type": "string"}}, ("a", "b"), "a, b"),
+            ({"schema": {"type": "string"}}, ("a", "b, c", "d"), "a, b, c, d"),
+            ({"schema": {"type": "string", "maxLength": 3}}, ("a", "b"), Refused),
+            ({"schema": {"type": "integer"}}, ("3", "4"), Refused),
+            ({"schema": {"type": "number"}}, ("3", "4"), Refused),
+            ({"schema": {"type": "boolean"}}, ("true", "true"), Refused),
+            ({"schema": {"type": ("string", "null")}}, ("a", "b"), "a, b"),
+            ({"schema": {"type": ("string", "integer")}}, ("a", "b"), "a, b"),
+            # the first type decides, as for the text of one line
+            ({"schema": {"type": ("integer", "string")}}, ("a", "b"), Refused),
+            ({"schema": {"type": ("integer", "string")}}, ("a",), Refused),
+            ({"schema": {"anyOf": ({"type": "string"}, {"type": "null"})}}, ("a", "b"), "a, b"),
+            # a schema that accepts a list gets the lines
+            ({"schema": {"type": ("array", "string"), "items": {"type": "string"}}}, ("a", "b"), ("a", "b")),
+            ({"schema": {}}, ("a", "b"), ("a", "b")),
+            ({"content": {"application/json": {"schema": {"type": "object"}}}}, ("{\"a\": 1", "\"b\": 2}"),
+                {"a": 1, "b": 2}),
+        );
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%y %y", row[0], row[1]);
+            OpenApi3Schema schema = getSchema("header", row[0], "3.1.0");
+            foreach bool fields in (True, False) {
+                hash<auto> hdr = fields ? {"headers": {"v": row[1]}} : {"v": row[1]};
+                *string expected = row[2] === Refused ? Refused : NOTHING;
+                assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), label);
+                if (!expected) {
+                    assertEq(row[2], fields ? hdr.headers.v : hdr.v, label);
+                }
+            }
+        }
+
+        # a client gives one value or text; it does not join a list
+        OpenApi3Schema schema = getSchema("header", {"schema": {"type": "string"}});
+        assertEq(Refused, getError(sub () {
+            schema.processRequest("GET", "/a", NOTHING, {"v": ("a", "b")});
+        }), "client");
+    }
+
+    #! Without a single type, a received value that the check refuses is given as it is if the case of the name differs
+    noSingleTypeHeaderTest(hash<auto> declaration, auto value) {
+        OpenApi3Schema schema = getSchema("header", {"name": "X-V", "schema": declaration}, "3.1.0");
+        foreach bool fields in (True, False) {
+            hash<auto> hdr = fields ? {"headers": {"x-v": value}} : {"x-v": value};
+            assertNothing(getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), "case differs");
+            assertEq(value, fields ? hdr.headers."x-v" : hdr."x-v", "value");
+        }
+
+        # a field with the declared name is refused
+        OpenApi3Schema same = getSchema("header", {"name": "x-v", "schema": declaration}, "3.1.0");
+        hash<auto> hdr = {"headers": {"x-v": value}};
+        assertEq(Refused, getError(sub () { same.parseRequest("GET", "/a", NOTHING, \hdr); }), "declared name");
+    }
+
+    #! A client sends such a value if the case of the name differs
+    noSingleTypeClientTest() {
+        OpenApi3Schema schema = getSchema("header", {"name": "X-V", "schema": IntOrNull}, "3.1.0");
+        assertNothing(getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"x-v": "5"}); }), "case differs");
+        assertEq(Refused, getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"X-V": "5"}); }), "same name");
+        OpenApi3Schema single = getSchema("header", {"name": "X-V", "schema": {"type": "integer"}}, "3.1.0");
+        assertEq(Refused, getError(sub () { single.processRequest("GET", "/a", NOTHING, {"x-v": "a"}); }),
+            "single type");
+    }
+
+    #! The elements of an array declared without items are strings
+    noItemsServerTest(string name, hash<auto> declaration, auto received, auto value) {
+        OpenApi3Schema schema = getSchema("header", {"name": name, "schema": declaration}, "3.1.0");
+        foreach bool fields in (True, False) {
+            hash<auto> hdr = fields ? {"headers": {"x-v": received}} : {"x-v": received};
+            assertNothing(getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), "accepted");
+            assertEq(value, fields ? hdr.headers."x-v" : hdr."x-v", "value");
+        }
+    }
+
+    #! A client can give the value or its text
+    noItemsClientTest(string name, hash<auto> declaration, auto value) {
+        OpenApi3Schema schema = getSchema("header", {"name": name, "schema": declaration}, "3.1.0");
+        assertNothing(getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"x-v": value}); }), "accepted");
+    }
+
+    #! Any value is accepted for a header parameter whose content is declared without a schema
+    contentNoSchemaTest() {
+        foreach string name in ("X-V", "x-v") {
+            OpenApi3Schema schema = getSchema("header", {"name": name, "content": {"application/json": {}}});
+            hash<auto> hdr = {"headers": {"x-v": "5"}};
+            assertNothing(getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), name);
+            assertEq(5, hdr.headers."x-v", name);
+        }
+    }
+
+    #! A value in a media type that the module cannot read is given as it is if the case of the name differs
+    contentHeaderTest() {
+        # the media type, the received text, and the value for the handler or the error, for "X-V" and for "x-v"
+        list<auto> rows = (
+            ("text/plain", "abc", "abc", "DESERIALIZATION-ERROR"),
+            ("application/json", "{\"a\": 1}", {"a": 1}, {"a": 1}),
+            ("application/json", "{\"a\": ", "DESERIALIZATION-ERROR", "DESERIALIZATION-ERROR"),
+            ("application/json", "5", Refused, Refused),
+        );
+        foreach list<auto> row in (rows) {
+            foreach hash<auto> i in ({"X-V": row[2], "x-v": row[3]}.pairIterator()) {
+                string label = sprintf("%s %y %y", i.key, row[0], row[1]);
+                hash<auto> type = row[0] == "text/plain" ? {"type": "string"} : {"type": "object"};
+                OpenApi3Schema schema = getSchema("header", {"name": i.key, "content": {row[0]: {"schema": type}}});
+                *string expected = i.value === Refused || i.value === "DESERIALIZATION-ERROR" ? i.value : NOTHING;
+                hash<auto> hdr = {"headers": {"x-v": row[1]}};
+                assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), label);
+                if (!expected) {
+                    assertEq(i.value, hdr.headers."x-v", label);
+                }
+            }
+        }
+        OpenApi3Schema schema = getSchema("header", {
+            "name": "X-V", "content": {"text/plain": {"schema": {"type": "string"}}},
+        });
+        assertNothing(getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"x-v": "abc"}); }), "client");
+    }
+
+    #! Other header parameters are checked, whatever the case of the name
+    checkedHeaderTest() {
+        # the received text, the value for the handler or the error
+        list<auto> checked = (
+            ({"enum": (1, 2)}, "1", "1"),
+            ({"type": ("string", "integer")}, ("a", "b"), "a, b"),
+            ({"allOf": ({"type": "number"}, {"minimum": 1})}, "2.5", 2.5),
+            ({"allOf": ({"type": "number"}, {"minimum": 1})}, "x", Refused),
+            ({"type": "integer"}, "abc", Refused),
+            ({"type": ("integer", "null")}, "5", 5),
+            ({"type": ("integer", "null")}, "abc", Refused),
+            ({"type": "string", "enum": ("a", "b")}, "c", Refused),
+            (IntArray, "3,b", Refused),
+            (Rgb, "R,x", Refused),
+        );
+        foreach list<auto> row in (checked) {
+            string label = sprintf("%y %y", row[0], row[1]);
+            *string expected = row[2] === Refused ? Refused : NOTHING;
+            foreach string name in ("X-V", "x-v") {
+                OpenApi3Schema schema = getSchema("header", {"name": name, "schema": row[0]}, "3.1.0");
+                hash<auto> hdr = {"headers": {"x-v": row[1]}};
+                assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }),
+                    name + " " + label);
+                if (!expected) {
+                    assertEq(row[2], hdr.headers."x-v", name + " " + label);
+                }
+            }
+        }
+
+        # a required parameter is found, and is missing without the field
+        OpenApi3Schema schema = getSchema("header", {"name": "X-V", "required": True, "schema": IntOrNull}, "3.1.0");
+        foreach string name in ("x-v", "x-w") {
+            hash<auto> hdr = {"headers": {name: "5"}};
+            assertEq(name == "x-v" ? NOTHING : Refused, getError(sub () {
+                schema.parseRequest("GET", "/a", NOTHING, \hdr);
+            }), "required " + name);
+        }
+    }
+
+    #! A required header parameter is found by its name in any case, and is missing without the field
+    requiredHeaderTest() {
+        OpenApi3Schema schema("", {
+            "openapi": "3.0.3", "info": {"title": "headers", "version": "1"},
+            "paths": {"/a": {
+                "parameters": (
+                    {"name": "X-Limit", "in": "header", "required": True, "schema": {"type": "integer"}},
+                ),
+                "get": {"responses": {"200": {"description": "ok"}}},
+            }},
+        });
+        foreach hash<auto> i in ({"x-limit": NOTHING, "X-Limit": NOTHING, "x-other": Refused}.pairIterator()) {
+            hash<auto> hdr = {"headers": {i.key: "5"}};
+            assertEq(i.value, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }),
+                "server " + i.key);
+            assertEq(i.value, getError(sub () { schema.processRequest("GET", "/a", NOTHING, {i.key: "5"}); }),
+                "client " + i.key);
+        }
+    }
+
+    #! The definitions of these header parameters are ignored
+    ignoredHeaderTest() {
+        foreach string name in ("Accept", "content-type", "Authorization") {
+            OpenApi3Schema schema("", {
+                "openapi": "3.0.3", "info": {"title": "headers", "version": "1"},
+                "paths": {"/a": {"get": {
+                    "parameters": (
+                        {"name": name, "in": "header", "required": True, "schema": {"type": "integer", "default": 1}},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                }}},
+            });
+            foreach hash<auto> fields in ({}, {name.lwr(): "text/plain"}) {
+                hash<auto> hdr = {"headers": fields};
+                assertNothing(getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), "server " + name);
+                assertEq(fields, hdr.headers, name);
+                assertNothing(getError(sub () { schema.processRequest("GET", "/a", NOTHING, fields); }),
+                    "client " + name);
+            }
+        }
+    }
+
+    #! The error for an unknown query parameter names the declared query parameters of the operation and of its path
+    unknownQueryTest() {
+        OpenApi3Schema schema("", {
+            "openapi": "3.0.3", "info": {"title": "query", "version": "1"},
+            "paths": {"/orders/{id}": {
+                "parameters": (
+                    {"name": "id", "in": "path", "required": True, "schema": {"type": "integer"}},
+                    {"name": "limit", "in": "query", "schema": {"type": "string"}},
+                ),
+                "get": {
+                    "parameters": (
+                        {"name": "status", "in": "query", "schema": {"type": "string"}},
+                        {"name": "x-trace", "in": "header", "schema": {"type": "string"}},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+                "put": {"responses": {"200": {"description": "ok"}}},
+            }, "/items/{id}": {"get": {
+                "parameters": ({"name": "id", "in": "path", "required": True, "schema": {"type": "integer"}},),
+                "responses": {"200": {"description": "ok"}},
+            }}},
+        });
+        hash<auto> hdr = {};
+        foreach list<auto> row in (
+            ("GET", "/orders/1", ("limit", "status")), ("PUT", "/orders/1", ("limit",)), ("GET", "/items/1", ()),
+        ) {
+            string label = row[0] + " " + row[1];
+            string path = row[1] + "?colour=red";
+            foreach code c in (
+                sub () { schema.parseRequest(row[0], path, NOTHING, \hdr); },
+                sub () { schema.processRequest(row[0], path); },
+            ) {
+                try {
+                    c();
+                    fail(label);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(Refused, ex.err, label);
+                    assertRegex("No query parameter named \"colour\"", ex.desc, label);
+                    string names = (ex.desc =~ x/known query parameters: (.*)$/)[0];
+                    *list<*string> found = (names =~ x/"([^"]+)"/g);
+                    assertEq(row[2], sort(found ?? ()), label);
+                }
+            }
+        }
+    }
+
+    #! A response is checked if its status code or a default response is described
+    undescribedStatusTest() {
+        hash<auto> described = {
+            "description": "a number",
+            "content": {"application/json": {"schema": {
+                "type": "object", "properties": {"id": {"type": "integer"}},
+            }}},
+        };
+        foreach bool has_default in (False, True) {
+            OpenApi3Schema schema("", {
+                "openapi": "3.0.3", "info": {"title": "responses", "version": "1"},
+                "paths": {"/a": {"get": {
+                    "responses": {"200": described} + (has_default ? {"default": described} : {}),
+                }}},
+            });
+            foreach int code in (200, 418) {
+                *string expected = code == 200 || has_default ? Refused : NOTHING;
+                assertEq(expected, getError(sub () {
+                    schema.processResponse("GET", "/a", code, {"id": "abc"});
+                }), sprintf("status %d, default response: %y", code, has_default));
+            }
+        }
     }
 
     #! A server answers a refused value with 400 without a call of the REST class, and a client does not send it

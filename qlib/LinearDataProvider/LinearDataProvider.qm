@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.71
 %requires Logger >= 1.7
 %requires(reexport) LinearRestClient
 # masks the request and response data in debug output
@@ -39,7 +39,7 @@
 module LinearDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.7";
     desc = "User module providing a data provider API for Linear issue tracking services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -852,6 +852,22 @@ printf("Created issue: %s\n", issue.identifier);
     @endcode
 
     @section lineardataproviderrelnotes Release Notes
+
+    @subsection lineardataproviderv1_7 LinearDataProvider v1.7
+    - a trigger that is stopped or deleted during its start deletes its webhook at Linear, a delivery that comes
+      while the trigger is stopped has no event, and starting a trigger that is active does nothing
+    - the triggers check the signature and the time of each delivery: a delivery that Linear did not sign with the
+      secret of the webhook, which is new each time a trigger starts, or that was not sent within five minutes, is
+      refused and logged
+    - the triggers need a server that hands the header \c Linear-Signature and the body as Linear sent it over to them:
+      with a server that does not know the header a trigger does not start, and with one that hands over the parsed body
+      alone each delivery is refused; install the server's part no later than this module
+    - a subclass of the base class of the triggers can no longer override \c handleWebhookEvent()
+    - the ID of a new webhook can be a number or a text; a trigger does not start if the answer to the registration has
+      no ID that can be used, and the error says that a webhook may be left at the service
+
+    @subsection lineardataproviderv1_6 LinearDataProvider v1.6
+    - the triggers for issues watch the team of their form; before, they always watched all public teams
 
     @subsection lineardataproviderv1_4 LinearDataProvider v1.4
     - single-record update and delete operations on comment, cycle, issue, label, and project data providers now

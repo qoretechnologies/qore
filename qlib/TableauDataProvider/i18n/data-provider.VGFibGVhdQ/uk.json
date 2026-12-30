@@ -1276,20 +1276,8 @@
           "message": "Спрацьовує, коли створюється джерело даних"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.desc": {
-          "source": "Fires when a new datasource is created in Tableau. Uses webhooks to detect events.",
-          "message": "Спрацьовує, коли в Tableau створюється нове джерело даних. Використовує вебхуки для виявлення подій."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Інтервал опитування"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Інтервал опитування в секундах"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Як часто перевіряти наявність нових подій (мінімум 30 секунд)"
+          "source": "Fires when a new datasource is created in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Спрацьовує, коли в Tableau створюється нове джерело даних. Потребує підключення адміністратора сайту або сервера; Tableau надсилає події на цей сервер через HTTPS. Тригер використовує токен доступу лише під час запуску та зупинки, а Tableau скасовує токен, який не використовується 15 днів."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.display_name": {
           "source": "Datasource deleted",
@@ -1300,20 +1288,8 @@
           "message": "Спрацьовує, коли видаляється джерело даних"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.desc": {
-          "source": "Fires when a datasource is deleted in Tableau. Uses webhooks to detect events.",
-          "message": "Спрацьовує, коли джерело даних видаляється в Tableau. Використовує вебхуки для виявлення подій."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Інтервал опитування"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Інтервал опитування в секундах"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Як часто перевіряти наявність нових подій (мінімум 30 секунд)"
+          "source": "Fires when a datasource is deleted in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Спрацьовує, коли джерело даних видаляється в Tableau. Потребує підключення адміністратора сайту або сервера; Tableau надсилає події на цей сервер через HTTPS. Тригер використовує токен доступу лише під час запуску та зупинки, а Tableau скасовує токен, який не використовується 15 днів."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.display_name": {
           "source": "Datasource updated",
@@ -1324,20 +1300,8 @@
           "message": "Спрацьовувати, коли джерело даних оновлюється"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.desc": {
-          "source": "Fires when a datasource is updated in Tableau. Uses webhooks to detect events.",
-          "message": "Спрацьовує, коли в Tableau оновлюється джерело даних. Використовує вебхуки для виявлення подій."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Інтервал опитування"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Інтервал опитування в секундах"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Як часто перевіряти наявність нових подій (мінімум 30 секунд)"
+          "source": "Fires when a datasource is updated in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Спрацьовує, коли в Tableau оновлюється джерело даних. Потребує підключення адміністратора сайту або сервера; Tableau надсилає події на цей сервер через HTTPS. Тригер використовує токен доступу лише під час запуску та зупинки, а Tableau скасовує токен, який не використовується 15 днів."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.display_name": {
           "source": "Datasource refresh started",
@@ -1348,20 +1312,8 @@
           "message": "Спрацьовує, коли починається оновлення джерела даних"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.desc": {
-          "source": "Fires when a datasource extract refresh starts in Tableau. Uses webhooks to detect events.",
-          "message": "Спрацьовує, коли починається оновлення витягу джерела даних у Tableau. Використовує вебхуки для виявлення подій."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Інтервал опитування"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Інтервал опитування в секундах"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Як часто перевіряти наявність нових подій (мінімум 30 секунд)"
+          "source": "Fires when a datasource extract refresh starts in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Спрацьовує, коли починається оновлення витягу джерела даних у Tableau. Потребує підключення адміністратора сайту або сервера; Tableau надсилає події на цей сервер через HTTPS. Тригер використовує токен доступу лише під час запуску та зупинки, а Tableau скасовує токен, який не використовується 15 днів."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.display_name": {
           "source": "Datasource refresh succeeded",
@@ -1372,20 +1324,8 @@
           "message": "Спрацьовує, коли оновлення джерела даних успішно завершується"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.desc": {
-          "source": "Fires when a datasource extract refresh succeeds in Tableau. Uses webhooks to detect events.",
-          "message": "Спрацьовує, коли оновлення витягу джерела даних у Tableau успішно завершується. Використовує вебхуки для виявлення подій."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Інтервал опитування"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Інтервал опитування в секундах"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Як часто перевіряти наявність нових подій (мінімум 30 секунд)"
+          "source": "Fires when a datasource extract refresh succeeds in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Спрацьовує, коли оновлення витягу джерела даних у Tableau успішно завершується. Потребує підключення адміністратора сайту або сервера; Tableau надсилає події на цей сервер через HTTPS. Тригер використовує токен доступу лише під час запуску та зупинки, а Tableau скасовує токен, який не використовується 15 днів."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.display_name": {
           "source": "Datasource refresh failed",
@@ -1396,20 +1336,8 @@
           "message": "Спрацьовує, коли оновлення джерела даних зазнає невдачі"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.desc": {
-          "source": "Fires when a datasource extract refresh fails in Tableau. Uses webhooks to detect events.",
-          "message": "Спрацьовує, коли оновлення витягу джерела даних у Tableau зазнає невдачі. Використовує вебхуки для виявлення подій."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Інтервал опитування"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Інтервал опитування в секундах"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Як часто перевіряти наявність нових подій (мінімум 30 секунд)"
+          "source": "Fires when a datasource extract refresh fails in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Спрацьовує, коли оновлення витягу джерела даних у Tableau зазнає невдачі. Потребує підключення адміністратора сайту або сервера; Tableau надсилає події на цей сервер через HTTPS. Тригер використовує токен доступу лише під час запуску та зупинки, а Tableau скасовує токен, який не використовується 15 днів."
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.display_name": {
           "source": "New datasource",

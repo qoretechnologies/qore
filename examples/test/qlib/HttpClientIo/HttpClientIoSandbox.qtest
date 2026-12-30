@@ -12,6 +12,7 @@
 %requires Logger
 %requires HttpServerUtil
 %requires HttpServer
+%requires AsyncSocketIo
 %requires HttpClientIo
 %requires RestClientIo
 %requires ../../TestCertificates.qm
@@ -19,7 +20,7 @@
 %exec-class HttpClientIoSandboxTest
 
 #! Makes a request for a sandboxed Program as module code does: this function runs in an unsandboxed Program
-auto sub sandbox_request(RecordingManager mgr, string url, string path, string api) {
+auto sub sandbox_request(HttpClientIo::HttpClientConnectionManager mgr, string url, string path, string api) {
     switch (api) {
         case "REST": {
             RestClientIo rest({"url": url, "data": "text"}, mgr);
@@ -76,6 +77,84 @@ class RecordingManager inherits HttpClientIo::HttpClientConnectionManager {
     }
 }
 
+#! Adds timers that do not fire during the test and records those that are not cancelled
+class TimerController inherits AsyncSocketIo::AsyncSocketIoController {
+    private {
+        Mutex m();
+        #! the IDs of the timers that were added and not cancelled
+        hash<string, bool> left = {};
+        #! the number of timers that were added
+        int added = 0;
+
+        const NotInTest = 1h;
+    }
+
+    int addTimerDelay(timeout delay, code<nothing()> callback) {
+        return add(AsyncSocketIoController::addTimerDelay(NotInTest, callback));
+    }
+
+    int addTimerDelay(timeout delay, code<nothing()> callback, string owner, *code<nothing()> cancel_callback) {
+        return add(AsyncSocketIoController::addTimerDelay(NotInTest, callback, owner, cancel_callback));
+    }
+
+    bool cancelTimer(int timer_id) {
+        bool rv = AsyncSocketIoController::cancelTimer(timer_id);
+        if (rv) {
+            AutoLock al(m);
+            remove left{timer_id};
+        }
+        return rv;
+    }
+
+    int getAdded() {
+        AutoLock al(m);
+        return added;
+    }
+
+    #! Cancels the timers that are left and returns their number
+    int cancelLeft() {
+        list<string> ids;
+        {
+            AutoLock al(m);
+            ids = keys left;
+        }
+        map cancelTimer($1.toInt()), ids;
+        return ids.size();
+    }
+
+    private int add(int timer_id) {
+        AutoLock al(m);
+        left{timer_id} = True;
+        ++added;
+        return timer_id;
+    }
+}
+
+#! Uses the given controller for its timers
+class TimerManager inherits HttpClientIo::HttpClientConnectionManager {
+    constructor(hash<HttpClientIo::HttpClientConnectionManagerOptions> opts, TimerController controller)
+            : HttpClientIo::HttpClientConnectionManager(opts) {
+        self.controller = controller;
+    }
+
+    #! Waits until the sandbox has denied the HTTP/3 connection of a race, before the race's first step
+    /** The connection is denied on another thread; the caller takes the first step, and only a step that finds the
+        connection denied ends the stagger timer with the caller's rights.
+    */
+    private callAsyncRaceStepHook(string key, string point) {
+        if (point == "claim") {
+            try {
+                async_races{key}.h3conn.waitForReady(30s);
+            } catch (hash<ExceptionInfo> ex) {
+                # the race goes on with the denied connection
+                if (ex.err != "NETWORK-ACCESS-DENIED") {
+                    rethrow;
+                }
+            }
+        }
+    }
+}
+
 #! Redirects "/redirect" to the location set and counts the requests for "/target"
 class TestHandler inherits AbstractHttpRequestHandler {
     public {
@@ -123,6 +202,9 @@ public class HttpClientIoSandboxTest inherits QUnit::Test {
     constructor() : Test("HttpClientIoSandboxTest", "1.0") {
         addTestCase("a redirect to an origin the sandbox denies", \redirectTest());
         addTestCase("the retry of a connection the sandbox denies", \retryTest());
+        if (Option::HAVE_HTTP3) {
+            addTestCase("the timers of a race of protocols end with it", \timerTest());
+        }
         set_return_value(main());
     }
 
@@ -196,6 +278,25 @@ public class HttpClientIoSandboxTest inherits QUnit::Test {
         }
     }
 
+    #! The timers of a race belong to the manager: they are cancelled also when sandboxed code ends the race
+    timerTest() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.addNetworkAllowedPort(port_a);
+        Program p = sandboxedProgram(sm, "timer");
+        string url = sprintf("https://127.0.0.1:%d", port_b);
+        foreach string api in (("REST async", "HTTP async")) {
+            TimerController controller();
+            TimerManager mgr(getOptions("auto", 1), controller);
+            {
+                on_exit mgr.closeAll();
+                assertDenied(\p.callFunction(), ("run", mgr, url, "/target", api), api);
+            }
+            assertGt(0, controller.getAdded(), api + ": the race had timers");
+            assertEq(0, controller.cancelLeft(), api + ": no timer is left");
+        }
+    }
+
     #! Returns the protocols and APIs tested
     private list<hash<auto>> requestCases() {
         list<hash<auto>> rv = ();
@@ -217,7 +318,12 @@ public class HttpClientIoSandboxTest inherits QUnit::Test {
 
     #! Returns a connection manager that allows one retry of a failed connection
     private RecordingManager getManager(string protocol, int retries) {
-        return new RecordingManager(cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>({
+        return new RecordingManager(getOptions(protocol, retries));
+    }
+
+    #! Returns the options of a connection manager
+    private hash<HttpClientIo::HttpClientConnectionManagerOptions> getOptions(string protocol, int retries) {
+        return cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>({
             "protocol": protocol,
             "enable_http3": True,
             "accept_all_certs": True,
@@ -228,7 +334,7 @@ public class HttpClientIoSandboxTest inherits QUnit::Test {
             "connect_timeout": 30s,
             "request_timeout": 60s,
             "max_request_retries": retries,
-        }));
+        });
     }
 
     #! Asserts that the call fails because the sandbox denies the connection: the denial is raised as it is

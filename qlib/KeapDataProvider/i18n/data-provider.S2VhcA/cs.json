@@ -2267,6 +2267,30 @@
           "source": "Triggers when a new contact is created in Keap",
           "message": "Spustí se při vytvoření nového kontaktu v Keap"
         },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dotazování v sekundách (minimálně 30)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu"
+        },
+        "app.S2VhcA.action.Y29udGFjdC1hZGRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu a čase"
+        },
         "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
           "message": "Kontakt aktualizován"
@@ -2278,6 +2302,30 @@
         "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.desc": {
           "source": "Triggers when a contact is updated in Keap",
           "message": "Spustí se při aktualizaci kontaktu v Keap"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dotazování v sekundách (minimálně 30)"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu"
+        },
+        "app.S2VhcA.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu a čase"
         },
         "app.S2VhcA.action.dGFnLWFwcGxpZWQ.display_name": {
           "source": "Tag applied",
@@ -2291,6 +2339,42 @@
           "source": "Triggers when a tag is applied to a contact in Keap",
           "message": "Spustí se při přiřazení štítku ke kontaktu v Keap"
         },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dotazování v sekundách (minimálně 30)"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu a čase"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.display_name": {
+          "source": "Tag ID",
+          "message": "ID štítku"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.short_desc": {
+          "source": "Optional tag ID to filter contacts by",
+          "message": "Volitelné ID štítku, podle kterého se filtrují kontakty"
+        },
+        "app.S2VhcA.action.dGFnLWFwcGxpZWQ.option.dGFnX2lk.desc": {
+          "source": "If provided, only watch for contacts with this specific tag applied",
+          "message": "Je-li zadáno, sledují se pouze kontakty s tímto štítkem"
+        },
         "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.display_name": {
           "source": "Opportunity added",
           "message": "Příležitost přidána"
@@ -2302,6 +2386,30 @@
         "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.desc": {
           "source": "Triggers when a new opportunity is created in Keap",
           "message": "Spustí se při vytvoření nové příležitosti v Keap"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dotazování v sekundách (minimálně 30)"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu"
+        },
+        "app.S2VhcA.action.b3Bwb3J0dW5pdHktYWRkZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu a čase"
         },
         "app.S2VhcA.action.b3JkZXItYWRkZWQ.display_name": {
           "source": "Order added",
@@ -2315,6 +2423,30 @@
           "source": "Triggers when a new order is created in Keap",
           "message": "Spustí se při vytvoření nové objednávky v Keap"
         },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dotazování v sekundách (minimálně 30)"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu"
+        },
+        "app.S2VhcA.action.b3JkZXItYWRkZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu a čase"
+        },
         "app.S2VhcA.action.dGFzay1jcmVhdGVk.display_name": {
           "source": "Task created",
           "message": "Úkol vytvořen"
@@ -2327,6 +2459,30 @@
           "source": "Triggers when a new task is created in Keap",
           "message": "Spustí se při vytvoření nového úkolu v Keap"
         },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dotazování v sekundách (minimálně 30)"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu"
+        },
+        "app.S2VhcA.action.dGFzay1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu a čase"
+        },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.display_name": {
           "source": "Note added",
           "message": "Poznámka přidána"
@@ -2338,6 +2494,42 @@
         "app.S2VhcA.action.bm90ZS1hZGRlZA.desc": {
           "source": "Triggers when a new note is added in Keap",
           "message": "Spustí se při přidání nové poznámky v Keap"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak často zjišťovat nové záznamy (v sekundách)"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interval dotazování v sekundách (minimálně 30)"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Datum zahájení"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Zjišťovat pouze záznamy vytvořené po tomto datu a čase"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.display_name": {
+          "source": "Contact ID",
+          "message": "ID kontaktu"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
+          "source": "Contact to watch for new notes",
+          "message": "Kontakt, u kterého se sledují nové poznámky"
+        },
+        "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
+          "source": "The ID of the contact to watch for new notes; Keap returns notes by contact only",
+          "message": "ID kontaktu, u kterého se sledují nové poznámky; Keap vrací poznámky pouze podle kontaktu"
         }
       }
     }

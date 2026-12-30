@@ -955,7 +955,6 @@ static int qore_socket_bind_unix_direct(QoreSocket* s, const char* name, int soc
 static int qore_socket_bind_sockaddr_direct(QoreSocket* s, const struct sockaddr* addr, int size,
         QoreSandboxManager* sandbox_manager, ExceptionSink* xsink);
 static int qore_socket_listen_direct(QoreSocket* s, int backlog, ExceptionSink* xsink);
-static int qore_socket_shutdown_direct(QoreSocket* s);
 static int qore_socket_set_no_delay_direct(QoreSocket* s, int nodelay);
 static int qore_socket_get_no_delay_direct(QoreSocket* s);
 static int qore_socket_set_user_timeout_direct(QoreSocket* s, int ms);
@@ -1571,7 +1570,6 @@ private:
         BindSockaddr,
         BindFamilySockaddr,
         Listen,
-        Shutdown,
         SetNoDelay,
         GetNoDelay,
         SetUserTimeout,
@@ -1668,10 +1666,6 @@ public:
             : sock(sock), action(Action::Listen), backlog(backlog) {
     }
 
-    DLLLOCAL QoreSocketControllerSetupPollOperation(QoreSocket* sock)
-            : sock(sock), action(Action::Shutdown) {
-    }
-
     DLLLOCAL QoreSocketControllerSetupPollOperation(QoreSocket* sock, ConfigAction config_action, int64 value = 0)
             : sock(sock), action(getAction(config_action)), value(value) {
     }
@@ -1730,9 +1724,6 @@ private:
                 break;
             case Action::Listen:
                 rc = qore_socket_listen_direct(sock, backlog, xsink);
-                break;
-            case Action::Shutdown:
-                rc = qore_socket_shutdown_direct(sock);
                 break;
             case Action::SetNoDelay:
                 rc = qore_socket_set_no_delay_direct(sock, static_cast<int>(value));
@@ -1820,9 +1811,6 @@ public:
         }
         if (action == Action::Listen) {
             return "listening";
-        }
-        if (action == Action::Shutdown) {
-            return "shutting-down";
         }
         if (isConfigAction()) {
             return "configuring";
@@ -6671,8 +6659,10 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
 
     // set the socket file descriptor; a connection layered over another TLS connection gets its BIO from
     // setLayeredClient()
-    if (sd != QORE_INVALID_SOCKET) {
-        SSL_set_fd(ssl, sd);
+    if (sd != QORE_INVALID_SOCKET && setTransport(sd)) {
+        sslError(xsink, mname, "BIO_new", true, SslCall::Setup);
+        assert(*xsink);
+        return -1;
     }
 
     // treat EOF as a normal shutdown
@@ -6763,7 +6753,7 @@ int SSLSocketHelper::setLayeredClient(ExceptionSink* xsink, const char* mname, c
         assert(*xsink);
         return -1;
     }
-    BIO_set_data(bio, outer);
+    BIO_set_data(bio, this);
     // the SSL object takes over the reference to the BIO, used for both reading and writing
     SSL_set_bio(ssl, bio, bio);
 
@@ -6780,7 +6770,184 @@ int SSLSocketHelper::setLayeredClient(ExceptionSink* xsink, const char* mname, c
 }
 
 void SSLSocketHelper::initLibrary() {
+    getTransportBioMethod();
     getLayeredBioMethod();
+}
+
+int SSLSocketHelper::setTransport(int sd) {
+    BIO_METHOD* bio_meth = getTransportBioMethod();
+    BIO* filter = bio_meth ? BIO_new(bio_meth) : nullptr;
+    // the descriptor stays open when the BIO is freed: the socket closes it
+    BIO* sock = filter ? BIO_new_socket(sd, BIO_NOCLOSE) : nullptr;
+    if (!sock) {
+        BIO_free(filter);
+        return -1;
+    }
+    BIO_set_data(filter, this);
+    BIO_push(filter, sock);
+    // the SSL object takes over the reference to the chain, used for both reading and writing; SSL_free() frees the
+    // whole chain
+    SSL_set_bio(ssl, filter, filter);
+    return 0;
+}
+
+BIO_METHOD* SSLSocketHelper::getTransportBioMethod() {
+    // created once and kept for the lifetime of the process
+    static BIO_METHOD* bio_meth = []() -> BIO_METHOD* {
+        BIO_METHOD* m = BIO_meth_new(BIO_get_new_index() | BIO_TYPE_FILTER, "qore TLS transport");
+        if (!m) {
+            return nullptr;
+        }
+        if (!BIO_meth_set_write_ex(m, transportBioWrite)
+                || !BIO_meth_set_read_ex(m, transportBioRead)
+                || !BIO_meth_set_ctrl(m, transportBioCtrl)
+                || !BIO_meth_set_callback_ctrl(m, transportBioCallbackCtrl)
+                || !BIO_meth_set_create(m, transportBioCreate)) {
+            BIO_meth_free(m);
+            return nullptr;
+        }
+        return m;
+    }();
+    return bio_meth;
+}
+
+// The callbacks return what the socket BIO returns (BIO_write() and BIO_read(), not their _ex variants, which report
+// -1 as 0): -1 for an error, 0 for the end of the data; OpenSSL takes a write that returns 0 for a write of 0 bytes
+// (OpenSSL 3) or a fatal error (OpenSSL 4), and a read that returns 0 for the end of the connection
+int SSLSocketHelper::transportBioWrite(BIO* bio, const char* data, size_t len, size_t* written) {
+    SSLSocketHelper* h = static_cast<SSLSocketHelper*>(BIO_get_data(bio));
+    BIO* next = BIO_next(bio);
+    BIO_clear_retry_flags(bio);
+    *written = 0;
+    if (!next) {
+        return -1;
+    }
+    // nothing more is written after the peer closed or reset the connection: every later write fails at once with
+    // the recorded error, as a write of the socket would, and is never reported as one to retry, so that a writer
+    // that retries a write that OpenSSL reports as one to retry cannot loop
+    if (h->transport_write_error.load(std::memory_order_relaxed)) {
+        // a handshake message that OpenSSL still has to send, such as the answer to a TLS 1.3 key update, is dropped:
+        // nobody receives it, and OpenSSL reads nothing before it is sent, so that what the peer sent before it closed
+        // the connection would be lost; data is sent in the state TLS_ST_OK and fails, as an alert outside a handshake
+        // does
+        if (SSL_get_state(h->ssl) != TLS_ST_OK) {
+            *written = len;
+            return 1;
+        }
+        sock_set_raw_error(h->transport_write_raw_error.load(std::memory_order_relaxed));
+        return -1;
+    }
+    int sockerr;
+    int raw;
+#ifdef DEBUG
+    // test hook: the write fails with the given error without writing, as a write of the socket that failed with it
+    // (dbg_force_tls_transport_write_error(); POSIX error numbers)
+    int forced = h->qs.dbg_tls_transport_write_error.exchange(0);
+    // test hook: the write of a TLS 1.3 server's session tickets fails with the given error
+    // (dbg_force_tls_ticket_write_error())
+    if (!forced && SSL_get_state(h->ssl) == TLS_ST_SW_SESSION_TICKET) {
+        forced = h->qs.dbg_tls_ticket_write_error.exchange(0);
+    }
+    if (forced) {
+        sockerr = raw = forced;
+        sock_set_raw_error(raw);
+    } else
+#endif
+    {
+        // the socket BIO queues no OpenSSL error (OpenSSL 3 and 4), so the error queue is left as it is
+        int rc = BIO_write(next, data, len > INT_MAX ? INT_MAX : static_cast<int>(len));
+        if (rc > 0) {
+            *written = rc;
+            return 1;
+        }
+        // the error of the socket, before an OpenSSL call can change it: the raw one, to report it again for a later
+        // write, and the error number
+#ifdef _Q_WINDOWS
+        raw = WSAGetLastError();
+#else
+        raw = errno;
+#endif
+        sockerr = sock_get_error();
+        BIO_copy_next_retry(bio);
+        if (BIO_should_retry(bio) || !rc) {
+            return rc;
+        }
+    }
+    // every other error of the socket is passed to OpenSSL unchanged, and so is any error of a write of the first
+    // handshake: OpenSSL handles the peer's close itself there (a TLS 1.3 server ignores it when it sends its session
+    // tickets, so that it can still read what a client that closed at once sent), and a handshake that fails cannot
+    // be continued anyway; a later handshake message is recorded as a write of data is, and dropped when OpenSSL sends
+    // it again (see above and design/tls-transport-bio.md)
+    if (!qore_socket_errno_is_peer_close(sockerr) || !h->handshake_done.load(std::memory_order_relaxed)) {
+        return -1;
+    }
+    // not a fatal error for OpenSSL: the write is reported as one to retry, which the callers of OpenSSL check
+    // recordedWriteError() for (see getTransportBioMethod())
+    h->transport_write_raw_error.store(raw, std::memory_order_relaxed);
+    h->transport_write_error.store(sockerr, std::memory_order_relaxed);
+    BIO_set_retry_write(bio);
+    return -1;
+}
+
+int SSLSocketHelper::transportBioRead(BIO* bio, char* data, size_t len, size_t* read) {
+    BIO* next = BIO_next(bio);
+    BIO_clear_retry_flags(bio);
+    *read = 0;
+    if (!next) {
+        return -1;
+    }
+    int rc = BIO_read(next, data, len > INT_MAX ? INT_MAX : static_cast<int>(len));
+    BIO_copy_next_retry(bio);
+    if (rc > 0) {
+        *read = rc;
+        return 1;
+    }
+    return rc;
+}
+
+long SSLSocketHelper::transportBioCtrl(BIO* bio, int cmd, long num, void* ptr) {
+    BIO* next = BIO_next(bio);
+    if (!next) {
+        return 0;
+    }
+    // only a flush writes, and so can leave the retry flags of a write; any other ctrl leaves the flags of the last
+    // read or write as they are, as SSL_get_error() reads them
+    if (cmd != BIO_CTRL_FLUSH) {
+        return BIO_ctrl(next, cmd, num, ptr);
+    }
+    BIO_clear_retry_flags(bio);
+    long rc = BIO_ctrl(next, cmd, num, ptr);
+    BIO_copy_next_retry(bio);
+    return rc;
+}
+
+long SSLSocketHelper::transportBioCallbackCtrl(BIO* bio, int cmd, BIO_info_cb* fp) {
+    BIO* next = BIO_next(bio);
+    return next ? BIO_callback_ctrl(next, cmd, fp) : 0;
+}
+
+int SSLSocketHelper::transportBioCreate(BIO* bio) {
+    BIO_set_init(bio, 1);
+    return 1;
+}
+
+int SSLSocketHelper::raiseWriteFailure(ExceptionSink* xsink, const char* mname, const char* func, int err,
+        bool close) {
+    assert(err);
+    // no close_notify alert is sent when the socket is closed (see sendCloseNotify()), and later writes fail at once
+    write_failed.store(true, std::memory_order_release);
+    SSLSocketHelper* wire = wireTls();
+    if (wire != this) {
+        wire->write_failed.store(true, std::memory_order_release);
+    }
+    // the reference of the call: handleErrorIntern() can close the socket, which releases the socket's
+    SSLSocketReferenceHelper ssrh(this);
+    ERR_clear_error();
+    // the same error as for a failed write of a plain socket's transport: SOCKET-SSL-ERROR with the error number as
+    // its argument; SslCall::Write leaves the socket open
+    handleErrorIntern(xsink, 0, err, mname, func, true, close ? SslCall::Transport : SslCall::Write);
+    assert(*xsink);
+    return QSE_SSL_ERR;
 }
 
 BIO_METHOD* SSLSocketHelper::getLayeredBioMethod() {
@@ -6818,8 +6985,16 @@ bool SSLSocketHelper::setLayeredBioRetry(BIO* bio, SSL* outer_ssl, int rc) {
 }
 
 int SSLSocketHelper::layeredBioWrite(BIO* bio, const char* data, size_t len, size_t* written) {
-    SSLSocketHelper* o = static_cast<SSLSocketHelper*>(BIO_get_data(bio));
+    SSLSocketHelper* h = static_cast<SSLSocketHelper*>(BIO_get_data(bio));
+    SSLSocketHelper* o = h->outer;
     BIO_clear_retry_flags(bio);
+    // a handshake message is dropped after the peer closed the connection, as in transportBioWrite(); a write of the
+    // first handshake fails, as that handshake cannot complete
+    if (h->handshake_done.load(std::memory_order_relaxed) && h->recordedWriteError()
+            && SSL_get_state(h->ssl) != TLS_ST_OK) {
+        *written = len;
+        return 1;
+    }
     int rc = SSL_write_ex(o->ssl, data, len, written);
     if (rc > 0) {
         return 1;
@@ -6830,7 +7005,7 @@ int SSLSocketHelper::layeredBioWrite(BIO* bio, const char* data, size_t len, siz
 }
 
 int SSLSocketHelper::layeredBioRead(BIO* bio, char* data, size_t len, size_t* read) {
-    SSLSocketHelper* o = static_cast<SSLSocketHelper*>(BIO_get_data(bio));
+    SSLSocketHelper* o = static_cast<SSLSocketHelper*>(BIO_get_data(bio))->outer;
     BIO_clear_retry_flags(bio);
     int rc = SSL_read_ex(o->ssl, data, len, read);
     if (rc > 0) {
@@ -6843,13 +7018,13 @@ int SSLSocketHelper::layeredBioRead(BIO* bio, char* data, size_t len, size_t* re
 }
 
 long SSLSocketHelper::layeredBioCtrl(BIO* bio, int cmd, long /* num */, void* /* ptr */) {
-    SSLSocketHelper* o = static_cast<SSLSocketHelper*>(BIO_get_data(bio));
+    SSLSocketHelper* h = static_cast<SSLSocketHelper*>(BIO_get_data(bio));
     switch (cmd) {
         case BIO_CTRL_FLUSH:
             return 1;
         case BIO_CTRL_PENDING:
             // data already decrypted by the outer connection can be read without waiting for the socket
-            return o ? SSL_pending(o->ssl) : 0;
+            return h ? SSL_pending(h->outer->ssl) : 0;
         case BIO_C_GET_FD:
             // this BIO has no file descriptor of its own
             return -1;
@@ -6971,6 +7146,7 @@ bool SSLSocketHelper::isHttp2() const {
 }
 
 void SSLSocketHelper::recordAlpn() {
+    handshake_done.store(true, std::memory_order_relaxed);
     h2_negotiated.store(getAlpnProtocol() == "h2" ? 1 : 0, std::memory_order_release);
 }
 
@@ -7003,6 +7179,11 @@ int SSLSocketHelper::startConnect(ExceptionSink* xsink) {
             case SSL_ERROR_WANT_READ:
                 return SOCK_POLLIN;
             case SSL_ERROR_WANT_WRITE:
+                // the handshake cannot be completed if the peer closed or reset the connection that carries a layered
+                // connection (the transport BIO passes the errors of a handshake's own writes through)
+                if (int werr = recordedWriteError()) {
+                    return raiseWriteFailure(xsink, "startConnect", "SSL_connect", werr, true);
+                }
                 return SOCK_POLLOUT;
             case SSL_ERROR_SYSCALL: {
                 return sysCallError(xsink, rc, "startConnect", "SSL_connect");
@@ -7044,6 +7225,12 @@ int SSLSocketHelper::startAccept(ExceptionSink* xsink) {
             case SSL_ERROR_WANT_READ:
                 return SOCK_POLLIN;
             case SSL_ERROR_WANT_WRITE:
+                // the handshake cannot be completed if the peer closed or reset the connection that carries a layered
+                // connection (the transport BIO passes the errors of a handshake's own writes through); there is no
+                // layered server connection yet (setLayeredClient()), so this guards one that is added
+                if (int werr = recordedWriteError()) {
+                    return raiseWriteFailure(xsink, "startAccept", "SSL_accept", werr, true);
+                }
                 return SOCK_POLLOUT;
             case SSL_ERROR_SYSCALL: {
                 return sysCallError(xsink, rc, "startAccept", "SSL_accept");
@@ -7071,6 +7258,11 @@ int SSLSocketHelper::startShutdown(ExceptionSink* xsink) {
         return QSE_SSL_ERR;
     }
 
+    // no close_notify alert can be sent after the peer closed or reset the connection; this is checked first, as
+    // the write that failed can have left I/O incomplete
+    if (int werr = recordedWriteError()) {
+        return raiseWriteFailure(xsink, "shutdownSSL", "SSL_shutdown", werr, false);
+    }
     if (retry_events.load(std::memory_order_relaxed)) {
         xsink->raiseException("SOCKET-SSL-ERROR", "cannot shut down TLS during an incomplete TLS operation");
         return QSE_SSL_ERR;
@@ -7090,6 +7282,9 @@ int SSLSocketHelper::startShutdown(ExceptionSink* xsink) {
             case SSL_ERROR_WANT_READ:
                 return SOCK_POLLIN;
             case SSL_ERROR_WANT_WRITE:
+                if (int werr = recordedWriteError()) {
+                    return raiseWriteFailure(xsink, "shutdownSSL", "SSL_shutdown", werr, false);
+                }
                 return SOCK_POLLOUT;
             case SSL_ERROR_SYSCALL:
                 return sysCallError(xsink, rc, "shutdownSSL", "SSL_shutdown");
@@ -7140,7 +7335,8 @@ void SSLSocketHelper::sendCloseNotify(int fd) {
     if (wireTls()->staged || retry_events.load(std::memory_order_relaxed)) {
         return;
     }
-    if (!write_failed.load(std::memory_order_acquire) && !(SSL_get_shutdown(ssl) & SSL_SENT_SHUTDOWN)
+    if (!write_failed.load(std::memory_order_acquire) && !recordedWriteError()
+            && !(SSL_get_shutdown(ssl) & SSL_SENT_SHUTDOWN)
             && SSL_is_init_finished(ssl)) {
         // one attempt that cannot block: the write side is closed right after
 #ifdef _Q_WINDOWS
@@ -7179,12 +7375,22 @@ void SSLSocketHelper::sendCloseNotify(int fd) {
 
 // returns 0 for success
 int SSLSocketHelper::shutdown(ExceptionSink* xsink) {
+    // no close_notify alert can be sent after the peer closed or reset the connection; this is checked first, as
+    // the write that failed can have left staged data or I/O incomplete
+    if (int werr = recordedWriteError()) {
+        raiseWriteFailure(xsink, "shutdownSSL", "SSL_shutdown", werr, false);
+        return -1;
+    }
     if (wireTls()->staged || retry_events.load(std::memory_order_relaxed)) {
         xsink->raiseException("SOCKET-SSL-ERROR", "cannot shut down TLS with incomplete I/O");
         return -1;
     }
     ERR_clear_error();
     if (SSL_shutdown(ssl) < 0) {
+        if (int werr = recordedWriteError()) {
+            raiseWriteFailure(xsink, "shutdownSSL", "SSL_shutdown", werr, false);
+            return -1;
+        }
         SSLSocketReferenceHelper ssrh(this);
         sslError(xsink, "shutdownSSL", "SSL_shutdown");
         return -1;
@@ -7447,6 +7653,18 @@ void my_socket_priv::setHttpFieldsAtTopLevel(bool top_level) const {
 
 bool my_socket_priv::getHttpFieldsAtTopLevel() const {
     return socket->priv->http_fields_at_top_level.load(std::memory_order_relaxed);
+}
+
+void my_socket_priv::setKeepOpenOnPeerEof(bool enabled) const {
+    socket->priv->setKeepOpenOnPeerEof(enabled);
+}
+
+bool my_socket_priv::getKeepOpenOnPeerEof() const {
+    return socket->priv->getKeepOpenOnPeerEof();
+}
+
+bool my_socket_priv::wasPeerEofKeptOpen() const {
+    return socket->priv->wasPeerEofKeptOpen();
 }
 
 const QoreEncoding* qore_socket_resolve_text_encoding(const QoreEncoding* target_enc, bool& started,
@@ -12071,11 +12289,11 @@ int SocketShutdownSslPollState::continuePoll(ExceptionSink* xsink) {
     return ssl->startShutdown(xsink);
 }
 
-SocketShutdownPollOperation::SocketShutdownPollOperation(QoreSocketObject* sock, bool write_only)
-        : SocketPollSocketOperationBase(sock), write_only(write_only) {
+SocketShutdownWritePollOperation::SocketShutdownWritePollOperation(QoreSocketObject* sock)
+        : SocketPollSocketOperationBase(sock) {
 }
 
-QoreHashNode* SocketShutdownPollOperation::continuePoll(ExceptionSink* xsink) {
+QoreHashNode* SocketShutdownWritePollOperation::continuePoll(ExceptionSink* xsink) {
     my_socket_priv* priv = my_socket_priv::getPriv(*sock);
     AutoLocker al(priv->m);
 
@@ -12088,12 +12306,6 @@ QoreHashNode* SocketShutdownPollOperation::continuePoll(ExceptionSink* xsink) {
     }
 
     qore_socket_private* qsp = qore_socket_private::get(*priv->socket);
-    if (!write_only) {
-        rc = qsp->shutdown_direct();
-        done = true;
-        return nullptr;
-    }
-
     done = true;
     if (!qsp->isOpen()) {
         se_not_open("Socket", "shutdownWrite", xsink);
@@ -12186,13 +12398,14 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
         }
 
         retrying = false;
+        const bool keep_open = sock->getKeepOpenOnPeerEof();
         ssize_t rc;
         if (SSLSocketHelper* ssl = io_use.getSsl()) {
             size_t real_io = 0;
             rc = ssl->doNonBlockingIo(xsink, "read",
                 reinterpret_cast<void*>(const_cast<char*>(reinterpret_cast<const char*>(bin->getPtr()) + realsize)),
                 read_size, SslAction::READ, real_io, nullptr,
-                realsize > start_size ? SslReadFailure::RaiseKeepOpen : SslReadFailure::Raise);
+                realsize > start_size ? SslReadFailure::RaiseKeepOpen : SslReadFailure::Raise, keep_open);
             if (*xsink) {
                 assert(!real_io);
                 bin->setSize(realsize);
@@ -12238,7 +12451,7 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                 return rc;
             }
             bin->setSize(realsize);
-            if (realsize > start_size) {
+            if (realsize > start_size || (!rc && keep_open)) {
                 io = true;
                 return 0;
             }
@@ -12262,7 +12475,11 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                 bin->setSize(realsize);
                 // done if we have received no data ((rc == 0) => EOF)
                 if (!rc) {
-                    qore_socket_close_private_from_controller(sock);
+                    if (!keep_open) {
+                        qore_socket_close_private_from_controller(sock);
+                    } else {
+                        sock->markPeerEofKeptOpen();
+                    }
                     io = true;
                     return 0;
                 }
@@ -12421,7 +12638,8 @@ int SocketRecvPollState::continuePollIntern(ExceptionSink* xsink) {
             size_t real_io = 0;
             rc = ssl->doNonBlockingIo(xsink, "read",
                 reinterpret_cast<void*>(const_cast<char*>(reinterpret_cast<const char*>(bin->getPtr()) + received)),
-                allocated - received, SslAction::READ, real_io);
+                allocated - received, SslAction::READ, real_io, nullptr, SslReadFailure::AsClose,
+                sock->getKeepOpenOnPeerEof());
             if (rc > 0) {
                 retry_tls_read = ssl->mustRetryRead();
             }
@@ -12474,6 +12692,9 @@ int SocketRecvPollState::continuePollIntern(ExceptionSink* xsink) {
                 return -1;
             }
             if (rc == 0) {
+                if (sock->getKeepOpenOnPeerEof()) {
+                    sock->markPeerEofKeptOpen();
+                }
                 // EOF — peer closed the connection before we got the requested size.
                 // Returning 0 here would be misinterpreted as "success, done"; returning
                 // SOCK_POLLIN would spin in a tight re-poll loop (poll wakes immediately
@@ -12584,12 +12805,13 @@ int SocketRecvSomePollState::continuePollIntern(ExceptionSink* xsink) {
     }
     char* buf = rbuf.get();
 
+    const bool keep_open = sock->getKeepOpenOnPeerEof();
     ssize_t rc;
     if (SSLSocketHelper* ssl = io_use.getSsl()) {
         size_t real_io = 0;
         // the HTTP/2 layer handles the end of its connections itself
         rc = ssl->doNonBlockingIo(xsink, "read", buf, read_size, SslAction::READ, real_io, nullptr,
-            sock->h2_session ? SslReadFailure::AsClose : SslReadFailure::Raise);
+            sock->h2_session ? SslReadFailure::AsClose : SslReadFailure::Raise, keep_open);
         retry_tls_read = rc > 0 && ssl->mustRetryRead();
         if (*xsink) {
             assert(!real_io);
@@ -12600,7 +12822,7 @@ int SocketRecvSomePollState::continuePollIntern(ExceptionSink* xsink) {
             io = true;
             return 0;
         }
-        if (!rc && !sock->isOpen()) {
+        if (!rc && (!sock->isOpen() || keep_open)) {
             io = true;
             return 0;
         }
@@ -12615,7 +12837,11 @@ int SocketRecvSomePollState::continuePollIntern(ExceptionSink* xsink) {
             return 0;
         }
         if (rc == 0) {
-            qore_socket_close_private_from_controller(sock);
+            if (!keep_open) {
+                qore_socket_close_private_from_controller(sock);
+            } else {
+                sock->markPeerEofKeptOpen();
+            }
             io = true;
             return 0;
         }
@@ -12786,7 +13012,7 @@ int SocketRecvUntilBytesPollState::doRecv(ExceptionSink* xsink) {
         if (SSLSocketHelper* ssl = io_use.getSsl()) {
             size_t real_io = 0;
             rc = ssl->doNonBlockingIo(xsink, "read", sock->rbuf, DEFAULT_SOCKET_BUFSIZE, SslAction::READ,
-                real_io);
+                real_io, nullptr, SslReadFailure::AsClose, sock->getKeepOpenOnPeerEof());
             if (rc > 0) {
                 retry_tls_read = ssl->mustRetryRead();
             }
@@ -12830,6 +13056,9 @@ int SocketRecvUntilBytesPollState::doRecv(ExceptionSink* xsink) {
         } else {
             rc = ::recv(io_use.getDescriptor(), sock->rbuf, DEFAULT_SOCKET_BUFSIZE, 0);
             if (!rc) {
+                if (sock->getKeepOpenOnPeerEof()) {
+                    sock->markPeerEofKeptOpen();
+                }
                 return 0;
             }
             if (rc > 0) {
@@ -14336,9 +14565,8 @@ int SSLSocketHelper::drainStaged(ExceptionSink* xsink) {
     assert(staged);
     // a TLS write that fails is reported as SOCKET-SSL-ERROR whether its ciphertext was written at once or staged
     // first, as the socket buffer was full, which depends on the timing of the peer and on the system (qore#7383)
-    if (write_failed.load(std::memory_order_acquire)) {
-        xsink->raiseException("SOCKET-SSL-ERROR", "the transport previously failed while sending a TLS record");
-        return -1;
+    if (int werr = recordedWriteError()) {
+        return raiseWriteFailure(xsink, "send", "SSL_write", werr, false);
     }
     unsigned writes = 0;
     while (size_t pending = BIO_ctrl_pending(staged->network)) {
@@ -14350,9 +14578,9 @@ int SSLSocketHelper::drainStaged(ExceptionSink* xsink) {
         int size = BIO_nread0(staged->network, &data);
         assert(size > 0);
         int sent;
+#ifdef DEBUG
         // true if the failure is forced by the test hook: the retry flags of the BIO are those of an earlier operation
         bool forced = false;
-#ifdef DEBUG
         // test hook: the transport fails as when the peer reset the connection while ciphertext was staged (see
         // dbg_force_staged_write_failure())
         if (dbg_fail_next_drain) {
@@ -14364,24 +14592,29 @@ int SSLSocketHelper::drainStaged(ExceptionSink* xsink) {
 #endif
         sent = BIO_write(staged->transport, data, size);
         if (sent <= 0) {
-            if (!forced && BIO_should_retry(staged->transport)) {
+#ifdef DEBUG
+            if (forced) {
+                // as the transport BIO records a write that the peer's close or reset made fail
+                transport_write_raw_error.store(EPIPE, std::memory_order_relaxed);
+                transport_write_error.store(EPIPE, std::memory_order_relaxed);
+            }
+#endif
+            // the same error as a failed write of the transport without staging (see doNonBlockingIo()): the socket
+            // stays open, so that what the peer sent before it closed or reset the connection can be read
+            if (int werr = recordedWriteError()) {
+                return raiseWriteFailure(xsink, "send", "SSL_write", werr, false);
+            }
+            if (BIO_should_retry(staged->transport)) {
                 return BIO_should_read(staged->transport) ? SOCK_POLLIN : SOCK_POLLOUT;
             }
-            // the same error as a failed write of the transport without staging (SSL_ERROR_SYSCALL in
-            // doNonBlockingIo()), with the errno: the socket stays open, so that what the peer sent before it closed
-            // or reset the connection can be read, unless OpenSSL refuses that after a failed write that it made
-            // itself (QORE_TLS_READ_AFTER_WRITE_FAILURE): the socket is then closed here too, so that a failed write
-            // has the same result whether its ciphertext was staged or not (qore#8477)
-            write_failed.store(true, std::memory_order_release);
+            // another error of the socket: the connection cannot be used anymore
             int sockerr = sock_get_error();
             ERR_clear_error();
             xsink->raiseErrnoException("SOCKET-SSL-ERROR", sockerr, "could not send a buffered TLS record");
-#if !QORE_TLS_READ_AFTER_WRITE_FAILURE
             if (!qs.h2_session) {
                 SSLSocketReferenceHelper ssrh(this);
                 qore_socket_close_private_from_controller(&qs);
             }
-#endif
             return -1;
         }
         int consumed = BIO_nread(staged->network, &data, sent);
@@ -14446,7 +14679,8 @@ __attribute__((noinline)) int SSLSocketHelper::resumePendingIo(ExceptionSink* xs
 }
 
 int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, void* buf, size_t size,
-        SslAction action, size_t& real_io, size_t* awaiting_drain, SslReadFailure read_failure) {
+        SslAction action, size_t& real_io, size_t* awaiting_drain, SslReadFailure read_failure,
+        bool keep_open_on_eof) {
     assert(xsink);
     assert(size);
     assert(!real_io);
@@ -14477,7 +14711,17 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         return SOCK_POLLIN;
     }
 #endif
-    if (retry_events.load(std::memory_order_relaxed)
+    if (int werr = recordedWriteError()) {
+        // a write after a write that failed because the peer closed or reset the connection fails at once with the same
+        // error; OpenSSL is not called, as it still waits for the failed write to be retried with the same data
+        if (action == WRITE) {
+            return raiseWriteFailure(xsink, mname, "SSL_write", werr, false);
+        }
+        // nothing can be sent any more: a read goes on with what the peer sent before, and neither sends the staged
+        // ciphertext first nor waits for the retry of the failed write, which would raise the write's error again
+        // (qore#9719)
+        retry_events.store(0, std::memory_order_relaxed);
+    } else if (retry_events.load(std::memory_order_relaxed)
             || (awaiting_drain && (*awaiting_drain || staged || outer))) {
         int rc = resumePendingIo(xsink, mname, action, real_io, awaiting_drain);
         if (rc != TLS_IO_READY) {
@@ -14491,7 +14735,7 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
     while (true) {
         ERR_clear_error();
         switch (action) {
-            case READ:
+            case READ: {
 #ifdef DEBUG
                 // test hook: the read fails as OpenSSL 4.0 refuses an operation on a connection that an earlier fatal
                 // error ended: SSL_ERROR_SSL without a queued reason (dbg_force_ssl_read_refused(); qore#8477)
@@ -14503,8 +14747,20 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
 #endif
                 // an errno after a failed read is the error of this read then, not one of an earlier call
                 errno = 0;
+                // When the caller opted into keeping the socket open on clean peer read-EOF (qore#10277), temporarily
+                // clear SSL_OP_IGNORE_UNEXPECTED_EOF so an abrupt TCP FIN without TLS close_notify surfaces as
+                // SSL_ERROR_SSL (closing the socket) rather than SSL_ERROR_ZERO_RETURN
+                bool cleared_ignore_eof = false;
+                if (keep_open_on_eof && (SSL_get_options(ssl) & SSL_OP_IGNORE_UNEXPECTED_EOF)) {
+                    SSL_clear_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
+                    cleared_ignore_eof = true;
+                }
                 rc = SSL_read_ex(ssl, buf, size, &real_io);
+                if (cleared_ignore_eof) {
+                    SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
+                }
                 break;
+            }
             case WRITE:
 #ifdef DEBUG
                 // test hook: the write fails with a TLS protocol error while errno holds a stale peer-close error
@@ -14606,6 +14862,16 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         //printd(5, "SSLSocketHelper::doNonBlockingIo() %s size: %ld action: %s err: %d\n", mname, size,
         //    get_action_method(action), err);
 
+        if (err == SSL_ERROR_WANT_WRITE) {
+            // the transport BIO reports a write that failed because the peer closed or reset the connection as a
+            // write to retry (see getTransportBioMethod()): it is raised here, before the write would wait or be
+            // staged, and the socket stays open, so that what the peer sent before can still be read; on every
+            // OpenSSL version, as OpenSSL never takes the failure for a fatal error of the connection (qore#8477)
+            if (int werr = recordedWriteError()) {
+                rc = raiseWriteFailure(xsink, mname, get_action_method(action), werr, false);
+                break;
+            }
+        }
         if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE) {
             if (action == WRITE && err == SSL_ERROR_WANT_WRITE) {
                 auto* wire = wireTls();
@@ -14640,27 +14906,32 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
                         "remote host while calling SSL_write()", mname);
                 rc = QSE_SSL_ERR;
             }
-            // close the local socket unconditionally
-            // For HTTP/2, let the HTTP/2 layer handle connection lifecycle
-            if (!qs.h2_session) {
+            // close the local socket unless HTTP/2 manages lifecycle or the caller opted into keeping the socket open
+            // on a genuine peer TLS close_notify.  With SSL_OP_IGNORE_UNEXPECTED_EOF set, OpenSSL itself sets
+            // SSL_RECEIVED_SHUTDOWN on a bare TCP FIN; only temporarily clearing SSL_OP_IGNORE_UNEXPECTED_EOF around
+            // SSL_read_ex() above distinguishes a genuine close_notify (SSL_ERROR_ZERO_RETURN here) from an abrupt TCP
+            // FIN (SSL_ERROR_SSL below) (qore#10277).
+            if (!qs.h2_session && !(action == READ && keep_open_on_eof)) {
                 qore_socket_close_private_from_controller(&qs);
+            } else if (action == READ && keep_open_on_eof) {
+                qs.markPeerEofKeptOpen();
             }
             break;
         } else if (err == SSL_ERROR_SYSCALL) {
             // A write that fails because the peer closed or reset the connection leaves the socket open, as a plain
             // socket's does: what the peer sent before it closed - an early HTTP response, say - is still in the
-            // receive buffer and can be read.  OpenSSL 3 puts no TLS alert on the connection for a failed write of
-            // the transport and lets it be read; OpenSSL 4.0 refuses every operation on the connection after it, so
-            // the socket is closed then, as after any other fatal error (QORE_TLS_READ_AFTER_WRITE_FAILURE,
-            // qore#8477).
+            // receive buffer and can be read.  The transport BIO reports such a failure of its own writes as a write
+            // to retry (handled above) and records the error once the first handshake completed, and a layered
+            // connection sees the error that the transport BIO of its outer connection recorded as a write to retry,
+            // so this handles a failure that OpenSSL reports itself; OpenSSL 4 refuses every later operation of the
+            // connection then.
             bool peer_close = action == WRITE && qore_socket_errno_is_peer_close(transportErrno());
             // a read that is to report a failure of the transport: an unexpected end of the connection has no errno and
             // is reported as the end (SSL_OP_IGNORE_UNEXPECTED_EOF); so is the end of a connection that another thread
             // of this process closes during the read, whatever error its shutdown gives (qore#9962)
             bool raise_read = action == READ && read_failure != SslReadFailure::AsClose
                 && !qs.isLocalClose() && transportErrno();
-            bool keep_open = (QORE_TLS_READ_AFTER_WRITE_FAILURE && peer_close)
-                || (raise_read && read_failure == SslReadFailure::RaiseKeepOpen);
+            bool keep_open = peer_close || (raise_read && read_failure == SslReadFailure::RaiseKeepOpen);
             if (peer_close || raise_read) {
                 // the connection had a fatal error: no close_notify alert is sent when it is closed (see
                 // sendCloseNotify())
@@ -14715,10 +14986,10 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
             break;
         } else {
             //printd(5, "SSLSocketHelper::doNonBlockingIo(buf: %p size: %ld) rc: %d err: %d\n", buf, size, rc, err);
-            // always throw an exception if an error occurs while writing
-            if (!sslError(xsink, mname, get_action_method(action), action == WRITE)) {
-                rc = 0;
-            }
+            // always throw an exception if an error occurs while writing; an error code is returned with every
+            // exception
+            sslError(xsink, mname, get_action_method(action), action == WRITE);
+            rc = *xsink ? QSE_SSL_ERR : 0;
             break;
         }
     }
@@ -14818,7 +15089,9 @@ void SSLSocketHelper::handleErrorIntern(ExceptionSink* xsink, unsigned long e, i
             // as a received shutdown, so SSL_get_shutdown() cannot tell the two apart.  Where the
             // failure happened can be reported, and that is the useful part: a connection dropped
             // mid-handshake is a different problem from a session closed after it was up.
-            bool in_handshake = ssl && !SSL_is_init_finished(ssl);
+            // Only the first handshake counts: OpenSSL is in a handshake again while it answers a key update or a
+            // renegotiation, on a connection that has long been up (qore#8477).
+            bool in_handshake = ssl && !handshake_done.load(std::memory_order_relaxed);
             SimpleRefHolder<QoreStringNode> errstr(new QoreStringNodeMaker("error in Socket::%s(): the %s() "
                 "call could not be completed because the TLS/SSL connection was terminated by the remote "
                 "end%s", mname, func, in_handshake ? " during the TLS handshake" : ""));
@@ -14978,7 +15251,9 @@ int QoreSocket::close() {
 }
 
 int QoreSocket::shutdown() {
-    return qore_socket_exec_setup_no_exception(this, new QoreSocketControllerSetupPollOperation(this), "shutdown");
+    // made here, with no guard, poll operation or wait: another thread can be in a call on the socket, which the
+    // shutdown ends, and the calling thread can be cancelled or an I/O thread
+    return priv->shutdown_direct();
 }
 
 int QoreSocket::shutdownSSL(ExceptionSink* xsink) {
@@ -18240,10 +18515,6 @@ static int qore_socket_listen_direct(QoreSocket* s, int backlog, ExceptionSink* 
     return qore_socket_private::get(*s)->listen(backlog, xsink);
 }
 
-static int qore_socket_shutdown_direct(QoreSocket* s) {
-    return qore_socket_private::get(*s)->shutdown_direct();
-}
-
 static int qore_socket_set_no_delay_direct(QoreSocket* s, int nodelay) {
     qore_socket_private* priv = qore_socket_private::get(*s);
     return setsockopt(priv->sock, IPPROTO_TCP, TCP_NODELAY, (SETSOCKOPT_ARG_4)&nodelay, sizeof(int));
@@ -18670,6 +18941,9 @@ void QoreSocket::setSslVerifyMode(int mode) {
         return;
     }
 
+    // the caller cannot see that a setting was not made: a cancellation of the thread stays pending for the next call
+    // that can report it; the operation waits for a turn of the I/O thread, not for the network
+    QoreCancelDeferralHelper cdh;
     qore_socket_exec_setup_no_exception(this,
         new QoreSocketControllerSetupPollOperation(this,
             QoreSocketControllerSetupPollOperation::ConfigAction::SetSslVerifyMode, mode),
@@ -18689,6 +18963,8 @@ void QoreSocket::acceptAllCertificates(bool accept_all) {
         return;
     }
 
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     qore_socket_exec_setup_no_exception(this,
         new QoreSocketControllerSetupPollOperation(this,
             QoreSocketControllerSetupPollOperation::ConfigAction::SetAcceptAllCertificates, accept_all),
@@ -18703,6 +18979,8 @@ bool QoreSocket::getAcceptAllCertificates() const {
 }
 
 bool QoreSocket::captureRemoteCertificates(bool set) {
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     return qore_socket_exec_setup_no_exception(this,
         new QoreSocketControllerSetupPollOperation(this,
             QoreSocketControllerSetupPollOperation::ConfigAction::CaptureRemoteCertificates, set),

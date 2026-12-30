@@ -1,4 +1,4 @@
-"""Round-trip the macOS trial archive in a fresh checkout with a real Ninja graph."""
+"""Round-trip the macOS build archive in a fresh checkout with a real Ninja graph."""
 
 import os
 from pathlib import Path
@@ -33,7 +33,7 @@ class MacosArtifactTest(unittest.TestCase):
         build = self.root / "build"
         build.mkdir()
         (build / "before-configure").touch()
-        # Exercise the trial's own generator options. CONFIGURE_DEPENDS adds a forced glob
+        # Exercise the build job's generator options. CONFIGURE_DEPENDS adds a forced glob
         # check to a normal Ninja graph even when the checkout has not changed.
         driver = SCRIPT.with_name("test-macos.sh").read_text()
         options = shlex.split(driver.split("generator=(", 1)[1].split(")", 1)[0])
@@ -97,10 +97,34 @@ class MacosArtifactTest(unittest.TestCase):
         (self.root / "build" / "extra.qmod").touch()
         self.assertIn("qmod count mismatch: expected 4, found 5", self.action("unpack", False))
 
+    def test_retry_one_shard_from_the_same_archive(self):
+        self.action("unpack")
+        (self.root / "build").rename(self.root / "first-run")
+        self.nested.unlink()
+        self.link.unlink()
+        self.assertIn("runtime, compiler and module hashes", self.action("unpack"))
+        self.assertEqual(b"nested", self.nested.read_bytes())
+
+    def test_wrong_runtime_checksum_stops_before_ninja(self):
+        self.action("unpack")
+        self.nested.write_bytes(b"changed")
+        self.repack()
+        output = self.action("unpack", False)
+        self.assertIn("runtime.sha256", output)
+        self.assertNotIn("ninja: no work to do.", output)
+
+    def test_missing_archive(self):
+        for archive in self.root.glob("macos-build.tar.*"):
+            archive.unlink()
+        self.action("unpack", False)
+
     def test_missing_nested_link(self):
         # Simulate the old archive, which carried the module but omitted its nested link.
         self.action("unpack")
         self.nested.unlink()
+        self.repack()
+        self.assertIn("qmod count mismatch: expected 4, found 3", self.action("unpack", False))
+
+    def repack(self):
         subprocess.run(["tar", "-czf", "macos-build.tar.gz", "build", "qlib"], cwd=self.root, check=True)
         (self.root / "macos-build.tar.zst").unlink(missing_ok=True)
-        self.assertIn("qmod count mismatch: expected 4, found 3", self.action("unpack", False))

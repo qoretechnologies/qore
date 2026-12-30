@@ -35,6 +35,11 @@ public class Observable {
         hash<string, hash<ObserverEventInfo>> observer_map;
     }
 
+    private:internal {
+        #! the keys in the map above of the observers whose code stopped the events; see setOwnObserversStopped()
+        hash<string, bool> stopped_observers;
+    }
+
     #! The method registers the given observer
     /** @param observer the observer to be registered
         @param ... event IDs for notifications; if no additional arguments are passed, then the observer is
@@ -49,7 +54,7 @@ public class Observable {
         if (argv) {
             info = registerObserverEventsArgs(info, argv);
         }
-        observer_map{get_object_unique_hash(observer)} = info;
+        addObserver(observer, info);
     }
 
     #! The method registers the given observer
@@ -66,7 +71,7 @@ public class Observable {
         if (argv) {
             info = registerObserverEventsArgs(info, argv);
         }
-        observer_map{get_object_unique_hash(observer)} = info;
+        addObserver(observer, info);
     }
 
     #! The method registers the given observer
@@ -82,7 +87,7 @@ public class Observable {
         if (event_ids) {
             info = registerObserverEventsArgs(info, event_ids);
         }
-        observer_map{get_object_unique_hash(observer)} = info;
+        addObserver(observer, info);
     }
 
     #! The method registers the given observer
@@ -98,7 +103,7 @@ public class Observable {
         if (event_ids) {
             info = registerObserverEventsArgs(info, event_ids);
         }
-        observer_map{get_object_unique_hash(observer)} = info;
+        addObserver(observer, info);
     }
 
     #! The method registers the given observer
@@ -117,7 +122,7 @@ public class Observable {
         if (argv) {
             info = registerObserverEventsArgs(info, argv);
         }
-        observer_map{get_object_unique_hash(observer)} = info;
+        addObserver(observer, info);
     }
 
     #! The method registers the given observer
@@ -136,7 +141,7 @@ public class Observable {
         if (argv) {
             info = registerObserverEventsArgs(info, argv);
         }
-        observer_map{get_object_unique_hash(observer)} = info;
+        addObserver(observer, info);
     }
 
     #! The method registers the given observer
@@ -154,7 +159,7 @@ public class Observable {
         if (event_ids) {
             info = registerObserverEventsArgs(info, event_ids);
         }
-        observer_map{get_object_unique_hash(observer)} = info;
+        addObserver(observer, info);
     }
 
     #! The method registers the given observer
@@ -172,7 +177,7 @@ public class Observable {
         if (event_ids) {
             info = registerObserverEventsArgs(info, event_ids);
         }
-        observer_map{get_object_unique_hash(observer)} = info;
+        addObserver(observer, info);
     }
 
     #! The method deregisters the given observer
@@ -181,7 +186,7 @@ public class Observable {
         @return True if found otherwise False
     */
     bool deregisterObserver(Observer observer) {
-        return exists (remove observer_map{get_object_unique_hash(observer)});
+        return removeObserver(get_object_unique_hash(observer));
     }
 
     #! The method deregisters the given observer
@@ -192,7 +197,21 @@ public class Observable {
         @note this variant is meant for observer objects implemented in other languages
     */
     bool deregisterObserver(object observer) {
-        return exists (remove observer_map{get_object_unique_hash(observer)});
+        return removeObserver(get_object_unique_hash(observer));
+    }
+
+    #! Registers an observer; one that is registered again needs the events again
+    private:internal addObserver(object observer, hash<ObserverEventInfo> info) {
+        string key = get_object_unique_hash(observer);
+        observer_map{key} = info;
+        remove stopped_observers{key};
+    }
+
+    #! Removes an observer; returns @ref True if it was registered
+    private:internal bool removeObserver(string key) {
+        bool rv = exists (remove observer_map{key});
+        remove stopped_observers{key};
+        return rv;
     }
 
     #! Returns @ref True if any observer is registered
@@ -211,6 +230,49 @@ public class Observable {
     */
     final int getObserverCount() {
         return observer_map.size();
+    }
+
+    #! Returns @ref True if any observer needs the events of this object
+    /** An observer that was deleted does not count, nor does an observer whose code stopped the events, nor a
+        @ref DataProvider::ForwardingObserver "ForwardingObserver" of an object without such observers.  One whose
+        @ref DataProvider::ForwardingObserver::isListening() "isListening()" method raises an exception does not count
+        either, unless the exception tells that the thread, its %Program or a limit stopped the call.
+
+        @param except an observer that does not count
+
+        @since DataProvider 3.70
+    */
+    final bool hasListeners(*Observer except) {
+        foreach hash<auto> i in (observer_map.pairIterator()) {
+            *object observer = getRegisteredObject(i.value);
+            if (!observer || observer == except || stopped_observers{i.key}) {
+                continue;
+            }
+            if (observer instanceof ForwardingObserver) {
+                # the error of one observer must not keep the caller from ending the events
+                try {
+                    if (!cast<ForwardingObserver>(observer).isListening()) {
+                        continue;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    # the calling code or the observer's code was stopped: nothing is known of the need for events
+                    if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                        return True;
+                    }
+                    continue;
+                }
+            }
+            return True;
+        }
+        return False;
+    }
+
+    #! Returns the object that was registered, also if it was wrapped; @ref nothing if it was deleted
+    private:internal *object getRegisteredObject(hash<ObserverEventInfo> info) {
+        # the wrapper belongs to this module
+        return info.observer instanceof ObserverWrapper
+            ? cast<ObserverWrapper>(info.observer).getObserver()
+            : info.observer;
     }
 
     #! The method notifies all subscribed observers
@@ -267,15 +329,99 @@ public class Observable {
         keeps its own.
 
         @param other the Observable object to which observers are handed over
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create both objects (since
+        DataProvider 3.70); also if this object was created for sandboxed code that did not create the other one,
+        whoever calls the method: use @ref handoverObserversOf() for such objects
     */
     handoverObservers(Observable other) {
-        if (other == self) {
+        Observable::handoverObserversOf(self, other);
+    }
+
+    #! Hands the observers of one Observable object over to another one
+    /** As @ref handoverObservers(), but only the calling code decides if it may change the two objects, not the
+        sandbox that the source object was created for
+
+        @param source the object whose observers are handed over
+        @param target the object that gets them
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create both objects
+
+        @since DataProvider 3.71
+    */
+    static handoverObserversOf(Observable source, Observable target) {
+        if (source == target) {
             return;
         }
+        SandboxManager::checkObjectOwnedByCaller(source, "hand over the observers of");
+        SandboxManager::checkObjectOwnedByCaller(target, "replace the observers of");
         # the map has no value if no observer was ever registered or after an earlier handover
-        if (*hash<string, hash<ObserverEventInfo>> observers = remove observer_map) {
-            other.observer_map = observers;
+        if (*hash<string, hash<ObserverEventInfo>> observers = remove source.observer_map) {
+            target.stopped_observers = remove source.stopped_observers ?? {};
+            target.observer_map = observers;
         }
+    }
+
+    #! Removes the observers of the calling code if other code still has an observer registered
+    /** For subclasses that sandboxed code can be lent, whose call to stop the events then ends only its own
+        observation.  An observer belongs to the code that created it, whoever registered it; see
+        @ref Qore::SandboxManager::isObjectOwnedByCaller().  An observer that was deleted does not count, nor does one
+        whose code stopped the events; see @ref setOwnObserversStopped().  An observer that another thread registers
+        during this call may not be seen.
+
+        @param others @ref True if other code depends on the events in another way
+
+        @return @ref True if other code depends on the events; if not, nothing is changed
+
+        @since DataProvider 3.70
+    */
+    private final bool leaveOtherObservers(bool others = False) {
+        list<string> own = ();
+        foreach hash<auto> i in (observer_map.pairIterator()) {
+            *object observer = getRegisteredObject(i.value);
+            if (!observer || SandboxManager::isObjectOwnedByCaller(observer)) {
+                own += i.key;
+            } else if (!stopped_observers{i.key}) {
+                others = True;
+            }
+        }
+        if (others) {
+            map removeObserver($1), own;
+        }
+        return others;
+    }
+
+    #! Notes that the calling code stopped the events for its observers, or that it starts them again
+    /** The observers stay registered and get events that other code starts, but they do not keep the events going for
+        other code; see @ref leaveOtherObservers() and @ref hasListeners().  An observer that is registered again needs
+        the events again.
+
+        @param stopped @ref True if the calling code stops the events, @ref False if it starts them
+        @param only only for these observers, as an earlier call returned them: to undo that call after an error
+
+        @return the observers for which this call changed something
+
+        @since DataProvider 3.70
+    */
+    private final list<string> setOwnObserversStopped(bool stopped, *list<string> only) {
+        list<string> changed = ();
+        foreach string key in (only ?? keys observer_map) {
+            *hash<ObserverEventInfo> info = observer_map{key};
+            if (!info || (stopped_observers{key} ?? False) == stopped) {
+                continue;
+            }
+            *object observer = getRegisteredObject(info);
+            if (!observer || !SandboxManager::isObjectOwnedByCaller(observer)) {
+                continue;
+            }
+            if (stopped) {
+                stopped_observers{key} = True;
+            } else {
+                remove stopped_observers{key};
+            }
+            changed += key;
+        }
+        return changed;
     }
 
     #! Registers observer events
@@ -375,6 +521,11 @@ class ObserverWrapper inherits Observer {
                 variant_list.size() == 1 ? "" : "s", desc);
         }
         self.obj = obj;
+    }
+
+    # returns the wrapped object, if it was not deleted
+    *object getObserver() {
+        return obj;
     }
 
     # calls the wrapped object's update method

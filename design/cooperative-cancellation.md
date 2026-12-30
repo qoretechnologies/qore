@@ -1636,8 +1636,8 @@ conditions.
 | `clear_all_program_thread_local_data()` | worker recycling (backstop for both pools) | no |
 | `ThreadPoolThread::worker()`, before `task->run()` | `ThreadPool`: a request made while no task ran | no |
 | `ThreadPoolThread::worker()`, after the task's `handleExceptions()` | `ThreadPool` tasks | no |
-| `QoreCallDispatcher::workerLoop()`, before the dispatch | async I/O: a request made while no item ran | no |
-| `QoreCallDispatcher::workerLoop()`, after the dispatch | async I/O work items | no |
+| `QoreCallDispatchLane::workerLoop()`, before the dispatch | async I/O: a request made while no item ran | no |
+| `QoreCallDispatchLane::workerLoop()`, after the dispatch | async I/O work items | no |
 
 Each site also releases the [cancellation scopes](#cancellation-scopes) linked since the task began (all of them at a
 `terminating` site); `clear_thread_cancel()` never does.

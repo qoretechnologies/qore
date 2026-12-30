@@ -1,0 +1,109 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  The persistent sessions of the host's handlers do not depend on who loaded the HttpServer module first: here a
+    restricted Program does, so this script requires neither that module nor one that uses it.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class RestHandlerSessionLoadOrderTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the limit of a response: the first request takes the code into use
+const FirstUseLimit = 300s;
+
+const LoaderSource = "%modern
+bool sub load() {
+    load_module('HttpServer');
+    return SandboxManager::isRestricted();
+}
+";
+
+const ServerSource = "%modern
+%requires HttpServer
+hash<auto> sub start_server(Queue closed) {
+    HttpServer server(<HttpServerOptionInfo>{});
+    AbstractHttpRequestHandler handler = make_record_handler(closed);
+    server.setHandler('rest', '/', NOTHING, handler);
+    server.setDefaultHandler('rest', handler);
+    int port = server.addListener(<HttpListenerOptionInfo>{'node': '127.0.0.1', 'service': 0}).port;
+    server.waitForAsyncIo();
+    return {'server': server, 'port': port};
+}
+";
+
+class RestHandlerSessionLoadOrderTest inherits QUnit::Test {
+    private {
+        #! the Programs, which are never deleted
+        Program loader;
+        Program host;
+    }
+
+    constructor() : Test("RestHandlerSessionLoadOrder", "1.0", \ARGV) {
+        addTestCase("a session of the host if restricted code loaded the server's module first", \sessionTest());
+
+        # no Program may be deleted before the server's threads have released the objects of its classes: exit() ends
+        # the process without deleting the Programs, also after a failure or an exception
+        int rc = 1;
+        try {
+            rc = main();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+        }
+        flush();
+        exit(rc);
+    }
+
+    #! returns the status, and the name, the thread and the persistence of the class that answered
+    private list<auto> get(Socket s, string path) {
+        s.send("GET /" + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/x-yaml\r\n\r\n");
+        hash<auto> hdr = s.readHTTPHeader(FirstUseLimit);
+        string body = s.recv(hdr."content-length".toInt(), HangGuard);
+        *list<*string> l = (body =~ x/([a-z0-9]+) ([0-9]+) (True|False)/);
+        return l ? (hdr.status_code, l[0], l[1].toInt(), l[2] == "True") : (hdr.status_code, body);
+    }
+
+    sessionTest() {
+        assertFalse(exists get_module_hash().HttpServer, "nobody has loaded the module before");
+        # code that may read the module files and use the network, but not every API
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
+        loader = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        loader.setSandboxManager(sm);
+        loader.parse(LoaderSource, "loader");
+        assertTrue(loader.callFunction("load"), "restricted code has loaded it");
+        assertTrue(exists get_module_hash().HttpServer, "the module is loaded");
+
+        host = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        foreach string name in ("RestHandlerPersistentSessionOwner.q", "RestHandlerSessionRecord.q") {
+            host.parsePending(ReadOnlyFile::readTextFile(get_script_dir() + name), name);
+        }
+        host.parsePending(ServerSource, "server");
+        # a Program is parsed only once: the sources are committed together
+        host.parseCommit();
+        Queue closed();
+        hash<auto> env = host.callFunction("start_server", closed);
+        on_exit env.server.stop();
+        Socket s();
+        s.connect("127.0.0.1:" + env.port, HangGuard);
+        on_exit s.close();
+        list<auto> r = get(s, "own?action=begin");
+        assertEq((200, "own", True), (r[0], r[1], r[3]), "the class opens a session");
+        int tid = r[2];
+        assertEq((200, "own", tid, True), get(s, "own"), "the next request is in the session");
+        assertEq((200, "root", tid, True), get(s, ""), "a request for the handler itself, too");
+        assertEq(0, closed.size(), "the session has not ended");
+        s.close();
+        assertEq(tid, closed.get(HangGuard), "the session ends with its connection");
+    }
+}

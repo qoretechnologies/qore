@@ -3559,9 +3559,9 @@ static int qore_socket_object_exec_quic_flush(QoreSocketObject* s, int64_t sessi
     return qore_socket_object_exec_poll_no_output(s, poller.release(), -1, owner_name, "done", xsink);
 }
 
-static int qore_socket_object_exec_shutdown(QoreSocketObject* s, ExceptionSink* xsink, bool write_only = false) {
+static int qore_socket_object_exec_shutdown_write(QoreSocketObject* s, ExceptionSink* xsink) {
     s->ref();
-    SocketShutdownPollOperation* shutdown_poller = new SocketShutdownPollOperation(s, write_only);
+    SocketShutdownWritePollOperation* shutdown_poller = new SocketShutdownWritePollOperation(s);
     ReferenceHolder<SocketPollOperationBase> poller(shutdown_poller, xsink);
     if (*xsink) {
         return -1;
@@ -5924,17 +5924,13 @@ int QoreSocketObject::close() {
 }
 
 int QoreSocketObject::shutdown() {
-    ExceptionSink xsink;
-    int rc = qore_socket_object_exec_shutdown(this, &xsink);
-    if (xsink) {
-        xsink.clear();
-        return -1;
-    }
-    return rc;
+    // the lock of this object is not taken: another thread can hold it in a call that the shutdown ends (see
+    // QoreSocket::shutdown())
+    return priv->socket->shutdown();
 }
 
 int qore_socket_object_private::shutdownWrite(ExceptionSink* xsink) {
-    return qore_socket_object_exec_shutdown(so, xsink, true);
+    return qore_socket_object_exec_shutdown_write(so, xsink);
 }
 
 int QoreSocketObject::shutdownSSL(ExceptionSink* xsink) {
@@ -6657,146 +6653,6 @@ int qore_socket_object_private::flushHttp2PendingDataNonBlocking(ExceptionSink* 
     return h2->sendPendingData(0, xsink);
 }
 
-//! Lightweight I/O-thread flush operation for pending HTTP/2 server output (qore#9967)
-/** Submitted when Http2PollOperationPriv completes a request (REQUEST_READY) while nghttp2 still has output
-    that the socket did not accept (SOCK_POLLOUT / SOCK_POLLIN).  Runs on the same I/O thread as the connection
-    without claiming Socket non-blocking ownership, and ends as soon as the socket has accepted all pending
-    output, the owning Http2PollOperation is aborted/closed (shared cancellation flag), or the session/socket closes.
-
-    Note: this helper has no send-rate or stall limit of its own; it waits on the socket until the pending output is
-    accepted, the socket or session closes, or the owning operation aborts it.
-*/
-class QoreSocketObjectHttp2SessionFlushPollOperation : public SocketPollOperationBase {
-public:
-    DLLLOCAL QoreSocketObjectHttp2SessionFlushPollOperation(QoreSocketObject* s, int initial_events,
-            std::shared_ptr<std::atomic<bool>> cancelled)
-            : sock(s), initial_events(initial_events), cancelled(std::move(cancelled)) {
-        sock->ref();
-    }
-
-    DLLLOCAL ~QoreSocketObjectHttp2SessionFlushPollOperation() {
-        if (sock) {
-            ExceptionSink xsink;
-            sock->deref(&xsink);
-        }
-    }
-
-    DLLLOCAL bool goalReached() const override {
-        return done;
-    }
-
-    DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override {
-        if (done || (cancelled && cancelled->load(std::memory_order_acquire))) {
-            done = true;
-            return nullptr;
-        }
-        if (initial_events) {
-            int ev = initial_events;
-            initial_events = 0;
-            return getSocketPollInfoHash(xsink, ev);
-        }
-        Http2SessionPtr h2 = qore_socket_object_get_h2_session(sock);
-        if (!h2 || (!h2->hasPendingData() && !h2->wantWrite())) {
-            done = true;
-            return nullptr;
-        }
-        int srv = h2->sendPendingData(0, xsink);
-        if (*xsink) {
-            // The connection's main Http2PollOperation owns connection error reporting; end this helper cleanly.
-            xsink->clear();
-            done = true;
-            return nullptr;
-        }
-        if (srv < 0) {
-            done = true;
-            return nullptr;
-        }
-        if (srv > 0) {
-            int ev = srv & (SOCK_POLLIN | SOCK_POLLOUT);
-            if (ev) {
-                return getSocketPollInfoHash(xsink, ev);
-            }
-        }
-        // sendPendingData() may return 0 after writing a bounded batch while more output remains in send_buffer
-        // or nghttp2 (e.g., streaming responses); keep waiting for writability until all pending output is taken.
-        if (h2->hasPendingData() || h2->wantWrite()) {
-            return getSocketPollInfoHash(xsink, SOCK_POLLOUT);
-        }
-        done = true;
-        return nullptr;
-    }
-
-    DLLLOCAL void abort(ExceptionSink* xsink) override {
-        done = true;
-    }
-
-    DLLLOCAL QoreValue getOutput() const override {
-        return QoreValue();
-    }
-
-    DLLLOCAL bool handleCompletion(bool canceled, const QoreHashNode* ex_hash, ExceptionSink* xsink) override {
-        return true;
-    }
-
-    DLLLOCAL const char* getStateImpl() const override {
-        return done ? "flushed" : "flushing";
-    }
-
-private:
-    QoreSocketObject* sock;
-    int initial_events;
-    std::shared_ptr<std::atomic<bool>> cancelled;
-    bool done = false;
-};
-
-void qore_socket_object_private::submitHttp2SessionFlushOnIoThread(int initial_events,
-        std::shared_ptr<std::atomic<bool>> cancelled) {
-    initial_events &= (SOCK_POLLIN | SOCK_POLLOUT);
-    if (!initial_events || (cancelled && cancelled->load(std::memory_order_acquire))) {
-        return;
-    }
-    AsyncIoControllerPriv* ctrl = qore_current_async_io_controller();
-    if (!ctrl) {
-        return;
-    }
-
-    ExceptionSink flush_xsink;
-    ReferenceHolder<QoreObject> sock_obj(qore_socket_object_make_pollable_wrapper(so), &flush_xsink);
-    if (flush_xsink || !sock_obj) {
-        flush_xsink.clear();
-        return;
-    }
-    ReferenceHolder<QoreObject> op_obj(
-        qore_socket_object_make_poll_op(*sock_obj,
-            new QoreSocketObjectHttp2SessionFlushPollOperation(so, initial_events, std::move(cancelled)),
-            "flushed", &flush_xsink),
-        &flush_xsink);
-    if (flush_xsink || !op_obj) {
-        flush_xsink.clear();
-        return;
-    }
-
-    std::string key("Http2Session::flush:");
-    key += so->getUniqueHash();
-
-    ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, &flush_xsink),
-        &flush_xsink);
-    qore_hash_private::setKeyValueAsStored(**info, "sock", sock_obj->objectRefSelf(), &flush_xsink);
-    qore_hash_private::setKeyValueAsStored(**info, "spop", op_obj->objectRefSelf(), &flush_xsink);
-    info->setKeyValue("owner", new QoreStringNode(key), &flush_xsink);
-    info->setKeyValue("key", new QoreStringNode(key), &flush_xsink);
-    info->setKeyValue("to", -1, &flush_xsink);
-    if (flush_xsink) {
-        flush_xsink.clear();
-        return;
-    }
-
-    ReferenceHolder<QoreObject> rq(ctrl->submit(nullptr, info.release(), true, &flush_xsink), &flush_xsink);
-    if (flush_xsink) {
-        flush_xsink.clear();
-    }
-}
-
 int QoreSocketObject::submitHttp2Ping(ExceptionSink* xsink) {
     SocketSyncPoll::assertNotOnIoThread("Socket", "submitHttp2Ping", xsink);
     if (*xsink) {
@@ -7329,6 +7185,14 @@ bool qore_socket_object_private::dbgTakeAcceptSetupError() {
     return false;
 }
 
+void qore_socket_object_private::dbgForceTlsTransportWriteError(int err) {
+    qore_socket_private::get(*priv->socket)->dbg_tls_transport_write_error.store(err, std::memory_order_release);
+}
+
+void qore_socket_object_private::dbgForceTlsTicketWriteError(int err) {
+    qore_socket_private::get(*priv->socket)->dbg_tls_ticket_write_error.store(err, std::memory_order_release);
+}
+
 void qore_socket_object_private::dbgForceStagedWriteFailure() {
     qore_socket_private::get(*priv->socket)->dbg_force_staged_write_failure.store(true, std::memory_order_release);
 }
@@ -7666,6 +7530,8 @@ bool QoreSocketObject::pendingHttpChunkedBody() const {
 
 void QoreSocketObject::setSslVerifyMode(int mode) {
     ExceptionSink xsink;
+    // the caller cannot see that the setting was not made (see QoreSocket::setSslVerifyMode())
+    QoreCancelDeferralHelper cdh;
     qore_socket_object_private(this).setSslVerifyMode(mode, &xsink);
     if (xsink) {
         xsink.clear();
@@ -7709,6 +7575,7 @@ int qore_socket_object_private::getSslVerifyModeSetting(ExceptionSink* xsink) {
 
 void QoreSocketObject::acceptAllCertificates(bool accept_all) {
     ExceptionSink xsink;
+    QoreCancelDeferralHelper cdh;
     qore_socket_object_private(this).acceptAllCertificates(accept_all, &xsink);
     if (xsink) {
         xsink.clear();
@@ -7744,6 +7611,7 @@ bool QoreSocketObject::getAcceptAllCertificates() const {
 
 bool QoreSocketObject::captureRemoteCertificates(bool set) {
     ExceptionSink xsink;
+    QoreCancelDeferralHelper cdh;
     int rc = qore_socket_object_exec_setup(this, new SocketSetupPollOperation(&xsink, this,
         SocketSetupPollOperation::ConfigAction::CaptureRemoteCertificates, set), "captureRemoteCertificates",
         "done", &xsink);

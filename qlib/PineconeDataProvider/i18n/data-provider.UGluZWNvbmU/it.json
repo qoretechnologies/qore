@@ -415,12 +415,12 @@
           "message": "Campi"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.field.ZmllbGRz.short_desc": {
-          "source": "A map of field names to their configurations",
+          "source": "A map of field names to field configurations",
           "message": "Una mappa di nomi di campo alle loro configurazioni"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.field.ZmllbGRz.desc": {
-          "source": "A map of field names to their configurations. Field names must be unique, non-empty strings of at most 64 bytes and must not start with `$`, which introduces a filter operator.\nNames starting with `_` are reserved: this covers `_id`, `_values`, `_sparse_values`, and every other underscore-prefixed name. Two reserved names are accepted, and only as the whole schema: `_values` (type `dense_vector`) and/or `_sparse_values` (type `sparse_vector`) with no other fields. Such a schema creates a classic vector index, which is read and written through the vectors API rather than the documents API — the same index that earlier API versions created from `dimension`, `metric`, and `vector_type`. Reserved fields do not accept a `description`. Any other field named with a leading `_`, or a reserved field combined with other fields, is rejected.\nThe map may not be empty: a schema with no fields is rejected with `Schema must contain at least one of the following field types: dense_vector, sparse_vector, string with full_text_search`.",
-          "message": "Una mappa di nomi di campo alle loro configurazioni. I nomi dei campi devono essere stringhe uniche, non vuote, di massimo 64 byte e non devono iniziare con `$`, che introduce un operatore di filtro.\nI nomi che iniziano con `_` sono riservati: questo copre `_id`, `_values`, `_sparse_values` e ogni altro nome con prefisso sottolineato. Sono accettati due nomi riservati, e solo come schema completo: `_values` (tipo `dense_vector`) e/o `_sparse_values` (tipo `sparse_vector`) senza altri campi. Uno schema di questo tipo crea un indice vettoriale classico, che viene letto e scritto tramite l'API vettori invece dell'API documenti – lo stesso indice creato dalle versioni precedenti dell'API da `dimension`, `metric` e `vector_type`. I campi riservati non accettano un `description`. Qualsiasi altro campo con prefisso `_` o un campo riservato combinato con altri campi viene rifiutato.\nLa mappa non può essere vuota: uno schema senza campi viene rifiutato con `Schema must contain at least one of the following field types: dense_vector, sparse_vector, string with full_text_search`."
+          "source": "A map of field names to field configurations. Names are at most 64 bytes and can't start with `$`. Names starting with `_` are reserved; to create a vector index with the reserved `_values` and `_sparse_values` fields, see [Adopt the Documents API](https://docs.pinecone.io/guides/index-data/adopt-the-documents-api#what-this-means-for-your-existing-code).",
+          "message": "Una mappa di nomi di campo alle loro configurazioni. I nomi possono contenere al massimo 64 byte e non possono iniziare con `$`. I nomi che iniziano con `_` sono riservati. Per creare un indice vettoriale con i campi riservati `_values` e `_sparse_values`, consultare [Adopt the Documents API](https://docs.pinecone.io/guides/index-data/adopt-the-documents-api#what-this-means-for-your-existing-code)."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.display_name": {
           "source": "Deployment",
@@ -443,8 +443,8 @@
           "message": "Il cloud pubblico su cui ospitare l'indice"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzNkY2M2OGNmMmZlYzdlMWM0YTU5N2E5M2NkMTdlMDVjMGE4YWRjNGY2NDFlOThkY2UwYTUyNzQ4MjgyNjE1ZWI.field.Y2xvdWQ.desc": {
-          "source": "The public cloud where the index is hosted.\nPossible values: `gcp`, `aws`, or `azure`.",
-          "message": "La cloud pubblica in cui è ospitato l'indice.\nValori possibili: `gcp`, `aws` o `azure`."
+          "source": "The public cloud where the index is hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "Il cloud pubblico in cui è ospitato l'indice.\n\nValori possibili: `gcp`, `aws` o `azure`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzNkY2M2OGNmMmZlYzdlMWM0YTU5N2E5M2NkMTdlMDVjMGE4YWRjNGY2NDFlOThkY2UwYTUyNzQ4MjgyNjE1ZWI.field.Y2xvdWQ.allowed-value.c3RyaW5nOmF3cw.display_name": {
           "source": "AWS",
@@ -663,8 +663,8 @@
           "message": "Lettura su richiesta o nodi di lettura dedicati"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type` e `dedicated.scaling` devono essere specificati."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type`, `dedicated.scaling` e `dedicated.manual` devono essere specificati."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -691,7 +691,7 @@
           "message": "Configurazione per capacità di lettura dedicata"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "Configurazione per capacità di lettura dedicata. Vedere [questa guida](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) per ulteriori dettagli su come configurare la capacità di lettura dedicata."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6UmVhZENhcGFjaXR5RGVkaWNhdGVkQ29uZmlnIzNlNzVkODkxZjE5NTA5NTFkNTdmYTFkNTIwZWFlOGEyOWEzZGM0ZjhlNDQ1NWExMWY5NTllNDJjYzQzMGE4MWQ.field.bWFudWFs.display_name": {
@@ -763,8 +763,8 @@
           "message": "Lettura su richiesta o nodi di lettura dedicati"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type` e `dedicated.scaling` devono essere specificati."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type`, `dedicated.scaling` e `dedicated.manual` devono essere specificati."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -815,8 +815,8 @@
           "message": "Il cloud pubblico su cui ospitare l'indice"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.Y2xvdWQ.desc": {
-          "source": "The public cloud where you would like your index hosted.\nPossible values: `gcp`, `aws`, or `azure`.",
-          "message": "Il cloud pubblico su cui desideri ospitare l'indice.\nValori possibili: `gcp`, `aws` o `azure`."
+          "source": "The public cloud where you would like your index hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "Il cloud pubblico su cui desideri ospitare l'indice.\n\nValori possibili: `gcp`, `aws` o `azure`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.Y2xvdWQ.allowed-value.c3RyaW5nOmF3cw.display_name": {
           "source": "AWS",
@@ -1039,8 +1039,8 @@
           "message": "Una mappa di nomi di campi di metadati alle loro configurazioni"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.field.ZmllbGRz.desc": {
-          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
-          "message": "Una mappa di nomi di campi di metadati alle loro configurazioni. Il nome del campo deve essere un nome di campo di metadati valido. Il nome del campo deve essere unico. È possibile dichiarare al massimo 50 campi.\nI nomi dei campi non possono iniziare con `$`, che introduce un operatore di filtro. Quando dichiarati alla creazione dell'indice, i nomi che iniziano con `_` vengono inoltre rifiutati (riservati per uso interno)."
+          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\n\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
+          "message": "Una mappa di nomi di campi di metadati alle loro configurazioni. Il nome del campo deve essere un nome di campo di metadati valido. Il nome del campo deve essere unico. È possibile dichiarare al massimo 50 campi.\n\nI nomi dei campi non possono iniziare con `$`, che introduce un operatore di filtro. Quando dichiarati alla creazione dell'indice, i nomi che iniziano con `_` vengono inoltre rifiutati (riservati per uso interno)."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.display_name": {
           "source": "Read capacity",
@@ -1063,8 +1063,8 @@
           "message": "Lettura su richiesta o nodi di lettura dedicati"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type` e `dedicated.scaling` devono essere specificati."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type`, `dedicated.scaling` e `dedicated.manual` devono essere specificati."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1091,7 +1091,7 @@
           "message": "Configurazione per capacità di lettura dedicata"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "Configurazione per capacità di lettura dedicata. Vedere [questa guida](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) per ulteriori dettagli su come configurare la capacità di lettura dedicata."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTpSZWFkQ2FwYWNpdHlEZWRpY2F0ZWRDb25maWcjM2U3NWQ4OTFmMTk1MDk1MWQ1N2ZhMWQ1MjBlYWU4YTI5YTNkYzRmOGU0NDU1YTExZjk1OWU0MmNjNDMwYTgxZA.field.bWFudWFs.display_name": {
@@ -1163,8 +1163,8 @@
           "message": "Lettura su richiesta o nodi di lettura dedicati"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type` e `dedicated.scaling` devono essere specificati."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type`, `dedicated.scaling` e `dedicated.manual` devono essere specificati."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1363,8 +1363,8 @@
           "message": "Lettura su richiesta o nodi di lettura dedicati"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type` e `dedicated.scaling` devono essere specificati."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type`, `dedicated.scaling` e `dedicated.manual` devono essere specificati."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1731,8 +1731,8 @@
           "message": "Un nome per l'indice ripristinato"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.desc": {
-          "source": "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n",
-          "message": "Il nome dell'indice. Il nome della risorsa deve avere da 1 a 45 caratteri, iniziare e terminare con un carattere alfanumerico e contenere solo caratteri alfanumerici minuscoli o «-».\n"
+          "source": "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.",
+          "message": "Il nome dell'indice. Il nome della risorsa deve avere da 1 a 45 caratteri, iniziare e terminare con un carattere alfanumerico e contenere solo caratteri alfanumerici minuscoli o «-»."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
           "source": "Deletion protection",
@@ -1795,8 +1795,8 @@
           "message": "Lettura su richiesta o nodi di lettura dedicati"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type` e `dedicated.scaling` devono essere specificati."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type`, `dedicated.scaling` e `dedicated.manual` devono essere specificati."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1823,7 +1823,7 @@
           "message": "Configurazione per capacità di lettura dedicata"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "Configurazione per capacità di lettura dedicata. Vedere [questa guida](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) per ulteriori dettagli su come configurare la capacità di lettura dedicata."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p5YjIwdFltRmphM1Z3OlJlYWRDYXBhY2l0eURlZGljYXRlZENvbmZpZyMzZTc1ZDg5MWYxOTUwOTUxZDU3ZmExZDUyMGVhZThhMjlhM2RjNGY4ZTQ0NTVhMTFmOTU5ZTQyY2M0MzBhODFk.field.bWFudWFs.display_name": {
@@ -1895,8 +1895,8 @@
           "message": "Lettura su richiesta o nodi di lettura dedicati"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type` e `dedicated.scaling` devono essere specificati."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "La modalità dell'indice. Valori possibili: `OnDemand` o `Dedicated`. Predefinito: `OnDemand`. Se impostato su `Dedicated`, `dedicated.node_type`, `dedicated.scaling` e `dedicated.manual` devono essere specificati."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1913,6 +1913,86 @@
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOkRlZGljYXRlZA.desc": {
           "source": "Reads are served by dedicated nodes, for a predictable workload.  Requires `node_type` and `scaling` beside it.",
           "message": "Le letture vengono gestite da nodi dedicati, per un carico di lavoro prevedibile. Richiede `node_type` e `scaling` oltre a questo."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.display_name": {
+          "source": "Deployment",
+          "message": "Distribuzione"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.short_desc": {
+          "source": "Where to create the index",
+          "message": "Dove creare l’indice"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.desc": {
+          "source": "Where to create the index. Defaults to the cloud and region, or the BYOC environment, the backup was taken in.\n\n- `managed`: A serverless index in the given cloud and region. The cloud must match the backup's cloud.\n- `byoc`: A BYOC index. The environment must be the one the backup was taken in.",
+          "message": "Dove creare l’indice. Per impostazione predefinita si usano il cloud e la regione o l’ambiente BYOC in cui è stato creato il backup.\n\n- `managed`: Un indice serverless nel cloud e nella regione indicati. Il cloud deve coincidere con quello del backup.\n- `byoc`: Un indice BYOC. L’ambiente deve essere quello in cui è stato creato il backup."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.display_name": {
+          "source": "Cloud",
+          "message": "Cloud"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.short_desc": {
+          "source": "The public cloud where the index is hosted",
+          "message": "Il cloud pubblico in cui è ospitato l'indice"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.desc": {
+          "source": "The public cloud where the index is hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "Il cloud pubblico in cui è ospitato l'indice.\n\nValori possibili: `gcp`, `aws` o `azure`."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.display_name": {
+          "source": "Deployment type",
+          "message": "Tipo distribuzione"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.short_desc": {
+          "source": "Identifies this as a managed (serverless) deployment",
+          "message": "Identifica questa distribuzione come distribuzione gestita (serverless)"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.desc": {
+          "source": "Identifies this as a managed (serverless) deployment. Must be `managed`.",
+          "message": "Identifica questa distribuzione come distribuzione gestita (serverless). Deve essere `managed`."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.allowed-value.c3RyaW5nOm1hbmFnZWQ.display_name": {
+          "source": "managed",
+          "message": "gestito"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.display_name": {
+          "source": "Region",
+          "message": "Regione"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.short_desc": {
+          "source": "The region where the index is hosted",
+          "message": "La regione in cui è ospitato l’indice"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.desc": {
+          "source": "The region where the index is hosted.",
+          "message": "La regione in cui è ospitato l’indice."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.display_name": {
+          "source": "Deployment type",
+          "message": "Tipo distribuzione"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.short_desc": {
+          "source": "Identifies this as a BYOC deployment",
+          "message": "Identifica questa distribuzione come BYOC"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.desc": {
+          "source": "Identifies this as a BYOC deployment. Must be `byoc`.",
+          "message": "Identifica questa distribuzione come BYOC. Deve essere `byoc`."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.allowed-value.c3RyaW5nOmJ5b2M.display_name": {
+          "source": "byoc",
+          "message": "byoc"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.display_name": {
+          "source": "Environment",
+          "message": "Ambiente"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.short_desc": {
+          "source": "The BYOC environment where the index is hosted",
+          "message": "Ambiente BYOC in cui è ospitato l'indice"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.desc": {
+          "source": "The BYOC environment where the index is hosted.",
+          "message": "Ambiente BYOC in cui è ospitato l'indice."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.display_name": {
           "source": "List backup schedules",
@@ -2375,8 +2455,8 @@
           "message": "Un nome per la nuova collection"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.desc": {
-          "source": "The name of the collection to be created. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n",
-          "message": "Il nome della collection da creare. Il nome della risorsa deve avere da 1 a 45 caratteri, iniziare e terminare con un carattere alfanumerico e contenere solo caratteri alfanumerici minuscoli o «-».\n"
+          "source": "The name of the collection to be created. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.",
+          "message": "Il nome della collection da creare. Il nome della risorsa deve avere da 1 a 45 caratteri, iniziare e terminare con un carattere alfanumerico e contenere solo caratteri alfanumerici minuscoli o «-»."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.display_name": {
           "source": "Source index",

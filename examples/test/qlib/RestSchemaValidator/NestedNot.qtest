@@ -1,0 +1,118 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires RestSchemaValidator
+
+%exec-class NestedNotTest
+
+#! A schema that throws an error for each value, accepts each value, or requires a property
+class TestSchema inherits AbstractComposableSchemaObject {
+    private {
+        *hash<auto> error;
+        *string property;
+    }
+
+    constructor(*hash<auto> error, *string property) {
+        self.error = error;
+        self.property = property;
+    }
+
+    #! Returns a schema that refuses what the given schema accepts
+    static TestSchema makeNot(TestSchema schema) {
+        TestSchema rv();
+        rv.notSchema = schema;
+        return rv;
+    }
+
+    string getPathLabel() {
+        return "path";
+    }
+
+    string getMethodLabel() {
+        return "method";
+    }
+
+    check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
+        if (error) {
+            throw error.err, error.desc;
+        }
+        if (property && !value.hasKey(property)) {
+            throw "SCHEMA-VALIDATION-ERROR", "the property is missing";
+        }
+        validateComposition(serialize, request, path, method, name, \value);
+    }
+
+    *AbstractSchemaObject getItems() {
+    }
+
+    *hash<string, AbstractSchemaObject> getProperties() {
+        return {};
+    }
+
+    AbstractDataField getField(string name, *string desc, bool required = True, *object rest, auto default_value) {
+        throw "TEST-ERROR", "not used";
+    }
+}
+
+#! A "not" in a "not" accepts what the inner schema accepts
+class NestedNotTest inherits QUnit::Test {
+    private {
+        const Invalid = "SCHEMA-VALIDATION-ERROR";
+    }
+
+    constructor() : Test("nested not", "1.0", \ARGV) {
+        addTestCase("levels", \levelTest());
+        addTestCase("other errors", \errorTest());
+        addTestCase("property without a value", \noValueTest());
+        set_return_value(main());
+    }
+
+    private string check(TestSchema schema) {
+        auto value = "a";
+        try {
+            schema.check(True, True, "/", "POST", "value", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        assertEq("a", value, "the value is not changed");
+        return "ok";
+    }
+
+    private levelTest() {
+        TestSchema accepting();
+        TestSchema refusing({"err": Invalid, "desc": "refused"});
+        for (int level = 1; level <= 4; ++level) {
+            accepting = TestSchema::makeNot(accepting);
+            refusing = TestSchema::makeNot(refusing);
+            assertEq(level % 2 ? Invalid : "ok", check(accepting), sprintf("accepted, %d levels", level));
+            assertEq(level % 2 ? "ok" : Invalid, check(refusing), sprintf("refused, %d levels", level));
+        }
+        # the text of the error decides nothing
+        assertEq("ok", check(TestSchema::makeNot(new TestSchema({"err": Invalid, "desc": "must not match 'a'"}))));
+    }
+
+    #! The class sends nothing itself, and checks the value as it is given
+    private noValueTest() {
+        TestSchema schema = TestSchema::makeNot(new TestSchema(NOTHING, "a"));
+        foreach bool serialize in (True, False) {
+            auto value = {"a": NOTHING};
+            assertThrows(Invalid, \schema.check(), (serialize, serialize, "/", "POST", "value", \value));
+            value = {"b": 1};
+            schema.check(serialize, serialize, "/", "POST", "value", \value);
+        }
+    }
+
+    private errorTest() {
+        foreach string err in ("TYPE-VALUE-ERROR", "SCHEMA-CHECK-LIMIT-ERROR", "THREAD-CANCELLED") {
+            TestSchema schema({"err": err, "desc": "error"});
+            for (int level = 1; level <= 3; ++level) {
+                schema = TestSchema::makeNot(schema);
+                assertEq(err, check(schema), sprintf("%d levels", level));
+            }
+        }
+    }
+}

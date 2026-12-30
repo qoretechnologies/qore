@@ -40,6 +40,12 @@ class AOTOverrideInliningTest inherits QUnit::Test {
             "wide:108/109/107,109/110/108,110/111/109,111/112/110,100/50/DIVISION-BY-ZERO:OiD::wide\n"
             "fwide:3.0/5.0/7.0,4.5/7.5/10.5,6.0/10.0/14.0,7.5/12.5/17.5,1.0/2.0/3.0\n"
             "throwing:DIVISION-BY-ZERO:OiThrow::div:50\n"
+            "no-int:8/RUNTIME-OVERLOAD-ERROR/8,9/RUNTIME-OVERLOAD-ERROR/9,21/RUNTIME-OVERLOAD-ERROR/21,"
+            "2/RUNTIME-OVERLOAD-ERROR/2,8/RUNTIME-OVERLOAD-ERROR/8\n"
+            "no-float:4.0/RUNTIME-OVERLOAD-ERROR/4.0,2.0/RUNTIME-OVERLOAD-ERROR/2.0,"
+            "4.0/RUNTIME-OVERLOAD-ERROR/4.0,2.0/RUNTIME-OVERLOAD-ERROR/2.0,"
+            "4.0/RUNTIME-OVERLOAD-ERROR/4.0\n"
+            "int-for-float:4.0,2.0,4.0,2.0,4.0\n"
             "final:OBJECT-ALREADY-DELETED:OBJECT-ALREADY-DELETED\nchild:9\nchild-loop:27\n"
             "override-inlining: ok\n";
 
@@ -125,7 +131,7 @@ printf(\"%d %d %d %d %d %d\\n\", before, c1 - c0, attached, c2 - c1, after, c3 -
 
         #! the functions whose calls have the guard of the overrides
         const Guarded = ("oiParam", "oiLocal", "oiTernary", "oiFloat", "oiLoop", "oiDeleted", "oiThrowing",
-            "oiRebind", "oiDeleteInLoop");
+            "oiRebind", "oiDeleteInLoop", "oiNoInt", "oiNoFloat", "oiIntForFloat");
         #! the functions with a loop, whose override branches read the overrides' classes once per invocation (#5578
         #! step 5a-3); the others check each override with the combined guard
         const Looped = {"oiLoop": True, "oiRebind": True, "oiDeleteInLoop": True};
@@ -136,6 +142,38 @@ printf(\"%d %d %d %d %d %d\\n\", before, c1 - c0, attached, c2 - c1, after, c3 -
         #! the functions whose calls have no guard of the overrides (a final method has no override, and its summary
         #! is not run for a typed receiver, which can hold a deleted object)
         const Unguarded = ("oiMany", "oiOverload", "oiFinalParam", "oiFinalLocal", "oiWide", "oiFWide", "oiOther");
+
+        #! a script whose call of an overridden float method gives it an int: the sum of an int and of a float variable
+        #! without a value, whose declared type is float.  It prints the results for the int 8 and for the float 8.0 and
+        #! the difference between the numbers of calls that bound their parameters (debug builds)
+        const OtherTypeScript = "%modern
+class H0 { float half(float v) { return v / 2.0; } }
+class H1 inherits H0 { float half(float v) { return v / 4.0; } }
+float sub call(H0 o, bool number) {
+    int a;
+    float b;
+    if (number) {
+        b = 8.0;
+    } else {
+        a = 8;
+    }
+    return o.half(a + b);
+}
+hash<string, auto> sub count(H0 o, bool number) {
+    for (int i = 0; i < 3; ++i) {
+        call(o, number);
+    }
+    int before = call_function(\"dbg_aot_stack_bound_calls\");
+    float sum = 0.0;
+    for (int i = 0; i < 10; ++i) {
+        sum += call(o, number);
+    }
+    return {\"sum\": sum, \"bound\": call_function(\"dbg_aot_stack_bound_calls\") - before};
+}
+hash<string, auto> with_int = count(new H1(), False);
+hash<string, auto> with_float = count(new H1(), True);
+printf(\"%y %y %d\\n\", with_int.sum, with_float.sum, with_int.bound - with_float.bound);
+";
     }
 
     constructor() : QUnit::Test("AOT override inlining", "1.0", \ARGV) {
@@ -146,6 +184,7 @@ printf(\"%d %d %d %d %d %d\\n\", before, c1 - c0, attached, c2 - c1, after, c3 -
         addTestCase("guards in the generated code and results of qcc executables", \executables());
         addTestCase("per-file objects import no override", \perFileObjects());
         addTestCase("native entries of methods that the runtime dispatches", \nativeEntries());
+        addTestCase("an argument of another type than the parameter", \otherType());
         set_return_value(main());
     }
 
@@ -363,5 +402,25 @@ printf(\"%d %d %d %d %d %d\\n\", before, c1 - c0, attached, c2 - c1, after, c3 -
         f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
         f.write(text);
         f.close();
+    }
+
+    #! an int given to the float parameter of an overridden method is bound by the ordinary call; the bound calls are
+    #! counted (a debug build)
+    otherType() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the bound calls are counted in a debug build");
+        }
+        TmpDir dir("qore-aot-other-type-");
+        string script = dir.path + "/other-type.qr";
+        writeFile(script, OtherTypeScript);
+        foreach string level in (("-O0", "-O3")) {
+            string exe = dir.path + "/other-type" + level;
+            string ir = compile(level + " --strip-source", exe, script);
+            assertRegex("call i32 @qore_rt_object_has_exact_aot_override_v1", body(ir, "call"), level + ": guard");
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env(), quote(exe)), NOTHING,
+                "QORE_JIT_TIMING=1");
+            assertEq("20.0 20.0 10\n", r.out, level);
+            assertEq(0, r.rc, level + ": exit status");
+        }
     }
 }

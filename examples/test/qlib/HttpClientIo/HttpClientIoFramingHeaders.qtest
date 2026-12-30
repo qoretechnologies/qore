@@ -42,6 +42,34 @@
 
 %exec-class HttpClientIoFramingHeadersTest
 
+#! An object with methods that have the names of pseudo-methods; they give another type and record their calls
+class NamedValue {
+    public {
+        Queue calls;
+        int code;
+    }
+
+    constructor(Queue calls, int code) {
+        self.calls = calls;
+        self.code = code;
+    }
+
+    int typeCode() {
+        calls.push("typeCode");
+        return code;
+    }
+
+    string type() {
+        calls.push("type");
+        return "other-name";
+    }
+
+    list<string> split(string sep) {
+        calls.push("split");
+        return ("close",);
+    }
+}
+
 #! Counts the requests it gets and reports their framing fields
 class FramingHandler inherits AbstractHttpRequestHandler {
     public {
@@ -122,6 +150,7 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
 
     constructor() : Test("HttpClientIoFramingHeadersTest", "1.0") {
         addTestCase("refused on every protocol", \testRefused());
+        addTestCase("an object with methods of its own as a value", \testObject());
         addTestCase("connection-specific fields on HTTP/2 and HTTP/3", \testMultiplexed());
         addTestCase("a name that is not a token is not given", \testNotToken());
         addTestCase("streamed bodies", \testStreaming());
@@ -180,6 +209,35 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             assertFalse(ex.desc =~ /zqvMARKERzqv/, label + ": the value is not given");
         }
         assertEq(before, handler.count.getCount(), label + ": nothing reaches the server");
+    }
+
+    testObject() {
+        foreach string protocol in (keys urls) {
+            HttpClientConnectionManager mgr = getManager(protocol);
+            on_exit mgr.closeAll();
+            foreach string field in ("X-H", "Host", "Content-Length", "Connection") {
+                foreach int code in (NT_STRING, NT_INT, NT_LIST) {
+                    Queue calls();
+                    NamedValue v(calls, code);
+                    foreach auto value in (v, ("ok", v)) {
+                        string label = sprintf("%s %s: an object that gives type code %d in a value of type %s",
+                            protocol, field, code, type(value));
+                        int before = handler.count.getCount();
+                        try {
+                            mgr.request(urls{protocol}, "GET", "/", {field: value});
+                            fail(label + ": no exception");
+                        } catch (hash<ExceptionInfo> ex) {
+                            assertEq("HTTPCLIENT-REQUEST-HEADER-ERROR", ex.err, label);
+                            assertTrue(ex.desc.find(sprintf("sent as text (type \"%s\",", type(value))) >= 0,
+                                label + ": " + ex.desc);
+                        }
+                        assertEq(before, handler.count.getCount(), label + ": no request is sent");
+                        assertEq(0, calls.size(), label + ": no method of the object is called");
+                        calls.clear();
+                    }
+                }
+            }
+        }
     }
 
     testRefused() {

@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.49
+%requires(reexport) DataProvider >= 3.71
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.21";
+    version = "2.22";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,26 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_22 RestSchemaValidator v2.22
+    - the limits of numbers and \c multipleOf are compared with all digits of a float; before, a float was rounded to
+      nine digits, so that a value just above a limit was accepted
+    - a date given as text is sent as a date, not as a time in the local time zone, and is checked against the
+      \c enum, \c pattern and length limits of the schema; a value that breaks them is refused instead of being sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/10257">issue 10257</a>)
+    - a value for the format \c byte is encoded only once if more than one schema of a composition has the format
+      (<a href="https://github.com/qoretechnologies/qore/issues/10255">issue 10255</a>)
+    - added @ref RestSchemaValidator::NotSchemaCheck "NotSchemaCheck",
+      @ref RestSchemaValidator::NotSchemaValue "NotSchemaValue" and
+      @ref RestSchemaValidator::NotSchemaAlternatives "NotSchemaAlternatives", with which the OpenApi3 and AsyncApi
+      modules evaluate a \c not by the text of its schema
+    - the types that sandboxed code builds from published schemas are kept for its %Program, up to 20,000 types and
+      fields and about one tenth of its memory limit: they were built again for each data provider until trusted code
+      had asked for them; they are frozen as the types that trusted code asks for are
+    - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the types
+      of published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every caller
+    - added
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runCallerBuild() "AbstractRestSchemaValidator::runCallerBuild()"
 
     @subsection restschemavalidator_2_21 RestSchemaValidator v2.21
     - the request body defaults of a REST client are checked without a call of a method of them
@@ -553,6 +573,13 @@ public namespace RestSchemaValidator {
     #! The views of the schemas that the thread runs code in (see AbstractRestSchemaValidator::runInView())
     thread_local *list<hash<auto>> rest_schema_views;
 
+    #! If the thread checks an alternative for an object, whose converted values are not sent: dates are checked there
+    #! as dates, and not as the text that is sent
+    thread_local *bool unsent_result;
+
+    #! The value that a \c "not" is about, for the next method that the thread calls (see NotSchemaValue::give())
+    thread_local *hash<auto> given_not_value;
+
     #! Thread-local staging cache for deferred type builds in an active catalog publication batch
     /** Scoped to the current thread's @ref DataProvider::DataProvider::getPublicationBatchId() "getPublicationBatchId()";
         cleared deterministically via @ref DataProvider::DataProvider::registerPublicationBatchCleanup()
@@ -561,6 +588,183 @@ public namespace RestSchemaValidator {
     */
     thread_local *int _rsv_batch_stage_id;
     thread_local *hash<string, hash<auto>> _rsv_batch_stage;
+
+    #! The types and fields that the caller of a type build in progress on this thread built earlier, by schema
+    /** Set only while a build of a published schema for a caller that cannot publish runs; see
+        AbstractRestSchemaValidator::keepCallerTypes()
+    */
+    thread_local *hash<string, CallerTypes> _rsv_caller_types;
+
+    #! @ref True while a nested type build that needsTypeBuild() asked for starts; see runTypeBuild()
+    thread_local *bool _rsv_nested_build_started;
+
+    #! The types and fields that a published schema keeps for one caller that cannot publish
+    /** The schema keeps the object in the per-%Program cache of the caller, whose code never gets it.  Its members are
+        read and changed only with the schema's type build lock held.
+    */
+    class CallerTypes {
+        private:internal {
+            #! The number of publications of the schema when the types were built
+            int publications = 0;
+            #! The number of the types and fields
+            int count = 0;
+            #! The types and fields by kind and key
+            hash<string, hash<auto>> types = {};
+        }
+
+        #! Prepares the object for a build
+        /** Types that were kept before trusted code published types of the schema are not used any more: a type built
+            from both would have two objects for the same schema object.
+
+            @param n the number of publications of the schema
+
+            @return the types that are not used any more; the caller releases them once it has released the type build
+            lock, as the release can run a destructor of the caller's code
+        */
+        *hash<string, hash<auto>> start(int n) {
+            if (publications == n) {
+                return;
+            }
+            *hash<string, hash<auto>> rv = types;
+            types = {};
+            count = 0;
+            publications = n;
+            return rv;
+        }
+
+        #! Returns a type or field, or @ref nothing
+        auto get(string kind, string key) {
+            return types{kind}{key};
+        }
+
+        #! Returns the number of the types and fields; can be called without the lock
+        int size() {
+            return count;
+        }
+
+        #! Adds the types and fields that a build wrote; adds nothing if there would be more than \a max
+        /** The hash is changed in place, and the references are opaque: with others, each assignment would search all
+            the types that are there for cycles, and no type refers to this object.  So the cost does not grow with
+            the number of the types.
+
+            @param writes the records of the writes of the build
+            @param max the largest number of types and fields
+        */
+        add(list<auto> writes, int max) {
+            list<hash<auto>> added = map $1, writes, $1.typeCode() == NT_HASH && exists $1.stage_kind
+                && exists $1.stage_key && exists $1.val && !exists types{$1.stage_kind}{$1.stage_key};
+            if (count + added.size() > max) {
+                return;
+            }
+            # all or none: a later build would else use a type without the types that it refers to
+            defer_thread_cancel(sub () {
+                foreach hash<auto> w in (added) {
+                    if (!exists types{w.stage_kind}{w.stage_key}) {
+                        types{w.stage_kind}{w.stage_key} @= w.val;
+                        ++count;
+                    }
+                }
+            });
+        }
+    }
+
+    #! One schema that keeps types for a caller that cannot publish
+    /** It keeps neither the types nor the schema alive.
+    */
+    class CallerSchema {
+        private:internal {
+            #! The types of the schema that are kept for the caller
+            *CallerTypes types;
+            #! The schema
+            *AbstractRestSchemaValidator schema;
+        }
+
+        constructor(CallerTypes types, AbstractRestSchemaValidator schema) {
+            self.types := types;
+            self.schema := schema;
+        }
+
+        #! Returns the types, or @ref nothing if they were released
+        *CallerTypes getTypes() {
+            return types;
+        }
+
+        #! Returns the schema, or @ref nothing if it ended
+        *AbstractRestSchemaValidator getSchema() {
+            return schema;
+        }
+    }
+
+    #! The schemas that keep types for one caller that cannot publish, for the limit of all of them together
+    /** Kept in the per-%Program cache of the caller, whose code never gets it.
+    */
+    class CallerSchemas {
+        private:internal {
+            Mutex lck();
+            #! The schemas in the order in which the caller first used them, by the hash of the object with the types
+            hash<string, CallerSchema> schemas = {};
+            #! Counts the changes after which the limit must be enforced
+            int changes = 1;
+            #! The value of changes for which the limit was last enforced to the end
+            int enforced = 1;
+        }
+
+        #! Says that types were added
+        setChanged() {
+            AutoLock al(lck);
+            ++changes;
+        }
+
+        #! Returns the number of the last change
+        int getChange() {
+            AutoLock al(lck);
+            return changes;
+        }
+
+        #! Says that the limit was enforced to the end for all changes up to the given one
+        setEnforced(int change) {
+            AutoLock al(lck);
+            enforced = change;
+        }
+
+        #! Returns @ref True if there was a change since the limit was last enforced to the end
+        bool isLimitPending() {
+            AutoLock al(lck);
+            return changes != enforced;
+        }
+
+        #! Adds a schema, if it is not there
+        add(CallerTypes types, AbstractRestSchemaValidator schema) {
+            string key = get_object_unique_hash(types);
+            AutoLock al(lck);
+            if (!schemas{key}) {
+                # types that were kept before and come back count again
+                if (types.size()) {
+                    ++changes;
+                }
+                schemas{key} = new CallerSchema(types, schema);
+            }
+        }
+
+        #! Returns the schemas by their keys
+        hash<string, CallerSchema> get() {
+            AutoLock al(lck);
+            return schemas;
+        }
+
+        #! Removes a schema
+        del(string key) {
+            AutoLock al(lck);
+            remove schemas{key};
+        }
+    }
+
+    #! Owns the types that a published schema keeps in the per-%Program caches for callers that cannot publish
+    /** An owner of its own, as the number of values is limited for each owner: the other types that the schema keeps
+        there under its own name do not take the place of these.  It holds nothing.
+    */
+    class CallerTypesOwner inherits AbstractObjectBase {
+    }
 
     #! Runs a closure that updates a cache of an object of the module, in an update scope if the object is shared
     /** A schema object or a schema that trusted code created is shared by every Program of the process (see
@@ -1077,7 +1281,7 @@ public namespace RestSchemaValidator {
         }
 
         private static number decimalBound(auto value) {
-            return value.typeCode() == NT_FLOAT ? number(value.toString()) : number(value);
+            return number(value.typeCode() == NT_FLOAT ? value.toStringRoundTrip() : value);
         }
         public {
             #! Maximum value constraint
@@ -1138,6 +1342,10 @@ public namespace RestSchemaValidator {
             */
             hash<string, bool> enumValues;
 
+            #! The date values of the enumeration of a schema for a date; a date that is sent is compared with them as a
+            #! date, as their text is not known
+            *list<auto> enumDates;
+
             #! Every value of the enumeration in declared order, when one of them is a list or a hash
             /** The values of an enumeration can be of any type, including arrays and objects
                 (<a href="https://tools.ietf.org/html/draft-fge-json-schema-validation-00#section-5.5.1">JSON Schema
@@ -1169,8 +1377,7 @@ public namespace RestSchemaValidator {
                 rv{exclusiveMin ? "exclusive_minimum" : "minimum"} = minimum;
             }
             if (multipleOf) {
-                # a float converted directly to a number carries its binary rounding error
-                rv.multiple_of = number(multipleOf.toString());
+                rv.multiple_of = decimalBound(multipleOf);
             }
             if (exists minLength) {
                 rv.min_length = minLength;
@@ -1207,6 +1414,9 @@ public namespace RestSchemaValidator {
     class UniqueValueKey {
         public {
             string key = "";
+
+            # if the value has a part that JSON does not have, such as a date
+            bool other = False;
         }
 
         private:internal {
@@ -1273,6 +1483,7 @@ public namespace RestSchemaValidator {
                     return;
                 }
             }
+            other = other || (value.typeCode() != NT_STRING && value.typeCode() != NT_BOOLEAN);
             key += value.type() + ":" + make_json(value);
         }
     }
@@ -1407,8 +1618,8 @@ public namespace RestSchemaValidator {
             }
         }
 
-        #! Returns True if date/date-time string values should be converted to date objects during serialization
-        /** Override to return False if date-time strings should be kept as-is during serialization */
+        #! Returns @ref True if a text for a \c date or \c date-time is checked and sent in the form of RFC 3339
+        /** Override to return @ref False if such a text is sent as it is, without a check */
         bool serializeDateTimeStrings() {
             return True;
         }
@@ -1424,7 +1635,7 @@ public namespace RestSchemaValidator {
                 }
                 checkArrayParam(serialize, request, items, path, method, name, \value);
             } else {
-                on_error rethrow $1.err, sprintf("%s (while checking parameter %y)", $1.desc, name);
+                on_error rethrow $1.err, sprintf("%s (while checking parameter %y)", $1.desc, name), $1.arg;
                 # SQL NULL and "no value" are the same thing to a REST schema, and a record-based data
                 # provider returns NULL for every unset column, so any API serving a value read from a
                 # database presents them.  NULL is a type of its own with no checkIntern() variant, so
@@ -1491,6 +1702,19 @@ public namespace RestSchemaValidator {
             checkPattern();
         }
 
+        #! Keeps the dates in the enumeration of a schema for a date
+        /** An unquoted date in a YAML document is a date value whose text is not known
+
+            @param format the format in the schema
+            @param values the values of the enumeration in the document
+        */
+        private setEnumDates(auto format, auto values) {
+            if (inlist(format, ("date", "date-time")) && values.typeCode() == NT_LIST) {
+                enumDates = select values, $1.typeCode() == NT_DATE;
+            }
+        }
+
+        #! Checks the text of a value
         private checkStringIntern(string path, string method, string name, string value) {
             string pl = getPathLabel();
             string ml = getMethodLabel();
@@ -1507,7 +1731,8 @@ public namespace RestSchemaValidator {
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the parameter string pattern "
                         "(pattern: %y)", name, pl, path, ml, method, pattern);
-            if ((enumValues || enumValueList) && !enumValues{value})
+            if ((enumValues || enumValueList) && !enumValues{value}
+                && (unsent_result || !(select enumDates, NotSchemaCheck::isSentDate(value, $1))))
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
                         name, pl, path, ml, method, enumValueList ?? keys enumValues);
@@ -1701,7 +1926,9 @@ public namespace RestSchemaValidator {
                             name, pl, path, ml, method, exclusiveMinValue);
             }
 
-            if ((enumValues || enumValueList) && !enumValues{value}) {
+            # the keys of the enumeration are the texts of its values, in which a float is rounded
+            number key = number(v.typeCode() == NT_FLOAT ? v.toString() : v);
+            if ((enumValues || enumValueList) && !enumValues{key}) {
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
                         name, pl, path, ml, method, enumValueList ?? keys enumValues);
@@ -1764,8 +1991,8 @@ public namespace RestSchemaValidator {
                     case "date":
                     case "date-time":
                         if (serializeDateTimeStrings()) {
-                            # issue #3847: with non-YAML serialization, this will always be a string
-                            value = date(v);
+                            # a text that is not a date is refused here
+                            value = unsent_result ? date(v) : NotSchemaCheck::getDateText(format, v);
                         }
                         break;
                 }
@@ -1822,15 +2049,8 @@ public namespace RestSchemaValidator {
                 } else {
                     switch (format) {
                         case "date":
-                            # https://xml2rfc.tools.ietf.org/public/rfc/html/rfc3339.html#anchor14
-                            value = v.format("YYYY-MM-DD");
-                            break;
                         case "date-time":
-                            # https://xml2rfc.tools.ietf.org/public/rfc/html/rfc3339.html#anchor14
-                            if (v.milliseconds() != 0)
-                                value = v.format("YYYY-MM-DDTHH:mm:SS.yZ");
-                            else
-                                value = v.format("YYYY-MM-DDTHH:mm:SSZ");
+                            value = NotSchemaCheck::formatDate(format, v);
                             break;
                         default:
                             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: parameters %y: cannot serialize a "
@@ -1866,6 +2086,7 @@ public namespace RestSchemaValidator {
         #! Validates the value against the schema definition
         private checkArrayParam(bool serialize, bool request, *AbstractSchemaObject items, string path, string method,
                 string name, reference<list<auto>> value) {
+            *NotSchemaValue not_value = NotSchemaValue::take(self).not_value;
             string pl = getPathLabel();
             string ml = getMethodLabel();
             if (exists maxItems && value.size() > maxItems) {
@@ -1887,7 +2108,12 @@ public namespace RestSchemaValidator {
 
             hash<string, bool> seen;
             foreach auto val in (\value) {
-                if (items) { items.check(serialize, request, path, method, name, \val); }
+                if (items) {
+                    if (not_value) {
+                        NotSchemaValue::give(items, not_value.getPart($#));
+                    }
+                    items.check(serialize, request, path, method, name, \val);
+                }
                 if (uniqueItems) {
                     string key = AbstractSchemaBaseValidator::uniqueValueKey(val);
                     if (seen{key}) {
@@ -2059,6 +2285,20 @@ public namespace RestSchemaValidator {
         abstract check(bool serialize, bool request, string path, string method,
             string name, reference<auto> value);
 
+        #! Returns a value as a \c "not" sees it: as it is received, or as this schema sends it
+        /** @param serialize if the value is sent
+            @param value the value, which another schema of a composition can have converted
+            @param before the value before any conversion in the key \c "value", and if it is in a request in the key
+            \c "request"
+
+            @return the value; an object if it is not known.  This method returns the value as it is given.
+
+            @since RestSchemaValidator 2.22
+        */
+        auto getNotValue(bool serialize, auto value, hash<auto> before) {
+            return value;
+        }
+
         #! Returns the items schema for arrays
         abstract *AbstractSchemaObject getItems();
 
@@ -2076,6 +2316,1163 @@ public namespace RestSchemaValidator {
         */
         abstract AbstractDataField getField(string name, *string desc, bool required = True, *object rest,
             auto default_value);
+    }
+
+    #! Decides if a value matches the schema of a \c not
+    /** The \c not refuses a value only if the value certainly matches the schema.  A schema is evaluated by its source,
+        with three results: the value matches, it does not match, or it is not decided, such as with a reference that is
+        not known here.
+
+        The value is read exactly as the text of the schema says, also where the check of a value outside of a \c not
+        reads it in another way:
+        - a property without a value is \c null and not missing
+        - a single value is not a list with one element
+        - an integral number such as 5.0 is an integer, except in OpenAPI 3.0, where an integer is a number without a
+          fraction or exponent part
+        - the values of an \c enum are compared as JSON values, not as texts
+        - it is not known here how a binary value is sent (as raw bytes or as base64 text), or a date value for which no
+          schema has a format; where the result depends on it, the value does not match, or the result is \c UnknownText
+        - a keyword that the version of the schema does not know is fulfilled by every value
+        - a received date value for which no schema has a format is judged by the texts that this module writes for it: as
+          a time and, at midnight in UTC, also as a day; the notation in the document is not known
+
+        A clear result wins in any order: a result is undecided only if the undecided part decides it.
+
+        No default value is used, no value is converted, and the value is not changed.  The caller gives the value as it
+        is received or sent; see @ref getSentValue() and @ref NotSchemaValue.
+
+        @since RestSchemaValidator 2.22
+    */
+    public class NotSchemaCheck {
+        public {
+            #! The results: the value does not match, it is not known if it matches, and it matches
+            const No = 0;
+            const Undecided = 1;
+            const Yes = 2;
+
+            #! The text of a date or of raw bytes in an object, which decides the result, is not known
+            const UnknownText = 3;
+        }
+
+        private:internal {
+            # the kinds of values
+            const Text = 1;
+            const Number = 2;
+            const Bool = 4;
+            const Null = 8;
+            const List = 16;
+            const Object = 32;
+            # a date is a text in JSON, whose characters depend on how it is written
+            const Date = 64;
+
+            const Kinds = {NT_STRING: Text, NT_INT: Number, NT_FLOAT: Number, NT_NUMBER: Number, NT_BOOLEAN: Bool,
+                NT_NOTHING: Null, NT_NULL: Null, NT_LIST: List, NT_HASH: Object, NT_DATE: Date, NT_BINARY: Text};
+
+            const TypeKinds = {"string": Text, "integer": Number, "number": Number, "boolean": Bool, "null": Null,
+                "array": List, "object": Object};
+
+            # the versions of the schemas: OpenAPI 3.0, OpenAPI 3.1 and AsyncAPI
+            const V30 = 256;
+            const V31 = 512;
+            const VAsync = 1024;
+            const All = V30|V31|VAsync;
+
+            # the versions that have each keyword and the kinds of values that it applies to; no kind for one that says
+            # nothing about valid values or that is evaluated with another one
+            const Keywords = {
+                "type": All, "enum": All, "const": All, "not": All, "allOf": All, "anyOf": All, "oneOf": All, "$ref": All,
+                "if": V31|VAsync, "$dynamicRef": V31,
+                "minLength": All|Text|Date, "maxLength": All|Text|Date, "pattern": All|Text|Date,
+                "format": All|Text|Number|Date,
+                "minimum": All|Number, "maximum": All|Number, "exclusiveMinimum": All|Number,
+                "exclusiveMaximum": All|Number, "multipleOf": All|Number,
+                "items": All|List, "minItems": All|List, "maxItems": All|List, "uniqueItems": All|List,
+                "contains": V31|VAsync|List, "minContains": V31, "maxContains": V31, "prefixItems": V31|List,
+                "additionalItems": VAsync|List, "unevaluatedItems": V31|List,
+                "properties": All|Object, "additionalProperties": All|Object, "required": All|Object,
+                "minProperties": All|Object, "maxProperties": All|Object, "patternProperties": V31|VAsync|Object,
+                "propertyNames": V31|VAsync|Object, "dependentRequired": V31|Object, "dependentSchemas": V31|Object,
+                "dependencies": VAsync|Object, "unevaluatedProperties": V31|Object, "discriminator": V30|V31|Object,
+                "then": V31|VAsync, "else": V31|VAsync, "$id": V31|VAsync, "$anchor": V31, "$dynamicAnchor": V31,
+                "title": All, "description": All, "default": All, "example": All, "examples": All, "deprecated": All,
+                "readOnly": All, "writeOnly": All, "externalDocs": All, "xml": V30|V31, "nullable": All,
+                "contentEncoding": V31|VAsync, "contentMediaType": V31|VAsync, "contentSchema": V31,
+                "$comment": V31|VAsync, "$schema": V31|VAsync, "$defs": V31, "definitions": VAsync,
+            };
+
+            # the form of a date and of a time in RFC 3339
+            const Formats = {
+                "date": "^\\d{4}-\\d\\d-\\d\\d\\z",
+                "date-time": "^\\d{4}-\\d\\d-\\d\\d[Tt]([01]\\d|2[0-3]):[0-5]\\d:([0-5]\\d|60)(\\.\\d+)?"
+                    + "([Zz]|[+-]([01]\\d|2[0-3]):[0-5]\\d)\\z",
+            };
+
+            ValueCheckAccess budget;
+            int start;
+
+            # the sources of the schemas that are referred to
+            hash<auto> schemas;
+
+            # see getResult()
+            int version;
+            bool request;
+
+            # the references that are being evaluated, with the number of parts of the value around the last use of each
+            hash<string, int> active = {};
+            int depth = 0;
+
+            # the number of schemas with an own identifier around the schema that is being evaluated
+            int own_ids = 0;
+
+            # the keywords that lead to the first one that is not decided
+            *string reason;
+
+            # if the value is received
+            bool received = False;
+
+            # the answer where it is not known how a value is sent, and if it was used
+            int unknown_answer = Undecided;
+            bool unknown_used = False;
+        }
+
+        private:internal constructor(ValueCheckAccess budget, int start, *hash<auto> schemas, bool openapi,
+                bool json_schema, bool request) {
+            self.budget = budget;
+            self.start = start;
+            self.schemas = schemas ?? {};
+            version = openapi ? (json_schema ? V31 : V30) : VAsync;
+            self.request = request;
+        }
+
+        #! Returns if a value matches a schema
+        /** @param budget the checks of the value, which the evaluation of each schema is counted in
+            @param schema the source of the schema
+            @param value the value, or a NotSchemaValue, which gets the reason if the result is \c Undecided
+            @param schemas the sources of the schemas that are referred to, by reference; see addSchemas()
+            @param openapi @ref True for an OpenAPI schema, @ref False for an AsyncAPI schema
+            @param json_schema @ref False if the keywords are those of OpenAPI 3.0: it has \c nullable, and ignores
+            all keywords beside a reference
+            @param request if the value is in a request
+
+            @return \c No, \c Undecided or \c Yes, or \c UnknownText for an object of an OpenAPI schema
+
+            @throw SCHEMA-CHECK-LIMIT-ERROR the check was ended; see @ref dataprovider_check_limit
+        */
+        static int getResult(ValueCheckAccess budget, auto schema, auto value, *hash<auto> schemas, bool openapi,
+                bool json_schema, bool request) {
+            *NotSchemaValue not_value = value instanceof NotSchemaValue ? value : NOTHING;
+            if (not_value) {
+                value = not_value.getValue();
+            }
+            int start = budget.enter(ValueCheckAccess::Counted);
+            on_exit budget.leave(ValueCheckAccess::Counted);
+            NotSchemaCheck check(budget, start, schemas, openapi, json_schema, request);
+            check.received = not_value && !not_value.isSent();
+            int rv = check.evaluate(schema, value);
+            if (rv == Undecided && check.unknown_used) {
+                # if one of the two answers decides the result, it depends on how the value is sent
+                foreach int answer in ((No, Yes)) {
+                    check.unknown_answer = answer;
+                    if (check.evaluate(schema, value) != Undecided) {
+                        return openapi && value.typeCode() == NT_HASH ? UnknownText : No;
+                    }
+                }
+            }
+            if (rv == Undecided && not_value) {
+                *string earlier = not_value.setUndecided();
+                not_value.setUndecided(earlier ?? check.reason ?? "not");
+            }
+            return rv;
+        }
+
+        #! Returns a text that names the keywords of a \c "not" that its version does not have, if there are any
+        static string getUnknownText(*hash<auto> schema, bool openapi, bool json_schema) {
+            int version = openapi ? (json_schema ? V31 : V30) : VAsync;
+            *list<string> unknown = select keys schema, !((Keywords{$1} ?? 0) & version) && $1 !~ /^x-/;
+            return unknown ? sprintf("; %s does not have these keywords, which refuse nothing: %y",
+                openapi ? (json_schema ? "OpenAPI 3.1" : "OpenAPI 3.0") : "AsyncAPI 3.0", unknown) : "";
+        }
+
+        #! Refuses a value for which it is not known if it matches a \c "not"
+        /** @param name the name of the value
+            @param reason the keywords that lead to the one that is not decided
+
+            @throw SCHEMA-VALIDATION-ERROR the value is refused; see getUndecided()
+        */
+        static nothing refuseUndecided(string name, string reason) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("it cannot be decided if the value for %y matches the 'not' schema, "
+                "because of %y in this schema", name, reason), {"undecided_not": reason};
+        }
+
+        #! Returns the reason if an error is that of refuseUndecided()
+        static *string getUndecided(hash<ExceptionInfo> ex) {
+            return ex.arg.typeCode() == NT_HASH && ex.arg.undecided_not.typeCode() == NT_STRING
+                ? ex.arg.undecided_not : NOTHING;
+        }
+
+        #! Returns a value that is no list or hash as the check of a schema sends it
+        /** @param type the type of the schema
+            @param format the format of the schema
+            @param value the value
+            @param convert_dates if a text for a date is sent in the form of RFC 3339
+
+            @return the value that is sent
+        */
+        static auto getSentValue(string type, *string format, auto value, bool convert_dates) {
+            switch (value.typeCode()) {
+                case NT_DATE:
+                    if (type == "integer" && format == "unix-time") {
+                        return value.getEpochSeconds();
+                    }
+                    if (format == "date" || format == "date-time") {
+                        return formatDate(format, value);
+                    }
+                    break;
+                case NT_BINARY:
+                    return format == "byte" ? make_base64_string(value) : value;
+                case NT_STRING:
+                    switch (format) {
+                        case "byte": return make_base64_string(value);
+                        case "date":
+                        case "date-time":
+                            try {
+                                return convert_dates ? getDateText(format, value) : value;
+                            } catch (hash<ExceptionInfo> ex) {
+                                # the check refuses the value
+                            }
+                    }
+                    break;
+                # the media type is not known here: JSON has 5 for 5.0, but YAML and forms have 5.0 for a "number" 5, so an
+                # integer and a float are judged as they are given
+                case NT_NUMBER:
+                    return type == "number" ? value.toFloat() : value;
+            }
+            return value;
+        }
+
+        #! Returns a received value as text if it is a date
+        /** An unquoted date in a YAML document is a date value; only a schema with a format says if it is a day or a time
+        */
+        static auto getReceivedValue(*string format, auto value) {
+            return format == "date" || format == "date-time" ? getSchemaText(format, value) : value;
+        }
+
+        #! Returns if a value for the format \c "byte" is sent as it is, as it is base64 text already
+        /** Each schema of a composition can declare the format, but the value is converted only once.
+
+            @param value the value
+            @param before the value before any schema converted it
+
+            @return @ref True if a schema has converted the value
+        */
+        static bool isEncoded(auto value, auto before) {
+            # base64 text is always different from its source
+            return value.typeCode() == NT_STRING && value !== before;
+        }
+
+        #! Returns a part of a value as it was before any schema converted the value
+        /** @param before the value before any conversion
+            @param part the name of a property or the index of an element; a single value is an array with one element
+
+            @return the part, or no value if there is none
+        */
+        static auto getPartBefore(auto before, auto part) {
+            if (part.typeCode() == NT_INT) {
+                return before.typeCode() == NT_LIST ? before[part] : before;
+            }
+            return before.typeCode() == NT_HASH ? before{part} : NOTHING;
+        }
+
+        #! Returns the text that a date is sent as
+        /** @param format the format in the schema: \c "date" or \c "date-time"
+            @param value the date
+
+            @return the text in the form of RFC 3339
+        */
+        static string formatDate(string format, date value) {
+            # https://xml2rfc.tools.ietf.org/public/rfc/html/rfc3339.html#anchor14
+            if (format == "date") {
+                return value.format("YYYY-MM-DD");
+            }
+            return value.format(value.milliseconds() ? "YYYY-MM-DDTHH:mm:SS.yZ" : "YYYY-MM-DDTHH:mm:SSZ");
+        }
+
+        #! Returns the text that a date given as text is sent as
+        /** @param format the format in the schema: \c "date" or \c "date-time"
+            @param text the text of the date
+
+            @return the text itself if it has the form of RFC 3339, and otherwise the date in this form
+
+            @throw INVALID-DATE the text is not a date
+        */
+        static string getDateText(string format, string text) {
+            date value = date(text);
+            bool same = format == "date"
+                ? text =~ /^\d{4}-\d{2}-\d{2}\z/
+                : text =~ /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})\z/;
+            return same ? text : formatDate(format, value);
+        }
+
+        #! Returns the text for a date value in a schema
+        /** A date without a time in a YAML document is a time in UTC, so the text is made in UTC
+
+            @param format the format in the schema: \c "date" or \c "date-time"
+            @param value the value in the schema
+
+            @return the text for the same day or time, without the loss of a part of a second; a value that is not a
+            date is returned as it is
+        */
+        static auto getSchemaText(string format, auto value) {
+            return value.typeCode() != NT_DATE ? value : gmtime(value).format(format == "date" ? "YYYY-MM-DD"
+                : (value.microseconds() ? "YYYY-MM-DDTHH:mm:SS.y@" : "YYYY-MM-DDTHH:mm:SS@"));
+        }
+
+        #! Sets if the thread checks a value whose converted values are not sent, and returns the setting before
+        static *bool setUnsent(*bool unsent) {
+            on_exit unsent_result = unsent;
+            return unsent_result;
+        }
+
+        #! Returns if the thread checks a value whose converted values are not sent
+        static bool isUnsent() {
+            return unsent_result ?? False;
+        }
+
+        #! Returns if the text that is sent for a date is the same day or time as a date in a schema
+        static bool isSentDate(string text, date value) {
+            try {
+                return text.length() == 10 ? text == getSchemaText("date", value) : date(text) == value;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "INVALID-DATE") {
+                    rethrow;
+                }
+            }
+            return False;
+        }
+
+        #! Returns if two values are certainly the same JSON value
+        static bool isSameValue(auto left, auto right) {
+            try {
+                UniqueValueKey left_key(left);
+                UniqueValueKey right_key(right);
+                return !left_key.other && !right_key.other && left_key.key == right_key.key;
+            } catch (hash<ExceptionInfo> ex) {
+                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    rethrow;
+                }
+                return False;
+            }
+        }
+
+        #! Adds the sources of all schemas that a schema refers to
+        /** @param schema the source of the schema
+            @param resolver returns the source of the schema for a reference, or no value if it is not known
+            @param schemas the sources by reference
+        */
+        static addSchemas(auto schema, code resolver, reference<hash<auto>> schemas) {
+            list<auto!> todo = ();
+            push todo, schema;
+            while (todo) {
+                auto part = pop todo;
+                if (part.typeCode() == NT_LIST) {
+                    todo += part;
+                } else if (part.typeCode() == NT_HASH) {
+                    todo += part.values();
+                    foreach auto ref in ((part."$ref",) + getMapping(part.discriminator).values()) {
+                        if (ref.typeCode() == NT_STRING && !schemas.hasKey(ref)) {
+                            auto source = resolver(ref);
+                            if (exists source) {
+                                schemas{ref} = source;
+                                push todo, source;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        #! Returns the references of the mapped schemas of a discriminator by value
+        private:internal static hash<auto> getMapping(auto discriminator) {
+            return discriminator.typeCode() == NT_HASH && discriminator.mapping.typeCode() == NT_HASH
+                ? map {$1.key: $1.value =~ /[\/#:]/ ? $1.value : "#/components/schemas/" + replace($1.value, "~", "~0")},
+                    discriminator.mapping.pairIterator(), $1.value.typeCode() == NT_STRING
+                : {};
+        }
+
+        #! Returns if a schema matches a value
+        /** @param schema the schema
+            @param value the value to check
+            @param member if the schema is a member of an \c allOf, which does not choose by its discriminator, as the
+            chosen schema has it in its \c allOf
+        */
+        private:internal int evaluate(auto schema, auto value, *bool member) {
+            budget.useAlternative(ValueCheckAccess::Counted, start, value);
+            if (received && value.typeCode() == NT_DATE) {
+                # no schema has a format for it: it is a time or, at midnight, a day; where the result depends on it, the
+                # keywords below are not decided
+                date utc = gmtime(value);
+                int rv = evaluate(schema, getSchemaText("date-time", value), member);
+                if (utc != utc.midnight() || rv == evaluate(schema, getSchemaText("date", value), member)) {
+                    return rv;
+                }
+            }
+            if (schema.typeCode() != NT_HASH) {
+                return schema.typeCode() == NT_BOOLEAN ? (schema ? Yes : No) : Undecided;
+            }
+            # a reference in a schema with an own identifier is not one to the schemas of the document
+            int own_id = version != V30 && schema.hasKey("$id") ? 1 : 0;
+            own_ids += own_id;
+            on_exit own_ids -= own_id;
+            if (schema.hasKey("$ref")) {
+                return evaluateReference(schema, value, member);
+            }
+            *int kind = Kinds{value.typeCode()};
+            if (!kind) {
+                return schema ? Undecided : Yes;
+            }
+            int rv = Yes;
+            *string outer = remove reason;
+            *string found;
+            foreach hash<auto> i in (schema.pairIterator()) {
+                int result = evaluateKeyword(schema, i.key, i.value, kind, value, member);
+                if (!result) {
+                    # a clear result wins, whatever the order
+                    reason = outer;
+                    return No;
+                }
+                if (result == Undecided) {
+                    found = found ?? (reason ? i.key + "/" + reason : i.key);
+                }
+                remove reason;
+                rv = min(rv, result);
+            }
+            reason = outer ?? found;
+            return rv;
+        }
+
+        #! Evaluates a schema for a part of the value
+        private:internal int evaluatePart(auto schema, auto value) {
+            ++depth;
+            int rv = evaluate(schema, value);
+            --depth;
+            return rv;
+        }
+
+        private:internal int evaluateReference(hash<auto> schema, auto value, *bool member) {
+            int rv = Undecided;
+            auto ref = schema."$ref";
+            if (ref.typeCode() == NT_STRING && !own_ids && schemas.hasKey(ref)) {
+                string key = (member ? "member " : "") + ref;
+                *int before = active{key};
+                # a schema that comes back to itself for the same value says nothing about it
+                if (before !== depth) {
+                    active{key} = depth;
+                    rv = evaluate(schemas{ref}, value, member);
+                    if (exists before) {
+                        active{key} = before;
+                    } else {
+                        remove active{key};
+                    }
+                }
+            }
+            # OpenAPI 3.0 and AsyncAPI ignore the keywords beside a reference
+            return rv && version == V31 && schema.size() > 1
+                ? min(rv, evaluate(schema - "$ref" + {"": True}, value, member)) : rv;
+        }
+
+        private:internal int evaluateKeyword(hash<auto> schema, string key, auto arg, int kind, auto value,
+                *bool member) {
+            switch (key) {
+                case "type":
+                    return evaluateType(schema, arg, kind, value);
+
+                case "enum": {
+                    if (arg.typeCode() != NT_LIST) {
+                        return Undecided;
+                    }
+                    int rv = No;
+                    foreach auto i in (arg) {
+                        rv = max(rv, evaluateEqual(i, value));
+                    }
+                    return rv;
+                }
+
+                case "const":
+                    return evaluateEqual(arg, value);
+
+                case "not":
+                    return Yes - evaluate(arg, value);
+
+                case "allOf":
+                case "anyOf":
+                case "oneOf":
+                    return arg.typeCode() == NT_LIST ? evaluateMembers(key, arg, value) : Undecided;
+            }
+            int info = Keywords{key} ?? 0;
+            if (version != V30) {
+                if (key == "if") {
+                    int condition = evaluate(arg, value);
+                    int if_true = condition && schema.hasKey("then") ? evaluate(schema."then", value) : Yes;
+                    int if_false = condition != Yes && schema.hasKey("else") ? evaluate(schema."else", value) : Yes;
+                    return condition == Yes || (condition && if_true == if_false) ? if_true
+                        : (condition ? Undecided : if_false);
+                }
+                if (key == "$dynamicRef" && version == V31) {
+                    return Undecided;
+                }
+            }
+            # a keyword that this version does not have, or that does not apply to the value, is fulfilled
+            if (!(info & version) || !(info & kind)) {
+                return Yes;
+            }
+            switch (kind) {
+                case Text: return evaluateText(key, arg, value);
+                case Number: return evaluateNumber(schema, key, arg, value);
+                case List: return evaluateList(schema, key, arg, value);
+                case Object: return evaluateObject(schema, key, arg, value, member);
+            }
+            # a date
+            return received ? Undecided : getUnknownAnswer();
+        }
+
+        private:internal int evaluateType(hash<auto> schema, auto types, int kind, auto value) {
+            int rv = No;
+            foreach auto type in (types) {
+                *int type_kind = TypeKinds{type.toString()};
+                int result = No;
+                if (!type_kind) {
+                    result = Undecided;
+                } else if (type_kind == kind) {
+                    result = type != "integer" || isInteger(value) ? Yes : No;
+                } else if (kind == Date && type_kind == Text) {
+                    result = Yes;
+                } else if (kind == Date && type_kind == Number) {
+                    result = received ? Undecided : No;
+                }
+                if (result > rv) {
+                    rv = result;
+                }
+            }
+            return kind == Null && !rv && version == V30 && schema.nullable === True ? Yes : rv;
+        }
+
+        #! Returns if a number is an integer: in OpenAPI 3.0, it has no fraction or exponent part
+        private:internal bool isInteger(auto value) {
+            return value.typeCode() == NT_INT || (version != V30 && value == floor(value));
+        }
+
+        #! Returns if a value is equal to a value in the schema
+        private:internal int evaluateEqual(auto expected, auto value) {
+            if (value.typeCode() == NT_BINARY) {
+                return expected.typeCode() == NT_STRING && (expected == make_base64_string(value)
+                    || expected == binary_to_string(value, "UTF-8")) ? getUnknownAnswer() : No;
+            }
+            *string expected_key = getKey(expected);
+            *string key = getKey(value);
+            return exists expected_key && exists key && (key || expected_key)
+                ? (key == expected_key ? Yes : No) : evaluateParts(expected, value);
+        }
+
+        private:internal int getUnknownAnswer() {
+            unknown_used = True;
+            return unknown_answer;
+        }
+
+        #! Returns if two values are equal if one of them has a date whose text is not known, or another value without a key
+        /** Another part of a list or an object can show that they are not equal
+        */
+        private:internal int evaluateParts(auto expected, auto value) {
+            int type = value.typeCode();
+            if (type == NT_HASH || type == NT_LIST) {
+                if (expected.typeCode() != type || expected.size() != value.size()) {
+                    return No;
+                }
+                int rv = Yes;
+                foreach auto key in (type == NT_HASH ? keys value : (map $#, value)) {
+                    if (type == NT_HASH && !expected.hasKey(key)) {
+                        return No;
+                    }
+                    rv = min(rv, type == NT_HASH ? evaluateEqual(expected{key}, value{key})
+                        : evaluateEqual(expected[key], value[key]));
+                }
+                return rv;
+            }
+            if (type != NT_DATE || (received && expected.typeCode() == NT_DATE)) {
+                return inlist(expected.typeCode(), (NT_HASH, NT_LIST)) ? No : Undecided;
+            }
+            if (!received) {
+                # the text is not known, but it is one for this day or time
+                return expected.typeCode() == NT_DATE || (expected.typeCode() == NT_STRING
+                    && (isSentDate(expected, value) || expected == value.format("YYYY-MM-DD")))
+                    ? getUnknownAnswer() : No;
+            }
+            # the texts for a day and a time, as in evaluate()
+            date utc = gmtime(value);
+            int rv = evaluateEqual(expected, getSchemaText("date-time", value));
+            return utc != utc.midnight() || rv == evaluateEqual(expected, getSchemaText("date", value)) ? rv : Undecided;
+        }
+
+        private:internal int evaluateMembers(string key, list<auto> members, auto value) {
+            int matches = 0;
+            int undecided = 0;
+            foreach auto member in (members) {
+                switch (evaluate(member, value, key == "allOf")) {
+                    case No:
+                        if (key == "allOf") {
+                            return No;
+                        }
+                        break;
+                    case Undecided:
+                        ++undecided;
+                        break;
+                    case Yes:
+                        if (key == "anyOf") {
+                            return Yes;
+                        }
+                        if (++matches > 1 && key == "oneOf") {
+                            return No;
+                        }
+                        break;
+                }
+            }
+            if (undecided) {
+                return Undecided;
+            }
+            return key == "allOf" || matches ? Yes : No;
+        }
+
+        private:internal int evaluateText(string key, auto arg, auto value) {
+            if (key == "format") {
+                bool is_date = inlist(arg, keys Formats);
+                *string form = is_date ? Formats{arg} : getFormatPattern(arg);
+                if (form && value.typeCode() == NT_BINARY) {
+                    return getUnknownAnswer();
+                }
+                # every text has a format that is not checked
+                int rv = form ? evaluatePattern(form, value) : Yes;
+                return rv == Yes && is_date ? evaluateDay(value.substr(0, 10)) : rv;
+            }
+            if (value.typeCode() == NT_BINARY) {
+                return getUnknownAnswer();
+            }
+            if (key == "pattern") {
+                return evaluatePattern(arg, value);
+            }
+            try {
+                return evaluateSize(key == "minLength", arg, value.length());
+            } catch (hash<ExceptionInfo> ex) {
+                return getFailure(ex);
+            }
+        }
+
+        #! Returns the pattern of the data type for a format, if it has one
+        private:internal static *string getFormatPattern(auto format) {
+            hash<auto> types = {"email": EmailType, "uri": UriType, "uuid": UuidType, "hostname": HostnameType,
+                "ipv4": Ipv4Type, "ipv6": Ipv6Type, "phone": PhoneType};
+            return format.typeCode() == NT_STRING && types{format} ? types{format}.getValidationRegex() : NOTHING;
+        }
+
+        private:internal int evaluateDay(string day) {
+            try {
+                return date(day).format("YYYY-MM-DD") == day ? Yes : No;
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err == "INVALID-DATE" ? No : getFailure(ex);
+            }
+        }
+
+        private:internal int evaluatePattern(auto pattern, auto value) {
+            if (pattern.typeCode() != NT_STRING || value.typeCode() != NT_STRING) {
+                return Undecided;
+            }
+            try {
+                # in the standard, "$" does not match before a line break at the end
+                return regex(value, pattern, RE_DollarEndOnly) ? Yes : No;
+            } catch (hash<ExceptionInfo> ex) {
+                return getFailure(ex);
+            }
+        }
+
+        #! Returns the result for a value that could not be evaluated, unless the check was ended
+        private:internal int getFailure(hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                throw ex.err, ex.desc, ex.arg;
+            }
+            reason = reason ?? sprintf("%s: %s", ex.err, ex.desc);
+            return Undecided;
+        }
+
+        #! Returns the decimal value of a number
+        /** A float converted directly to a number carries its binary rounding error, and toString() rounds it
+        */
+        private:internal static number getDecimal(auto value) {
+            return number(value.typeCode() == NT_FLOAT ? value.toStringRoundTrip() : value);
+        }
+
+        private:internal int evaluateNumber(hash<auto> schema, string key, auto arg, auto value) {
+            if (key == "format") {
+                switch (arg) {
+                    case "int32": return isInteger(value) && value >= -2147483648 && value <= 2147483647 ? Yes : No;
+                    case "int64": return isInteger(value) && value >= -9223372036854775808n
+                        && value <= 9223372036854775807n ? Yes : No;
+                }
+                return Yes;
+            }
+            # in OpenAPI 3.0, these are flags for the other limits
+            if (arg.typeCode() == NT_BOOLEAN && key =~ /^exclusive/) {
+                return Yes;
+            }
+            if (Kinds{arg.typeCode()} != Number) {
+                return Undecided;
+            }
+            switch (key) {
+                case "minimum":
+                    return (schema.exclusiveMinimum === True ? value > arg : value >= arg) ? Yes : No;
+                case "maximum":
+                    return (schema.exclusiveMaximum === True ? value < arg : value <= arg) ? Yes : No;
+                case "exclusiveMinimum": return value > arg ? Yes : No;
+                case "exclusiveMaximum": return value < arg ? Yes : No;
+                case "multipleOf": {
+                    if (arg <= 0) {
+                        return Undecided;
+                    }
+                    number n = getDecimal(value);
+                    # a larger number may not be held exactly
+                    if (abs(n) >= 1e30n) {
+                        return Undecided;
+                    }
+                    number divisor = getDecimal(arg);
+                    number q = n / divisor;
+                    number nearest = floor(q + 0.5n);
+                    # whole numbers are compared exactly
+                    if (n == floor(n) && divisor == floor(divisor)) {
+                        return n - nearest * divisor == 0 ? Yes : No;
+                    }
+                    # the division of decimal values is not exact; the tolerance stays far below the distance of a
+                    # large value that is not a multiple
+                    return abs(q - nearest) <= 0.000000001n * min(max(abs(q), 1n), 1000n) ? Yes : No;
+                }
+            }
+            return Undecided;
+        }
+
+        #! Evaluates a schema for the elements of a list from the given one on
+        private:internal int evaluateElements(auto schema, list<auto> value, int first = 0) {
+            int rv = Yes;
+            for (int i = first; i < value.size() && rv; ++i) {
+                rv = min(rv, evaluatePart(schema, value[i]));
+            }
+            return rv;
+        }
+
+        private:internal int evaluateList(hash<auto> schema, string key, auto arg, list<auto> value) {
+            switch (key) {
+                case "minItems":
+                case "maxItems":
+                    return evaluateSize(key == "minItems", arg, value.size());
+
+                case "uniqueItems": {
+                    if (arg !== True) {
+                        return arg === False ? Yes : Undecided;
+                    }
+                    int rv = Yes;
+                    hash<string, bool> keys_found = {};
+                    foreach auto element in (value.size() > 1 ? value : ()) {
+                        *string element_key = getKey(element);
+                        if (!element_key) {
+                            # it is not known if raw bytes or a date equal another element
+                            rv = min(rv, exists element_key ? Undecided : getUnknownAnswer());
+                        } else if (keys_found{element_key}) {
+                            return No;
+                        } else {
+                            keys_found{element_key} = True;
+                        }
+                    }
+                    return rv;
+                }
+
+                case "contains": {
+                    int found = 0;
+                    int undecided = 0;
+                    foreach auto element in (value) {
+                        int result = evaluatePart(arg, element);
+                        found += result == Yes ? 1 : 0;
+                        undecided += result == Undecided ? 1 : 0;
+                    }
+                    auto least = version == V31 ? schema.minContains ?? 1 : 1;
+                    auto most = version == V31 ? schema.maxContains ?? found + undecided : found + undecided;
+                    if (Kinds{least.typeCode()} != Number || Kinds{most.typeCode()} != Number) {
+                        return Undecided;
+                    }
+                    return found + undecided < least || found > most ? No
+                        : (found >= least && found + undecided <= most ? Yes : Undecided);
+                }
+
+                # an older form of JSON Schema has a list of schemas in "items", as the later one in "prefixItems"
+                case "items":
+                case "prefixItems": {
+                    if (arg.typeCode() != NT_LIST) {
+                        return key != "items" ? Undecided : evaluateElements(arg, value,
+                            version == V31 ? schema.prefixItems.lsize() : 0);
+                    }
+                    if (key == "items" && version != VAsync) {
+                        return Undecided;
+                    }
+                    int rv = Yes;
+                    for (int i = 0; i < min(arg.size(), value.size()) && rv; ++i) {
+                        rv = min(rv, evaluatePart(arg[i], value[i]));
+                    }
+                    return rv;
+                }
+
+                case "additionalItems":
+                    return schema.items.typeCode() == NT_LIST
+                        ? evaluateElements(arg, value, schema.items.size()) : Yes;
+
+                case "unevaluatedItems": {
+                    int rv = schema.hasKey("items") ? Yes
+                        : evaluateElements(arg, value, schema.prefixItems.lsize());
+                    return rv == Yes || !(schema.contains || evaluatesParts(schema)) ? rv : Undecided;
+                }
+            }
+            return Undecided;
+        }
+
+        #! Returns if a schema has a keyword that can evaluate parts of the value for an \c "unevaluated..." keyword
+        /** An empty name stands for a reference; see evaluateReference() */
+        private:internal static bool evaluatesParts(hash<auto> schema) {
+            return (select ("allOf", "anyOf", "oneOf", "if", "dependentSchemas", "$dynamicRef", ""),
+                schema.hasKey($1)) ? True : False;
+        }
+
+        #! Evaluates a schema for the properties that no name or pattern in the schema describes
+        private:internal int evaluateOthers(hash<auto> schema, auto arg, hash<auto> value) {
+            int rv = Yes;
+            foreach hash<auto> i in ((value - keys getHash(schema.properties)).pairIterator()) {
+                int described = No;
+                if (version != V30) {
+                    foreach string pattern in (keys getHash(schema.patternProperties)) {
+                        described = max(described, evaluatePattern(pattern, i.key));
+                    }
+                }
+                int result = described == Yes ? Yes : evaluatePart(arg, i.value);
+                if (!result && !described) {
+                    return No;
+                }
+                rv = min(rv, result ? result : Undecided);
+            }
+            return rv;
+        }
+
+        private:internal static hash<auto> getHash(auto value) {
+            return value.typeCode() == NT_HASH ? value : {};
+        }
+
+        private:internal int evaluateObject(hash<auto> schema, string key, auto arg, hash<auto> value,
+                *bool member) {
+            switch (key) {
+                case "minProperties":
+                case "maxProperties":
+                    return evaluateSize(key == "minProperties", arg, value.size());
+
+                case "additionalProperties":
+                    return evaluateOthers(schema, arg, value);
+
+                case "unevaluatedProperties": {
+                    int rv = schema.hasKey("additionalProperties") ? Yes : evaluateOthers(schema, arg, value);
+                    return rv == Yes || !evaluatesParts(schema) ? rv : Undecided;
+                }
+
+                case "propertyNames": {
+                    int rv = Yes;
+                    foreach string name in (keys value) {
+                        rv = min(rv, evaluatePart(arg, name));
+                    }
+                    return rv;
+                }
+
+                case "required": {
+                    if (arg.typeCode() != NT_LIST) {
+                        return Undecided;
+                    }
+                    int rv = Yes;
+                    foreach auto name in (arg) {
+                        if (!value.hasKey(name.toString())) {
+                            # the check does not require a property that is only in the other direction
+                            if (version == VAsync || !isOtherDirection(getHash(schema.properties){name.toString()})) {
+                                return No;
+                            }
+                            rv = Undecided;
+                        }
+                    }
+                    return rv;
+                }
+
+                # an object without a known value chooses no schema; see evaluate()
+                case "discriminator": {
+                    hash<auto> mapping = getMapping(arg);
+                    if (!mapping || member || schema.oneOf || schema.anyOf) {
+                        return Yes;
+                    }
+                    auto name = value{arg.propertyName.toString()};
+                    return name.typeCode() == NT_STRING && mapping.hasKey(name)
+                        ? evaluateReference({"$ref": mapping{name}}, value) : No;
+                }
+            }
+            if (arg.typeCode() != NT_HASH) {
+                return Undecided;
+            }
+            int rv = Yes;
+            foreach hash<auto> i in (arg.pairIterator()) {
+                int result = Yes;
+                if (key == "patternProperties") {
+                    foreach hash<auto> prop in (value.pairIterator()) {
+                        int matches = evaluatePattern(i.key, prop.key);
+                        int part = matches ? evaluatePart(i.value, prop.value) : Yes;
+                        result = min(result, part || matches == Yes ? part : Undecided);
+                    }
+                } else if (value.hasKey(i.key)) {
+                    if (key == "properties") {
+                        result = evaluatePart(i.value, value{i.key});
+                    } else if (i.value.typeCode() == NT_LIST) {
+                        # the names of the properties that this one needs
+                        result = (select i.value, !value.hasKey($1.toString())) ? No : Yes;
+                    } else {
+                        result = evaluate(i.value, value);
+                    }
+                }
+                if (!result) {
+                    return No;
+                }
+                rv = min(rv, result);
+            }
+            return rv;
+        }
+
+        private:internal static int evaluateSize(bool minimum, auto arg, int size) {
+            if (Kinds{arg.typeCode()} != Number || arg != floor(arg)) {
+                return Undecided;
+            }
+            return (minimum ? size >= arg : size <= arg) ? Yes : No;
+        }
+
+        #! Returns True if a property is only in values of the other direction
+        private:internal bool isOtherDirection(auto schema) {
+            for (int i = 0; i < 16 && schema.typeCode() == NT_HASH; ++i) {
+                if (schema{request ? "readOnly" : "writeOnly"} === True) {
+                    return True;
+                }
+                schema = schema."$ref".typeCode() == NT_STRING ? schemas{schema."$ref"} : NOTHING;
+            }
+            return False;
+        }
+
+        #! Returns a key that is the same for equal values only, or no value if the value has no such key
+        /** The key of a value with more levels than are compared is empty: it is different from every value with a key
+        */
+        private:internal *string getKey(auto value) {
+            budget.useAlternative(ValueCheckAccess::Counted, start, value);
+            try {
+                UniqueValueKey rv(value);
+                return rv.other ? NOTHING : rv.key;
+            } catch (hash<ExceptionInfo> ex) {
+                getFailure(ex);
+                return ex.err == "SCHEMA-VALIDATION-ERROR" ? "" : NOTHING;
+            }
+        }
+    }
+
+    #! The value that a \c "not" is about, while more than one schema checks the value
+    /** Each schema of a composition can convert the value for the next one.  A \c "not" is about the value as it is
+        received, or as the outermost schema of the composition sends it.  That value is made when the first \c "not"
+        needs it.
+
+        @since RestSchemaValidator 2.22
+    */
+    public class NotSchemaValue {
+        private:internal {
+            *AbstractSchemaObject schema;
+            bool serialize;
+            bool request;
+            auto value;
+            auto before;
+            *NotSchemaValue parent;
+            auto part;
+            bool done = False;
+
+            # why a "not" could not be decided; only the object of the outermost schema has it
+            *string undecided;
+        }
+
+        #! Creates the object for a value
+        /** @param schema the outermost schema that checks the value
+            @param serialize if the value is sent
+            @param request if the value is in a request
+            @param value the value before it is checked
+            @param known the value as the schema sends or receives it in the key \c value, if it is already known
+        */
+        constructor(AbstractSchemaObject schema, bool serialize, bool request, auto value, *hash<auto> known) {
+            self.schema = schema;
+            self.serialize = serialize;
+            self.request = request;
+            self.value = known ? known.value : value;
+            done = exists known;
+            before = value;
+        }
+
+        private:internal constructor(NotSchemaValue parent, auto part) {
+            self.parent = parent;
+            self.part = part;
+        }
+
+        #! Gives a schema the object for the next check(), checkArrayParam() or check of an object, which takes it
+        /** The object is no parameter of these methods, so that a class that derives from a schema class overrides them
+            whether there is a \c "not" or not.  The schema that creates an object calls this method without one at the end.
+
+            @param schema the schema whose method is called next
+            @param not_value the object
+            @param sender the schema that decides which properties of the value are sent, if it is not \a schema
+        */
+        static give(object schema, *NotSchemaValue not_value, *object sender) {
+            if (not_value) {
+                given_not_value = {"schema": schema, "not_value": not_value, "sender": sender};
+            } else {
+                remove given_not_value;
+            }
+        }
+
+        #! Returns the object given to a schema in the key \c not_value, and the \c sender, for one call
+        static hash<auto> take(object schema) {
+            *hash<auto> given = remove given_not_value;
+            return given && given.schema == schema ? given : {};
+        }
+
+        #! Returns the object for a property or an element of the value
+        NotSchemaValue getPart(auto part) {
+            return new NotSchemaValue(self, part);
+        }
+
+        #! Returns the object for the same value as another schema sends it
+        NotSchemaValue getOther(auto value) {
+            NotSchemaValue rv(self, NOTHING);
+            rv.value = value;
+            rv.done = True;
+            return rv;
+        }
+
+        #! Returns the object for the value as one of the schemas sees it, which can have the format of a received date
+        NotSchemaValue getReceived(AbstractSchemaObject schema) {
+            return isSent() ? self : getOther(schema.getNotValue(False, getValue(),
+                {"value": getValueBefore(), "request": isRequest()}));
+        }
+
+        #! Sets why a \c "not" for the value or a part of it could not be decided, and returns the reason set before
+        *string setUndecided(*string reason) {
+            if (parent) {
+                return parent.setUndecided(reason);
+            }
+            *string rv = undecided;
+            undecided = reason;
+            return rv;
+        }
+
+        #! Called at the end of the check of the outermost schema, which nothing else refused
+        /** @throw SCHEMA-VALIDATION-ERROR it is not known if the value matches a \c "not"
+        */
+        checkDecided(string name) {
+            if (undecided) {
+                NotSchemaCheck::refuseUndecided(name, undecided);
+            }
+        }
+
+        #! Returns if the value is sent
+        bool isSent() {
+            return parent ? parent.isSent() : serialize;
+        }
+
+        #! Returns if the value is in a request
+        bool isRequest() {
+            return parent ? parent.isRequest() : request;
+        }
+
+        #! Returns the value as it was before any schema converted it
+        auto getValueBefore() {
+            if (!parent) {
+                return before;
+            }
+            # the object of getOther() is for the same value and has no part
+            return exists part ? NotSchemaCheck::getPartBefore(parent.getValueBefore(), part) : parent.getValueBefore();
+        }
+
+        #! Returns the value, or this object if the value is not known
+        auto getValue() {
+            if (!done) {
+                if (parent) {
+                    auto whole = parent.getValue();
+                    if (whole.typeCode() == NT_HASH && part.typeCode() == NT_STRING && whole.hasKey(part)) {
+                        value = whole{part};
+                    } else if (whole.typeCode() == NT_LIST && part.typeCode() == NT_INT && part < whole.size()) {
+                        value = whole[part];
+                    } else {
+                        return self;
+                    }
+                } else {
+                    value = schema.getNotValue(serialize, value, {"value": value, "request": request});
+                }
+                done = True;
+            }
+            return value;
+        }
+    }
+
+    #! The alternatives of a composition that accept the value unless a \c "not" matches it, which is not known
+    /** A clear refusal of an alternative counts, whether it comes before or after such a \c "not".
+
+        @since RestSchemaValidator 2.22
+    */
+    public class NotSchemaAlternatives {
+        private:internal {
+            *NotSchemaValue not_value;
+            *string earlier;
+            *string undecided;
+        }
+
+        constructor(*NotSchemaValue not_value) {
+            if (not_value) {
+                self.not_value = not_value;
+                earlier = not_value.setUndecided();
+            }
+        }
+
+        #! Returns if the alternative that accepted the value did so in any case
+        bool isClear() {
+            *string reason = not_value ? not_value.setUndecided() : NOTHING;
+            undecided = undecided ?? reason;
+            return !reason;
+        }
+
+        #! Called for the error of an alternative
+        addError(hash<ExceptionInfo> ex) {
+            if (not_value) {
+                not_value.setUndecided();
+            }
+            undecided = undecided ?? NotSchemaCheck::getUndecided(ex);
+        }
+
+        #! Returns if the result is not known, which the outermost schema reports if nothing else refuses the value
+        /** @param name the name of the value
+            @param open if the alternatives that are not decided decide the result
+
+            @throw SCHEMA-VALIDATION-ERROR the result is not known, and no schema around this one can report it
+        */
+        bool isUndecided(string name, bool open) {
+            *string reason = open ? undecided : NOTHING;
+            if (not_value) {
+                not_value.setUndecided(earlier ?? reason);
+            } else if (reason) {
+                NotSchemaCheck::refuseUndecided(name, reason);
+            }
+            return reason.val();
+        }
     }
 
     #! Abstract base class for schema objects with composition support (allOf/oneOf/anyOf/not)
@@ -2174,18 +3571,20 @@ public namespace RestSchemaValidator {
 
             # check "not" schema, if any - value must NOT match the schema
             if (notSchema) {
+                bool matched = False;
                 try {
                     auto test_value = value;
                     notSchema.check(serialize, request, path, method, name, \test_value);
-                    # if we get here, the value matched the "not" schema, which is an error
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y must not match the 'not' schema",
-                        method.upr(), path, name);
+                    matched = True;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "SCHEMA-VALIDATION-ERROR" && ex.desc !~ /must not match/) {
-                        # good - the value didn't match the "not" schema
-                    } else {
+                    if (ex.err != "SCHEMA-VALIDATION-ERROR" || NotSchemaCheck::getUndecided(ex)) {
                         rethrow;
                     }
+                    # good - the value didn't match the "not" schema
+                }
+                if (matched) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y must not match the 'not' schema",
+                        method.upr(), path, name);
                 }
             }
         }
@@ -2864,7 +4263,7 @@ public namespace RestSchemaValidator {
             # and the freeze below is required (qore#6843)
             HashDataType rv = tenant
                 ? AbstractRestSchemaValidator::runCallerTenantBuild(make)
-                : AbstractRestSchemaValidator::runNonTenantBuild(make);
+                : AbstractRestSchemaValidator::runNonTenantBuild(make, getTypeBuildSchema());
             if (key) {
                 # a value of a per-Program cache can be given to other code of the Program, also to trusted code
                 # that sandboxed code calls, so it cannot be changed (qore#6843); only a variant kept under keys of
@@ -3052,18 +4451,20 @@ public namespace RestSchemaValidator {
 
         #! Returns the code that commits a deferred cache write after batch publication; it binds no caller variable
         private:internal code getCacheApply() {
-            return sub (hash<auto> record) { applyCacheEntry(record); };
+            return bool sub (hash<auto> record) { return applyCacheEntry(record); };
         }
 
         #! Commits a previously undone cache entry after the enclosing publication batch succeeded (qore#6947, qore#8245)
-        private:internal applyCacheEntry(hash<auto> record) {
+        /** @return @ref False if nothing was added, as the cache has an entry already
+        */
+        private:internal bool applyCacheEntry(hash<auto> record) {
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
             if (!schema || !schema.isCommittingTypeBuild(record.build)
                     || !exists record.val || !SandboxManager::isRegisteredObject(record.val)) {
-                return;
+                return False;
             }
             bool opaque = holdCacheEntryOpaquely(schema);
-            update_shared_cache(self, sub () {
+            return update_shared_cache(self, bool sub () {
                 switch (record.kind) {
                     case "type":
                         if (record.key == "Y") {
@@ -3073,6 +4474,7 @@ public namespace RestSchemaValidator {
                                 } else {
                                     dataType = record.val;
                                 }
+                                return True;
                             }
                         } else if (!orNothingDataType) {
                             if (opaque) {
@@ -3080,6 +4482,7 @@ public namespace RestSchemaValidator {
                             } else {
                                 orNothingDataType = record.val;
                             }
+                            return True;
                         }
                         break;
                     case "use":
@@ -3089,6 +4492,7 @@ public namespace RestSchemaValidator {
                             } else {
                                 usemap{record.key}{record.rstr} = record.val;
                             }
+                            return True;
                         }
                         break;
                     case "field":
@@ -3098,9 +4502,11 @@ public namespace RestSchemaValidator {
                             } else {
                                 fieldmap{record.key}{record.rstr} = record.val;
                             }
+                            return True;
                         }
                         break;
                 }
+                return False;
             });
         }
 
@@ -3588,7 +4994,7 @@ public namespace RestSchemaValidator {
                 # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
                 # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
                 # (qore#6843)
-                rv = AbstractRestSchemaValidator::runNonTenantBuild(build);
+                rv = AbstractRestSchemaValidator::runNonTenantBuild(build, getTypeBuildSchema());
                 # a value of a per-Program cache cannot be changed (see getRestDefaultsType())
                 rv.freeze();
             }
@@ -4494,8 +5900,45 @@ public namespace RestSchemaValidator {
             #! True while runLockedTypeBuild() is actively running a type build on the calling thread
             transient bool in_type_build = False;
 
+            #! True if the active type build is for a caller that cannot publish its types; see runLockedTypeBuild()
+            transient bool type_build_private = False;
+
             #! True if the active type build hit a value staged earlier in the same catalog publication batch
             transient bool type_build_stage_hit = False;
+
+            #! How many times types were added to the caches of the published schema; see keepCallerTypes()
+            transient int type_publications = 0;
+
+            #! The owner of the types kept for callers that cannot publish; see keepCallerTypes()
+            transient CallerTypesOwner caller_types_owner();
+        }
+
+        public {
+            #! The largest number of types and fields that are kept for one caller that cannot publish
+            /** For all schemas together: those of the schema that the caller used first are released first.  A caller
+                with a memory limit gets fewer (see getCallerTypesLimit()).
+
+                @since RestSchemaValidator 2.22
+            */
+            const CallerTypesMax = 20000;
+        }
+
+        private:internal {
+            #! The largest number of callers for which one %Program's cache keeps types of one schema
+            /** Relevant only for the cache of a host %Program, which code of several callers uses (see
+                getCallerTypesKey()): with more callers, the types that were kept first are built again.  The types of
+                a caller that ended stay there until so many other callers have used the schema or the schema ends.
+            */
+            const CallerTypesCallers = 8;
+
+            #! The part of a sandbox's memory limit that the kept types can take: one tenth
+            const CallerTypesMemoryPart = 10;
+
+            #! An estimate of the memory that one kept type or field takes; measured: up to 4.8 KiB
+            const CallerTypeBytes = 5 * 1024;
+
+            #! Owns the lists of the schemas that keep types for a caller; see limitCallerTypes()
+            static CallerTypesOwner caller_schemas_owner();
         }
 
         #! Creates the object without a logger
@@ -4532,7 +5975,10 @@ public namespace RestSchemaValidator {
             type_build_committing = False;
             type_build_commit_id = 0;
             in_type_build = False;
+            type_build_private = False;
             type_build_stage_hit = False;
+            type_publications = 0;
+            caller_types_owner = new CallerTypesOwner();
             AbstractObjectBase::markShared(self);
         }
 
@@ -4550,7 +5996,10 @@ public namespace RestSchemaValidator {
             type_build_committing = False;
             type_build_commit_id = 0;
             in_type_build = False;
+            type_build_private = False;
             type_build_stage_hit = False;
+            type_publications = 0;
+            caller_types_owner = new CallerTypesOwner();
             self += members;
             # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
@@ -4601,6 +6050,10 @@ public namespace RestSchemaValidator {
             what the code of the schema modules creates for the tenant's code that called the build: what the tenant's
             own build creates, and what the schema modules create for it, is classified as before.
 
+            A build of a published schema for a caller that cannot publish, such as sandboxed code, undoes its cache
+            writes, too; the types and fields that it wrote are frozen and kept for the next builds of the same caller
+            (at most @ref CallerTypesMax for all schemas together), until trusted code publishes types of the schema.
+
             @param build the code that builds types
 
             @return the value returned by @p build
@@ -4643,7 +6096,22 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 # a nested build of a schema that does not build types for the calling tenant runs outside of the
                 # tenant build scope of a build that encloses it, such as the build of a schema of the tenant's that
                 # a callback of this schema's build ran (qore#8966)
-                return tenant ? nested() : AbstractDataProviderType::runNonTenantTypeBuild(nested);
+                # (no call where no such scope is open: a frame of the DataProvider module between the frames of the
+                # schema modules would end the build of runImmutableTypeBuild() for the code above it)
+                if (tenant) {
+                    return nested();
+                }
+                if (type_build_private && AbstractDataProviderType::needsImmutableTypeBuild()) {
+                    # the code of another module, which the build of a published schema runs, called the schema's code
+                    # (see needsTypeBuild())
+                    *bool started = _rsv_nested_build_started;
+                    _rsv_nested_build_started = True;
+                    on_exit _rsv_nested_build_started = started;
+                    return AbstractDataProviderType::runImmutableTypeBuild(nested);
+                }
+                return AbstractDataProviderType::inTenantTypeBuild()
+                    ? AbstractDataProviderType::runNonTenantTypeBuild(nested)
+                    : nested();
             }
             if (tenant) {
                 return AbstractDataProviderType::runTenantTypeBuild(auto sub () {
@@ -4671,8 +6139,11 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()": a schema
             that its own code constructs).  The caches of the schema, which every caller of the schema reads, never
             keep the tenant's types: the tenant's build undoes its cache writes when it ends, and the types are kept in
-            the per-%Program cache under a key of the tenant (see runTypeBuild() and getTenantCacheKey()).  The types that such code builds from
-            any other schema, such as one that a
+            the per-%Program cache under a key of the tenant (see runTypeBuild() and getTenantCacheKey()).  The types
+            that such code builds in a type build of any other schema that is published process-wide belong to nobody:
+            the build completes them, and neither the tenant nor any other code changes them afterwards (see
+            @ref DataProvider::AbstractDataProviderType::runImmutableTypeBuild() "AbstractDataProviderType::runImmutableTypeBuild()").
+            Those of a schema that is not published, such as one that a
             loader (@ref RestSchemaValidator::RestSchemaLoader "RestSchemaLoader", \c OpenApi3Loader or
             \c SwaggerLoader) created for it or that trusted code shares, are classified as before, and a build of
             such a type that needs to complete a shared type fails closed with \c SANDBOX-REGISTRATION-ERROR; a build of
@@ -4680,8 +6151,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             schema that the tenant put into its own schema) runs outside of the tenant's build scope
             (@ref DataProvider::AbstractDataProviderType::runNonTenantTypeBuild() "AbstractDataProviderType::runNonTenantTypeBuild()"),
             and its caches never hold the tenant's types
-            (qore#8966; a later version builds them in a copy of the schema that is private to the calling %Program,
-            <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+            (qore#8966).
 
             @return @ref True if the types that the calling code builds from this schema belong to its tenant
 
@@ -4730,16 +6200,21 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             are then frozen (qore#8966)
 
             @param build the code that builds the types or fields
+            @param schema the schema, if known (since RestSchemaValidator 2.22): code with a tenant can complete the
+            types that it builds from a schema that is published process-wide (see runCallerBuild())
 
             @return the value that \a build returns
 
             @since RestSchemaValidator 2.6
         */
-        static auto runNonTenantBuild(code build) {
+        static auto runNonTenantBuild(code build, *AbstractRestSchemaValidator schema) {
             # no suspension where no scope is open (the cost of the common path)
-            return AbstractDataProviderType::inTenantTypeBuild()
-                ? AbstractDataProviderType::runNonTenantTypeBuild(build)
-                : build();
+            if (!AbstractDataProviderType::inTenantTypeBuild()) {
+                return schema ? schema.runCallerBuild(build) : build();
+            }
+            return AbstractDataProviderType::runNonTenantTypeBuild(schema
+                ? auto sub () { return schema.runCallerBuild(build); }
+                : build);
         }
 
         #! Runs code that builds types or fields that the schema keeps for the tenant of the calling code under keys of the tenant
@@ -4762,11 +6237,35 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 : AbstractDataProviderType::runTenantTypeBuild(build);
         }
 
+        #! Runs code that builds a type for the calling code from types of this schema, outside of its type builds
+        /** For the code of a tenant that uses a schema that every %Program shares (published process-wide), so that the
+            code of the schema and of its data providers can complete the type; neither the tenant nor any other code
+            changes it afterwards (see
+            @ref DataProvider::AbstractDataProviderType::runImmutableTypeBuild() "AbstractDataProviderType::runImmutableTypeBuild()").
+            For any other schema or caller, the build runs directly.  It needs no type build of the schema (see
+            runTypeBuild())
+
+            @param build the code that builds the type
+
+            @return the value that \a build returns
+
+            @since RestSchemaValidator 2.22
+        */
+        auto runCallerBuild(code build) {
+            return SandboxManager::isSandboxed() && SandboxManager::isRegisteredObject(self)
+                && SandboxManager::isSharedObject(self)
+                ? AbstractDataProviderType::runImmutableTypeBuild(build)
+                : build();
+        }
+
         #! Returns @ref True if a build of this schema's types must start a type build with runTypeBuild() first
         /** It must if no type build of this schema is in progress in the calling thread (see isTypeBuildActive()),
             and also if one is, but a tenant build scope of a build of another schema is open (see
             @ref DataProvider::AbstractDataProviderType::inTenantTypeBuild() "AbstractDataProviderType::inTenantTypeBuild()")
-            and this schema does not build the types of the calling tenant (see buildsTenantTypes()): the code of the
+            and this schema does not build the types of the calling tenant (see buildsTenantTypes()), or if other code
+            that the build of a published schema for a tenant runs called this schema's code (see
+            @ref DataProvider::AbstractDataProviderType::needsImmutableTypeBuild() "AbstractDataProviderType::needsImmutableTypeBuild()").
+            In the first case, the code of the
             tenant's build in a schema that it owns reached this schema's code in this schema's build in progress,
             such as through a schema object of this schema that the tenant put into its own schema; the nested build
             then runs outside of that scope, so that the types that this schema caches never belong to that tenant
@@ -4780,7 +6279,19 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             if (!isTypeBuildActive()) {
                 return True;
             }
-            return AbstractDataProviderType::inTenantTypeBuild() && !buildsTenantTypes();
+            if (AbstractDataProviderType::inTenantTypeBuild()) {
+                return !buildsTenantTypes();
+            }
+            # the code of another module, which the build of a published schema for a tenant runs, called this code
+            if (!type_build_private || !AbstractDataProviderType::needsImmutableTypeBuild()) {
+                return False;
+            }
+            # the nested build was started for it already: a subclass of other code has a frame of its own in each call
+            if (_rsv_nested_build_started) {
+                _rsv_nested_build_started = False;
+                return False;
+            }
+            return True;
         }
 
         #! Runs the outermost type build of this schema in the calling thread; see runTypeBuild()
@@ -4790,6 +6301,15 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
         private:internal auto runTypeBuildIntern(code build, bool tenant) {
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
+            # read without the lock, and the types that are not used any more are released without it: both can run a
+            # destructor of the caller's code, which must not run with the lock of a schema that every caller uses
+            *CallerSchemas caller_schemas;
+            *CallerTypes caller_types = getCallerTypes(\caller_schemas);
+            *hash<string, hash<auto>> unused_types;
+            # runs after the lock is released, as it releases types, too; again with the next build if it does not end
+            on_exit if (caller_schemas && caller_schemas.isLimitPending()) {
+                limitCallerTypes(caller_types, caller_schemas);
+            }
             bool locked = lockTypeCaches(build_lock);
             on_exit if (locked) {
                 build_lock.unlock();
@@ -4800,14 +6320,18 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             # tenant's build creates to the tenant (qore#6947, qore#8966)
             enterSchemaLock();
             on_exit leaveSchemaLock();
-            return runLockedTypeBuild(build, tenant);
+            return runLockedTypeBuild(build, tenant, caller_types, caller_schemas, \unused_types);
         }
 
         #! Runs a type build that is not nested in another of this schema; the type build lock is held
         /** @param build the build
             @param tenant @ref True if the build builds the types of the calling tenant (see buildsTenantTypes())
+            @param caller_types the types that are kept for the caller (see getCallerTypes())
+            @param caller_schemas the schemas that keep types for the caller
+            @param unused_types set to types that the caller of this method must release without the lock
         */
-        private:internal auto runLockedTypeBuild(code build, bool tenant) {
+        private:internal auto runLockedTypeBuild(code build, bool tenant, *CallerTypes caller_types,
+                *CallerSchemas caller_schemas, reference<*hash<string, hash<auto>>> unused_types) {
             # A caller that cannot publish (any sandboxed caller, or code refused process-wide registration) may use
             # a published schema to build a private type. Its nested cache writes are temporary, including placeholders
             # needed to resolve recursive types during the build, and are undone before releasing the build lock
@@ -4815,6 +6339,20 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             bool published = SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self);
             bool private_build = published && !SandboxManager::isProcessWideRegistrationAllowed();
             syncBatchStage();
+            # the types that the caller built earlier are used again (see keepCallerTypes())
+            int publications = type_publications;
+            string self_key = get_object_unique_hash(self);
+            if (!private_build) {
+                remove caller_types;
+            }
+            on_exit if (caller_types) {
+                remove _rsv_caller_types{self_key};
+            }
+            if (caller_types) {
+                unused_types = caller_types.start(publications);
+                _rsv_caller_types{self_key} = caller_types;
+            }
+            list<auto> caller_writes = ();
             list<object> to_publish = ();
             list<auto> deferred_writes = ();
             int build_id = 0;
@@ -4825,9 +6363,11 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 rv = update_shared_cache(self, auto sub () {
                     ++type_build_id;
                     in_type_build = True;
+                    type_build_private = private_build;
                     type_build_stage_hit = False;
                     on_exit {
                         in_type_build = False;
+                        type_build_private = False;
                         type_build_stage_hit = False;
                     }
                     on_exit type_build_cached = ();
@@ -4836,8 +6376,19 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                         release_opaque_type_caches = False;
                         releaseOpaqueTypeCacheHolders();
                     }
-                    auto built = build();
+                    # the types that code with a tenant builds here are completed by this build and changed by nobody
+                    # afterwards (qore#8245)
+                    auto built = private_build && !tenant
+                        ? AbstractDataProviderType::runImmutableTypeBuild(build)
+                        : build();
                     if (private_build) {
+                        # other code of the caller can get the types from now on, so nothing changes them any more
+                        if (type_build_cached) {
+                            list<object> cached = type_build_cached;
+                            type_build_cached = ();
+                            map $1.freezeForCaller(), cached;
+                        }
+                        caller_writes = type_build_undo;
                         undoTypeBuildWrites(0);
                         type_build_undo = ();
                         return built;
@@ -4893,6 +6444,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                         DataProvider::freezePublishedObjects(to_publish);
                         update_shared_cache(self, sub () {
                             type_build_undo = ();
+                            ++type_publications;
                         });
                     }
                 } else if (published && stage_hit) {
@@ -4904,11 +6456,206 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                         DataProvider::freezePublishedObjects(rv);
                     }
                 }
+                if (caller_types && publications == type_publications) {
+                    keepCallerTypes(caller_types, caller_schemas, caller_writes);
+                }
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
                 undoTypeBuildWrites(0);
                 rethrow;
             }
+        }
+
+        #! Returns the key under which the types that the calling code builds from this published schema are kept
+        /** The per-%Program cache of restricted code is that of its own %Program.  That of any other code is the
+            cache of the outermost %Program on the call stack (see
+            @ref Qore::SandboxManager::setProgramCacheValue() "SandboxManager::setProgramCacheValue()"), which code of
+            several sandboxes can use, so the key then names the caller: the isolation domain, which is the boundary
+            between tenants (see getTenantCacheKey()), or the %Program.
+
+            @return the key, or @ref nothing if the caller is not known: nothing is kept for it
+        */
+        private:internal static *string getCallerTypesKey() {
+            try {
+                if (SandboxManager::getCallerIsolationDomain()) {
+                    return getTenantCacheKey("caller-types");
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the sandboxes of several tenants govern the code: it belongs to none of them
+                if (ex.err == "SANDBOX-ISOLATION-ERROR") {
+                    return;
+                }
+                rethrow;
+            }
+            if (SandboxManager::isRestricted()) {
+                return "caller-types";
+            }
+            # a callback of a trusted Program that runs for a sandbox names the trusted Program, not the sandbox
+            if (SandboxManager::isCallingCodeSandboxed() || !SandboxManager::isSandboxed()) {
+                *int id = SandboxManager::getCallerProgramId();
+                if (exists id) {
+                    return "caller-types-" + id;
+                }
+            }
+        }
+
+        #! Returns the object with the types that this published schema keeps for the calling code
+        /** Called without the type build lock, as a call of the per-%Program cache can release values of other owners
+            and so run a destructor of the caller's code.  A build that another schema's build runs gets nothing, as
+            the calling thread holds the lock of that schema.
+
+            If two threads of a caller start their first build at the same time, each can get an object of its own; the
+            one that is stored last is used from then on.
+
+            @param caller_schemas set to the list of the schemas that keep types for the caller, if an object is
+            returned
+
+            @return the object, a new one if there is none yet, or @ref nothing if no types are kept for the calling
+            code
+        */
+        private:internal *CallerTypes getCallerTypes(reference<*CallerSchemas> caller_schemas) {
+            if (SandboxManager::isProcessWideRegistrationAllowed() || !SandboxManager::isRegisteredObject(self)
+                    || !SandboxManager::isSharedObject(self) || DataProvider::holdsSchemaLock()) {
+                return;
+            }
+            *string caller_key = getCallerTypesKey();
+            if (!caller_key) {
+                return;
+            }
+            *CallerTypes rv = SandboxManager::getProgramCacheValue(caller_types_owner, caller_key);
+            bool stored = exists rv;
+            rv = rv ?? new CallerTypes();
+            # each time, as the cache can have released the list, or another thread made one at the same time; before
+            # the types are stored, so that an interruption leaves no types that do not count for the limit
+            CallerSchemas all_schemas = getCallerSchemas(caller_key);
+            all_schemas.add(rv, self);
+            if (!stored) {
+                SandboxManager::setProgramCacheValue(caller_types_owner, caller_key, rv, CallerTypesCallers, self);
+            }
+            caller_schemas = all_schemas;
+            return rv;
+        }
+
+        #! Keeps the types that a caller that cannot publish built from this published schema for its next builds
+        /** Such a build takes back its writes to the caches of the schema when it ends, as every caller reads them.
+            The values that it wrote are kept in the per-%Program cache of the caller instead, and
+            getStagedBatchValue() gives them to the later builds of the same caller: the same %Program, or for the
+            sandboxes of an isolation domain that use the cache of the same host %Program, the same domain (see
+            getCallerTypesKey()).  No other caller gets them.  They are frozen.
+
+            They end with the %Program or the schema; those of a sandboxed %Program whose schema ended are released
+            when it uses its cache the next time (see
+            @ref Qore::SandboxManager::setProgramCacheValue() "SandboxManager::setProgramCacheValue()").  They are not
+            used any more once trusted code has published types of the schema.  At most CallerTypesMax are kept: a
+            build that would exceed the limit with the types of this schema alone adds nothing, and for the types of
+            all schemas together see limitCallerTypes().
+
+            Called with the type build lock held.
+
+            @param caller_types the types that are kept for the caller
+            @param caller_schemas the schemas that keep types for the caller
+            @param writes the records of the writes of the build
+        */
+        private:internal keepCallerTypes(CallerTypes caller_types, CallerSchemas caller_schemas, list<auto> writes) {
+            if (writes) {
+                int max = getCallerTypesLimit();
+                # before, in case that this is interrupted, and after, as another thread can enforce the limit meanwhile
+                caller_schemas.setChanged();
+                caller_types.add(writes, max);
+                caller_schemas.setChanged();
+            }
+        }
+
+        #! Returns how many types and fields can be kept for the calling code in all
+        /** The kept types are charged to the memory limit of the sandbox that built them, and its code cannot release
+            them.  So that they do not bring a %Program to its limit, they get only a small part of it.
+
+            @return getCallerTypesMax(), or fewer if the memory of the call is charged to a sandbox with a memory limit
+        */
+        private:internal int getCallerTypesLimit() {
+            int max = getCallerTypesMax();
+            int memory_limit = SandboxManager::getThreadMemoryLimit();
+            return memory_limit ? min(max, memory_limit / CallerTypesMemoryPart / CallerTypeBytes) : max;
+        }
+
+        #! Returns the list of the schemas that keep types for the given caller; it is made if there is none yet
+        /** If two threads of a caller make the list at the same time, the one that is stored last is used from then on;
+            a schema in the other one does not count for the limit until the caller uses it again.
+        */
+        private:internal static CallerSchemas getCallerSchemas(string caller_key) {
+            *CallerSchemas rv = SandboxManager::getProgramCacheValue(caller_schemas_owner, caller_key);
+            if (!rv) {
+                rv = new CallerSchemas();
+                SandboxManager::setProgramCacheValue(caller_schemas_owner, caller_key, rv, 1024);
+            }
+            return rv;
+        }
+
+        #! Releases the types of the schemas that the caller used first while more than the limit are kept for it
+        /** The limit holds for all schemas together (see getCallerTypesLimit()): the types of one large schema after
+            the other would else add up.  It is enforced after the types of a build were added, so for this moment there
+            can be more: at most twice the limit.
+
+            A build in progress that uses released types goes on with them.  Called without the type build lock, as the
+            release can run a destructor of the caller's code.  An error of such a destructor, or an interruption, is
+            raised in place of the result of the build, whose types are kept; the limit is then enforced with the next
+            build of the caller.
+
+            @param caller_types the types of this schema, which stay
+            @param caller_schemas the schemas that keep types for the caller
+        */
+        private:internal limitCallerTypes(CallerTypes caller_types, CallerSchemas caller_schemas) {
+            *string caller_key = getCallerTypesKey();
+            if (!caller_key) {
+                return;
+            }
+            # before the types are counted: another thread can add some while this one counts
+            int change = caller_schemas.getChange();
+            hash<string, CallerSchema> schemas = caller_schemas.get();
+            hash<string, int> sizes = {};
+            int count = 0;
+            foreach hash<auto> i in (schemas.pairIterator()) {
+                *CallerTypes types = i.value.getTypes();
+                if (types) {
+                    sizes{i.key} = types.size();
+                    count += sizes{i.key};
+                } else {
+                    caller_schemas.del(i.key);
+                }
+            }
+            int max = getCallerTypesLimit();
+            foreach hash<auto> i in (schemas.pairIterator()) {
+                if (count <= max) {
+                    break;
+                }
+                if (!sizes{i.key}) {
+                    continue;
+                }
+                *CallerTypes types = i.value.getTypes();
+                *AbstractRestSchemaValidator schema = i.value.getSchema();
+                if (types === caller_types) {
+                    continue;
+                }
+                if (types && schema) {
+                    CallerTypesOwner owner = schema.caller_types_owner;
+                    if (SandboxManager::getProgramCacheValue(owner, caller_key) === types) {
+                        SandboxManager::setProgramCacheValue(owner, caller_key, NOTHING, CallerTypesCallers, schema);
+                    }
+                }
+                # only now: if the release is interrupted, the types still count and are released the next time
+                caller_schemas.del(i.key);
+                count -= sizes{i.key};
+            }
+            caller_schemas.setEnforced(change);
+        }
+
+        #! Returns the largest number of types and fields that are kept for one caller that cannot publish
+        /** @return @ref CallerTypesMax; a subclass can return another number
+
+            @since RestSchemaValidator 2.22
+        */
+        private int getCallerTypesMax() {
+            return CallerTypesMax;
         }
 
         #! Resets the thread-local batch stage when the active catalog publication batch ID changes or ends
@@ -4945,13 +6692,27 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             }
         }
 
-        #! Returns a value staged earlier in the current thread's active publication batch, or @ref nothing
-        /** Consulted only while this schema's type build lock is held on the calling thread during the same
-            catalog output-type batch, so concurrent threads and callers outside a type build never observe
-            unregistered types (qore#6947, qore#8245).
+        #! Returns a value that the type build in progress can use instead of building it, or @ref nothing
+        /** Either a type or field that the caller of the build built earlier and that is kept for it, as it cannot
+            publish (see keepCallerTypes()), or a value staged earlier in the current thread's active publication
+            batch.
+
+            Consulted only while this schema's type build lock is held on the calling thread, a staged value only
+            during the same catalog output-type batch, so concurrent threads and callers outside a type build never
+            observe unregistered types (qore#6947, qore#8245).
         */
         auto getStagedBatchValue(string kind, string key) {
-            if (!in_type_build || !type_build_lock.lockOwner() || !_rsv_batch_stage_id) {
+            if (!in_type_build || !type_build_lock.lockOwner()) {
+                return;
+            }
+            if (_rsv_caller_types) {
+                *CallerTypes caller_types = _rsv_caller_types{get_object_unique_hash(self)};
+                auto kept = caller_types ? caller_types.get(kind, key) : NOTHING;
+                if (exists kept) {
+                    return kept;
+                }
+            }
+            if (!_rsv_batch_stage_id) {
                 return;
             }
             int bid = DataProvider::getPublicationBatchId(self);
@@ -4982,10 +6743,15 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                     type_build_committing = False;
                     type_build_commit_id = 0;
                 }
+                bool added;
                 foreach auto w in (writes) {
-                    if (w.typeCode() == NT_HASH && w.apply) {
-                        w.apply(w);
+                    # the code returns False if it added nothing, as another build published the value meanwhile
+                    if (w.typeCode() == NT_HASH && w.apply && w.apply(w) !== False) {
+                        added = True;
                     }
+                }
+                if (added) {
+                    ++type_publications;
                 }
             });
         }
@@ -5488,6 +7254,12 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @return the data type corresponding to the given reusable schema reference
 
             @throw INVALID-REFERENCE-TYPE the given reference is not a known type in the schema
+
+            @note A schema that every %Program shares and that is not published yet keeps the types that sandboxed code
+            is the first to ask for (in a %Swagger document also the types of responses), and can then no longer be
+            published: publish it (see
+            @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()") before
+            it is given to sandboxed code
 
             @since RestSchemaValidator 2.5
         */

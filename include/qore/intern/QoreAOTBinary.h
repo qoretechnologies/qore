@@ -913,6 +913,17 @@ constexpr uint16_t QORE_AOT_BATCH_AOT9_VERSION = 60;
 //! v61 stores class hashes made from the declarations of constants.  The same source in an earlier image
 //! can have another hash depending on which initializer was resolved first (qore#10212).
 constexpr uint16_t QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION = 61;
+//! v62 (the checks of declared types in compiled code; the reader refuses v61 and older images, also those that a qcc
+//! executable embeds):
+//!      - the ListSetScannedType instruction (opcode 416) can have up to 3 operands (up to 2 before): the third, a
+//!        constant, has the QoreIRListSourceFlag flags of the source, for which native code calls
+//!        qore_rt_list_set_scanned_type_from_source_flags()
+//!      - the MapHashKeyValue instruction (opcode 215) can have a second operand: an empty list with the declared type
+//!        of the values, for which native code calls qore_rt_map_hash_key_value_checked()
+//!      - native code calls qore_rt_check_typed_foreach_element(), which checks each element of a typed foreach loop,
+//!        in place of qore_rt_raise_typed_foreach_nothing(), which the runtime no longer has
+//!        (a v61 reader refuses a v62 image by its version first)
+constexpr uint16_t QORE_AOT_DECLARED_TYPE_CHECKS_VERSION = 62;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
 //! (see v60 above, qore#10192)
 constexpr uint16_t QORE_AOT_ELEMENT_LIMITS_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
@@ -1040,7 +1051,10 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! Rebuild v60 and older images for the new class signatures (v61, qore#10212).  The
 //! code of a v59 image can iterate the elements of a buffer that is the source of map or select,
 //! and does not check the limits of sandboxed code between the elements of its operators (qore#10192)
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION;
+//! Old compiled artifacts must be rebuilt (see v62 above): the reader refuses v61 and older images the same way; the
+//! ListSetScannedType instructions of a v62 image can have a third operand and its MapHashKeyValue instructions a
+//! second one, and its native code checks the elements of a typed foreach loop with another helper
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_DECLARED_TYPE_CHECKS_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -1254,7 +1268,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_DECLARED_TYPE_CHECKS_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1281,9 +1295,11 @@ static_assert(QORE_AOT_CLOSURE_IMPLICIT_ARGS_VERSION == QORE_AOT_BATCH_AOT7_VERS
 static_assert(QORE_AOT_ELEMENT_LIMITS_VERSION == QORE_AOT_BATCH_AOT9_VERSION
     && QORE_AOT_CONST_UNTYPED_INIT_VERSION == QORE_AOT_BATCH_AOT9_VERSION,
     "the format changes of the AOT9 batch share one format version (v60)");
-static_assert(QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION,
-    "rebuild images whose class hashes depend on constant initialization order");
+static_assert(QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION < QORE_AOT_DECLARED_TYPE_CHECKS_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_DECLARED_TYPE_CHECKS_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_DECLARED_TYPE_CHECKS_VERSION,
+    "rebuild images whose code takes the declared type of a value as proven (v62), and those whose class hashes depend "
+    "on constant initialization order (v61)");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {
@@ -4825,6 +4841,11 @@ private:
     //! the default arguments that read a top-level local, which are read again when the top-level locals exist
     std::vector<PendingNativeExprDefault> pending_top_level_ned;
     std::vector<PendingFunctionDefault> pending_fd;
+    //! the plain functions created by deserializeFunctions() with their namespaces, whose signatures
+    //! resolveLoadedFunctionSignatures() resolves
+    std::vector<std::pair<QoreFunction*, qore_ns_private*>> loaded_functions;
+    //! the hashdecls created by the binary, which initializeLoadedHashDecls() initializes
+    std::vector<TypedHashDecl*> loaded_hashdecls;
 
     //! Legacy owned copies used only for deterministic borrowed-blob A/B tests.
     //! The pointed-to vector buffers remain stable when the outer vector grows.
@@ -4844,6 +4865,8 @@ private:
     std::vector<const char*> type_table_paths;
     //! qore_get_type_stack_refusals() when the binary was opened
     unsigned type_stack_refusals = 0;
+    //! set if the Program's parse sink held no exception when the binary was opened
+    bool load_sink_clean = true;
 
     //! Set when the blob's header advertises QORE_AOT_FEAT_TYPE_TABLE.
     //! Signatures emit a u32 index rather than an inline string for
@@ -4894,6 +4917,15 @@ private:
     bool resolveNativeExprDefaults(std::string& error);
     //! resolves deferred no-arg function-call param defaults; see PendingFunctionDefault
     bool resolveFunctionCallDefaults(std::string& error);
+public:
+    //! resolves the types of the signatures of the plain functions of the binary (see
+    //! QoreFunction::resolveLoadedTypes()), once the functions of all binaries of the load are read and indexed
+    bool resolveLoadedFunctionTypes(std::string& error);
+private:
+    //! resolves the signatures of the plain functions of the binary (see QoreFunction::resolveLoadedSignatures())
+    bool resolveLoadedFunctionSignatures(std::string& error);
+    //! initializes the hashdecls of the binary as the parse of their source does (typed_hash_decl_private::parseInit())
+    bool initializeLoadedHashDecls(std::string& error);
     bool deserializeHashDecls(std::string& error);
     bool deserializeEnums(std::string& error);
     //! Registers a deserialized enum's members in its member-access namespace, creating the namespace if the
@@ -5693,6 +5725,11 @@ public:
             if (!sessions.empty()) {
                 rebuildRootIndexesOnce();
             }
+            // the types of the functions of all binaries, before any expression that can read them is read
+            if (!runSessionPhase("AOT function type resolution",
+                    [&error](QoreAOTBinaryDeserializer& sess) {
+                        return sess.resolveLoadedFunctionTypes(error);
+                    })) return false;
             if (!runSessionPhase("AOT static member resolution",
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.resolveStaticMembersPhase(error);
@@ -5900,6 +5937,14 @@ public:
         }
         if (!sessions.empty()) {
             rebuildRootIndexesOnce();
+        }
+        // the types of the functions of all binaries, before the source is committed and before any expression that
+        // can read them is read
+        if (!runSessionPhase("AOT function type resolution",
+                [&error](QoreAOTBinaryDeserializer& sess) {
+                    return sess.resolveLoadedFunctionTypes(error);
+                })) {
+            return false;
         }
         if (!runSessionPhase("AOT static member resolution",
                 [&error](QoreAOTBinaryDeserializer& sess) {

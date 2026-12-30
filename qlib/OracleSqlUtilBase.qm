@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 3.32
+%requires(reexport) SqlUtil >= 3.39
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.15";
+    version = "1.17";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -416,6 +416,19 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle117 OracleSqlUtilBase v1.17
+    - opening a table name that matches a quoted mixed-case or lowercase table in Oracle's data dictionary now raises
+      \c TABLE-ERROR instead of silently opening the upper-case table of the same folded name
+      (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+    - naming a quoted mixed-case or lowercase column of an Oracle table in a statement, index, or constraint now raises
+      \c COLUMN-ERROR instead of silently folding the column name to upper case, while operations using only ordinary
+      columns or no column list continue to work
+      (<a href="https://github.com/qoretechnologies/qore/issues/10444">issue 10444</a>)
+
+    @section oracle116 OracleSqlUtilBase v1.16
+    - startsWith, endsWith and contains now match literal text in values and columns
+      (see @ref SqlUtil::sqlutil_text_match() "literal text comparisons", qore#10435)
 
     @section oracle115 OracleSqlUtilBase v1.15
     - regular expressions in conditions use the option \c "D" (@ref Qore::RE_DollarEndOnly "RE_DollarEndOnly")
@@ -4007,38 +4020,17 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             },
             DP_OP_CONTAINS: DefaultExpressionMap{DP_OP_CONTAINS} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."string");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."string");
-                    if (args[2]) {
-                        return sprintf("upper(%s) like '%%' || upper(%s) || '%%'", exp0, exp1);
-                    }
-                    return sprintf("%s like '%%' || %s || '%%'", exp0, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_CONTAINS, "oracle");
                 },
             },
             DP_OP_STARTS_WITH: DefaultExpressionMap{DP_OP_STARTS_WITH} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."any");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."any");
-                    if (args[2]) {
-                        return sprintf("upper(%s) like upper(%s) || '%%'", exp0, exp1);
-                    }
-                    return sprintf("%s like %s || '%%'", exp0, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_STARTS_WITH, "oracle");
                 },
             },
             DP_OP_ENDS_WITH: DefaultExpressionMap{DP_OP_ENDS_WITH} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."any");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."any");
-                    if (args[2]) {
-                        return sprintf("upper(%s) like '%%' || upper(%s)", exp0, exp1);
-                    }
-                    return sprintf("%s like '%%' || %s", exp0, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_ENDS_WITH, "oracle");
                 },
             },
             # --- String manipulation operators for Oracle ---
@@ -4476,6 +4468,11 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return sql ? exp + " in (" + sql.join(" union all ") + ")" : NOTHING;
     }
 
+    private:internal {
+        #! Map of quoted mixed-case or lowercase Oracle catalog columns -> exact catalog name (qore#10444)
+        *hash<string, string> quoted_mixed_case_columns;
+    }
+
     #! creates the object, reads the server version and checks which system catalog views it can read
     /** @param nds the datasource of the table
         @param nname the name of the table, optionally with a schema prefix (\c schema.table) or a database link
@@ -4581,7 +4578,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         try {
             setTableInfoIntern();
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "TABLE-ERROR") {
+            if (ex.err == "TABLE-ERROR" && ex.arg != "QUOTED-MIXED-CASE") {
                 return False;
             }
             rethrow;
@@ -4774,9 +4771,29 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return m_isMaterializedView;
     }
 
+    #! Looks up a table row in user_tables or dba_tables; refuses to silently resolve a quoted mixed-case
+    #! (or, with native_case, lowercase) catalog table name to its upper-case folded counterpart (qore#10432)
+    private *hash<auto> selectTableCatalogRow(string view_sql, *string owner) {
+        string up = name.upr();
+        if (name != up && (native_case || name != name.lwr())) {
+            *hash<auto> exact = exists owner
+                ? ds.selectRow(view_sql + " where owner = %v and table_name = %v", owner, name)
+                : ds.selectRow(view_sql + " where table_name = %v", name);
+            if (exact && exact.table_name == name) {
+                throw "TABLE-ERROR", sprintf("Oracle: table %y exists in the catalog as a quoted mixed-case or "
+                    "lowercase table, which OracleSqlUtilBase does not support (refusing to silently resolve %y to "
+                    "%y; %s)", name, name, up, getDBString()), "QUOTED-MIXED-CASE";
+            }
+        }
+        return exists owner
+            ? ds.selectRow(view_sql + " where owner = %v and table_name = %v", owner, up)
+            : ds.selectRow(view_sql + " where table_name = %v", up);
+    }
+
     private hash<auto> setSchemaTable() {
         # get the table information if possible
-        *hash<auto> row = ds.selectRow("select * from " + systemView("dba_tables") + (dblink ? "@" + dblink : "") + " where owner = %v and table_name = %v", schema.upr(), name.upr());
+        *hash<auto> row = selectTableCatalogRow("select * from " + systemView("dba_tables")
+            + (dblink ? "@" + dblink : ""), schema.upr());
         if (row)
             return row;
 
@@ -4875,7 +4892,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
 
     private hash<auto> setTable() {
         # see if the current user has the table
-        *hash<auto> row = ds.selectRow("select * from user_tables where table_name = %v", name.upr());
+        *hash<auto> row = selectTableCatalogRow("select * from user_tables");
         if (row) {
             schema = getUserSchema();
             return row;
@@ -5940,6 +5957,13 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         }
 
         hash rv;
+        *hash<string, string> new_quoted_cols;
+        hash<string, bool> upper_cols;
+        foreach hash<auto> row in (qh.contextIterator()) {
+            if (row.column_name == row.column_name.upr()) {
+                upper_cols{row.column_name.lwr()} = True;
+            }
+        }
         foreach hash<auto> row in (qh.contextIterator()) {
             #if (row.column_name == "TAX_AMOUNT")
             #    printf("DBG: %y\n", row);
@@ -5971,6 +5995,17 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             *hash<auto> identity = identities{row.column_name};
             if (identity) {
                 remove row.data_default;
+            }
+            string orig_col_name = row.column_name;
+            if (orig_col_name != orig_col_name.upr()) {
+                if (!native_case && upper_cols{orig_col_name.lwr()}) {
+                    # the folded name is that of the ordinary column
+                    continue;
+                }
+                new_quoted_cols{orig_col_name} = orig_col_name;
+                if (!native_case) {
+                    new_quoted_cols{orig_col_name.lwr()} = orig_col_name;
+                }
             }
             bool nullable = row.nullable == "Y" && !cnh{row.column_name};
             if (!native_case) {
@@ -6007,6 +6042,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             rv.(row.column_name) = c;
         }
 
+        quoted_mixed_case_columns = new_quoted_cols;
         return new Columns(rv);
     }
 
@@ -6328,6 +6364,10 @@ group by p.index_name", schema.upr(), name.upr());
         return new Triggers(rv);
     }
 
+    #! returns the CREATE TABLE SQL for this table
+    /** @note Quoted mixed-case or lowercase catalog columns are written without quotes in generated table-creation DDL,
+        as before (qore#10444).
+    */
     string getCreateTableSqlImpl(*hash opt) {
         string sql = sprintf("%s (\n", getCreateTableStartSql());
 
@@ -6457,6 +6497,7 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private AbstractPrimaryKey addPrimaryKeyImpl(string cname, hash ch, *hash opt) {
+        map checkNotQuotedMixedCaseColumn($1), keys ch;
         OraclePrimaryKey pk(cname, ch, opt.index_tablespace, opt.partition_scope, opt.compute_statistics,
             getPartitionKeyColumns());
         if (opt.index) {
@@ -6506,6 +6547,7 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private AbstractIndex addIndexImpl(string iname, bool enabled, hash ch, *hash opt) {
+        map checkNotQuotedMixedCaseColumn($1), keys ch;
         # Oracle has no per-column operator class concept (domain indexes bind operators differently);
         # reject the generic opclass option with a clear message
         if (opt.opclass) {
@@ -6523,6 +6565,7 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private AbstractForeignConstraint addForeignConstraintImpl(string cname, hash ch, string table, hash tch, *hash opt) {
+        map checkNotQuotedMixedCaseColumn($1), keys ch;
         ForeignConstraintTarget fct(table, new Columns(tch));
         return new OracleForeignConstraint(cname, new Columns(ch), fct, True, opt.deferrable,
             opt.initially_deferred, opt.on_delete, opt.on_update);
@@ -6533,6 +6576,7 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private AbstractUniqueConstraint addUniqueConstraintImpl(string cname, hash ch, *hash opt) {
+        map checkNotQuotedMixedCaseColumn($1), keys ch;
         OracleUniqueConstraint uk(cname, ch, True, opt.index_tablespace, opt.partition_scope,
             opt.compute_statistics, getPartitionKeyColumns());
         if (opt.index) {
@@ -7087,14 +7131,32 @@ group by p.index_name", schema.upr(), name.upr());
         }
     }
 
+    private:internal checkNotQuotedMixedCaseColumn(string col) {
+        # skip hash lookup for NUL-containing names (which would raise HASH-KEY-ERROR) so
+        # oracle_get_sql_identifier() raises IDENTIFIER-ERROR
+        if (!quoted_mixed_case_columns || col.find("\0") >= 0) {
+            return;
+        }
+        *string orig = quoted_mixed_case_columns{col};
+        if (!exists orig && !native_case) {
+            orig = quoted_mixed_case_columns{col.lwr()};
+        }
+        if (exists orig) {
+            throw "COLUMN-ERROR", sprintf("Oracle: table %s column %y is a quoted mixed-case or lowercase column, "
+                "which OracleSqlUtilBase does not support (%s)", getSchemaMessageName(schema, name), orig,
+                getDBString()), "QUOTED-MIXED-CASE";
+        }
+    }
+
     #! returns the column name for use in SQL strings; subclasses can return a special string in case the column name is a reserved word
     string getColumnSqlName(string col) {
+        checkNotQuotedMixedCaseColumn(col);
         return oracle_get_sql_identifier(col);
     }
 
     #! returns a list of column names for use in SQL strings; subclasses can process the argument list in case a column name is a reserved word
     list getColumnSqlNames(softlist cols) {
-        return map oracle_get_sql_identifier($1), cols;
+        return map getColumnSqlName($1), cols;
     }
 
     private bool supportsPartitionsImpl() {
@@ -7969,8 +8031,14 @@ group by p.index_name", schema.upr(), name.upr());
         return True;
     }
 
+    #! clears Oracle-specific cached table metadata
+    private clearImpl() {
+        delete quoted_mixed_case_columns;
+    }
+
     #! db-specific copy actions
     private copyImpl(AbstractTable old) {
+        quoted_mixed_case_columns = cast<OracleTable>(old).quoted_mixed_case_columns;
     }
 
     #! returns the type for number / numeric columns for the database so that data conversions can be handled properly

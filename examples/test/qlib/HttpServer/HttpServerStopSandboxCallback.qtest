@@ -1,0 +1,79 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+
+%exec-class HttpServerStopSandboxCallbackTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+#! A callback of a sandbox that has nothing to do with a server of the host does not hold up its stop
+class HttpServerStopSandboxCallbackTest inherits QUnit::Test {
+    constructor() : Test("HttpServerStopSandboxCallback", "1.0", \ARGV) {
+        addTestCase("a server without connections", \stopTest(), False);
+        addTestCase("a server with a connection", \stopTest(), True);
+        set_return_value(main());
+    }
+
+    stopTest(bool connection) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelFatal()),
+        });
+        # ends the server when an assertion fails; the callback of the sandbox has been released then
+        on_exit server.stop();
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port;
+        server.waitForAsyncIo();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{});
+        on_exit mgr.closeAll();
+        if (connection) {
+            assertEq(200, mgr.request(sprintf("http://127.0.0.1:%d", port), "GET", "/test").status_code);
+        }
+
+        Program p(PO_MODERN);
+        p.setSandboxManager(new SandboxManager());
+        p.parse("
+nothing sub block(Queue entered, Queue release, Queue ended) {
+    AsyncIoController::addTimerDelay(0s, sub () {
+        entered.push(True);
+        release.get();
+        ended.push(True);
+    });
+}
+", "sandbox");
+        Queue entered();
+        Queue release();
+        Queue ended();
+        on_exit release.push(True);
+        p.callFunction("block", entered, release, ended);
+        assertTrue(entered.get(HangGuard), "the callback of the sandbox runs");
+
+        Queue stopped();
+        background sub () {
+            server.stop();
+            stopped.push(True);
+        }();
+        assertTrue(stopped.get(HangGuard), "the server stops");
+        assertEq(0, ended.size(), "the callback of the sandbox still runs");
+        release.push(True);
+        assertTrue(ended.get(HangGuard), "it ends by itself");
+    }
+}

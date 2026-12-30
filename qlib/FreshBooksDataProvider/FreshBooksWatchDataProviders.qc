@@ -56,6 +56,9 @@ public class FreshBooksNewInvoiceWatchDataProvider inherits FreshBooksWatchDataP
     #! Returns the event name
     private string getEventName() { return EVENT_INVOICE_CREATED; }
 
+    #! Every invoice has a <tt>created_at</tt> date
+    private string getUndatedRecords() { return WUR_IGNORE; }
+
     #! Returns static provider info
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
@@ -123,13 +126,6 @@ public class FreshBooksNewPaymentWatchDataProvider inherits FreshBooksWatchDataP
     #! Returns the data type for payment event records
     private AbstractDataProviderType getRecordDataType() { return new FreshBooksPaymentDataType(); }
 
-    #! Returns query parameters with payment-specific filters
-    private hash<auto> getQueryParams() {
-        hash<auto> params = FreshBooksWatchDataProviderBase::getQueryParams();
-        params."search[updated_since]" = format_date("YYYY-MM-DD HH:mm:SS", last_check);
-        return params;
-    }
-
     #! Returns fake example data for payments
     private hash<auto> getFakeExampleData() {
         return FreshBooksWatchDataProviderBase::getFakeExampleData() + {
@@ -184,7 +180,6 @@ public class FreshBooksNewClientWatchDataProvider inherits FreshBooksWatchDataPr
     #! Returns query parameters with client-specific filters
     private hash<auto> getQueryParams() {
         hash<auto> params = FreshBooksWatchDataProviderBase::getQueryParams();
-        params."search[updated_since]" = format_date("YYYY-MM-DD HH:mm:SS", last_check);
         params."search[vis_state]" = "0";
         return params;
     }
@@ -240,13 +235,6 @@ public class FreshBooksNewExpenseWatchDataProvider inherits FreshBooksWatchDataP
     #! Returns the data type for expense event records
     private AbstractDataProviderType getRecordDataType() { return new FreshBooksExpenseDataType(); }
 
-    #! Returns query parameters with expense-specific filters
-    private hash<auto> getQueryParams() {
-        hash<auto> params = FreshBooksWatchDataProviderBase::getQueryParams();
-        params."search[updated_since]" = format_date("YYYY-MM-DD HH:mm:SS", last_check);
-        return params;
-    }
-
     #! Returns fake example data for expenses
     private hash<auto> getFakeExampleData() {
         return FreshBooksWatchDataProviderBase::getFakeExampleData() + {
@@ -299,13 +287,6 @@ public class FreshBooksNewEstimateWatchDataProvider inherits FreshBooksWatchData
 
     #! Returns the data type for estimate event records
     private AbstractDataProviderType getRecordDataType() { return new FreshBooksEstimateDataType(); }
-
-    #! Returns query parameters with estimate-specific filters
-    private hash<auto> getQueryParams() {
-        hash<auto> params = FreshBooksWatchDataProviderBase::getQueryParams();
-        params."search[updated_since]" = format_date("YYYY-MM-DD HH:mm:SS", last_check);
-        return params;
-    }
 
     #! Returns fake example data for estimates
     private hash<auto> getFakeExampleData() {

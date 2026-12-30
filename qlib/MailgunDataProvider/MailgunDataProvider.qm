@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) MailgunRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -638,6 +638,7 @@ printf("Sent: %s\n", result.id);
     - the debugging messages of searches, of the actions for one member of a mailing list and of the validation of an
       email address give the names of the values, and not the values; the paths in them do not have the member's address
       (the messages of the REST client have the whole path of a request, as before)
+    - the triggers watch the domain of their form also if the connection has a domain
 
     @subsection mailgundataproviderv1_8 MailgunDataProvider v1.8
     - the triggers for permanent and temporary delivery failures can be used, and report the events that Mailgun sends

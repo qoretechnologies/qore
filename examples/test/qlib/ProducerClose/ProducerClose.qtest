@@ -141,6 +141,7 @@ class ProducerCloseTest inherits QUnit::Test {
     constructor() : QUnit::Test("ProducerCloseTest", "1.0", \ARGV) {
         addTestCase("without a host: local close, admission and waiting", \localTest());
         addTestCase("a host's registration and one completion for many requests", \registrationTest());
+        addTestCase("a run that the producer made is opened once", \givenRunTest());
         addTestCase("a close request with nothing in progress completes at once", \idleCloseTest());
         addTestCase("a close during a callback completes after it returns", \inFlightTest());
         addTestCase("a close from inside a callback completes when it returns", \closeFromCallbackTest());
@@ -234,6 +235,46 @@ class ProducerCloseTest inherits QUnit::Test {
         assertEq("close returned", host.log.get());
         assertEq(1, host.completed(1));
         assertEq(0, st.signals.size());
+    }
+
+    #! a second registration would replace the completion of the first one, whose host would wait forever
+    givenRunTest() {
+        TestHost host();
+        ProducerCloseControl ctl;
+        {
+            ThreadCapabilityScope scope(host.caps());
+            ctl = new ProducerCloseControl();
+        }
+        code maker = code<nothing()> sub (ProducerCloseRun r) {
+            return sub () { r.requestClose(); };
+        };
+        ProducerCloseRun run();
+        assertTrue(run == ctl.open(maker, run), "the run given is opened");
+        assertEq("registered 1", host.log.get());
+        assertThrows("PRODUCER-CLOSE-ERROR", "cannot be opened", \ctl.open(), (maker, run));
+        host.closeAll(1);
+        assertEq(1, host.completed(1), "the first registration is completed");
+
+        # nor a run that was asked to close or has finished
+        ProducerCloseRun closing();
+        closing.requestClose();
+        assertThrows("PRODUCER-CLOSE-ERROR", "cannot be opened", \ctl.open(), (maker, closing));
+        ProducerCloseRun finished();
+        assertTrue(finished.addHold());
+        finished.finish();
+        assertThrows("PRODUCER-CLOSE-ERROR", "cannot be opened", \ctl.open(), (maker, finished));
+        finished.releaseHold();
+        list<string> events = ();
+        while (!host.log.empty()) {
+            push events, host.log.get();
+        }
+        assertEq((), (select events, $1 =~ /^registered/), "nothing else was registered");
+
+        # without a host as well
+        ProducerCloseControl local();
+        ProducerCloseRun own();
+        local.open(maker, own);
+        assertThrows("PRODUCER-CLOSE-ERROR", "cannot be opened", \local.open(), (maker, own));
     }
 
     idleCloseTest() {

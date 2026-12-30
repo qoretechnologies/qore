@@ -179,8 +179,11 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
         list<hash<auto>> results = ();
         int page = 1;
         int per_page = (limit && limit < MaxPageSize) ? limit : MaxPageSize;
+        hash<string, bool> seen_pages = {};
 
         while (True) {
+            # the reading ends with an exception if the pages stay full without end
+            AbstractDataProvider::checkPaginationProgress(\seen_pages, string(page), page);
             # hash<auto!>: the given hash may be narrowed (ex: hash<string, string>); adding paging keys would throw
             hash<auto!> qparams = params ?? {};
             qparams.page = page;
@@ -296,7 +299,7 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Formats a date value as an ISO 8601 UTC string
     static string formatUtcIso8601(date d) {
-        return d.format("YYYY-MM-DDTHH:mm:SS") + "Z";
+        return gmtime(d).format("YYYY-MM-DDTHH:mm:SS") + "Z";
     }
 
     #! Recursively converts every NT_DATE value in a request body to ISO 8601 UTC strings
@@ -388,15 +391,17 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
             where_cond, search_options);
     }
 
-    #! Fetches records updated after the given timestamp
+    #! Fetches the records updated at or after the given timestamp
+    /** The service returns the newest records first, so a limit leaves out the oldest ones; without \a max_records all
+        pages are read
+    */
     list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since,
-            *hash<auto> extra_params, int max_records = MaxPageSize) {
+            *hash<auto> extra_params, *int max_records) {
         hash<auto> params = (extra_params ?? {}) + {
             "updated_at_min": KatanaDataProviderBase::formatUtcIso8601(since),
-            "limit": max_records,
         };
         try {
-            return doGetList(resource, params);
+            return fetchAllPages(resource, params, max_records);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN,
                 "Failed to fetch %s?updated_at_min=%s: %s",

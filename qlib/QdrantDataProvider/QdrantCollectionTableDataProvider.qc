@@ -196,6 +196,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
     /** Custom fields belong inside \c payload. A search result can also contain read-only fields such as
         \c score, which cannot be written to a point.
 
+        @param rec the fields to write
         @param update when set, only the vector and payload can change
 
         @throw QDRANT-CREATE-ERROR a field would be lost when writing the point
@@ -307,6 +308,28 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         string uri = buildWriteUri("/points/delete", search_options);
         rest.restPost(uri, {"points": id_list});
         return id_list.size();
+    }
+
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        string uri = buildWriteUri("/points", {"wait": True} + create_options);
+        QdrantCollectionBulkOperation op(self, rest, collection_name, NOTHING, uri);
+        on_error op.discard();
+        foreach hash<auto> point in (recs.contextIterator()) {
+            op.queueData(point);
+        }
+        op.flush();
+        hash<auto!> written;
+        foreach string field in (keys recs) {
+            written{field} = recs{field}.typeCode() == NT_LIST ? recs{field}
+                : AbstractDataProcessor::repeatValue(recs{field}, op.getRecordCount());
+        }
+        return written;
+    }
+
+    private *list<string> upsertRecordsBulkImpl(hash<auto> recs, *hash<auto> upsert_options) {
+        hash<auto> written = createRecordsBulkImpl(recs, upsert_options);
+        # As for a single point the API reports success without distinguishing replacement.
+        return map UpsertResultVerified, written.firstValue();
     }
 
     #! Returns a bulk insert operation object for this data provider

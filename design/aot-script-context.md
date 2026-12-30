@@ -39,7 +39,8 @@ Script-context AOT differs from module AOT:
 - `--define=NAME[=VALUE]`: mirror host parser defines.
 - `--parse-option=NAME`: mirror host parse options.
 - `-l MOD`: load external modules needed for parse-time type resolution.
-- `-e FN`: choose the Qore function called by generated link-mode `main()`.
+- `-e FN`: choose the Qore function called by generated link-mode `main()`,
+  in place of `main()` or the class of `%exec-class`.
 
 ## Declaration Preload Rules
 
@@ -68,6 +69,21 @@ The generated or custom host must:
 6. End the batch, resolving cross-file metadata.
 7. Run the selected entry function (or `%exec-class`, for hosts that use it).
 8. Destroy the program and shut down Qore.
+
+The `main()` that `qcc` generates for an executable linked from script objects
+only calls `qore_aot_run_script_objects()` (`lib/QoreAOTRuntime.cpp`) with the
+registration functions, the parse options and what starts the program.  That
+function and `qore_aot_run_program()`, which runs a single-source executable,
+read the same command-line options, set `ARGV` and the script path, and end with
+the same exit status.
+
+What starts the program is decided by the link (`find_script_object_start()` in
+`qcc-main.cpp`): the function given with `-e FN`; otherwise the class of the one
+`%exec-class` of the sources; otherwise `main()`.  Sources with several
+`%exec-class` directives, or without an entry function, are refused.  An object
+of a source with `%exec-class` records the class in a `PROGRAM_METADATA` section,
+as the metadata of a single-source executable does; other script objects,
+script aggregates and module fragments have no such section.
 
 ## Top-Level Code
 

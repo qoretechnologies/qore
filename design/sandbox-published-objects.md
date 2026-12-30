@@ -547,6 +547,22 @@ A type build on a published REST schema holds the schema's build lock while reso
 references. When the caller cannot publish, the transaction restores its cache writes before returning the private
 result. A later host build starts with the original cache and publishes its own response type.
 
+The types that such a build wrote are frozen and kept for the caller's next builds, in an object of the per-Program
+cache (`AbstractRestSchemaValidator::keepCallerTypes()`). The cache is read and written before the build lock is taken,
+and types that are not used any more are released after it is released: both can run a destructor of the caller's code,
+which would otherwise hold up every other user of the schema. For the same reason a build inside the build of another
+schema uses no kept types. A publication of types of the schema by trusted code makes the kept types unused, as a type
+built from both would have two objects for one schema object.
+
+The kept types are charged to the memory limit of the sandbox that built them, whose code cannot release them.
+`limitCallerTypes()` therefore keeps at most `CallerTypesMax` types and fields for one caller, counted over all schemas
+and reduced to an estimated tenth of the smallest memory limit that the call is charged to
+(`SandboxManager::getThreadMemoryLimit()`), and releases those of the schema that the caller used first. The list of a
+caller's schemas counts the changes, and a complete pass records the change that it covers: after an interrupted pass,
+or if another thread adds types during one, the next build of the caller enforces the limit. The list refers to the
+types and the schemas weakly and reads the number of the types from the types themselves, so an interrupted update
+cannot leave a wrong total behind.
+
 ## DataProvider's factories, types and type cache (qore#8245)
 
 `DataProvider::registerFactory()` publishes the factory with the factory, type and field classes, and the type cache

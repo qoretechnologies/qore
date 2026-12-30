@@ -70,6 +70,14 @@ class ActionRequestFieldsCheck {
         /** A refused value would hide the effect of all other options of the trigger
         */
         const TriggerValues = {
+            "FTP": {
+                # the encoding must be known, and the directory must exist
+                "ftp-file-event": {
+                    "encoding": ("utf-8", "iso-8859-1"),
+                    "local_dir": ("/tmp", "/var/tmp"),
+                    "sort_type": ("name", "date"),
+                },
+            },
             "Filesystem": {
                 "file-received": {"sort_type": ("name", "date")},
             },
@@ -327,6 +335,19 @@ class ActionRequestFieldsCheck {
         return ("first-value", "second-value");
     }
 
+    #! Returns two values for each option in the form of a trigger, except those in its path
+    private static hash<string, list<auto>> getFormValues(hash<DataProviderAppInfo> app,
+            hash<DataProviderActionInfo> action) {
+        list<string> path_options = (action.path =~ x/\{([^\}]+)\}/g) ?? ();
+        hash<string, list<auto>> rv = {};
+        foreach hash<auto> i in (action.options.pairIterator()) {
+            if (!inlist(i.key, path_options)) {
+                rv{i.key} = TriggerValues{app.name}{action.action}{i.key} ?? getTriggerValues(i.key, i.value);
+            }
+        }
+        return rv;
+    }
+
     #! Creates the data provider of a trigger with the values of its form, and starts it if it is one of StartedTriggers
     private static AbstractDataProvider getTrigger(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
             list<string> credentials, hash<auto> values) {
@@ -375,13 +396,7 @@ class ActionRequestFieldsCheck {
     */
     private list<string> getTriggerDifferences(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
             list<string> credentials) {
-        list<string> path_options = (action.path =~ x/\{([^\}]+)\}/g) ?? ();
-        hash<string, list<auto>> values = {};
-        foreach hash<auto> i in (action.options.pairIterator()) {
-            if (!inlist(i.key, path_options)) {
-                values{i.key} = TriggerValues{app.name}{action.action}{i.key} ?? getTriggerValues(i.key, i.value);
-            }
-        }
+        hash<string, list<auto>> values = getFormValues(app, action);
         hash<auto> form = {};
         map form{$1.key} = $1.value[0], values.pairIterator();
         hash<string, bool> description = describeTrigger(app, action, credentials, form);
@@ -416,7 +431,13 @@ class ActionRequestFieldsCheck {
     */
     private static hash<auto> checkAction(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
             list<string> credentials) {
-        AbstractDataProvider prov = getProvider(app, action, credentials);
+        # a trigger may need the values of its form
+        hash<auto> form = {};
+        if (action.action_code == DPAT_EVENT) {
+            map form{$1.key} = $1.value[0], getFormValues(app, action).pairIterator();
+        }
+        DataProviderDataContextHelper dch(form);
+        AbstractDataProvider prov = getProvider(app, action, credentials, form);
         switch (action.action_code) {
             case DPAT_API: {
                 if (!prov.supportsRequest()) {

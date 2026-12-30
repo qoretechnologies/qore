@@ -497,6 +497,12 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             constructor and by copy(); see checkChange(), freeze() and DataProviderSandboxState::takeForCallerTenant()
         */
         transient bool tenant_owned = False;
+
+        #! The build that created the type, if only that build changes it
+        /** Set by the constructor and by copy(); see checkChange() and
+            DataProviderSandboxState::runImmutableTypeBuild()
+        */
+        transient *int immutable_build;
     }
 
     private {
@@ -865,7 +871,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         Set \a allow_float_error to True to apply the same bounded rounding allowance for calculated
         floats as the \c multiple_of data type constraint. The default is False.
 
-        @since DataProvider 3.69
+        @since DataProvider 3.71
     */
     static bool isMultipleOf(auto value, auto divisor, bool allow_float_error = False) {
         if (!inlist(value.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))
@@ -1870,6 +1876,30 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         return DataProviderSandboxState::runOutsideTenantBuildScope(build);
     }
 
+    #! Runs a type build of a schema that every caller shares, whose types nobody changes afterwards
+    /** For the code of a tenant (see createsTenantTypes()) that asks for a type of a schema that it does not own: the
+        types and fields that the code of the schema modules (see runTenantTypeBuild()) creates in the build are not
+        shared objects, so that the build can complete them, and they belong to no tenant: only the build changes them,
+        and neither the tenant nor any other code changes them once it has ended, also with an exception.  A thread that
+        the build starts is not in it.  For any other caller, the build runs directly
+
+        @param build the build
+
+        @return the value that \a build returns
+
+        @since DataProvider 3.71
+    */
+    static auto runImmutableTypeBuild(code build) {
+        return DataProviderSandboxState::runImmutableTypeBuild(build);
+    }
+
+    #! Returns @ref True if the calling code is not in a build with runImmutableTypeBuild(), but would need one
+    /** @since DataProvider 3.71
+    */
+    static bool needsImmutableTypeBuild() {
+        return SandboxManager::isSandboxed() && DataProviderSandboxState::needsImmutableBuild();
+    }
+
     #! Returns @ref True if a tenant build scope is open on the current thread (see runTenantTypeBuild())
     /** @since DataProvider 3.15
     */
@@ -1890,6 +1920,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     copy() {
         shared_object = SandboxManager::createsSharedObjects();
         tenant_owned = False;
+        remove immutable_build;
         initTenantOwnership();
         frozen = False;
     }
@@ -1900,9 +1931,14 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     */
     private:internal initTenantOwnership() {
         # no call where no tenant build scope is open on the current thread (the cost of the common path)
-        if (Priv::_tenant_build_scope && DataProviderSandboxState::takeForCallerTenant(self)) {
-            tenant_owned = True;
-            shared_object = False;
+        if (Priv::_tenant_build_scope) {
+            if (DataProviderSandboxState::takeForCallerTenant(self)) {
+                tenant_owned = True;
+                shared_object = False;
+            } else if (*int id = DataProviderSandboxState::getImmutableBuildId()) {
+                immutable_build = id;
+                shared_object = False;
+            }
         }
     }
 
@@ -2031,17 +2067,23 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         to that tenant and is not shared: only the tenant and code that no sandbox governs can change it (qore#8966;
         see DataProviderSandboxState::takeForCallerTenant())
 
+        A type that a schema module creates in a build with runImmutableTypeBuild() is changed only by that build, and
+        by nobody once the build has ended.
+
         @param what what is changed, for the error message
 
         @throw SANDBOX-REGISTRATION-ERROR the type is shared, and the caller is restricted or acts for restricted
         code, or a sandbox with an isolation domain (or a mixed or unresolvable one) governs it and did not create the
-        type
+        type; or only the build that created the type changes it
         @throw SANDBOX-OBJECT-ACCESS-ERROR the tenant of an isolation domain owns the type, and the caller's sandbox
         does not own it
 
         @since DataProvider 3.12
     */
     checkChange(string what) {
+        if (immutable_build && !DataProviderSandboxState::isInImmutableBuild(immutable_build)) {
+            DataProviderSandboxState::refuseImmutableChange(sprintf("change the %s of data type %y", what, getName()));
+        }
         if (shared_object || SandboxManager::isSharedObject(self)) {
             if (!DataProviderSandboxState::mayChangeShared(self)) {
                 DataProviderSandboxState::refuseSharedChange(sprintf("change the %s of data type %y", what,

@@ -111,6 +111,12 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
     */
     private int submitQuicRequestWithStreamCredit(Socket sock, string method, string path,
             hash<auto> req_headers, *data body, bool streaming, int max_streams) {
+        # the raw socket sends the fields as given: the caller's credentials for a proxy are left out, as an HTTP/3
+        # connection always goes to the server
+        *list<string> proxy_only = select keys req_headers, HTTPClient::isProxyAuthorizationHeader($1);
+        if (proxy_only) {
+            req_headers -= proxy_only;
+        }
         # RFC 9220: an extended CONNECT request waits for the server's SETTINGS, which say whether it may be sent
         if (streaming && req_headers{":protocol"}) {
             self.waitForExtendedConnectSettings();

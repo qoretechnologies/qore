@@ -1,0 +1,158 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - the test loads the compiled modules and checks the catalog in its own process
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires DataProvider
+%requires ExecModeHarness
+%requires TestInterpreter
+%requires CatalogOwnerRollbackFixture
+
+%exec-class PendingRegistrationCompiledTest
+
+#! what a module compiled by qcc registered for later is dropped if its initialization fails
+class PendingRegistrationCompiledTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+    }
+
+    constructor() : Test("PendingRegistrationCompiled", "1.0") {
+        addTestCase("the initialization of a compiled module fails", \failureTest());
+        addTestCase("the initialization of a compiled module does not fail", \noFailureTest());
+        set_return_value(main());
+    }
+
+    failureTest() {
+        string app = "PendingRegistrationCompiledFailure";
+        string name = app + "Module";
+        string path = compileModule(name);
+        int runs = 0;
+        CatalogOwnerRollbackFixture::setHook(name, sub () {
+            registerBoth(app, sub () { ++runs; });
+            throw "INIT-FAILED", "after the registrations";
+        });
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+        assertEq("INIT-FAILED", loadModule(path));
+        hash<auto> info = get_module_hash(){name};
+        assertEq(path, info.filename);
+        assertTrue(info.init_failed);
+
+        # open during the failure, and begun after it
+        assertEq((), getExpected(session));
+        assertEq((), getExpected(DataProviderActionCatalog::beginDiscovery((), (app,))));
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        assertEq(0, runs);
+
+        # the names can be registered again
+        registerBoth(app, sub () { ++runs; });
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(1, runs);
+    }
+
+    noFailureTest() {
+        string app = "PendingRegistrationCompiledSuccess";
+        string name = app + "Module";
+        string path = compileModule(name);
+        int runs = 0;
+        CatalogOwnerRollbackFixture::setHook(name, sub () {
+            registerBoth(app, sub () { ++runs; });
+        });
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+        assertNothing(loadModule(path));
+        assertEq(path, get_module_hash(){name}.filename);
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(1, DataProviderActionCatalog::getActions(app).size());
+        assertEq(1, runs);
+        assertEq((app, app + "/action"), getExpected(session));
+    }
+
+    #! registers a pending app and a pending action of it
+    private registerBoth(string app, code run) {
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            run();
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app,
+                "display_name": app,
+                "short_desc": "Test app",
+                "desc": "Test app",
+                "groups": (AppGroup::DataTransformation,),
+                "logo": "data",
+                "logo_mime_type": MimeTypeSvg,
+                "logo_file_name": "test.svg",
+            });
+        });
+        DataProviderActionCatalog::registerPendingAppAction(app, "action", sub () {
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app,
+                "path": "/action",
+                "action": "action",
+                "display_name": "action",
+                "short_desc": "Test action",
+                "desc": "Test action",
+                "action_code": DPAT_API,
+            });
+        });
+    }
+
+    #! seals a discovery; returns the sorted names of the identities that it expected
+    private list<string> getExpected(DataProviderDiscoverySession session) {
+        DataProviderQualifiedDiscovery qualification = DataProviderActionCatalog::sealDiscovery(session);
+        return sort(map $1.action ? $1.app + "/" + $1.action : $1.app, qualification.getReport().expected);
+    }
+
+    #! compiles a module whose initialization runs the code set for it; returns the path of the compiled module
+    private string compileModule(string name) {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string src = dir.path + DirSep + name + ".qm";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n"
+            "%requires CatalogOwnerRollbackFixture\n"
+            "module " + name + " {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";\n"
+            "    init = sub () { CatalogOwnerRollbackFixture::runHook(\"" + name + "\"); };\n"
+            "}\n");
+        f.close();
+        # only the compiled module is in the directory that it is loaded from
+        string mod_dir = realpath(dir.path) + DirSep + "compiled";
+        if (!is_dir(mod_dir)) {
+            mkdir(mod_dir, 0700);
+        }
+        string path = mod_dir + DirSep + name + ".qmod";
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        string env = sprintf("QORE_MODULE_DIR=%s QORE_MODULE_DIR_ONLY=1",
+            quote(realpath(get_script_dir()) + ":" + (ENV.QORE_MODULE_DIR ?? qlib_dir)));
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+            sprintf("%s --module --output %s %s", quote(qcc), quote(path), quote(src)), NOTHING, env);
+        assertEq(0, r.rc, "qcc: " + r.out);
+        assertTrue(is_file(path), "compiled module: " + r.out);
+        return path;
+    }
+
+    #! returns a word of a shell command
+    private string quote(string word) {
+        return "'" + replace(word, "'", "'\\''") + "'";
+    }
+
+    #! loads a module in a savepoint; returns the error of the load, if any
+    private *string loadModule(string path) {
+        int sp = ImplicitModuleTransaction::savepoint();
+        try {
+            load_module(path);
+        } catch (hash<ExceptionInfo> ex) {
+            ImplicitModuleTransaction::rollback(sp);
+            return ex.err;
+        }
+        ImplicitModuleTransaction::commit(sp);
+        return NOTHING;
+    }
+}

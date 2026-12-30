@@ -218,12 +218,14 @@ class FirebirdBoundValuesTest inherits QUnit::Test {
             selectSql(t, {"where": exp(DP_OP_NOT_IN, (fld("id"), (1, 2)))}, \args));
         assertEq("select * from fbbind_t where s like %v", selectSql(t, {"where": exp(DP_OP_LIKE, (fld("s"), "a%"))},
             \args));
-        assertEq("select * from fbbind_t where s like '%' || %v || '%'",
+        assertEq("select * from fbbind_t where s like cast(%v as varchar(3)) escape '!'",
             selectSql(t, {"where": exp(DP_OP_CONTAINS, (fld("s"), "b"))}, \args));
-        assertEq("select * from fbbind_t where s like %v || '%'",
+        assertEq("select * from fbbind_t where s like cast(%v as varchar(2)) escape '!'",
             selectSql(t, {"where": exp(DP_OP_STARTS_WITH, (fld("s"), "a"))}, \args));
-        assertEq("select * from fbbind_t where s like '%' || %v",
+        assertEq("select * from fbbind_t where s like cast(%v as varchar(2)) escape '!'",
             selectSql(t, {"where": exp(DP_OP_ENDS_WITH, (fld("s"), "f"))}, \args));
+        assertEq("select * from fbbind_t where s like cast(%v as varchar(42)) escape '!'",
+            selectSql(t, {"where": exp(DP_OP_CONTAINS, (fld("s"), strmul("_", 20)))}, \args));
         # a value compared with an expression has its type too
         assertEq("select * from fbbind_t where upper(s) = %v",
             selectSql(t, {"where": exp(OP_EQ, (exp(COP_UPPER, (fld("s"),)), "ABC"))}, \args));
@@ -444,6 +446,11 @@ class FirebirdBoundValuesTest inherits QUnit::Test {
 
     liveWhere() {
         AbstractTable t = getLiveTable();
+        # The escaped pattern can be longer than the varchar(20) column.
+        foreach int length in ((20, 21)) {
+            string needle = strmul("_", length);
+            assertEq((), t.select({"columns": ("id",), "where": exp(DP_OP_CONTAINS, (fld("s"), needle))}).id ?? ());
+        }
         # a value compared with a column, a column compared with an expression of values, and values compared
         assertEq((1,), t.select({"columns": ("id",), "where": exp(OP_EQ, (fld("id"), 1))}).id);
         assertEq((1,), t.select({"columns": ("id",), "where": exp(OP_EQ, (fld("id"), exp(COP_MINUS, (2, 1))))}).id);

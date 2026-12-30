@@ -70,7 +70,9 @@ public class AnthropicCountTokensRequestDataType inherits HashDataType {
                 "display_name": "Thinking mode",
                 "short_desc": "Whether extended thinking is enabled",
                 "desc": "Whether extended thinking is enabled or disabled. Extended thinking allows the model "
-                    "to reason through complex problems step by step before responding",
+                    "to reason through complex problems step by step before responding.\n\n"
+                    "The mode `enabled` needs a value for `thinking_budget_tokens`. Newer models, from Claude Opus 4.7 "
+                    "on, refuse this mode: use `adaptive` there",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "enabled", "display_name": "Enabled",

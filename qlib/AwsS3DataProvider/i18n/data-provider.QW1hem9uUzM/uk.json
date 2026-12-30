@@ -2076,8 +2076,8 @@
           "message": "Не повідомляти про об'єкти, старіші за це значення"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "Не повідомляти про об'єкти, старіші за цю дату.\n\nЯкщо не встановлено, відстеження повідомлятиме лише про те, що з'явилося після його запуску, тому наявний бакет не створюватиме лавину подій під час першого запуску"
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Не повідомляти про об'єкти, старіші за цю дату.\n\nЯкщо не встановлено, відстеження повідомлятиме лише про те, що з'явилося після його запуску, тому наявний бакет не створюватиме лавину подій під час першого запуску.\n\nЩойно тригер щось передав, він продовжує з того місця: пізніша дата нічого не пропускає; раніша або вперше вказана дата один раз повертає його до цієї дати."
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.display_name": {
           "source": "New or updated file",
@@ -2124,8 +2124,8 @@
           "message": "Не повідомляти про об'єкти, старіші за це значення"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs",
-          "message": "Не повідомляти про об'єкти, старіші за цю дату.\n\nЯкщо не встановлено, відстеження повідомлятиме лише про те, що з'явилося після його запуску, тому наявний бакет не створюватиме лавину подій під час першого запуску"
+          "source": "Do not report anything older than this date.\n\nIf not set, the watch reports only what appears after it starts, so an existing bucket does not produce a flood of events the first time it runs.\n\nOnce the trigger has delivered something, it goes on from there: a later date skips nothing; an earlier date, or a first one, takes it back to that date once.",
+          "message": "Не повідомляти про об'єкти, старіші за цю дату.\n\nЯкщо не встановлено, відстеження повідомлятиме лише про те, що з'явилося після його запуску, тому наявний бакет не створюватиме лавину подій під час першого запуску.\n\nЩойно тригер щось передав, він продовжує з того місця: пізніша дата нічого не пропускає; раніша або вперше вказана дата один раз повертає його до цієї дати."
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cHJlZml4.display_name": {
           "source": "Prefix",

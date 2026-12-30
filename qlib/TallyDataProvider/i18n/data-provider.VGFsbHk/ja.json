@@ -2596,8 +2596,8 @@
           "message": "ポーリング間隔（秒）"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "Polling interval in seconds (minimum `30`, default `60`)",
-          "message": "ポーリング間隔（秒単位、最小 `30`、デフォルト `60`）"
+          "source": "Polling interval in seconds (minimum `30`, default `60`).\n\nIf Tally saves the partial submissions of the form, each poll reads the submissions since the oldest open one again, for up to a week. Use a longer interval for a form with thousands of submissions a week.",
+          "message": "ポーリング間隔（秒単位、最小 `30`、デフォルト `60`）。\n\nTally がフォームの未完了の送信を保存する場合、各ポーリングは最も古い未完了の送信以降の送信を、最大 1 週間分、再度読み取ります。1 週間に数千件の送信があるフォームには、より長い間隔を使用してください。"
         }
       }
     }

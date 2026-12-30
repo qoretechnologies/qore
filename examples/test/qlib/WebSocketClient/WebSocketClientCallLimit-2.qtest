@@ -1,0 +1,29 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The time limit of the call that connects a WebSocketClient: part 2 of its cases
+# what the end of a connection does within the time of the call (see WebSocketClientCallLimit.qc)
+# test-platform: macos - HTTP/2, HTTP/3 and WebSocket connections whose I/O thread outlives the call that connected
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires AsyncSocketIo
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%include WebSocketClientCallLimit.qc
+
+%exec-class WebSocketClientCallLimitPart2
+
+class WebSocketClientCallLimitPart2 inherits WebSocketClientCallLimitBase {
+    constructor() : WebSocketClientCallLimitBase("WebSocketClientCallLimit-2", 2) {
+    }
+}

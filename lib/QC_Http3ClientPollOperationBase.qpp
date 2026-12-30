@@ -1600,6 +1600,15 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         qore_socket_object_private(sock_obj).setQuicTrackClientSendProgress(true);
     }
 
+    // the caller's credentials for a proxy go only to a proxy, and an HTTP/3 connection always goes to the server
+    ReferenceHolder<QoreHashNode> sent_headers(q_http_caller_fields_for(headers, QoreHttpHop::Server, xsink), xsink);
+    if (*xsink) {
+        return -1;
+    }
+    if (sent_headers) {
+        headers = *sent_headers;
+    }
+
     // Phase 2: begin submit (guard ensures endSubmitFail() runs if a C++ exception leaves before endSubmitOk())
     beginSubmit();
     struct SubmitGuard {

@@ -665,7 +665,10 @@ sub make_quick(Counter c) {
         # session's destructor runs or not
         sm.addNetworkAllowedHost("127.0.0.1");
         Program p = make(sm);
+        # opening an HTTP session can exceed the 300 ms CPU limit under valgrind; apply the short limit to deletion
+        sm.setCPUTimeLimit(10000);
         p.callFunction("open_session", rest);
+        sm.setCPUTimeLimit(Limit);
         assertEq(1, mgr.getStats().total_connections, "the session has the host's connection");
         list<string> errs = deleteProgram(p);
         # the session's destructor ended the session, as an error: the connection was discarded
@@ -824,10 +827,11 @@ sub add_code(Program p, string code) {
         checkReport(errs);
     }
 
-    #! as skippedPartsTest(), with sandboxes that trust their code
-    /** The destructors of a sandbox whose limit is used up are skipped also then.  A base class of a second sandbox, which
-        has time left, runs in a part after the one of the builtin class, which starts when the limit of the first sandbox is
-        used up: this uses up nothing of the first sandbox's deletion
+    #! as skippedPartsTest(), with sandboxes that trust their code (uncontrolled API policy)
+    /** Under an uncontrolled sandbox (setUncontrolledApiPolicy(True)), destructors of existing objects are never
+        skipped even after the limit is used up (Rule 3, qore#9788).  A base class of a second sandbox, which
+        has time left, runs in a part after the one of the builtin class, which starts when the limit of the first
+        sandbox is used up: this uses up nothing of the first sandbox's deletion.
     */
     laterPartsTest() {
         {
@@ -838,7 +842,8 @@ sub add_code(Program p, string code) {
             Counter quick();
             p.callFunction("hold_slow_sandwich", quick, parts);
             list<string> errs = deleteProgram(p);
-            assertEq(0, parts.getCount(), "the destructors of the sandbox in the same host part are skipped");
+            assertEq(3, parts.getCount(),
+                "uncontrolled sandbox: destructors of existing object in the same host part still run");
             assertEq(1, quick.getCount(), "the destructor of the next object ran");
             checkReport(errs);
         }
@@ -882,7 +887,7 @@ sub hold_two_sandboxes(Counter q, Counter c) {
             Counter quick();
             p.callFunction("hold_two_sandboxes", quick, parts);
             list<string> errs = deleteProgram(p);
-            assertEq(0, parts.getCount(), "the destructor of the first sandbox is skipped");
+            assertEq(1, parts.getCount(), "uncontrolled sandbox: existing object destructor of first sandbox ran");
             assertEq(1, other.getCount(), "the destructor of the second sandbox ran");
             assertEq(1, quick.getCount(), "the destructor of the next object of the first sandbox ran");
             checkReport(errs);

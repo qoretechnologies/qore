@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The HELLO watchdog of a gateway client that its owner lends to sandboxed code, which opens the connection
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketHandler
+%requires DiscordWebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class DiscordLentWatchdogTest
+
+#! A gateway that never sends HELLO
+class SilentGateway inherits WebSocketHandler {
+    public {
+        Queue opened();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        opened.push(True);
+        return new SilentConnection(self);
+    }
+}
+
+class SilentConnection inherits WebSocketConnection {
+    constructor(SilentGateway gateway) : WebSocketConnection(gateway) {
+    }
+
+    gotMessage(string msg) {
+    }
+
+    gotMessage(binary msg) {
+    }
+}
+
+#! Reports each run of its HELLO watchdog
+class WatchedClient inherits DiscordWebSocketClient {
+    public {
+        Queue fired();
+    }
+
+    constructor(hash<auto> opts, int watchdog_ms) : DiscordWebSocketClient(opts) {
+        hello_watchdog_ms = watchdog_ms;
+    }
+
+    private helloWatchdogFired(*int gen) {
+        fired.push({
+            "sandboxed": SandboxManager::isSandboxed(),
+            "limited": exists get_call_context().timeLimitRemainingUs(),
+        });
+        DiscordWebSocketClient::helloWatchdogFired(gen);
+    }
+}
+
+class DiscordLentWatchdogTest inherits QUnit::Test {
+    private {
+        #! the time limit of the call that connects, and the later time of the watchdog, in milliseconds
+        const Limit = 3000;
+        const WatchdogTime = 3500;
+
+        #! the options of the connections
+        const Connections = {
+            "HTTP/1.1": {"tls": False},
+            "HTTP/2": {"tls": True, "http_version": "2.0"},
+            "HTTP/3": {"tls": True, "http_version": "3.0"},
+        };
+
+        HttpServer server;
+        SilentGateway gateway();
+        string url;
+        string tls_url;
+    }
+
+    constructor() : QUnit::Test("DiscordLentWatchdog", "1.0", \ARGV) {
+        map addTestCase($1 + ": a connection without HELLO is replaced after the borrower's time limit",
+            \lentTest(), $1), keys Connections;
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("gateway", gateway);
+        url = sprintf("ws://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port);
+        tls_url = sprintf("wss://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private lentTest(string name) {
+        hash<auto> conn = Connections{name};
+        hash<auto> opts = {
+            "url": conn.tls ? tls_url : url,
+            "token": "test",
+            "callback": sub (*data msg) {},
+        };
+        if (conn.tls) {
+            opts += {"http_version": conn.http_version, "ssl_verify_cert": False};
+        }
+        WatchedClient client(opts, WatchdogTime);
+        on_exit client.disconnect();
+        SandboxManager sandbox();
+        sandbox.setNetworkDefaultPolicy(True);
+        sandbox.setWallTimeLimit(Limit);
+        Program p(PO_MODERN);
+        p.setSandboxManager(sandbox);
+        p.parse("nothing sub connect(object client) { client.connect(); }", "borrower");
+        p.callFunction("connect", client);
+        assertTrue(gateway.opened.get(30s), "the borrower opened the connection");
+        assertEq({"sandboxed": False, "limited": False}, client.fired.get(30s), "the watchdog runs for the owner");
+        assertTrue(gateway.opened.get(30s), "the client opened another connection");
+    }
+}

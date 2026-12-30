@@ -1268,24 +1268,39 @@ void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
         return;
     }
 
+    // a governed object popped from the loop starts a per-owner release scope that stays active until every object
+    // deferred from its subtree is drained, without spanning sibling host objects (qore#9788)
+    QoreObjectReleaseBudgetGuard release_budget;
+    size_t release_budget_depth = 0;
     ObjectDeleteLoopHelper lh(&loop);
     while (!stack.empty()) {
         if (stack.back().empty()) {
             stack.pop_back();
+            if (release_budget.isActive() && stack.size() < release_budget_depth) {
+                release_budget.reset();
+            }
             continue;
         }
         DeferredObjectDelete d = std::move(stack.back().front());
         stack.back().pop_front();
         // the objects and variables deferred while deleting this one are deleted next; an empty last queue is
         // reused, so that a chain takes one queue however long it is
-        if (!stack.back().empty()) {
+        bool isolated_subtree = stack.back().empty();
+        if (!isolated_subtree) {
             try {
 #ifdef DEBUG
                 qore_dbg_dgc_alloc_fail_point();
 #endif
                 stack.emplace_back();
+                isolated_subtree = true;
             } catch (const std::bad_alloc&) {
                 // reuse stack.back() on OOM rather than letting std::bad_alloc escape (qore#9057)
+            }
+        }
+        if (isolated_subtree && !release_budget.isActive()) {
+            d.obj->activateReleaseBudget(release_budget);
+            if (release_budget.isActive()) {
+                release_budget_depth = stack.size();
             }
         }
         // stack checks account for the frames of the recursion that the deferral replaced, so that a destructor

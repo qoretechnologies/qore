@@ -2596,8 +2596,8 @@
           "message": "Abfrageintervall in Sekunden"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "Polling interval in seconds (minimum `30`, default `60`)",
-          "message": "Abfrageintervall in Sekunden (Minimum `30`, Standard `60`)"
+          "source": "Polling interval in seconds (minimum `30`, default `60`).\n\nIf Tally saves the partial submissions of the form, each poll reads the submissions since the oldest open one again, for up to a week. Use a longer interval for a form with thousands of submissions a week.",
+          "message": "Abfrageintervall in Sekunden (Minimum `30`, Standard `60`).\n\nWenn Tally die unvollständigen Einsendungen des Formulars speichert, liest jede Abfrage die Einsendungen seit der ältesten offenen erneut, bis zu einer Woche zurück. Verwenden Sie für ein Formular mit Tausenden von Einsendungen pro Woche ein längeres Intervall."
         }
       }
     }

@@ -2609,6 +2609,14 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! dbg_force_accept_setup_error()
     std::atomic<int> dbg_accept_setup_failures{0};
 
+    //! Debug-only: the error number with which the next write of the TLS transport fails without writing, or 0
+    //! (qore#8477); one-shot, set with QoreSocketObject::dbgForceTlsTransportWriteError()
+    std::atomic<int> dbg_tls_transport_write_error{0};
+
+    //! Debug-only: the error number with which the write of a TLS 1.3 server's session tickets fails without
+    //! writing, or 0 (qore#8477); one-shot, set with QoreSocketObject::dbgForceTlsTicketWriteError()
+    std::atomic<int> dbg_tls_ticket_write_error{0};
+
     //! Debug-only: the next TLS write that can stage its ciphertext finds the socket buffer full, stages it, and the
     //! drain of the staged ciphertext then fails as when the peer reset the connection; one-shot, set with
     //! dbg_force_staged_write_failure()
@@ -2892,6 +2900,12 @@ struct qore_socket_private : public QoreReferenceCounter {
         (qore_http_is_reserved_field_name()) is never given at the top level (qore#6761, qore#6811)
     */
     std::atomic<bool> http_fields_at_top_level{true};
+    //! True to keep the socket open on a clean peer read-EOF (plain FIN or TLS close_notify) so a response can still
+    //! be written before closing (opt-in for HTTP/1.1 body reads, qore#10277)
+    std::atomic<bool> keep_open_on_eof{false};
+    //! True when a read kept this socket open on clean peer read-EOF; reset whenever keep_open_on_eof is changed or
+    //! when the socket gets a new connection (qore#10277)
+    std::atomic<bool> peer_eof_kept_open{false};
     bool del = false,
         http_exp_chunked_body = false,
         //! True while the read of a chunked body has started and has not reached the end of the body
@@ -3522,23 +3536,45 @@ public:
     }
 
     //! Shuts down the connection for sending and receiving; a TLS connection sends its close_notify alert first
+    /** This is what QoreSocket::shutdown() and QoreSocketObject::shutdown() do, in the calling thread, whatever other
+        threads do with the socket: the descriptor is shut down with only @ref close_m held, so that it can be neither
+        released nor used again meanwhile, and a call in progress in another thread ends, as with
+        @ref prepareForClose().  It never waits for the network, for the async I/O controller or for a call in progress
+        in another thread, and it is not a cancellation point: a thread that was cancelled can shut its connections
+        down, and it still gets the cancellation at its next call that is one.  It can run on an I/O thread, as in
+        closeIo().
+
+        The descriptor stays open and the socket's: it must still be closed.
+
+        @return 0 for success, also if the socket has no descriptor, -1 for an error (see errno)
+    */
     DLLLOCAL int shutdown_direct() {
-        if (std::shared_ptr<Http2Session> h2 = getH2SessionForClose()) {
+        std::shared_ptr<Http2Session> h2 = getH2SessionForClose();
+        if (h2) {
             h2->markClosed();
-            h2->cleanupStreamInputStreams();
         }
-        CloseLockHelper cl(*this);
-        if (sock == QORE_INVALID_SOCKET) {
-            return 0;
-        }
+        int rc = 0;
+        {
+            CloseLockHelper cl(*this);
+            bool is_open = sock != QORE_INVALID_SOCKET;
 #ifdef DEBUG
-        // closeIo() shuts the connection down before it closes it: the peer would get a FIN before the reset
-        if (dbgAbortiveCloseLocked()) {
-            return 0;
-        }
+            // closeIo() shuts the connection down before it closes it: the peer would get a FIN before the reset
+            is_open = is_open && !dbgAbortiveCloseLocked();
 #endif
-        sendTlsCloseNotifyLocked();
-        return ::shutdown(sock, SHUTDOWN_ARG);
+            if (is_open) {
+                sendTlsCloseNotifyLocked();
+                rc = ::shutdown(sock, SHUTDOWN_ARG);
+            }
+        }
+        // the bodies of the session's streams are released after the shutdown, with no lock held here, as the release
+        // of a body can run code; this takes the lock of the session for a moment, which no thread holds while it
+        // waits for the network or for the async I/O controller (see Http2Session::receiveData())
+        if (h2) {
+            const int error = sock_get_raw_error();
+            h2->cleanupStreamInputStreams();
+            sock_set_raw_error(error);
+        }
+        return rc;
     }
 
     //! Shuts down the sending side of the connection only (a half-close); the peer receives the end of the stream
@@ -3588,15 +3624,14 @@ public:
     //! outer mutex.
     /** Must be called by the outer @c QoreSocketObject::close() BEFORE it
         acquires @c priv->m.  Without this pre-step, a deadlock arises
-        when another thread is holding @c priv->m (or @c Http2Session::m
-        via an H2 sync poll / send) and is itself blocked in a <tt>::poll</tt>
-        / @c SSL_read / @c SSL_write on this fd — that thread cannot
-        release its mutex until the I/O returns, which in turn requires
-        the fd to be closed or shut down.  The close path is the caller
-        responsible for that shutdown, but it's stuck waiting for the
-        same mutex.  See @c grpc-shutdown-deadlock.md for the full
-        scenario (Socket::close vs an H2 session lock held by an in-flight
-        poll / send).
+        when another thread is holding @c priv->m and is itself blocked in a
+        <tt>::poll</tt> / @c SSL_read / @c SSL_write on this fd — that thread
+        cannot release its mutex until the I/O returns, which in turn
+        requires the fd to be closed or shut down.  The close path is the
+        caller responsible for that shutdown, but it's stuck waiting for the
+        same mutex.  @c Http2Session::m is not held in such a wait: the
+        session receives without it, and it sends with it but never waits for
+        the network then.  See @c grpc-shutdown-deadlock.md for the history.
 
         Two actions, both safe to perform concurrently with any other
         thread's in-flight I/O:
@@ -3604,8 +3639,7 @@ public:
           1. Mark the @ref Http2Session (if any) as closed via
              @ref Http2Session::markClosed.  Loops in
              @c receiveData and stream-completion waits check
-             @ref Http2Session::isSessionClosed and return promptly —
-             releasing @c Http2Session::m.
+             @ref Http2Session::isSessionClosed and return promptly.
 
           2. Issue <tt>::shutdown(fd</tt>, SHUT_RDWR) on the raw fd.  The
              kernel returns any pending blocking @c recv / @c send with
@@ -4935,8 +4969,27 @@ public:
         return -1;
     }
 
+    DLLLOCAL bool getKeepOpenOnPeerEof() const {
+        return keep_open_on_eof.load(std::memory_order_acquire);
+    }
+
+    DLLLOCAL void setKeepOpenOnPeerEof(bool enabled) {
+        keep_open_on_eof.store(enabled, std::memory_order_release);
+        peer_eof_kept_open.store(false, std::memory_order_release);
+    }
+
+    DLLLOCAL void markPeerEofKeptOpen() {
+        peer_eof_kept_open.store(true, std::memory_order_release);
+    }
+
+    DLLLOCAL bool wasPeerEofKeptOpen() const {
+        return peer_eof_kept_open.load(std::memory_order_acquire);
+    }
+
     DLLLOCAL void resetCloseInterrupt() {
         pre_close_interrupt_fired.store(false, std::memory_order_release);
+        keep_open_on_eof.store(false, std::memory_order_release);
+        peer_eof_kept_open.store(false, std::memory_order_release);
 #ifdef DEBUG
         // a reset requested for the previous connection does not apply to the new one
         dbg_abortive_close.store(false, std::memory_order_release);

@@ -562,6 +562,23 @@ public class InstantlyDataProviderTest inherits QUnit::Test {
         # Verify name is required
         assertTrue(campaignFields."name".isMandatory(), "campaign name field is required");
 
+        # Test the lists that a new campaign needs inside of a sequence: the form shows them as required
+        AbstractDataProviderType createType =
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Instantly", "create-campaign")
+                .options.sequences.type;
+        hash<auto> variant = {"subject": "Hello", "body": "<p>Hi</p>"};
+        hash<auto> step = {"type": "email", "delay": 1};
+        assertEq("Hello", createType.acceptsValue(({"steps": (step + {"variants": (variant,)},)},))[0]
+            .steps[0].variants[0].subject);
+        assertThrows("TYPE-VALUE-ERROR", "MISSING-VALUE-ERROR.*\"variants\"", \createType.acceptsValue(),
+            (({"steps": (step,)},),));
+        assertThrows("MISSING-VALUE-ERROR", "steps", \createType.acceptsValue(), (({"name": "one"},),));
+        hash<string, AbstractDataField> sequenceFields =
+            (new InstantlyDataProvider::InstantlyCampaignSequenceDataType()).getFields();
+        assertTrue(sequenceFields.steps.getType().isMandatory(), "the steps are required");
+        assertTrue(cast<ListDataType>(sequenceFields.steps.getType()).getElementType().getFields().variants.getType()
+            .isMandatory(), "the variants are required");
+
         # Test lead data type
         InstantlyDataProvider::InstantlyLeadDataType leadType();
         hash<string, AbstractDataField> leadFields = leadType.getFields();

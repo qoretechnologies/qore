@@ -188,9 +188,6 @@ class DurationsFileTest(unittest.TestCase):
         for job in re.split(r"(?m)^(?=[a-z][\w-]*:\s*$)", text):
             if re.search(r"(?m)^  parallel:\s*\d+", job):
                 name = job.split(":", 1)[0]
-                if name == "test-macos-trial":
-                    # The trial uses the control job's profile (test_ci_early_checks).
-                    name = "test-macos"
                 self.assertIn(name, header, "the sharded job has durations")
         self.assertIn("test-ubuntu-amd64", header, "the column of a job with none of its own")
 

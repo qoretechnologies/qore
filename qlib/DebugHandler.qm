@@ -41,7 +41,7 @@
 %allow-debugger
 
 module DebugHandler {
-    version = "0.4";
+    version = "0.4.1";
     desc = "user module for providing debug server via WebSocket server services";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -60,6 +60,11 @@ module DebugHandler {
 
     @see
     - @ref DebugProgramControl::DebugProgramControl "DebugProgramControl"
+
+    @subsection debughandler_v0_4_1 DebugHandler v0.4.1
+    - a command whose result or exception holds a value that YAML cannot represent, such as an object, is answered with
+      an error response, and the debugger client stays connected; for a command of a stopped thread, version 0.3.2 of
+      the \c DebugProgramControl module does this
 
     @subsection debughandler_v0_4 DebugHandler v0.4
     - YAML messages of a debugger client are read with the limits for aliases, nesting depth and number exponents that
@@ -276,11 +281,18 @@ public namespace DebugHandler {
                 }
             } catch (hash<ExceptionInfo> ex) {
                 logDebug("exception: %y", log_mask_value(ex));
-                sd.type = DebugResponseType::Error;
-                sd.result.err = ex.err;
-                sd.result.desc = ex.desc;
-                sd.result.ex = ex;
-                sendData(cx, sd);
+                # without the result of the command, which can be what cannot be encoded
+                hash<auto> rsp = {} + sd{"uid", "cmd", "stamp"} + {
+                    "type": DebugResponseType::Error,
+                    "result": {"err": ex.err, "desc": ex.desc},
+                };
+                try {
+                    sendData(cx, rsp + {"result": rsp.result + {"ex": ex}});
+                } catch (hash<ExceptionInfo> ex1) {
+                    # the argument of the exception can hold an object, which YAML cannot represent
+                    logDebug("sending the error without its details: %s", log_get_masked_exception_code(ex1));
+                    sendData(cx, rsp);
+                }
             }
         }
 

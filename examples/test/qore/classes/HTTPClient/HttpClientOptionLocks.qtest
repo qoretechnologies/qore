@@ -563,7 +563,17 @@ public class HttpClientOptionLocksTest inherits QUnit::Test {
                         c.dec();
                     }
                     while (True) {
-                        if (!s.isDataAvailable(100ms)) {
+                        bool available;
+                        try {
+                            available = s.isDataAvailable(100ms);
+                        } catch (hash<ExceptionInfo> ex) {
+                            # the client closed the connection
+                            if (ex.err == "SOCKET-CLOSED") {
+                                break;
+                            }
+                            rethrow;
+                        }
+                        if (!available) {
                             sm.lock();
                             bool d = stop;
                             sm.unlock();

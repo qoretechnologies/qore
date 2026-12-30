@@ -4208,8 +4208,8 @@
           "message": "Auslösen, wenn eine Bestellung erstellt oder aktualisiert wird"
         },
         "app.U2hpcFN0YXRpb24.action.b3JkZXItbm90aWZ5.desc": {
-          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides order details without line item information.",
-          "message": "Wird ausgelöst, wenn in ShipStation eine neue Bestellung erstellt oder eine bestehende Bestellung aktualisiert wird. Stellt Bestelldetails ohne Positionsinformationen bereit."
+          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides order details without line item information. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Wird ausgelöst, wenn in ShipStation eine neue Bestellung erstellt oder eine bestehende Bestellung aktualisiert wird. Stellt Bestelldetails ohne Positionsinformationen bereit. Der Dienst signiert seine Zustellungen nicht; die Adresse, die sie empfängt, ist zufällig und bei jedem Start neu."
         },
         "app.U2hpcFN0YXRpb24.action.b3JkZXItbm90aWZ5.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4232,8 +4232,8 @@
           "message": "Auslösen, wenn eine Bestellung erstellt oder aktualisiert wird (inkl. Artikel)"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1vcmRlci1ub3RpZnk.desc": {
-          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides full order details including all line items.",
-          "message": "Wird ausgelöst, wenn in ShipStation eine neue Bestellung erstellt oder eine bestehende Bestellung aktualisiert wird. Stellt vollständige Bestelldetails einschließlich aller Positionen bereit."
+          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides full order details including all line items. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Wird ausgelöst, wenn in ShipStation eine neue Bestellung erstellt oder eine bestehende Bestellung aktualisiert wird. Stellt vollständige Bestelldetails einschließlich aller Positionen bereit. Der Dienst signiert seine Zustellungen nicht; die Adresse, die sie empfängt, ist zufällig und bei jedem Start neu."
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1vcmRlci1ub3RpZnk.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4256,8 +4256,8 @@
           "message": "Auslösen, wenn ein Versandetikett erstellt wird"
         },
         "app.U2hpcFN0YXRpb24.action.c2hpcC1ub3RpZnk.desc": {
-          "source": "Fires when a shipping label is generated for an order. Provides shipment details including tracking number, carrier, and shipping address.",
-          "message": "Wird ausgelöst, wenn ein Versandetikett für eine Bestellung generiert wird. Stellt Sendungsdetails einschließlich Sendungsverfolgungsnummer, Versanddienstleister und Lieferadresse bereit."
+          "source": "Fires when a shipping label is generated for an order. Provides shipment details including tracking number, carrier, and shipping address. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Wird ausgelöst, wenn ein Versandetikett für eine Bestellung generiert wird. Stellt Sendungsdetails einschließlich Sendungsverfolgungsnummer, Versanddienstleister und Lieferadresse bereit. Der Dienst signiert seine Zustellungen nicht; die Adresse, die sie empfängt, ist zufällig und bei jedem Start neu."
         },
         "app.U2hpcFN0YXRpb24.action.c2hpcC1ub3RpZnk.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4280,8 +4280,8 @@
           "message": "Auslösen, wenn ein Versandetikett erstellt wird (enthält Positionen)"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.desc": {
-          "source": "Fires when a shipping label is generated for an order. Provides full shipment details including tracking number, carrier, shipping address, and all items in the shipment.",
-          "message": "Wird ausgelöst, wenn ein Versandetikett für eine Bestellung generiert wird. Stellt vollständige Sendungsdetails einschließlich Sendungsverfolgungsnummer, Versanddienstleister, Lieferadresse und allen Artikeln in der Sendung bereit."
+          "source": "Fires when a shipping label is generated for an order. Provides full shipment details including tracking number, carrier, shipping address, and all items in the shipment. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Wird ausgelöst, wenn ein Versandetikett für eine Bestellung generiert wird. Stellt vollständige Sendungsdetails einschließlich Sendungsverfolgungsnummer, Versanddienstleister, Lieferadresse und allen Artikeln in der Sendung bereit. Der Dienst signiert seine Zustellungen nicht; die Adresse, die sie empfängt, ist zufällig und bei jedem Start neu."
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",

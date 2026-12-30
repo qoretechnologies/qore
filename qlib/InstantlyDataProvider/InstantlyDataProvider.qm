@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.71
 %requires Logger >= 1.7
 %requires(reexport) InstantlyRestClient
 %requires json
@@ -38,7 +38,7 @@
 module InstantlyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for Instantly email outreach and sales automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -2095,6 +2095,20 @@ printf("Created lead: %s\n", result.id);
     @endcode
 
     @section instantlydataproviderrelnotes Release Notes
+
+    @subsection instantlydataproviderv1_6 InstantlyDataProvider v1.6
+    - a trigger that is stopped or deleted during its start deletes its webhook at Instantly, a delivery that comes
+      while the trigger is stopped has no event, and starting a trigger that is active does nothing
+    - each webhook that a trigger registers gets a header with a new secret, and the trigger drops a delivery that does
+      not have it; the server that receives the deliveries must support the \c signature_headers option of
+      @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()" for this header
+    - fixed the names of the address and of the campaign in the registration of a webhook
+    - the ID of a new webhook can be a number or a text; a trigger does not start if the answer to the registration has
+      no ID that can be used, and the error says that a webhook may be left at the service
+
+    @subsection instantlydataproviderv1_5_1 InstantlyDataProvider v1.5.1
+    - the \c steps of a campaign sequence and the \c variants of a step are required, as Instantly documents it; before,
+      the form of the action did not show it, and the request was sent without them
 
     @subsection instantlydataproviderv1_4 InstantlyDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

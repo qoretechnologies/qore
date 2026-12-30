@@ -611,29 +611,50 @@ auto sub dp_cmp_text(string value, auto other) {
     return b == 0 ? sign : (b > 0 ? -1 : 1);
 }
 
-#! Adds two values, converting a float to a number when the other value is a number
+#! Uses decimal arithmetic only for numeric pairs containing a number
+bool sub dp_decimal_pair(int a, int b) {
+    return (a == NT_NUMBER && (b == NT_NUMBER || b == NT_INT || b == NT_FLOAT))
+        || (b == NT_NUMBER && (a == NT_INT || a == NT_FLOAT));
+}
+
+#! Implements expression add with decimal arithmetic for number operands
 auto sub dp_add(auto a, auto b) {
-    return dp_num_operand(a, b) + dp_num_operand(b, a);
+    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+        return decimal_add(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    return a + b;
 }
 
-#! Subtracts two values, converting a float to a number when the other value is a number
+#! Implements expression subtract with decimal arithmetic for number operands
 auto sub dp_sub(auto a, auto b) {
-    return dp_num_operand(a, b) - dp_num_operand(b, a);
+    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+        return decimal_subtract(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    return a - b;
 }
 
-#! Multiplies two values, converting a float to a number when the other value is a number
+#! Implements expression multiply with decimal arithmetic for number operands
 auto sub dp_mul(auto a, auto b) {
-    return dp_num_operand(a, b) * dp_num_operand(b, a);
+    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+        return decimal_multiply(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    return a * b;
 }
 
-#! Divides two values, converting a float to a number when the other value is a number
+#! Implements expression divide with decimal arithmetic for number operands
 auto sub dp_div(auto a, auto b) {
-    return dp_num_operand(a, b) / dp_num_operand(b, a);
+    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+        return decimal_divide(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    return a / b;
 }
 
-#! Returns the remainder of two values, converting a float to a number when the other value is a number
+#! Implements expression modulus with decimal arithmetic for number operands
 auto sub dp_mod(auto a, auto b) {
-    return dp_num_operand(a, b) % dp_num_operand(b, a);
+    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+        return decimal_modulus(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    return a % b;
 }
 
 #! The type codes of the values that can need a conversion for a comparison with a value of another one of these types
@@ -1753,14 +1774,18 @@ auto sub dp_list_percentile(list<auto> values, int common, number percentage) {
     list<auto> sorted = sort(map dp_list_promote($1, common), values);
     # Keep the rank scaled by 100 until the last division. Integral weights and integral
     # observations then give an exact integer whenever the interpolated value is integral.
-    number scaled_rank = percentage * (sorted.size() - 1);
-    int lower = floor(scaled_rank / 100).toInt();
-    number weight = scaled_rank - 100n * lower;
+    number scaled_rank = decimal_multiply(percentage, sorted.size() - 1);
+    int lower = floor(decimal_divide(scaled_rank, 100)).toInt();
+    number weight = decimal_subtract(scaled_rank, 100n * lower);
     auto left = sorted[lower];
     if (!weight) {
         return left;
     }
     auto right = sorted[lower + 1];
+    if (common == NT_NUMBER) {
+        return decimal_divide(decimal_add(decimal_multiply(left, decimal_subtract(100, weight)),
+            decimal_multiply(right, weight)), 100);
+    }
     if (weight == 50n) {
         # Preserve median arithmetic, including float rounding and overflow behavior.
         if (common == NT_FLOAT) {
@@ -1801,6 +1826,13 @@ auto sub dp_reduce_values(string name, list<auto> source, list<hash<auto>> path,
     }
     if (name == DP_FUNC_MEDIAN || name == DP_FUNC_PERCENTILE) {
         return dp_list_percentile(values, common, percentage);
+    }
+    if (common == NT_NUMBER) {
+        number sum = 0n;
+        foreach auto value in (values) {
+            sum = decimal_add(sum, dp_list_promote(value, common));
+        }
+        return name == DP_FUNC_AVG ? decimal_divide(sum, values.size()) : sum;
     }
     # Accumulate integer inputs as numbers so an intermediate sum cannot wrap.
     auto total = common == NT_FLOAT ? 0.0 : 0n;

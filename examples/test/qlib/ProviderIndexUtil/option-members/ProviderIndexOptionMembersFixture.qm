@@ -1,0 +1,132 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ProviderIndexOptionMembersFixture.qm registers an app whose options have a value for every member
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires DataProvider
+%requires Mime
+%requires Util
+
+module ProviderIndexOptionMembersFixture {
+    version = "1.0";
+    desc = "ProviderIndex fixture: options with a value for every member";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        string app = ProviderIndexOptionMembersFixture::App;
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": "Option members",
+            "short_desc": "Option members",
+            "desc": "Option members",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "members.svg",
+            "connection_options": {
+                "option": cast<hash<ConnectionOptionInfo>>(ProviderIndexOptionMembersFixture::ConnectionMembers),
+            },
+        });
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app, "action": "every", "path": "/every", "display_name": "Every",
+            "short_desc": "Every", "desc": "Every", "action_code": DPAT_API,
+            "options": {
+                "option": cast<hash<ActionOptionInfo>>(ProviderIndexOptionMembersFixture::ActionMembers
+                    + {"type": AbstractDataProviderTypeMap."string"}),
+                "other": <ActionOptionInfo>{
+                    "display_name": "Other", "short_desc": "Other", "desc": "Other",
+                    "type": AbstractDataProviderTypeMap."string",
+                },
+            },
+            "data_provider_info": <DataProviderInfo>{
+                "name": "test", "display_name": "Test", "type": app,
+                "search_options": {
+                    "option": cast<hash<DataProviderOptionInfo>>(ProviderIndexOptionMembersFixture::ProviderMembers
+                        + {"type": AbstractDataProviderTypeMap."string"}),
+                },
+            },
+        });
+    };
+}
+
+public namespace ProviderIndexOptionMembersFixture {
+#! The name of the app
+public const App = "QoreTestIndexOptionMembers";
+
+public const Allowed = <AllowedValueInfo>{"value": "a", "desc": "the first", "display_name": "A",
+    "short_desc": "first"};
+public const Message = <UiMessageInfo>{"title": "To know", "intent": "info", "content": "a message"};
+
+#! A value for every member of BaseOptionInfo: a member without one here makes the test fail
+public const BaseMembers = {
+    "display_name": "The option",
+    "short_desc": "An option",
+    "desc": "An option with every member",
+    "sensitive": True,
+    "sensitive_entries": <SensitiveEntriesInfo>{"rule": SensitiveOptionEntries::RuleHttpHeaders, "names": ("x-key",)},
+    "allowed_values": (Allowed,),
+    "allowed_values_creatable": True,
+    "element_allowed_values": (Allowed,),
+    "element_allowed_values_creatable": True,
+    "default_value": "a",
+    "example_value": "b",
+    "remote_default_value": "c",
+    "metadata": {"key": ("value", 1)},
+    "messages": (Message,),
+    "icon": "icon",
+    "image": "image",
+    "ui_type": "string",
+    "required": True,
+    "readonly": True,
+    "disabled": True,
+    "preselected": True,
+    "has_dependents": True,
+    "depends_on": ("other",),
+    "on_change": ("refetch",),
+    "server_expression_handling": True,
+    "input_field_names": True,
+};
+
+#! The further members of the options of a data provider
+public const ProviderMembers = BaseMembers + {
+    "required_groups": ("one",),
+    "exclusive_with": ("two",),
+    "ref_data": "ref",
+    "element_ref_data": "element-ref",
+    "default_ref_data": "default-ref",
+    "supports_expressions": True,
+};
+
+#! The further members of the options of an action
+public const ActionMembers = BaseMembers + {
+    "groups": ("group",),
+    "required_groups": ("one",),
+    "exclusive_with": ("two",),
+    "validation_regex": "^a",
+    "validation_regex_desc": "begins with a",
+    "ref_data": "ref",
+    "element_ref_data": "element-ref",
+    "default_ref_data": "default-ref",
+    "dynamic_type": "dynamic",
+    "supports_templates": False,
+    "supports_custom_values": False,
+    "supports_expressions": False,
+    "loc": "query",
+    "structural_determinate": True,
+};
+
+#! The further members of the options of a connection
+public const ConnectionMembers = BaseMembers + {
+    "presentation_sources": {
+        "desc": <ConnectionPresentationSource>{
+            "domain": "domain", "message_id": "id", "source_locale": "en", "source": "text",
+        },
+    },
+    "type": "string",
+    "subst_env_vars": True,
+    "freeform": True,
+    "ignore_types": {"int": True},
+};
+}

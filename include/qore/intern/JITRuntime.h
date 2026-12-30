@@ -1950,9 +1950,30 @@ int64_t qore_rt_is_collection_slice(uint64_t val);
 */
 uint64_t qore_rt_map_hash_key_value(uint64_t list_val, const char* key, ExceptionSink* xsink);
 
-//! Map a hash member with an int value, or that value plus \a offset or times \a scale, over a typed hash list, with
-//! the check of the limits of sandboxed code every 100 elements
+//! Map a hash member as qore_rt_map_hash_key_value() does, with values of a declared type
+/** @param list_val borrowed NaN-boxed input list
+    @param key hash member name
+    @param typed_val borrowed NaN-boxed list with the declared element type of the result; it is only read: each value
+    is checked, and converted, as a value of this list, as the AST interpreter's map does, and the result has the type
+    of this list if its values have no common type or if there are none
+    @param xsink receives invalid-member, type or cancellation errors
+    @return an owned NaN-boxed result list, or NOTHING for non-list input or errors
+*/
+uint64_t qore_rt_map_hash_key_value_checked(uint64_t list_val, const char* key, uint64_t typed_val,
+        ExceptionSink* xsink);
+
+//! Map a member of hashes whose declared value type is exactly int, with the check of the limits of sandboxed code every
+//! 100 elements
+/** @param list_val borrowed NaN-boxed input list; no element can be a hash with a hashdecl
+    @param key hash member name
+    @param xsink receives the errors of the check and of a destructor that the read through a weak reference runs
+    @return an owned NaN-boxed result list, with NOTHING for each key without a value and the common type of its values,
+    or \c list<*int> if there are none; NOTHING for non-list input or errors
+*/
 uint64_t qore_rt_map_hash_key_int_checked(uint64_t list_val, const char* key, ExceptionSink* xsink);
+
+//! Map a hash member with an int value plus \a offset or times \a scale over a typed hash list, with the check of the
+//! limits of sandboxed code every 100 elements
 uint64_t qore_rt_map_hash_key_offset_int_checked(uint64_t list_val, const char* key, int64_t offset,
         ExceptionSink* xsink);
 uint64_t qore_rt_map_hash_key_scale_int_checked(uint64_t list_val, const char* key, int64_t scale,
@@ -2054,8 +2075,10 @@ double qore_rt_list_get_float_unchecked(uint64_t list_val, int64_t index);
 //! Get the immutable entry array when the compiler has proven list type and loop stability.
 const uint64_t* qore_rt_list_get_data_unchecked(uint64_t list_val);
 
-//! Raise the typed foreach assignment error for an unassigned typed list slot.
-void qore_rt_raise_typed_foreach_nothing(int32_t value_kind, ExceptionSink* xsink);
+//! Raise the type error of the assignment to the variable of a typed foreach loop if the element has another type.
+/** @param value_kind the type of the loop: 0 int, 1 float, 2 bool, 3 string
+*/
+void qore_rt_check_typed_foreach_element(int32_t value_kind, uint64_t value, ExceptionSink* xsink);
 
 //! Get the mutable entry array for a fresh fixed-size list owned by generated code.
 uint64_t* qore_rt_list_get_mutable_data_unchecked(uint64_t list_val);
@@ -2076,7 +2099,8 @@ int64_t qore_rt_hash_set_key_value_fold_throwing(uint64_t hash_bits, uint64_t ke
 
 //! Set the type of the result list of a map or map/select operator from the common value type state.
 /** When the values had a common type, the list gets list<common type>; otherwise it gets the type of a list
-    created with \a element_type (QoreListNode::QoreListNode(const QoreTypeInfo*)).  See
+    created with \a element_type (QoreListNode::QoreListNode(const QoreTypeInfo*)); the values of a list that was not
+    built with this type are checked and converted first, which can raise an exception.  See
     QoreIROpcode::ListSetCommonType.
 */
 void qore_rt_list_set_common_type(uint64_t list_val, int64_t state, const QoreTypeInfo* element_type,
@@ -2089,7 +2113,8 @@ void qore_rt_list_set_common_type_by_type_path(uint64_t list_val, int64_t state,
 //! Set the type of the result hash of a hash map operator from the common value type state.
 void qore_rt_hash_set_common_type(uint64_t hash_val, int64_t state);
 
-//! Set the type of the result list of a select operator from its values; see QoreIROpcode::ListSetScannedType.
+//! Set the type of a result list from its values; see QoreIROpcode::ListSetScannedType.
+/** The values are checked and converted as by qore_rt_list_set_common_type() */
 void qore_rt_list_set_scanned_type(uint64_t list_val, const QoreTypeInfo* element_type, ExceptionSink* xsink);
 
 //! AOT form of qore_rt_list_set_scanned_type(); \a has_element_type = 0 for no element type
@@ -2200,6 +2225,10 @@ int64_t qore_rt_list_append_element_throwing(uint64_t list_val, uint64_t value_v
 //! Set the type of the result list of a select operator from its values or else the value type of its source.
 void qore_rt_list_set_scanned_type_from_source(uint64_t list_val, uint64_t source_val, ExceptionSink* xsink);
 
+//! As qore_rt_list_set_scanned_type_from_source(), for a source with \a flags, the QoreIRListSourceFlag flags
+void qore_rt_list_set_scanned_type_from_source_flags(uint64_t list_val, uint64_t source_val, int64_t flags,
+        ExceptionSink* xsink);
+
 //! Get any element at index; returns NaN-boxed QoreValue (with +1 ref).
 //! Returns NOTHING if not a list or index out of bounds.
 uint64_t qore_rt_list_get_value(uint64_t list_val, int64_t index, ExceptionSink* xsink);
@@ -2217,7 +2246,7 @@ uint64_t qore_rt_list_get_value_noref(uint64_t list_val, int64_t index, Exceptio
 uint64_t qore_rt_list_get_value_noref_held(uint64_t list_val, int64_t index, uint64_t* slot, uint8_t* held,
         ExceptionSink* xsink);
 
-//! Append a value whose exact element type was proven by the compiler.
+//! Append a value of a list declared as \c list<string>; the type of the list follows a value of another type
 void qore_rt_list_append_exact(uint64_t list_bits, uint64_t value_bits);
 
 //! Create a list with pre-allocated capacity; returns NaN-boxed QoreListNode*.

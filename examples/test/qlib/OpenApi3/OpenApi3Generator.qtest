@@ -212,6 +212,14 @@ hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
         addTestCase("Test auto-register from body params", \testAutoRegisterBodyParamSchemas());
         addTestCase("Test extractSchemaName", \testExtractSchemaName());
         addTestCase("Test path param deduplication", \testPathParamDeduplication());
+        foreach string method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS") {
+            addTestCase("A parameter named in the path is a path parameter: " + method, \testPathParamMethod(),
+                method);
+        }
+        foreach string method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS") {
+            addTestCase("Query and header parameters: " + method, \testQueryHeaderParams(), method);
+        }
+        addTestCase("Unknown location prefix", \testUnknownPrefix());
         addTestCase("Test backslash description continuation", \testBackslashContinuation());
         addTestCase("Test @examples, @note, @x-ai-summary parsing", \testExamplesNotesAiSummary());
         addTestCase("Test extended tags in generator output", \testExtendedTagsInGenerator());
@@ -1180,6 +1188,127 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx) {}';
         assertEq(True, params[0].required);
         # Description should come from @SCHEMA, not the generic "Path parameter: app"
         assertEq("Application name or ID", params[0].description);
+    }
+
+    # with and without the prefix P, a parameter whose name is in the path is a path parameter with its declared type
+    testPathParamMethod(string method) {
+        bool body_method = inlist(method, ("POST", "PUT", "PATCH"));
+        foreach string prefix in ("", "P ") {
+            string label = sprintf("%s, prefix %y", method, prefix);
+            string source = "/** @REST " + method + " /orders/{id}\n"
+                "    @SCHEMA\n"
+                "    @summary Handles an order\n"
+                "    @params\n"
+                "    - " + prefix + "id (int): the number of the order\n"
+                + (body_method ? "    - note (string): the text of the note\n"
+                    "    - Q filter (*hash): a parameter in the query\n"
+                    "      - text (string): a member of the parameter in the query\n" : "")
+                + "    @return (string): the result\n"
+                "    @ENDSCHEMA\n"
+                "*/\n";
+            list<hash<OpenApi3::RestMethodInfo>> methods =
+                OpenApi3::OpenApi3SchemaTokenizer::parseSourceContent(source);
+            assertEq(1, methods.size(), label);
+
+            OpenApi3::OpenApi3SchemaGenerator gen({"title": "Orders", "version": "1.0"});
+            gen.addMethod(methods[0].path, methods[0]);
+            hash<auto> spec = gen.generate();
+            hash<auto> op = spec.paths."/orders/{id}"{method.lwr()};
+            assertEq(body_method ? 2 : 1, op.parameters.size(), label);
+            hash<auto> param = op.parameters[0];
+            assertEq(("id", "path", True), (param.name, param."in", param.required), label);
+            assertEq(("integer", "the number of the order"), (param.schema.type, param.description), label);
+            if (body_method) {
+                hash<auto> body_schema = op.requestBody.content."application/json".schema;
+                assertEq((("note",), ("note",)), (keys body_schema.properties, body_schema.required), label);
+            } else {
+                assertFalse(op.hasKey("requestBody"), label);
+            }
+
+            # a request as documented is accepted, and the handler gets the declared type
+            OpenApi3::OpenApi3Schema schema("orders", spec);
+            *string body = body_method ? "{\"note\":\"text\"}" : NOTHING;
+            hash<auto> headers = {};
+            if (body_method) {
+                headers."content-type" = "application/json";
+            }
+            hash<RestSchemaValidator::RestRequestServerInfo> info = schema.parseRequest(method, "/orders/5", body,
+                \headers);
+            assertEq({"id": 5}, info.path_args, label);
+        }
+    }
+
+    # the prefixes Q and H declare a parameter in the query and in the header for every method
+    testQueryHeaderParams(string method) {
+        string source = "/** @REST " + method + " /orders/{id}\n"
+            "    @SCHEMA\n"
+            "    @summary Handles an order\n"
+            "    @params\n"
+            "    - id (int): the number of the order\n"
+            "    - Q dry_run (*bool): only checks the request\n"
+            "    - H x-trace (string): the ID of the trace\n"
+            "    @return (string): the result\n"
+            "    @ENDSCHEMA\n"
+            "*/\n";
+        list<hash<OpenApi3::RestMethodInfo>> methods =
+            OpenApi3::OpenApi3SchemaTokenizer::parseSourceContent(source);
+        assertEq(1, methods.size());
+
+        OpenApi3::OpenApi3SchemaGenerator gen({"title": "Orders", "version": "1.0"});
+        gen.addMethod(methods[0].path, methods[0]);
+        hash<auto> spec = gen.generate();
+        hash<auto> op = spec.paths."/orders/{id}"{method.lwr()};
+        assertEq((("id", "path", True), ("dry_run", "query", False), ("x-trace", "header", True)),
+            (map ($1.name, $1."in", $1.required), op.parameters));
+        assertEq(("integer", "boolean", "string"), (map $1.schema.type, op.parameters));
+        assertEq("the ID of the trace", op.parameters[2].description);
+        assertFalse(op.hasKey("requestBody"));
+
+        # a server accepts a request as documented
+        OpenApi3::OpenApi3Schema schema("orders", spec);
+        hash<auto> headers = {};
+        headers."x-trace" = "a1";
+        hash<RestSchemaValidator::RestRequestServerInfo> info = schema.parseRequest(method, "/orders/5?dry_run=true",
+            NOTHING, \headers);
+        assertEq({"id": 5}, info.path_args);
+        assertEq({"dry_run": True}, info.query);
+
+        # and refuses one without the required header, or with a query parameter that is not declared
+        hash<auto> none = {};
+        assertThrows("SCHEMA-VALIDATION-ERROR", "missing required header parameter \"x-trace\"",
+            auto sub () { return schema.parseRequest(method, "/orders/5", NOTHING, \none); });
+        assertThrows("SCHEMA-VALIDATION-ERROR", "No query parameter named \"colour\"",
+            auto sub () { return schema.parseRequest(method, "/orders/5?colour=red", NOTHING, \headers); });
+    }
+
+    # another letter before the name is an error and not a parameter that is left out
+    testUnknownPrefix() {
+        foreach string prefix in ("C", "X") {
+            string source = "/** @REST GET /orders\n"
+                "    @SCHEMA\n"
+                "    @summary Lists the orders\n"
+                "    @params\n"
+                "    - " + prefix + " limit (*int): the number of orders\n"
+                "    @return (string): the result\n"
+                "    @ENDSCHEMA\n"
+                "*/\n";
+            assertThrows("OPENAPI3-SCHEMA-ERROR", sprintf("\"limit\" has the unknown location prefix \"%s\"", prefix),
+                auto sub () { return OpenApi3::OpenApi3SchemaTokenizer::parseSourceContent(source); }, NOTHING, prefix);
+        }
+        # only a parameter has a location, not a field in it
+        assertThrows("OPENAPI3-SCHEMA-ERROR", "nested field \"limit\" has the location prefix \"Q\"",
+            auto sub () {
+                return OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock("\n"
+                    "    @params\n"
+                    "    - options (hash): the options\n"
+                    "      - Q limit (*int): the number of orders\n");
+            });
+        assertEq(NOTHING, OpenApi3::OpenApi3SchemaTokenizer::parseParamLine("- see the manual", 0));
+        # a word of one small letter is not a prefix
+        foreach int depth in (0, 1) {
+            assertEq(NOTHING, OpenApi3::OpenApi3SchemaTokenizer::parseParamLine("- a list (optional): the orders",
+                depth), "depth " + depth);
+        }
     }
 
     testBackslashContinuation() {

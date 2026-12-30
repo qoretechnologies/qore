@@ -221,6 +221,8 @@ struct QoreParseState {
    bool streaming_any_expression_context = false;
    //! the count of the angle brackets that are open in the type that the scanner reads (angle_state)
    int open_angles = 0;
+   //! A failed multiline type probe has already ruled out a closing angle before this line.
+   int no_type_close_before = 0;
    //! Provenance of the current legacy options; tokens copy it before later directives can restore %modern.
    QoreNativeParseInfo native_parse_info;
    //! the line of the last text that no scanner rule matched, which is reported once per line (issue #6512)
@@ -267,7 +269,12 @@ struct QoreParseState {
    //! for each file included with %include whose scan has not ended, the end of the last token of the including file
    //! (its last line and column), where the scan of the including file resumes: the location of a token starts at the
    //! end of the last one, so the scan of an included file starts at its first line and column (issue #6561)
-   std::vector<std::pair<int, int>> include_resume_loc;
+   struct IncludeResume {
+       int line;
+       int column;
+       int no_type_close_before;
+   };
+   std::vector<IncludeResume> include_resume_loc;
 };
 
 //! Returns zero for valid source, the first malformed line, or -1 if cancellation raised an exception.

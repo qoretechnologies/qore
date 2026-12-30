@@ -1,0 +1,486 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests of RestClientIo::restDoRawRequestInputStream(): the body of a response is read while the server sends it
+# (qore#10318)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires RestClientIo
+%requires StagedHttpServer
+%requires RawHttp2TestServer
+
+%exec-class RestClientIoInputStreamTest
+
+public class RestClientIoInputStreamTest inherits QUnit::Test {
+    private {
+        StagedServer server;
+
+        const Part1 = binary("the first part, ");
+        const Part2 = binary("and the rest");
+        const Whole = Part1 + Part2;
+    }
+
+    constructor() : Test("RestClientIo input streams", "1.0") {
+        addTestCase("the first part before the rest", \firstPartTest());
+        addTestCase("response information", \infoTest());
+        addTestCase("reading in pieces", \piecesTest());
+        addTestCase("content encodings", \codingTest());
+        addTestCase("error responses", \errorTest());
+        addTestCase("a body that was cut off", \cutTest());
+        addTestCase("timeouts", \timeoutTest());
+        addTestCase("redirects", \redirectTest());
+        addTestCase("authentication", \authTest());
+        addTestCase("options", \optionTest());
+        addTestCase("a stream that is not read to its end", \dropTest());
+        addTestCase("HTTP/2", \http2Test());
+        addTestCase("masked errors", \maskTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new StagedServer();
+    }
+
+    globalTearDown() {
+        server.stop();
+        delete server;
+    }
+
+    setUp() {
+        server.answers = {};
+        server.takeRequests();
+    }
+
+    private RestClientIo client(*hash<auto> opts) {
+        return new RestClientIo({"url": server.url, "timeout": 10s} + opts);
+    }
+
+    #! Reads a stream to its end
+    private binary all(InputStream s, int size = 4096) {
+        binary rv = binary();
+        while (*binary b = s.read(size)) {
+            rv += b;
+        }
+        return rv;
+    }
+
+    #! Reads the given number of bytes
+    private binary take(InputStream s, int size) {
+        binary rv = binary();
+        while (rv.size() < size) {
+            *binary b = s.read(size - rv.size());
+            if (!b) {
+                break;
+            }
+            rv += b;
+        }
+        return rv;
+    }
+
+    firstPartTest() {
+        RestClientIo rest = client();
+        foreach bool chunked in (False, True) {
+            string l = chunked ? "chunked" : "sized";
+            server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2), "hold": True, "chunked": chunked};
+            hash<RestInputStreamInfo> r = rest.restDoRawRequestInputStream("GET", "/a");
+            # the server sends the rest only after this
+            assertEq(Part1, take(r.stream, Part1.size()), l);
+            server.release();
+            assertEq(Part2, all(r.stream), l);
+            assertNothing(r.stream.read(10), l);
+            assertEq(-1, r.stream.peek(), l);
+        }
+        # the connection is used again after a body that was read to its end
+        server.answers."/b" = <StagedAnswer>{"parts": (Part2,)};
+        assertEq(Part2, rest.restDoRawRequest("GET", "/b").response_body_raw);
+    }
+
+    infoTest() {
+        RestClientIo rest = client();
+        server.answers."/a" = <StagedAnswer>{
+            "status": 201,
+            "headers": {"Content-Type": "application/json", "X-Test": "yes"},
+            "parts": (binary("{\"a\":"), binary("1}")),
+        };
+        hash<RestInputStreamInfo> r = rest.restDoRawRequestInputStream("POST", "/a", "{}",
+            {"Content-Type": "application/json", "Accept": "text/csv"});
+        assertEq(201, r.info.status_code);
+        assertEq("yes", r.info.headers."x-test");
+        assertNothing(r.info.body);
+        assertNothing(r.info.response_body_raw);
+        assertTrue(r.decoded);
+        # not deserialized
+        assertEq(binary("{\"a\":1}"), all(r.stream));
+
+        # the request is the same as that of the call that returns the whole body
+        rest.restDoRawRequest("POST", "/a", "{}", {"Content-Type": "application/json", "Accept": "text/csv"});
+        list<hash<auto>> l = server.takeRequests();
+        assertEq(2, l.size());
+        assertEq(l[1], l[0]);
+        assertEq("text/csv", l[0].accept);
+        assertEq("{}", l[0].body.toString());
+
+        # no body
+        server.answers."/none" = <StagedAnswer>{"status": 200};
+        assertNothing(rest.restDoRawRequestInputStream("GET", "/none").stream.read(10));
+    }
+
+    piecesTest() {
+        RestClientIo rest = client();
+        server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2)};
+        assertEq(Whole, all(rest.restDoRawRequestInputStream("GET", "/a").stream, 1));
+        InputStream s = rest.restDoRawRequestInputStream("GET", "/a").stream;
+        assertEq(Part1[0], s.peek());
+        assertEq(Part1[0], s.peek());
+        assertEq(Part1.substr(0, 3), s.read(3));
+        assertEq(Part1[3], s.peek());
+        assertThrows("COPY-ERROR", sub () { InputStream c = s.copy(); });
+        # the closure that masks errors is set by the client, once
+        assertThrows("INVALID-OPERATION", "set already", sub () {
+            object o = s;
+            o.setClient(new RestClientIo({"url": server.url}), *hash<auto> sub (hash<ExceptionInfo> ex) {});
+        });
+        # the attempt to copy it has not cancelled the request
+        assertEq(Whole.substr(3), all(s));
+    }
+
+    codingTest() {
+        string text = strmul("text that is encoded ", 100);
+        hash<auto> codings = {
+            "gzip": gzip(text),
+            "deflate": compress(text),
+            "bzip2": bzip2(text),
+            "br": brotli(text),
+            "zstd": zstd(text),
+            "gzip, br": brotli(gzip(text)),
+            "identity": binary(text),
+        };
+        RestClientIo rest = client();
+        foreach hash<auto> i in (codings.pairIterator()) {
+            binary b = i.value;
+            server.answers."/a" = <StagedAnswer>{
+                "headers": {"Content-Encoding": i.key},
+                "parts": (b.substr(0, 10), b.substr(10)),
+            };
+            hash<RestInputStreamInfo> r = rest.restDoRawRequestInputStream("GET", "/a");
+            assertEq(text, all(r.stream).toString(), i.key);
+            assertTrue(r.decoded, i.key);
+        }
+        server.answers."/a" = <StagedAnswer>{"headers": {"Content-Encoding": "x-unknown"}, "parts": (Part1,)};
+        assertThrows("ENCODING-ERROR", \rest.restDoRawRequestInputStream(), ("GET", "/a"));
+
+        # a client that passes encodings through
+        rest = client({"encoding_passthru": True});
+        server.answers."/a" = <StagedAnswer>{"headers": {"Content-Encoding": "gzip"}, "parts": (codings.gzip,)};
+        hash<RestInputStreamInfo> r = rest.restDoRawRequestInputStream("GET", "/a");
+        assertFalse(r.decoded);
+        assertEq(codings.gzip, all(r.stream));
+    }
+
+    errorTest() {
+        RestClientIo rest = client();
+        hash<StagedAnswer> a = <StagedAnswer>{
+            "status": 422,
+            "headers": {"Content-Type": "application/json"},
+            "parts": (binary("{\"code\":"), binary("7}")),
+        };
+        server.answers."/a" = a;
+        hash<ExceptionInfo> whole;
+        try {
+            rest.restDoRawRequest("GET", "/a");
+        } catch (hash<ExceptionInfo> ex) {
+            whole = ex;
+        }
+        try {
+            rest.restDoRawRequestInputStream("GET", "/a");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            # the same error as with the whole body
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq(whole.desc, ex.desc);
+            assertEq(422, ex.arg.status_code);
+            assertEq({"code": 7}, ex.arg.body);
+            assertEq(keys whole.arg, keys ex.arg);
+        }
+        # an encoded error body
+        server.answers."/gz" = <StagedAnswer>{
+            "status": 500,
+            "headers": {"Content-Type": "application/json", "Content-Encoding": "gzip"},
+            "parts": (gzip("{\"code\":8}"),),
+        };
+        try {
+            rest.restDoRawRequestInputStream("GET", "/gz");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq({"code": 8}, ex.arg.body);
+        }
+        # an error body that was cut off does not hide the status
+        a.cut = True;
+        server.answers."/cut" = a;
+        try {
+            rest.restDoRawRequestInputStream("GET", "/cut");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(422, ex.arg.status_code, ex.err);
+        }
+        # with error_passthru, the stream has the body of the error
+        hash<RestInputStreamInfo> r = rest.restDoRawRequestInputStream("GET", "/a", NOTHING, NOTHING,
+            {"error_passthru": True});
+        assertEq(422, r.info.status_code);
+        assertEq(binary("{\"code\":7}"), all(r.stream));
+    }
+
+    cutTest() {
+        RestClientIo rest = client();
+        foreach bool chunked in (False, True) {
+            string l = chunked ? "chunked" : "sized";
+            server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2), "cut": True, "chunked": chunked};
+            InputStream s = rest.restDoRawRequestInputStream("GET", "/a").stream;
+            assertEq(Part1, take(s, Part1.size()), l);
+            # never the end of the stream, also when it is read again
+            string err;
+            for (int i = 0; i < 3; ++i) {
+                try {
+                    auto b = i == 2 ? s.peek() : s.read(10);
+                    fail(sprintf("%s: read %d returned %y", l, i, b));
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!i) {
+                        err = ex.err;
+                    }
+                    assertEq(err, ex.err, sprintf("%s: read %d", l, i));
+                    assertNeq("HTTPCLIENT-TIMEOUT", ex.err, l);
+                }
+            }
+        }
+    }
+
+    timeoutTest() {
+        # the timeout of the client, and that of the call; the request needs a part of it too
+        foreach hash<auto> i in ({"client": 2000, "call": NOTHING}, {"client": 60000, "call": 2000}) {
+            RestClientIo rest = client({"timeout": i.client});
+            server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2), "hold": True};
+            InputStream s = rest.restDoRawRequestInputStream("GET", "/a", NOTHING, NOTHING,
+                i.call ? {"timeout": i.call} : NOTHING).stream;
+            assertEq(Part1, take(s, Part1.size()));
+            int start = clock_getmillis();
+            assertThrows("HTTPCLIENT-TIMEOUT", \s.read(), 10);
+            assertLt(30000, clock_getmillis() - start, "the timeout of the call replaces that of the client");
+            # a timeout does not end the body
+            server.release();
+            binary rest_data = binary();
+            while (rest_data.size() < Part2.size()) {
+                try {
+                    rest_data += s.read(100);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+                }
+            }
+            assertEq(Part2, rest_data);
+            assertNothing(s.read(10));
+        }
+    }
+
+    redirectTest() {
+        RestClientIo rest = client();
+        server.answers."/from" = <StagedAnswer>{"status": 302, "headers": {"Location": "/to"}, "parts": (Part2,)};
+        server.answers."/to" = <StagedAnswer>{"parts": (Part1,)};
+        hash<RestInputStreamInfo> r = rest.restDoRawRequestInputStream("GET", "/from");
+        assertEq(200, r.info.status_code);
+        assertEq(Part1, all(r.stream));
+        assertEq(("/from", "/to"), (map $1.path, server.takeRequests()));
+
+        # the redirect itself
+        r = rest.restDoRawRequestInputStream("GET", "/from", NOTHING, NOTHING,
+            {"redirect_passthru": True, "error_passthru": True});
+        assertEq(302, r.info.status_code);
+        assertEq(Part2, all(r.stream));
+        assertThrows("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", \rest.restDoRawRequestInputStream(),
+            ("GET", "/from", NOTHING, NOTHING, {"max_redirects": 0}));
+    }
+
+    authTest() {
+        # a digest challenge
+        code digest = hash<StagedAnswer> sub (hash<auto> hdr) {
+            if (hdr.authorization =~ /^Digest /) {
+                return <StagedAnswer>{"parts": (Part1, Part2)};
+            }
+            return <StagedAnswer>{
+                "status": 401,
+                "headers": {"WWW-Authenticate": "Digest realm=\"r\", nonce=\"n\", qop=\"auth\", algorithm=MD5"},
+                "parts": (binary("no"),),
+            };
+        };
+        server.answers."/a" = digest;
+        RestClientIo rest = client({"username": "u", "password": "invented"});
+        assertEq(Whole, all(rest.restDoRawRequestInputStream("GET", "/a").stream));
+        assertEq(2, server.takeRequests().size());
+
+        # a refused token is renewed once
+        int n = 0;
+        server.answers."/token" = hash<StagedAnswer> sub (hash<auto> hdr) {
+            return <StagedAnswer>{
+                "headers": {"Content-Type": "application/json"},
+                "parts": (binary(sprintf("{\"access_token\":\"t%d\",\"token_type\":\"Bearer\"}", ++n)),),
+            };
+        };
+        server.answers."/b" = hash<StagedAnswer> sub (hash<auto> hdr) {
+            return hdr.authorization == "Bearer t1"
+                ? <StagedAnswer>{"parts": (Part1, Part2)}
+                : <StagedAnswer>{"status": 401, "parts": (binary("no"),)};
+        };
+        rest = client({
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "invented",
+            "oauth2_token_url": server.url + "/token",
+            "token": "old",
+        });
+        assertEq(Whole, all(rest.restDoRawRequestInputStream("GET", "/b").stream));
+        assertEq(("/b", "/token", "/b"), (map $1.path, server.takeRequests()));
+        # a token that is refused again is not renewed again
+        server.answers."/c" = <StagedAnswer>{"status": 401, "parts": (binary("no"),)};
+        assertThrows("REST-RESPONSE-ERROR", \rest.restDoRawRequestInputStream(), ("GET", "/c"));
+        assertLe(3, server.takeRequests().size());
+    }
+
+    optionTest() {
+        # the size limit of the client is one of bodies in memory
+        RestClientIo rest = client({"max_response_body_size": 5});
+        server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2)};
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", \rest.restDoRawRequest(), ("GET", "/a"));
+        assertEq(Whole, all(rest.restDoRawRequestInputStream("GET", "/a").stream));
+        foreach hash<auto> opts in ({"max_response_body_size": 5}, {"other": 1}) {
+            assertThrows("RESTCLIENTIO-OPTION-ERROR", opts.firstKey(), \rest.restDoRawRequestInputStream(),
+                ("GET", "/a", NOTHING, NOTHING, opts));
+        }
+        # the options of one call do not stay
+        server.answers."/e" = <StagedAnswer>{"status": 404};
+        assertEq(404, rest.restDoRawRequestInputStream("GET", "/e", NOTHING, NOTHING,
+            {"error_passthru": True}).info.status_code);
+        assertThrows("REST-RESPONSE-ERROR", \rest.restDoRawRequestInputStream(), ("GET", "/e"));
+    }
+
+    dropTest() {
+        RestClientIo rest = client();
+        server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2), "wait_close": True};
+        {
+            InputStream s = rest.restDoRawRequestInputStream("GET", "/a").stream;
+            assertEq(Part1, take(s, Part1.size()));
+        }
+        # the server sees that the request was given up
+        assertEq(0, server.dropped.waitForZero(10s));
+        # the client can be used further
+        server.answers."/b" = <StagedAnswer>{"parts": (Part2,)};
+        assertEq(Part2, all(rest.restDoRawRequestInputStream("GET", "/b").stream));
+
+        # the stream keeps the client
+        server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2)};
+        InputStream s = rest.restDoRawRequestInputStream("GET", "/a").stream;
+        remove rest;
+        assertEq(Whole, all(s));
+    }
+
+    #! Sends a request with HTTP/2 and gives its stream and the server's connection to the code
+    private withHttp2Stream(code<nothing(InputStream, RawHttp2Connection, int)> body) {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        RestClientIo rest = client({"url": srv.getUrl(), "protocol": "h2"});
+        Queue q();
+        background sub () {
+            try {
+                q.push(rest.restDoRawRequestInputStream("GET", "/a").stream);
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex);
+            }
+        }();
+        RawHttp2Connection conn = srv.accept();
+        on_exit conn.close();
+        int id = conn.readRequest();
+        conn.respondHeaders(id);
+        conn.sendFrame(FrameData, 0, id, Part1);
+        auto s = q.get(10s);
+        assertTrue(s instanceof InputStream, sprintf("%y", s.err));
+        body(remove s, conn, id);
+    }
+
+    #! An error raised while the stream is read is masked as that of a call that returns the whole body
+    maskTest() {
+        const string Value = "invented-value-7391";
+        RestClientIo rest = client();
+        # the error of an invalid line of a chunked body has the line
+        server.answers."/a" = <StagedAnswer>{"parts": (Part1, Part2), "chunked": True, "bad_line": "x" + Value};
+        hash<auto> hdr = {"X-Test-Key": Value};
+        hash<auto> opts = {"sensitive_headers": ("X-Test-Key",)};
+        hash<ExceptionInfo> whole;
+        try {
+            rest.restDoRawRequestWithOptions("GET", "/a", NOTHING, hdr, opts);
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            whole = ex;
+        }
+        InputStream s = rest.restDoRawRequestInputStream("GET", "/a", NOTHING, hdr, opts).stream;
+        assertEq(Part1, take(s, Part1.size()));
+        for (int i = 0; i < 2; ++i) {
+            try {
+                fail(sprintf("read %d returned %y", i, s.read(10)));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(whole.err, ex.err);
+                assertEq(whole.desc, ex.desc);
+                assertFalse(sprintf("%Y", ex).contains(Value), "masked");
+            }
+        }
+        # the row needs an error that has the line
+        s = rest.restDoRawRequestInputStream("GET", "/a").stream;
+        assertEq(Part1, take(s, Part1.size()));
+        try {
+            fail(sprintf("read returned %y", s.read(10)));
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(ex.desc.contains(Value));
+        }
+    }
+
+    http2Test() {
+        withHttp2Stream(sub (InputStream s, RawHttp2Connection conn, int id) {
+            # the server sends the rest only after this
+            assertEq(Part1, take(s, Part1.size()));
+            conn.sendFrame(FrameData, FlagEndStream, id, Part2);
+            assertEq(Part2, all(s));
+            assertNothing(s.read(10));
+        });
+
+        # a stream that the server resets has no end
+        foreach int code in (Cancel, RefusedStream) {
+            withHttp2Stream(sub (InputStream s, RawHttp2Connection conn, int id) {
+                assertEq(Part1, take(s, Part1.size()));
+                conn.rstStream(id, code);
+                for (int i = 0; i < 2; ++i) {
+                    try {
+                        fail(sprintf("read %d returned %y", i, s.read(10)));
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertNeq("HTTPCLIENT-TIMEOUT", ex.err);
+                    }
+                }
+            });
+        }
+
+        # the request of a stream that is not read to its end is cancelled; the connection stays
+        withHttp2Stream(sub (InputStream s, RawHttp2Connection conn, int id) {
+            assertEq(Part1, take(s, Part1.size()));
+            remove s;
+            hash<auto> f;
+            do {
+                f = conn.readFrame();
+            } while (f.type != FrameRstStream);
+            assertEq(id, f.stream_id);
+        });
+    }
+}

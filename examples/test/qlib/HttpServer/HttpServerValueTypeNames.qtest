@@ -1,0 +1,294 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+/*  The errors and log messages of the HTTP server and of a REST handler name the type or the class of a value that
+    other code gave them.  An object can have methods of its own with the names type() and className(): the texts name
+    the real type and class, and no method of the object is called.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestHandler
+
+%exec-class HttpServerValueTypeNamesTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! An object with methods that have the names of pseudo-methods; they give another name and record their calls
+class NamedValue {
+    public {
+        Queue calls;
+    }
+
+    constructor(Queue calls) {
+        self.calls = calls;
+    }
+
+    string type() {
+        calls.push("type");
+        return "other-name";
+    }
+
+    string className() {
+        calls.push("className");
+        return "other-name";
+    }
+}
+
+#! Keeps the messages of the server's log
+class LineAppender inherits LoggerAppenderWithLayout {
+    public {
+        Queue lines();
+    }
+
+    constructor() : LoggerAppenderWithLayout("lines", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            lines.push(params);
+        }
+    }
+}
+
+#! Answers with a fixed text
+class TextHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data b) {
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! A trusted REST handler that has the connection's socket, as it does not call setHandlerSocketView()
+class SocketRestHandler inherits RestHandler {
+    removeRootPath(reference<string> path) {
+        path =~ s/^\/?rest\///;
+    }
+}
+
+#! A trusted REST class whose subClassImpl() returns the objects that a closure makes
+class DynamicRestClass inherits AbstractRestClass {
+    private {
+        code make;
+    }
+
+    constructor(code make) {
+        self.make = make;
+    }
+
+    string name() {
+        return "d";
+    }
+
+    *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
+        return name == "owner" ? make() : NOTHING;
+    }
+}
+
+#! A REST class with only one method for a request, and a className() method of its own
+class NamedRestClass inherits AbstractRestClass {
+    private {
+        Queue calls;
+    }
+
+    constructor(Queue calls) {
+        self.calls = calls;
+    }
+
+    string name() {
+        return "named";
+    }
+
+    string className() {
+        calls.push("className");
+        return "other-name";
+    }
+
+    hash<HttpHandlerResponseInfo> put(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, "ok");
+    }
+}
+
+class HttpServerValueTypeNamesTest inherits QUnit::Test {
+    private {
+        Queue calls();
+    }
+
+    constructor() : Test("HttpServerValueTypeNames", "1.0", \ARGV) {
+        addTestCase("the result of a handler", \resultTest());
+        addTestCase("the callback of a stream", \streamTest());
+        addTestCase("the callback of a streamed response", \responseTest());
+        addTestCase("the result of a response filter", \filterTest());
+        addTestCase("a REST class of a restricted Program", \restTest());
+        addTestCase("a REST class without the method of the request", \restMethodTest());
+        set_return_value(main());
+    }
+
+    private NamedValue value() {
+        return new NamedValue(calls);
+    }
+
+    private checkText(string err, string wanted, code c, string label) {
+        try {
+            c();
+            fail(label + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label);
+            assertTrue(ex.desc.find(wanted) >= 0, label + ": " + ex.desc);
+        }
+        assertEq(0, calls.size(), label + ": no method of the object is called");
+        calls.clear();
+    }
+
+    resultTest() {
+        checkText("HANDLER-ERROR", "returned type object;",
+            sub () { AbstractHttpRequestHandler::makeResponseFromResult(value()); }, "an object");
+        # the texts for other values
+        checkText("HANDLER-ERROR", "returned type integer;",
+            sub () { AbstractHttpRequestHandler::makeResponseFromResult(1); }, "a number");
+        checkText("HANDLER-ERROR", "returned type list;",
+            sub () { AbstractHttpRequestHandler::makeResponseFromResult((1, 2)); }, "a list");
+        checkText("HANDLER-ERROR", "returned type nothing;",
+            sub () { AbstractHttpRequestHandler::makeResponseFromResult(NOTHING); }, "no value");
+    }
+
+    streamTest() {
+        foreach hash<auto> i in ({"object": value(), "integer": 1, "list": (1, 2)}.pairIterator()) {
+            auto result = i.value;
+            code callback = auto sub () { return result; };
+            string wanted = "unexpected type \"" + i.key + "\";";
+            checkText("CALLBACK-INPUT-STREAM-ERROR", wanted,
+                sub () { (new CallbackInputStream(callback)).read(10); }, "read() with a value of type " + i.key);
+            checkText("CALLBACK-INPUT-STREAM-ERROR", wanted,
+                sub () { (new CallbackInputStream(callback)).peek(); }, "peek() with a value of type " + i.key);
+        }
+    }
+
+    responseTest() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        on_exit listener.close();
+        foreach hash<auto> i in ({"object": value(), "integer": 1}.pairIterator()) {
+            auto result = i.value;
+            Socket client();
+            client.connect("127.0.0.1:" + listener.getSocketInfo().port, HangGuard);
+            on_exit client.close();
+            Socket server = listener.accept(HangGuard);
+            on_exit server.close();
+            checkText("SOCKET-CALLBACK-ERROR", "returned type \"" + i.key + "\";", sub () {
+                http_send_streamed_response(server, 200, "OK", {"Connection": "close"}, auto sub () {
+                    return result;
+                }, HangGuard);
+            }, "a value of type " + i.key);
+        }
+    }
+
+    private HTTPClient client(int port) {
+        return new HTTPClient({"url": "http://127.0.0.1:" + port, "timeout": HangGuard, "error_passthru": True});
+    }
+
+    filterTest() {
+        LineAppender appender();
+        Logger logger("server", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        server.setHandler("text", "/text", NOTHING, new TextHandler());
+        NamedValue v = value();
+        server.setResponseFilter(auto sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *AbstractHttpRequestHandler handler) {
+            return v;
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        HTTPClient c = client(port);
+        on_exit c.disconnect();
+        assertEq(500, c.send(NOTHING, "GET", "/text").status_code, "the response is not sent");
+        *string line;
+        while (!appender.lines.empty()) {
+            string l = appender.lines.get();
+            if (l.find("the response filter returned a value of type") >= 0) {
+                line = l;
+            }
+        }
+        assertRegex("a value of type \"object\";", line ?? "no message", "the message names the type");
+        assertEq(0, calls.size(), "no method of the object is called");
+        calls.clear();
+    }
+
+    restTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.parse("%modern
+%requires HttpServerUtil
+%requires RestHandler
+class OwnerRestClass inherits AbstractRestClass {
+    private {
+        Queue calls;
+    }
+    constructor(Queue calls) {
+        self.calls = calls;
+    }
+    string name() {
+        return \"owner\";
+    }
+    string className() {
+        calls.push(\"className\");
+        return \"other-name\";
+    }
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, \"ok\");
+    }
+}
+AbstractRestClass sub make(Queue calls) {
+    return new OwnerRestClass(calls);
+}
+", "owner");
+        p.setSandboxManager(new SandboxManager());
+        # the class is not known before the request, so the handler has the connection's socket
+        SocketRestHandler handler();
+        handler.addClass(new DynamicRestClass(auto sub () { return p.callFunction("make", calls); }));
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("rest", "/rest", NOTHING, handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        HTTPClient c = client(port);
+        on_exit c.disconnect();
+        hash<auto> r = c.send(NOTHING, "GET", "/rest/d/owner", {"Accept": "*/*"});
+        assertEq(500, r.status_code, "the request is refused");
+        string body = (r.body ?? "").toString();
+        assertTrue(body.find("OwnerRestClass of a restricted Program") >= 0, "the answer names the class: " + body);
+        assertEq(0, calls.size(), "no method of the class is called for the text");
+        calls.clear();
+    }
+
+    restMethodTest() {
+        SocketRestHandler handler();
+        handler.addClass(new NamedRestClass(calls));
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("rest", "/rest", NOTHING, handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        HTTPClient c = client(port);
+        on_exit c.disconnect();
+        # the class has a method for PUT, and none for the action with any HTTP method
+        foreach hash<auto> i in ((
+            {"path": "/rest/named", "code": 405, "text": "(NamedRestClass::get())"},
+            {"path": "/rest/named?action=none", "code": 501, "text": "(NamedRestClass) does not"},
+        )) {
+            hash<auto> r = c.send(NOTHING, "GET", i.path, {"Accept": "*/*"});
+            assertEq(i.code, r.status_code, i.path + ": the status code");
+            string body = (r.body ?? "").toString();
+            assertTrue(body.find(i.text) >= 0, i.path + ": the answer names the class: " + body);
+            assertEq(0, calls.size(), i.path + ": no method of the class is called for the text");
+            calls.clear();
+        }
+    }
+}

@@ -12,6 +12,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires callsiteprobe
 %requires QUnit
+%requires Util
 
 %exec-class SandboxMemberIdsTest
 
@@ -96,7 +97,7 @@ list<auto> sub in_thread() {
         assertEq(ids, p.callFunction("run", auto sub () { return CallSiteProbe::sandboxIds(True); }));
         # nor does a directory for one call add a sandbox
         code below_root = auto sub () {
-            return SandboxManager::callWithFilesystemRoot(get_script_dir(), QSEC_READ, auto sub () {
+            return SandboxManager::callWithFilesystemRoot(normalize_dir(get_script_dir()), QSEC_READ, auto sub () {
                 return CallSiteProbe::sandboxIds();
             });
         };

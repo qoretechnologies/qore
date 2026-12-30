@@ -2596,8 +2596,8 @@
           "message": "輪詢間隔（秒）"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "Polling interval in seconds (minimum `30`, default `60`)",
-          "message": "輪詢間隔（秒，最小值 `30`，預設值 `60`）"
+          "source": "Polling interval in seconds (minimum `30`, default `60`).\n\nIf Tally saves the partial submissions of the form, each poll reads the submissions since the oldest open one again, for up to a week. Use a longer interval for a form with thousands of submissions a week.",
+          "message": "輪詢間隔（秒，最小值 `30`，預設值 `60`）。\n\n如果 Tally 會儲存表單的部分提交，每次輪詢都會重新讀取自最早一筆未完成提交以來的提交，最多回溯一週。若表單每週有數千筆提交，請使用較長的間隔。"
         }
       }
     }

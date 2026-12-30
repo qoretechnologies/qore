@@ -919,9 +919,7 @@ test-cmake-ubuntu-amd64:
 # examples/test/runner/test_platform_markers.py); the Linux jobs run every test.  Its compiles go through ccache when
 # the runner mounts the cache directory and the image has ccache (ccache-ci.sh; same mount and trust levels as the qmod
 # build cache, design/qmod-build-cache-runners.md).
-test-macos:
-  # Each VM builds its own tree. Start both alongside the Linux builds, keeping the duplicate-tree guard.
-  parallel: 2
+build-macos:
   extends: .qmod-cache
   # not in the nightly pipeline (see .not-nightly); these rules replace those of .qmod-cache, which follow
   rules:
@@ -942,8 +940,32 @@ test-macos:
     QORE_DB_CONNSTR_MYSQL: ""
     QORE_TEST_OPTS: '-penable-debug'
     QORE_EXCLUDE_PERF_TESTS: "1"
-    # The trial inherits this profile so both jobs use the same test split.
     QORE_TEST_DURATION_PROFILE: test-macos
+  script:
+    - . test/docker_test/tree-tested-skip.sh
+    - test/docker_test/test-macos.sh --build
+  artifacts:
+    when: always
+    paths:
+      - build/build.log
+      - macos-build.tar.*
+    expire_in: 1 day
+
+test-macos:
+  parallel: 2
+  extends: .qmod-cache
+  rules:
+    - !reference [build-macos, rules]
+  stage: test
+  timeout: 150 minutes
+  needs:
+    - job: tree-already-tested
+      optional: true
+    - job: build-macos
+      artifacts: true
+  tags: !reference [build-macos, tags]
+  services: []
+  variables: !reference [build-macos, variables]
   before_script:
     - . test/docker_test/tree-tested-skip.sh
     - |
@@ -952,7 +974,7 @@ test-macos:
         -d "{\"state\": \"pending\", \"context\": \"${REPO_NAME}-macos-${CI_NODE_INDEX}\", \"description\": \"Gitlab CI macOS\", \"target_url\": \"${CI_JOB_URL}\"}"
   script:
     - |
-        if test/docker_test/test-macos.sh; then
+        if test/docker_test/test-macos.sh --test; then
           curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
             -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
             -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}-macos-${CI_NODE_INDEX}\", \"description\": \"Gitlab CI macOS\", \"target_url\": \"${CI_JOB_URL}\"}"
@@ -968,60 +990,7 @@ test-macos:
     when: always
     paths:
       - crash-dumps/
-      - build/build.log
     expire_in: 7 days
-
-# Measure one build and two restores after the existing shards, without
-# posting additional statuses or making the trial a merge requirement.
-.macos-trial:
-  extends: .qmod-cache
-  rules:
-    - if: '$CI_COMMIT_BRANCH !~ /^batch\/pr-i[efg]-[0-9]+$/'
-      when: never
-    - !reference [test-macos, rules]
-  tags:
-    - $QORE_QMOD_CACHE_MACOS_RUNNER_TAG
-  services: []
-  variables: !reference [test-macos, variables]
-  timeout: 150 minutes
-  before_script:
-    - . test/docker_test/tree-tested-skip.sh
-
-build-macos:
-  extends: .macos-trial
-  stage: test
-  allow_failure: true
-  needs:
-    - job: tree-already-tested
-      optional: true
-    - job: test-macos
-      artifacts: false
-  script:
-    - test/docker_test/test-macos.sh --build
-  artifacts:
-    paths:
-      - macos-build.tar.*
-    expire_in: 1 day
-
-test-macos-trial:
-  extends: .macos-trial
-  stage: test
-  parallel: 2
-  allow_failure: true
-  needs:
-    - job: tree-already-tested
-      optional: true
-    - job: build-macos
-      artifacts: true
-  script:
-    # A failed, allowed build counts as successful for needs.
-    - |
-        if [ ! -f macos-build.tar.zst ] && [ ! -f macos-build.tar.gz ]; then
-          echo "No macOS build artifact, skipping trial"
-          exit 0
-        fi
-        test/docker_test/test-macos.sh --test
-
 
 test-perf:
   extends: .not-nightly
@@ -1068,7 +1037,7 @@ test-perf:
 
 # The compiler warnings in Qore's own sources (not in bundled third-party code or system headers) in the logs of the
 # jobs that build Qore (ci-build-log.sh: build/build.log of the build jobs, among them build-alpine-arm64, the aarch64
-# release build with gcc, of test-macos and of build-perf, the x86_64 release build with gcc, and
+# release build with gcc, of build-macos and of build-perf, the x86_64 release build with gcc, and
 # build-separate-units/build.log of check-build-separate-units, whose separate compilation units show warnings that the
 # single compilation unit hides), reported by platform and build type, qore#7757: the job downloads each build log
 # (using the macOS job trace when its runner cannot upload artifacts), prints the warnings and keeps them as a report.
@@ -1077,11 +1046,11 @@ test-perf:
 # that the compiles of the build jobs used (build/compile-memory.txt, which build.sh writes with ci-compile-memory.py,
 # qore#7780) and exits with 3 when a build's peak is above 90% of its container's memory limit less 2 GiB, before a
 # growth of the compiles gets the build killed.  pipeline-passed does not need it, so it does not wait for it (it waits
-# for test-macos, which pipeline-passed also waits for).  The checker's tests:
+# for build-macos, which pipeline-passed also waits for).  The checker's tests:
 # examples/test/runner/test_check_build_warnings.py and examples/test/runner/test_ci_compile_memory.py
 check-build-warnings:
   # not in the nightly or MR pipelines (same filters as .not-nightly), but when: always so a failed
-  # needed job (for example a test failure in test-macos) does not skip the warnings report (qore#9148)
+  # needed job (for example a failure in build-macos) does not skip the warnings report (qore#9148)
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
@@ -1107,7 +1076,7 @@ check-build-warnings:
     - job: build-alpine-arm64
       optional: true
       artifacts: false
-    - job: test-macos
+    - job: build-macos
       optional: true
       artifacts: false
     - job: check-build-separate-units
@@ -1310,6 +1279,9 @@ pipeline-passed:
       optional: true
       artifacts: false
     - job: test-tiered-ubuntu-amd64
+      optional: true
+      artifacts: false
+    - job: build-macos
       optional: true
       artifacts: false
     - job: test-macos

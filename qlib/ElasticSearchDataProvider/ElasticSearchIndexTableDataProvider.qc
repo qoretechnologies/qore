@@ -60,6 +60,7 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
             "supports_update": True,
             "supports_delete": True,
             "supports_create": True,
+            "supports_upsert": True,
             "supports_bulk_create": True,
             "supports_bulk_upsert": True,
             "create_options": {
@@ -446,6 +447,25 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
         # NOTE: this call will throw an exception if the create operation fails
         string id = rest.restPost(uri, rec).body._id;
         return {"_id": id} + rec;
+    }
+
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        ElasticSearchBulkOperation op(self, rest, name, create_options.op_type ?? "index", NOTHING, create_options);
+        return op.createBlock(recs);
+    }
+
+    private string upsertRecordImpl(hash<auto> rec, *hash<auto> upsert_options) {
+        if (!rec) {
+            # No ID and no columns. The server assigns a new ID.
+            createRecordImpl(rec, NOTHING);
+            return UpsertResultInserted;
+        }
+        return upsertRecordsBulkImpl(AbstractDataProcessor::alignedRecordsToHashList((rec,)), upsert_options)[0];
+    }
+
+    private *list<string> upsertRecordsBulkImpl(hash<auto> recs, *hash<auto> upsert_options) {
+        ElasticSearchBulkOperation op(self, rest, name, "index", NOTHING, upsert_options);
+        return op.upsertBlock(recs);
     }
 
     #! Returns a bulk insert operation object for this data provider

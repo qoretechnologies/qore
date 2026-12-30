@@ -13,6 +13,7 @@
 %modern
 %no-child-restrictions
 
+%prepend-module-path "${SCRIPT_DIR}"
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Logger
@@ -20,6 +21,8 @@
 %requires HttpServer
 %requires HttpClientIo
 %requires AsyncSocketIo
+# the HTTP/1.1 TLS server that refuses HTTP/2
+%requires AsyncRaceTestServer
 
 %exec-class HttpClientPreSendFailureTest
 
@@ -143,6 +146,18 @@ class CancelOnMatchAppender inherits LoggerAppenderWithLayout {
     }
 }
 
+#! A connection manager that shows the protocol it remembers for an origin
+class ProtocolCacheManager inherits HttpClientConnectionManager {
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Returns the protocol remembered for the key, if any
+    *string getCachedProtocol(string key) {
+        AutoReadLock al(pool_lock);
+        return protocol_cache{key};
+    }
+}
+
 class HttpClientPreSendFailureTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -170,6 +185,8 @@ hash<auto> sub do_req(object mgr, string url, string path) {
             \testCancelledThreadReleaseConnection());
         addTestCase("throwing logger in handleConnectionResult still closes and removes dead connection",
             \testThrowingLoggerHandleConnectionResult());
+        addTestCase("throwing logger in handleConnectionResult: the refusal of HTTP/2 is remembered",
+            \testThrowingLoggerH2Refusal());
         addTestCase("throwing logger in handleConnectionResult on draining connection with outstanding stream",
             \testThrowingLoggerDrainingWithOutstanding());
         addTestCase("throwing connection_ready callback in acquireAndStartStreaming does not wedge pool",
@@ -495,6 +512,78 @@ hash<auto> sub do_req(object mgr, string url, string path) {
         hash<auto> r2 = mgr.request(url, "GET", "/after-close");
         assertEq(200, r2.status_code);
         assertEq("ok", r2.body);
+    }
+
+    #! A server refuses HTTP/2, and the logger throws at the first, second or every message of the failure
+    /** The change to HTTP/1.1 must be remembered whatever the logger does, or the next request repeats the refused
+        attempt.  The failure is given to the manager as an error of the operation, and as an operation that ended
+        with an error.
+    */
+    testThrowingLoggerH2Refusal() {
+        GatedHttp1Server h1_server(20000);
+        on_exit h1_server.stop();
+        h1_server.open();
+        int h1_port = parse_url(h1_server.getUrl()).port;
+
+        foreach string match in ("closing h2 connection", "refused HTTP/2 via ALPN", "") {
+            foreach bool as_exception in (True, False) {
+                string label = sprintf("logger throws at %y, %s", match,
+                    as_exception ? "error of the operation" : "operation ended with an error");
+                ConditionalThrowingAppender app();
+                Logger l = makeThrowingLogger(app);
+                ProtocolCacheManager mgr(<HttpClientConnectionManagerOptions>{
+                    "protocol": "auto",
+                    "logger": l,
+                });
+                Http2ClientConnection conn({"protocol": "https", "host": "127.0.0.1", "port": h1_port}, 20s, l, 10,
+                    NOTHING, True);
+                on_exit {
+                    app.setFailAll(False);
+                    try { conn.close(); } catch () {}
+                    mgr.closeAll();
+                }
+                string key = "h2-refusal";
+                hash<ExceptionInfo> refusal = getRefusal(conn);
+                assertEq("HTTP2-ALPN-ERROR", refusal.err, label + ": premise: the server refused HTTP/2");
+                assertNothing(mgr.getCachedProtocol(key), label + ": premise: nothing is remembered");
+
+                hash<SocketPollResultInfo> result({"canceled": False});
+                if (as_exception) {
+                    result.ex = refusal;
+                } else {
+                    HttpClientPollOperation op = conn.getPollOperation();
+                    assertTrue(op.isClosed() || op.hasError(), label + ": premise: the operation ended");
+                    assertEq("HTTP2-ALPN-ERROR", op.getError().err, label + ": premise: the operation's error");
+                }
+                if (match) {
+                    app.setFail(match);
+                } else {
+                    app.setFailAll(True);
+                }
+                assertThrows("TEST-LOGGER-ERROR", \mgr.handleConnectionResult(), (key, conn, result),
+                    label + ": the logger's error is raised");
+                app.setFailAll(False);
+                assertEq("h1", mgr.getCachedProtocol(key), label + ": HTTP/1.1 is remembered");
+                int id = conn.getConnectionId();
+                assertEq(1, (select mgr.getStats().recent_closes, $1.connection_id == id).size(),
+                    label + ": the close is recorded once");
+                assertTrue(conn.isClosed(), label + ": the connection is closed");
+            }
+        }
+    }
+
+    #! Connects to the server and returns the error that ends the connection's operation
+    private hash<ExceptionInfo> getRefusal(HttpClientConnection conn) {
+        HttpClientPollOperation op = conn.getPollOperation();
+        date end = now_us() + 20s;
+        while (!op.isClosed() && now_us() < end) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (pi) {
+                Socket::poll((pi,), 5s);
+            }
+        }
+        *hash<auto> err = op.getError();
+        return <ExceptionInfo>{"err": err.err ?? "no error", "desc": err.desc ?? ""};
     }
 
     testThrowingLoggerDrainingWithOutstanding() {

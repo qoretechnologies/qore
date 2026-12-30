@@ -148,6 +148,36 @@ class DpqlLiteralsTest inherits QUnit::Test {
             assertRegex("column \\d+: A quoted value of this list is joined to other text", ex.desc);
         }
 
+        # the same where the text reaches over a delimiter: after %STR=, and in a list with an inner bracket that is not
+        # closed, which is read as one text; a quoted value can be anywhere in it, also in a nested value
+        hash<string, string> joined = {
+            '@x == (%STR="x"=)': "list",
+            '@x == (%STR="x",)': "list",
+            '@x == (%STR= "x")': "list",
+            '@x == (%STR=,"x")': "list",
+            '@x == (%STR=%STR="x")': "list",
+            "@x == (%STR=\"x\"\n)": "list",
+            "@x == (1,(%STR=\"x\"\n))": "list",
+            '@x == (a, (%STR="x"=))': "list",
+            '@x == ("x",{)': "list",
+            '@x == ("x"={a)': "list",
+            '@x == (={"x")': "list",
+            '@x == {%STR="k"=1}': "hash",
+            '@x == {a=1, k=(%STR="x"=)}': "hash",
+            '@x == {k=(%STR="x",)}': "hash",
+        };
+        foreach hash<auto> i in (joined.pairIterator()) {
+            try {
+                hash<DataProviderExpression> exp = DpqlLiteralsTest::parse(i.key);
+                fail(sprintf("%s: was accepted as %y", i.key, exp.args[1]));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DPQL-PARSE-ERROR", ex.err, i.key);
+                assertRegex("A quoted value of this " + i.value + " is joined to other text", ex.desc, i.key);
+            }
+        }
+        # one quoted value after %STR= is the text
+        assertEq("x", DpqlLiteralsTest::parse('@x == (%STR="x")').args[1]);
+
         # white space around the delimiters is fine, and so are quotes of the other kind inside a quoted value
         assertEq(("a", "b"), DpqlLiteralsTest::parse('@x == ( "a" , "b" )').args[1]);
         assertEq(("a", "b"), DpqlLiteralsTest::parse("@x == (\"a\",\n\t\"b\"\n)").args[1]);

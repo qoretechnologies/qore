@@ -175,7 +175,7 @@ public:
     //! Returns the remaining time in microseconds of the tightest captured wall-time or CPU-time limit, or -1 if none
     /** As @ref Qore::CallContext::timeLimitRemainingUs() "CallContext::timeLimitRemainingUs()": returns 0 if any
         captured time limit has expired or could not be enforced, or if the object is empty (fails closed).
-        Memory-only and stack-only limits are not time limits.
+        Memory-only and stack-only limits and CPU-time limits for each period are no such time limits.
     */
     DLLEXPORT int64 timeLimitRemainingUs() const;
 

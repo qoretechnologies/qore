@@ -160,6 +160,29 @@ class FakeTallySubmissions inherits RestClientIo::RestClientIo {
     }
 }
 
+#! Tally lists the same page again and again
+class EndlessTallySubmissions inherits RestClientIo::RestClientIo {
+    public {
+        bool has_more = True;
+    }
+
+    private {
+        string time = FakeTallySubmissions::format(now_us() - 1h);
+    }
+
+    constructor() : RestClientIo({"url": "https://api.tally.so", "apikey": "x", "data": "json"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        return <RestClient::RestResponseInfo>{
+            "body": {
+                "hasMore": has_more,
+                "submissions": ({"id": "same", "isCompleted": True, "submittedAt": time},),
+            },
+        };
+    }
+}
+
 #! Collects the IDs of the submissions that a trigger reports; "~" marks a partial one
 class SubmissionObserver inherits DataProvider::Observer {
     public {
@@ -261,6 +284,8 @@ public class TallyDataProviderTest inherits QUnit::Test {
         addTestCase("trigger: partial submissions", \partialSubmissionsTest());
         addTestCase("trigger: options", \watchOptionsTest());
         addTestCase("trigger: errors", \watchErrorsTest());
+        addTestCase("trigger: several pages", \severalPagesTest());
+        addTestCase("trigger: several pages before the start", \pagesBeforeStartTest());
         addTestCase("trigger: remembered submissions", \rememberedSubmissionsTest());
         addTestCase("trigger: checkpoint", \checkpointTest());
         addTestCase("trigger: polling thread", \pollingThreadTest());
@@ -477,6 +502,28 @@ public class TallyDataProviderTest inherits QUnit::Test {
         *list<auto> status_av = fields.status.getAllowedValues();
         assertEq(4, status_av.lsize(), "form status has 4 allowed values");
 
+        # a block to send has to have a payload, which can be empty; the form shows it as required
+        foreach auto request_type in ((TallyDataProvider::TallyCreateFormRequestDataType,
+                TallyDataProvider::TallyUpdateFormRequestDataType)) {
+            AbstractDataProviderType block_type =
+                cast<ListDataType>(request_type.getFields().blocks.getType()).getElementType();
+            assertTrue(block_type.getFields().payload.getType().isMandatory(), request_type.className());
+            hash<auto> block = {"uuid": "b1", "type": "DIVIDER", "groupUuid": "b1", "groupType": "DIVIDER"};
+            hash<auto> form = {"id": "f1", "title": "Form", "status": "DRAFT"}{
+                request_type.getFields().hasKey("title") ? "title" : "id",
+                "status"
+            };
+            assertThrows("TYPE-VALUE-ERROR", "MISSING-VALUE-ERROR.*\"payload\"", \request_type.acceptsValue(),
+                form + {"blocks": (block,)});
+            assertEq({}, request_type.acceptsValue(form + {"blocks": (block + {"payload": {}},)}).blocks[0].payload);
+        }
+        # a block of an answer is accepted without one
+        hash<auto> answer = {
+            "id": "f1",
+            "blocks": ({"uuid": "b1", "type": "DIVIDER", "groupUuid": "b1", "groupType": "DIVIDER"},),
+        };
+        assertEq("b1", form_type.acceptsValue(answer).blocks[0].uuid);
+
         # submission data type
         auto sub_type = new TallyDataProvider::TallySubmissionDataType();
         fields = sub_type.getFields();
@@ -587,7 +634,15 @@ public class TallyDataProviderTest inherits QUnit::Test {
         AbstractDataProvider dp = prov.getChildProvider("create-form");
         hash<auto> resp = dp.doRequest({
             "title": "Test Form",
-            "blocks": ({"uuid": "abc", "type": "INPUT_TEXT", "groupUuid": "g1", "groupType": "INPUT_TEXT"},),
+            "blocks": (
+                {
+                    "uuid": "abc",
+                    "type": "INPUT_TEXT",
+                    "groupUuid": "g1",
+                    "groupType": "INPUT_TEXT",
+                    "payload": {"isRequired": True},
+                },
+            ),
             "status": "DRAFT",
         });
 
@@ -1127,6 +1182,14 @@ public class TallyDataProviderTest inherits QUnit::Test {
         date start = date(start_date);
         assertTrue(start > before - 7D - 1s && start < before - 7D + 1m, sprintf("start %y", start));
 
+        # one page has all submissions: the second poll does not read those of the seven days again
+        FakeTallySubmissions one_page();
+        one_page.add("old", before);
+        SubmissionWatch first(one_page);
+        assertEq("", first.poll());
+        assertTrue(first.stored.since > before - 2h, sprintf("since %y", first.stored.since));
+        assertNothing(first.stored.started);
+
         # the event has the submission as Tally gives it, with dates as its type has them
         date now = now_us();
         string time = FakeTallySubmissions::format(now);
@@ -1279,6 +1342,21 @@ public class TallyDataProviderTest inherits QUnit::Test {
             rest.add("p", now_us(), False);
             assertEq("p~", partial.poll(), "partial submissions");
         }
+        # a value that is not a boolean, from the provider's options and from those of the action
+        foreach list<auto> i in ((True, True), ("true", True), ("yes", True), ("1", True), (1, True), (False, False),
+                ("false", False), ("no", False), ("off", False), ("0", False), ("", False), (0, False)) {
+            foreach bool of_action in (False, True) {
+                hash<auto> soft_options = {"include_partial": i[0]};
+                *DataProviderDataContextHelper ctx = of_action
+                    ? new DataProviderDataContextHelper({"form_id": "form1"} + soft_options)
+                    : NOTHING;
+                FakeTallySubmissions soft_rest();
+                SubmissionWatch soft(soft_rest, NOTHING, of_action ? NOTHING : soft_options);
+                soft.poll();
+                soft_rest.add("p", now_us(), False);
+                assertEq(i[1] ? "p~" : "", soft.poll(), sprintf("include_partial: %y (%s)", i[0], i[0].type()));
+            }
+        }
 
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Tally", "form-submission");
         assertEq(("form_id", "include_partial", "poll_interval"), sort(keys action.options));
@@ -1347,6 +1425,145 @@ public class TallyDataProviderTest inherits QUnit::Test {
         int requests = rest.paths.size();
         assertEq("", new SubmissionWatch(rest, NOTHING, {"form_id": ""}).poll());
         assertEq(requests, rest.paths.size());
+    }
+
+    severalPagesTest() {
+        date now = now_us();
+        # one of the first page is deleted while the second one is read, which starts one submission later then
+        foreach bool restart in (False, True) {
+            string text = restart ? "with a restart" : "without a restart";
+            FakeTallySubmissions rest();
+            # the trigger was off for ten hours with 1,000 submissions
+            SubmissionWatch watch(rest, {"version": 2, "since": now - 12h, "completed": {}, "partial": {}});
+            list<string> ids = map "id-" + $1, xrange(1, 1001);
+            map rest.add($1, now - 11h + seconds($# * 36)), ids;
+            rest.before_request = sub (int page) {
+                if (page == 2) {
+                    splice rest.submissions, 0, 1;
+                }
+            };
+            assertEq((map $1, ids, $1 != "id-501").join(" "), watch.poll(), "without the moved one, " + text);
+            remove rest.before_request;
+            if (restart) {
+                watch = new SubmissionWatch(rest, watch.stored);
+            }
+            assertEq("id-501", watch.poll(), "the moved one, " + text);
+            assertEq("", watch.poll(), "nothing new, " + text);
+            if (restart) {
+                # the restarted trigger has read several pages for the first time
+                assertEq("", watch.poll());
+            }
+            assertTrue(watch.stored.since > now - 3h, "the polls do not start at the same time forever, " + text);
+            int requests = rest.paths.size();
+            assertEq("", watch.poll());
+            assertEq(requests + 1, rest.paths.size(), "one page again, " + text);
+        }
+
+        # a list without an end
+        EndlessTallySubmissions endless();
+        SubmissionWatch watch(endless);
+        assertThrows("PAGINATION-LIMIT-ERROR", \watch.poll());
+        assertNothing(watch.stored);
+        endless.has_more = False;
+        assertEq("", watch.poll());
+        assertEq(("same",), keys watch.stored.completed);
+    }
+
+    pagesBeforeStartTest() {
+        date now = now_us();
+        # more than one page from before the start, and one of them is deleted while the second page is read: the one
+        # that the first poll did not see is not reported either
+        foreach bool newest_first in (False, True) {
+            foreach bool restart in (False, True) {
+                string text = sprintf("newest first: %y, restart: %y", newest_first, restart);
+                FakeTallySubmissions rest();
+                rest.newest_first = newest_first;
+                map rest.add("old-" + $1, now - 620m + minutes($1)), xrange(1, 620);
+                rest.before_request = deleteOne(rest);
+                SubmissionWatch watch(rest);
+                assertEq("", watch.poll(), text);
+                assertEq(618, watch.stored.completed.size(), "one is not seen, " + text);
+                assertTrue(exists watch.stored.started, text);
+                if (restart) {
+                    watch = new SubmissionWatch(rest, watch.stored);
+                }
+                rest.add("a", now_us() + 1s);
+                assertEq("a", watch.poll(), "after the start, " + text);
+                if (restart) {
+                    assertEq("", watch.poll(), text);
+                }
+                assertFalse(watch.stored.hasKey("started"), text);
+                assertEq("", watch.poll(), "nothing new, " + text);
+            }
+        }
+
+        # one that came after the start and moved is reported once
+        {
+            FakeTallySubmissions rest();
+            map rest.add("old-" + $1, now - 500m + minutes($1)), xrange(1, 501);
+            map rest.add($1, now_us() + seconds($# + 1)), ("a", "b");
+            rest.before_request = deleteOne(rest);
+            SubmissionWatch watch(rest);
+            assertEq("b", watch.poll(), "without the moved one");
+            assertEq("a", watch.poll(), "the moved one");
+            assertEq("", watch.poll());
+        }
+
+        # a partial one from before the start that the first poll did not see is reported when it is completed
+        {
+            FakeTallySubmissions rest();
+            map rest.add("old-" + $1, now - 620m + minutes($1), $1 != 501), xrange(1, 620);
+            rest.before_request = deleteOne(rest);
+            SubmissionWatch watch(rest, NOTHING, {"include_partial": True});
+            assertEq("", watch.poll());
+            assertEq({}, watch.stored.partial, "not seen");
+            assertEq("", watch.poll());
+            assertEq(("old-501",), keys watch.stored.partial);
+            rest.complete("old-501");
+            assertEq("old-501", watch.poll(), "completed");
+            assertEq("", watch.poll());
+        }
+
+        # the first poll ends with an error after it reported one
+        foreach bool restart in (False, True) {
+            string text = sprintf("restart: %y", restart);
+            FakeTallySubmissions rest();
+            map rest.add("old-" + $1, now - 620m + minutes($1)), xrange(1, 620);
+            map rest.add($1, now_us() + seconds($# + 1)), ("a", "b");
+            rest.before_request = deleteOne(rest);
+            SubmissionWatch watch(rest);
+            watch.observer.fail_id = "b";
+            assertThrows("OBSERVER-NOTIFICATION-ERROR", \watch.poll());
+            assertEq("a", watch.observer.take(), text);
+            if (restart) {
+                watch = new SubmissionWatch(rest, watch.stored);
+            }
+            assertEq("b", watch.poll(), text);
+            map assertEq("", watch.poll(), text), xrange(0, 3);
+        }
+
+        # without another page, a submission that Tally lists late is reported
+        FakeTallySubmissions rest();
+        rest.add("old", now - 20m);
+        SubmissionWatch watch(rest);
+        assertEq("", watch.poll());
+        assertFalse(watch.stored.hasKey("started"));
+        rest.add("late", now - 10m);
+        assertEq("late", watch.poll());
+    }
+
+    #! Returns the code that deletes the first submission in Tally's list while the second page is read
+    private static code deleteOne(FakeTallySubmissions rest) {
+        return sub (int page) {
+            if (page == 2) {
+                if (rest.newest_first) {
+                    pop rest.submissions;
+                } else {
+                    shift rest.submissions;
+                }
+                remove rest.before_request;
+            }
+        };
     }
 
     rememberedSubmissionsTest() {
@@ -1422,6 +1639,8 @@ public class TallyDataProviderTest inherits QUnit::Test {
             valid - "since",
             valid + {"since": "2026-01-01"},
             valid + {"since": 1h},
+            valid + {"started": "2026-01-01"},
+            valid + {"started": 1h},
             valid + {"completed": ("a",)},
             valid + {"completed": {"a": True}},
             valid + {"partial": {"a": 1h}},

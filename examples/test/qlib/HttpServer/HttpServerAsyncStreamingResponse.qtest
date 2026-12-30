@@ -298,8 +298,9 @@ class HttpServerAsyncStreamingResponseTest inherits Test {
         string mTmpDir;
 
         # Time taken for a single 3MB transfer; used to skip concurrent tests
-        # that would exceed protocol timeouts under valgrind
-        timeout mLargeTransferTime;
+        # that would exceed protocol timeouts under valgrind; a date and not a timeout, which is a number of
+        # milliseconds: compared with a date such as 30s, the number would count as seconds
+        date mLargeTransferTime;
 
         # Self-signed test certificate (localhost, RSA 2048)
         const CertPem = "-----BEGIN CERTIFICATE-----

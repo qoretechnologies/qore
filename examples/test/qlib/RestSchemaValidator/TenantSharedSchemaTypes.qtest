@@ -1,0 +1,805 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires OpenApi3DataProvider
+%requires RestSchemaDataProvider
+%requires Swagger
+%requires SwaggerDataProvider
+%requires json
+
+%exec-class TenantSharedSchemaTypesTest
+
+#! The defaults of a REST client for the fields of a request body
+class DefaultsRest {
+    auto preprocessRequestBody(auto body) {
+        return {"name": "default-name"};
+    }
+}
+
+#! A schema whose type builds call a hook when they look for a type
+class HookSchema inherits OpenApi3Schema {
+    public {
+        #! called with the schema
+        static *code hook;
+    }
+
+    constructor(string doc) : OpenApi3Schema(doc, parse_json(doc)) {
+    }
+
+    auto getStagedBatchValue(string kind, string key) {
+        # once at a time: the hook asks for types itself
+        *code call = remove hook;
+        if (call) {
+            on_exit hook = call;
+            call(self);
+        }
+        return OpenApi3Schema::getStagedBatchValue(kind, key);
+    }
+}
+
+#! A schema of another module, whose override of getType() has a frame of its own in each call
+class WrapperSchema inherits OpenApi3Schema {
+    public {
+        #! the number of calls
+        static int calls = 0;
+    }
+
+    constructor(string doc) : OpenApi3Schema(doc, parse_json(doc)) {
+    }
+
+    AbstractDataProviderType getType(string path, string typestr, *string format, *SchemaObject arrayItems,
+            bool required = True, *bool strict) {
+        if (++calls > 1000) {
+            throw "TEST-ENDLESS-ERROR";
+        }
+        return OpenApi3Schema::getType(path, typestr, format, arrayItems, required, strict);
+    }
+}
+
+#! A tenant with an isolation domain whose sandbox allows everything can use the types of a published schema
+/** The types are completed by the build that creates them, and nobody changes them afterwards
+*/
+class TenantSharedSchemaTypesTest inherits QUnit::Test {
+    private {
+        const Kinds = ("OpenAPI 3", "Swagger");
+        const Names = ("Owner", "Holder", "Owners", "Node", "All", "Text");
+
+        const TenantSource = "%modern
+%requires reflection
+%requires DataProvider
+%requires OpenApi3
+%requires Swagger
+%requires json
+
+auto sub call_fn(code fn) {
+    return fn();
+}
+
+auto sub schema_type(object doc, string name) {
+    return doc.getTypeForReference(name);
+}
+
+auto sub response_type(object doc, string name) {
+    return doc.getResponseDataType(doc.getTypeForReference(name));
+}
+
+object sub own_schema(string src) {
+    return src =~ /swagger/ ? new SwaggerSchema(src, parse_json(src)) : new OpenApi3Schema(src, parse_json(src));
+}
+
+sub write_member(object obj, string cls, string name, auto value) {
+    cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(name)).setValue(obj, value);
+}
+
+sub change(object type) {
+    type.addField(new QoreDataField('evil', 'evil', StringType));
+}
+
+auto sub request_type(object prov) {
+    return prov.getRequestType();
+}
+
+object sub with_fields(object type) {
+    return type.copyWithFields(type.getFields() + {
+        'more': new QoreDataField('more', 'more', StringType),
+    });
+}
+
+object sub new_type(object type) {
+    return new HashDataType('mine', type.getFields());
+}
+
+auto sub own_build(string src, code fn) {
+    return own_schema(src).runTypeBuild(fn);
+}
+
+object sub own_type() {
+    return new HashDataType('own', {});
+}
+";
+    }
+
+    constructor() : Test("types of a published schema for a tenant", "1.0", \ARGV) {
+        addTestCase("the tenant's own code and a callback of the host", \typesTest());
+        addTestCase("a type for one use", \useTypeTest());
+        addTestCase("data providers", \providerTest());
+        addTestCase("request body defaults", \defaultsTest());
+        addTestCase("nobody changes a type", \immutableTest());
+        addTestCase("the inner fields of a recursive type", \recursiveUseTest());
+        addTestCase("Reflection", \reflectionTest());
+        addTestCase("a type under construction", \constructionTest());
+        addTestCase("a type without its fields", \unfinishedTest());
+        addTestCase("a build of another schema in the build", \nestedTest());
+        addTestCase("a schema of the tenant in the build", \ownSchemaTest());
+        addTestCase("a type of an earlier build", \earlierBuildTest());
+        addTestCase("a schema class of another module", \subclassTest());
+        addTestCase("a build that fails", \failedBuildTest());
+        addTestCase("the end of a build", \closedScopeTest());
+        addTestCase("a closure that is called after the build", \lateClosureTest());
+        addTestCase("another thread", \threadTest());
+        addTestCase("the first builds of two threads", \twoThreadsTest());
+        addTestCase("no publication", \publicationTest());
+        addTestCase("the scope is only for the schema modules", \scopeTest());
+        set_return_value(main());
+    }
+
+    private static Program tenant(string domain = "tenant-a") {
+        Program p(PO_DEFAULT);
+        SandboxManager sm();
+        sm.setIsolationDomain(domain);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! Returns the description of a type without the keys that identify its objects
+    private static hash<auto> info(AbstractDataProviderType type) {
+        return withoutKeys(type.getInfo());
+    }
+
+    private static auto withoutKeys(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                return map {$1.key: withoutKeys($1.value)}, v.pairIterator(), $1.key != "unique_key";
+            case NT_LIST:
+                return map withoutKeys($1), v;
+        }
+        return v;
+    }
+
+    private static AbstractDataProviderType member(AbstractDataProviderType type, string name) {
+        return type.getFields(){name}.getType();
+    }
+
+    typesTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator host_doc = published(kind);
+            foreach string how in ("own code", "callback") {
+                AbstractRestSchemaValidator doc = published(kind);
+                Program p = tenant();
+                foreach string name in (Names) {
+                    string label = sprintf("%s, %s, %s", kind, how, name);
+                    AbstractDataProviderType t = how == "callback"
+                        ? p.callFunction("call_fn",
+                            AbstractDataProviderType sub () { return doc.getTypeForReference(name); })
+                        : p.callFunction("schema_type", doc, name);
+                    AbstractDataProviderType host = host_doc.getTypeForReference(name);
+                    assertEq(info(host), info(t), label + ": the type of the host");
+                    AbstractDataProviderType r = how == "callback"
+                        ? p.callFunction("call_fn", AbstractDataProviderType sub () {
+                            return doc.getResponseDataType(doc.getTypeForReference(name));
+                        })
+                        : p.callFunction("response_type", doc, name);
+                    assertEq(info(host_doc.getResponseDataType(host)), info(r), label + ": response");
+                    assertTrue(p.callFunction("schema_type", doc, name) === t, label + ": the type is kept");
+                }
+                AbstractDataProviderType owner = p.callFunction("schema_type", doc, "Owner");
+                assertEq({"name": "abc"}, owner.acceptsValue({"name": "abc"}), kind + ": a value");
+                assertThrows("TYPE-VALUE-ERROR", sub () { owner.acceptsValue({"name": "much too long"}); }, NOTHING,
+                    kind + ": the constraints are enforced");
+            }
+        }
+    }
+
+    #! getType(), which a document gives outside of its type builds
+    useTypeTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            AbstractRestSchemaValidator host_doc = published(kind);
+            code get = AbstractDataProviderType sub (AbstractRestSchemaValidator d) {
+                return kind == "Swagger"
+                    ? cast<SwaggerSchema>(d).getType("/x", "string", "date-time")
+                    : cast<OpenApi3Schema>(d).getType("/x", "string", "date-time");
+            };
+            AbstractDataProviderType t = tenant().callFunction("call_fn",
+                AbstractDataProviderType sub () { return get(doc); });
+            assertEq(info(get(host_doc)), info(t), kind);
+        }
+    }
+
+    providerTest() {
+        foreach string kind in (Kinds) {
+            foreach bool generic in ((False, True)) {
+                string label = kind + (generic ? ", RestSchemaDataProvider" : "");
+                AbstractRestSchemaValidator doc = published(kind);
+                AbstractDataProvider prov = provider(kind, generic, doc);
+                Program p = tenant();
+                AbstractDataProviderType t = p.callFunction("request_type", prov);
+                AbstractDataProviderType r = p.callFunction("call_fn",
+                    *AbstractDataProviderType sub () { return prov.getResponseType(); });
+                *hash<string, AbstractDataField> rec = p.callFunction("call_fn",
+                    *hash<string, AbstractDataField> sub () { return prov.getRecordType(); });
+                hash<auto> errs = p.callFunction("call_fn",
+                    *hash<string, AbstractDataProviderType> sub () { return prov.getErrorResponseTypes(); });
+                AbstractDataProvider host = provider(kind, generic, published(kind));
+                assertEq(info(host.getRequestType()), info(t), label + ": request");
+                assertEq(info(host.getResponseType()), info(r), label + ": response");
+                assertEq(keys host.getRecordType(), keys rec, label + ": record");
+                assertEq(keys host.getErrorResponseTypes(), keys errs, label + ": errors");
+                foreach hash<auto> i in (host.getErrorResponseTypes().pairIterator()) {
+                    assertEq(info(i.value), info(errs{i.key}), label + ": error " + i.key);
+                }
+                assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("change", t); }, NOTHING,
+                    label + ": the tenant changes the request type");
+                assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("change", member(t, "body")); },
+                    NOTHING, label + ": the tenant changes the type of the body");
+            }
+        }
+    }
+
+    defaultsTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            DefaultsRest rest();
+            auto get = AbstractDataProviderType sub (AbstractRestSchemaValidator d) {
+                return cast<AbstractRestSchemaObject>(getSchemaObject(kind, d, "Owner")).getDataType(True, rest);
+            };
+            Program p = tenant();
+            AbstractDataProviderType t = p.callFunction("call_fn",
+                AbstractDataProviderType sub () { return get(doc); });
+            assertEq("default-name", t.getFields().name.getDefaultValue(), kind);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("change", t); }, NOTHING, kind);
+        }
+    }
+
+    immutableTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            Program p = tenant();
+            AbstractDataProviderType node = p.callFunction("schema_type", doc, "Node");
+            AbstractDataProviderType holder = p.callFunction("schema_type", doc, "Holder");
+            AbstractDataProviderType resp = p.callFunction("response_type", doc, "Holder");
+            hash<string, AbstractDataProviderType> types = {
+                "recursive": node,
+                "recursive, inner": member(node, "next"),
+                "holder": holder,
+                "held": member(holder, "owner"),
+                "response": resp,
+                "response, held": member(resp, "owner"),
+            };
+            foreach hash<auto> i in (types.pairIterator()) {
+                hash<auto> before = info(i.value);
+                hash<string, code> changes = {
+                    "a field": sub () {
+                        cast<HashDataType>(i.value).addField(new QoreDataField("evil", "evil", StringType));
+                    },
+                    "an option": sub () { i.value.setOptions({}); },
+                    "a tag": sub () { i.value.setDynamicTag(); },
+                    "the values of a field": sub () {
+                        i.value.getFields().firstValue().setAllowedValues(("evil",));
+                    },
+                    "the type of a field": sub () {
+                        i.value.getFields().firstValue().setOptions({});
+                    },
+                };
+                foreach hash<auto> c in (changes.pairIterator()) {
+                    string label = sprintf("%s, %s, %s", kind, i.key, c.key);
+                    assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("call_fn", c.value); },
+                        NOTHING, label + ": the tenant");
+                    assertThrows("SANDBOX-REGISTRATION-ERROR",
+                        sub () { tenant("tenant-b").callFunction("call_fn", c.value); }, NOTHING,
+                        label + ": another tenant");
+                    assertThrows("SANDBOX-REGISTRATION-ERROR", c.value, NOTHING, label + ": the host");
+                }
+                assertEq(before, info(i.value), kind + ", " + i.key + ": unchanged");
+            }
+            # the tenant does not own a copy that it makes of a shared type; it gets other fields or creates a type
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                p.callFunction("change", p.callFunction("call_fn", HashDataType sub () { return holder.copy(); }));
+            }, NOTHING, kind + ": the tenant's copy");
+            HashDataType more = p.callFunction("with_fields", holder);
+            assertEq(StringType, more.getFields().more.getType().getValueType(), kind + ": other fields");
+            HashDataType mine = p.callFunction("new_type", holder);
+            p.callFunction("change", mine);
+            assertTrue(mine.getFields().hasKey("evil"), kind + ": the tenant's own type");
+            assertFalse(holder.getFields().hasKey("evil"), kind);
+            assertFalse(holder.getFields().hasKey("more"), kind + ": the shared type is unchanged");
+            AbstractDataField field_copy = member(holder, "owner").getFields().name.copy();
+            field_copy.setAllowedValues(("mine",));
+            assertEq(NOTHING, member(holder, "owner").getFields().name.getAllowedValues(), kind + ": field copy");
+            HashDataType host_copy = holder.copy();
+            host_copy.addField(new QoreDataField("more", "more", StringType));
+            assertTrue(host_copy.getFields().hasKey("more"), kind + ": the host changes its copy");
+        }
+    }
+
+    #! The first use of an inner field, by any caller, changes nothing
+    recursiveUseTest() {
+        foreach string kind in (Kinds) {
+            foreach string who in ("the tenant", "another tenant", "the host") {
+                string label = kind + ": " + who;
+                AbstractRestSchemaValidator doc = published(kind);
+                Program p = tenant();
+                AbstractDataProviderType t = p.callFunction("schema_type", doc, "Node");
+                hash<auto> before = info(t);
+                auto use = hash<auto> sub () {
+                    hash<auto> value = {"name": "n0"};
+                    AbstractDataProviderType inner = t;
+                    for (int i = 1; i < 8; ++i) {
+                        inner = member(inner, "next");
+                        hash<auto!> outer = {"name": "n" + i};
+                        outer.next = value;
+                        value = outer;
+                    }
+                    return {"value": t.acceptsValue(value), "given": value, "inner": info(inner)};
+                };
+                hash<auto> r = who == "the host"
+                    ? use()
+                    : (who == "the tenant" ? p : tenant("tenant-b")).callFunction("call_fn", use);
+                assertEq(r.given, r.value, label);
+                assertEq(info(published(kind).getTypeForReference("Node")), before, label + ": as the host's");
+                assertEq(before, info(t), label + ": unchanged");
+                assertEq(r, use(), label + ": used again");
+            }
+        }
+    }
+
+    #! The tenant cannot write the members of a type, such as the one that says which build changes it
+    reflectionTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            Program p = tenant();
+            AbstractDataProviderType t = p.callFunction("schema_type", doc, "Holder");
+            AbstractDataField f = t.getFields().owner;
+            hash<string, list<auto>> writes = {
+                "the build": (t, "DataProvider::AbstractDataProviderType", "immutable_build", NOTHING),
+                "the fields": (t, "DataProvider::HashDataType", "fields", {}),
+                "the build of a field": (f, "DataProvider::AbstractDataField", "immutable_build", NOTHING),
+            };
+            foreach hash<auto> i in (writes.pairIterator()) {
+                string err = "written";
+                try {
+                    p.callFunctionArgs("write_member", i.value);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertRegex("(SANDBOX|ACCESS|PRIVATE)", err, kind + ": " + i.key);
+            }
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("change", t); }, NOTHING, kind);
+            assertTrue(t.getFields().hasKey("owner"), kind);
+        }
+    }
+
+    #! Code that the build calls back sees the types that the build has made, and cannot change them
+    constructionTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            Program p = tenant();
+            list<string> errs = ();
+            *AbstractDataProviderType inner;
+            AbstractDataProviderType t = p.callFunction("call_fn", AbstractDataProviderType sub () {
+                return doc.runTypeBuild(AbstractDataProviderType sub () {
+                    # the build is open: the schema modules can still change what it creates
+                    inner = doc.getTypeForReference("Node");
+                    foreach AbstractDataProviderType target in ((inner, member(inner, "next"))) {
+                        try {
+                            p.callFunction("change", target);
+                        } catch (hash<ExceptionInfo> ex) {
+                            errs += ex.err;
+                        }
+                        try {
+                            cast<HashDataType>(target).addField(new QoreDataField("evil", "evil", StringType));
+                        } catch (hash<ExceptionInfo> ex) {
+                            errs += ex.err;
+                        }
+                    }
+                    return doc.getTypeForReference("Holder");
+                });
+            });
+            assertEq(("SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR",
+                "SANDBOX-REGISTRATION-ERROR"), errs, kind);
+            assertFalse(inner.getFields().hasKey("evil"), kind);
+            assertEq(info(published(kind).getTypeForReference("Holder")), info(t), kind);
+        }
+    }
+
+    #! A type whose fields are not all there yet, which code in the thread of the build gets from the schema
+    unfinishedTest() {
+        HookSchema doc(source("OpenAPI 3"));
+        DataProvider::freezePublishedObjects(doc);
+        Program p = tenant();
+        hash<string, int> seen;
+        list<string> errs = ();
+        HookSchema::hook = sub (AbstractRestSchemaValidator schema) {
+            foreach string name in (Names) {
+                foreach bool required in ((True, False)) {
+                    *AbstractDataProviderType t = cast<AbstractRestSchemaObject>(getSchemaObject("OpenAPI 3", schema,
+                        name)).getCachedDataType(required);
+                    if (t instanceof HashDataType) {
+                        string key = name + (required ? "" : ", optional");
+                        seen{key} = min(seen{key} ?? 100, t.getFields().size());
+                        try {
+                            p.callFunction("change", t);
+                            errs += "changed";
+                        } catch (hash<ExceptionInfo> ex) {
+                            errs += ex.err;
+                        }
+                    }
+                }
+            }
+        };
+        on_exit remove HookSchema::hook;
+        AbstractDataProviderType t = p.callFunction("schema_type", doc, "Node");
+        remove HookSchema::hook;
+        assertEq(2, t.getFields().size());
+        assertEq(0, seen.Node, "seen before it has its fields");
+        assertEq((), (select errs, $1 != "SANDBOX-REGISTRATION-ERROR"));
+        assertEq(info(published("OpenAPI 3").getTypeForReference("Node")), info(t));
+    }
+
+    nestedTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator outer = published(kind);
+            AbstractRestSchemaValidator other = published(kind);
+            Program p = tenant();
+            *AbstractDataProviderType inner;
+            *AbstractDataProviderType before;
+            *string err;
+            AbstractDataProviderType t = p.callFunction("call_fn", AbstractDataProviderType sub () {
+                return outer.runTypeBuild(AbstractDataProviderType sub () {
+                    before = outer.getTypeForReference("Owner");
+                    inner = other.getTypeForReference("Node");
+                    try {
+                        p.callFunction("change", inner);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                    # the outer build goes on
+                    return outer.getTypeForReference("Holder");
+                });
+            });
+            assertEq("SANDBOX-REGISTRATION-ERROR", err, kind);
+            assertTrue(member(t, "owner") === before, kind + ": the outer build uses its own types");
+            assertEq(info(published(kind).getTypeForReference("Node")), info(inner), kind);
+            assertEq(info(inner), info(p.callFunction("schema_type", other, "Node")), kind + ": a later build");
+        }
+    }
+
+    ownSchemaTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            Program p = tenant();
+            AbstractRestSchemaValidator own = p.callFunction("own_schema", source(kind));
+            *AbstractDataProviderType mine;
+            AbstractDataProviderType t = p.callFunction("call_fn", AbstractDataProviderType sub () {
+                return doc.runTypeBuild(AbstractDataProviderType sub () {
+                    mine = p.callFunction("schema_type", own, "Owner");
+                    return doc.getTypeForReference("Holder");
+                });
+            });
+            p.callFunction("change", mine);
+            assertTrue(mine.getFields().hasKey("evil"), kind + ": the tenant changes a type of its own schema");
+            assertFalse(member(t, "owner").getFields().hasKey("evil"), kind);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("change", t); }, NOTHING, kind);
+        }
+    }
+
+    #! The code of a schema module changes only the types of its own build
+    earlierBuildTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            Program p = tenant();
+            AbstractDataProviderType t;
+            # a build that fails, so that the types are not frozen
+            try {
+                p.callFunction("call_fn", sub () {
+                    doc.runTypeBuild(sub () {
+                        t = doc.getTypeForReference("Node");
+                        throw "TEST-ERROR";
+                    });
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEST-ERROR", ex.err, kind);
+            }
+            # the schema module calls the method of the type itself, also in a nested build
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                p.callFunction("call_fn", sub () { doc.runTypeBuild(\t.setDynamicTag()); });
+            }, NOTHING, kind);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                p.callFunction("call_fn", sub () {
+                    doc.runTypeBuild(sub () { doc.runTypeBuild(\t.setDynamicTag()); });
+                });
+            }, NOTHING, kind + ": nested");
+            assertFalse(exists t.getTag("dynamic"), kind);
+        }
+    }
+
+    #! A class of another module that overrides a method of the build has a frame in the build
+    subclassTest() {
+        WrapperSchema doc(source("OpenAPI 3"));
+        DataProvider::freezePublishedObjects(doc);
+        Program p = tenant();
+        WrapperSchema::calls = 0;
+        foreach string name in (Names) {
+            if (name == "Text") {
+                # made by the overridden method itself: refused, and the calls end
+                assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("schema_type", doc, name); });
+            } else {
+                assertEq(info(published("OpenAPI 3").getTypeForReference(name)),
+                    info(p.callFunction("schema_type", doc, name)), name);
+            }
+        }
+        assertTrue(WrapperSchema::calls > 0, "the override is called");
+    }
+
+    failedBuildTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            Program p = tenant();
+            *AbstractDataProviderType part;
+            assertThrows("TEST-ERROR", sub () {
+                p.callFunction("call_fn", sub () {
+                    doc.runTypeBuild(sub () {
+                        part = doc.getTypeForReference("Node");
+                        throw "TEST-ERROR";
+                    });
+                });
+            }, NOTHING, kind);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("change", part); }, NOTHING,
+                kind + ": the tenant");
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                cast<HashDataType>(part).addField(new QoreDataField("evil", "evil", StringType));
+            }, NOTHING, kind + ": the host");
+            assertEq(info(published(kind).getTypeForReference("Node")),
+                info(p.callFunction("schema_type", doc, "Node")), kind + ": the next build");
+            assertFalse(p.callFunction("schema_type", doc, "Node") === part, kind + ": the failed one kept nothing");
+        }
+    }
+
+    #! The scope is closed when the build ends, also with an exception, and the scope that it replaced is open again
+    closedScopeTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            hash<string, *bool> open = {};
+            tenant().callFunction("own_build", source(kind), sub () {
+                open.before = AbstractDataProviderType::inTenantTypeBuild();
+                doc.runCallerBuild(sub () { open.build = AbstractDataProviderType::inTenantTypeBuild(); });
+                open.after = AbstractDataProviderType::inTenantTypeBuild();
+                try {
+                    doc.runCallerBuild(sub () { throw "TEST-ERROR"; });
+                } catch (hash<ExceptionInfo> ex) {
+                    open.failed = ex.err == "TEST-ERROR" && AbstractDataProviderType::inTenantTypeBuild();
+                }
+                # code that is not a schema module's opens none
+                AbstractDataProviderType::runImmutableTypeBuild(sub () {
+                    open.other = AbstractDataProviderType::inTenantTypeBuild();
+                });
+            });
+            assertEq({"before": True, "build": False, "after": True, "failed": True, "other": True}, open, kind);
+        }
+    }
+
+    lateClosureTest() {
+        AbstractRestSchemaValidator doc = published("OpenAPI 3");
+        Program p = tenant();
+        *code late;
+        p.callFunction("call_fn", sub () {
+            doc.runTypeBuild(sub () {
+                AbstractDataProviderType t = doc.getTypeForReference("Owner");
+                late = sub () {
+                    cast<HashDataType>(t).addField(new QoreDataField("evil", "evil", StringType));
+                };
+            });
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", late);
+        # also in a later build of the same schema
+        *string err;
+        p.callFunction("call_fn", sub () {
+            doc.runTypeBuild(sub () {
+                try {
+                    late();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+            });
+        });
+        assertEq("SANDBOX-REGISTRATION-ERROR", err);
+    }
+
+    threadTest() {
+        AbstractRestSchemaValidator doc = published("OpenAPI 3");
+        Program p = tenant();
+        Queue q();
+        p.callFunction("call_fn", sub () {
+            doc.runTypeBuild(sub () {
+                AbstractDataProviderType t = doc.getTypeForReference("Owner");
+                background sub () {
+                    try {
+                        cast<HashDataType>(t).addField(new QoreDataField("evil", "evil", StringType));
+                        q.push("changed");
+                    } catch (hash<ExceptionInfo> ex) {
+                        q.push(ex.err);
+                    }
+                }();
+                # the build is still open
+                q.push(q.get(60s));
+            });
+        });
+        assertEq("SANDBOX-REGISTRATION-ERROR", q.get(60s));
+    }
+
+    twoThreadsTest() {
+        const int Threads = 8;
+        foreach string kind in (Kinds) {
+            hash<auto> expected = info(published(kind).getTypeForReference("Node"));
+            for (int round = 0; round < 10; ++round) {
+                AbstractRestSchemaValidator doc = published(kind);
+                Queue q();
+                Counter start(1);
+                Program same = tenant();
+                for (int i = 0; i < Threads; ++i) {
+                    Program p = i % 2 ? same : tenant("tenant-" + i);
+                    background sub () {
+                        try {
+                            start.waitForZero();
+                            q.push(info(p.callFunction("schema_type", doc, "Node")));
+                        } catch (hash<ExceptionInfo> ex) {
+                            q.push(ex.err + ": " + ex.desc);
+                        }
+                    }();
+                }
+                start.dec();
+                for (int i = 0; i < Threads; ++i) {
+                    assertEq(expected, q.get(60s), kind);
+                }
+            }
+        }
+    }
+
+    publicationTest() {
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            Program p = tenant();
+            AbstractDataProviderType t = p.callFunction("schema_type", doc, "Holder");
+            assertFalse(SandboxManager::isRegisteredObject(t), kind);
+            assertFalse(SandboxManager::isRegisteredObject(member(t, "owner")), kind);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
+                p.callFunction("call_fn", sub () { DataProvider::freezePublishedObjects(t); });
+            }, NOTHING, kind + ": the tenant publishes the type");
+            # neither the host nor another tenant gets it from the schema
+            assertFalse(doc.getTypeForReference("Holder") === t, kind + ": the host");
+            AbstractRestSchemaValidator doc2 = published(kind);
+            AbstractDataProviderType a = p.callFunction("schema_type", doc2, "Holder");
+            assertFalse(tenant("tenant-b").callFunction("schema_type", doc2, "Holder") === a, kind
+                + ": another tenant");
+        }
+    }
+
+    #! What other code creates in the build is classified as outside of it
+    scopeTest() {
+        AbstractRestSchemaValidator doc = published("OpenAPI 3");
+        Program p = tenant();
+        *HashDataType own;
+        *HashDataType host;
+        p.callFunction("call_fn", sub () {
+            doc.runTypeBuild(sub () {
+                own = p.callFunction("own_type");
+                host = new HashDataType("host", {});
+            });
+        });
+        p.callFunction("change", own);
+        assertTrue(own.getFields().hasKey("evil"), "the tenant's type");
+        host.addField(new QoreDataField("more", "more", StringType));
+        assertTrue(host.getFields().hasKey("more"), "the host's type");
+        # other code gets no scope from the public method, but its build runs
+        HashDataType direct = p.callFunction("call_fn", HashDataType sub () {
+            return AbstractDataProviderType::runImmutableTypeBuild(HashDataType sub () {
+                return p.callFunction("own_type");
+            });
+        });
+        p.callFunction("change", direct);
+        assertTrue(direct.getFields().hasKey("evil"), "a direct call");
+        assertEq(3, AbstractDataProviderType::runImmutableTypeBuild(int sub () { return 3; }), "the host's call");
+    }
+
+    private static object getSchemaObject(string kind, AbstractRestSchemaValidator doc, string name) {
+        return kind == "Swagger"
+            ? cast<SwaggerSchema>(doc).definitions{name}
+            : cast<OpenApi3Schema>(doc).components.schemas{name};
+    }
+
+    private static AbstractDataProvider provider(string kind, bool generic, AbstractRestSchemaValidator doc) {
+        AbstractDataProvider prov = generic
+            ? new RestSchemaDataProvider({"schema": doc, "url": "http://127.0.0.1:1"})
+            : (kind == "Swagger"
+                ? new SwaggerDataProvider({"schema": doc, "url": "http://127.0.0.1:1"})
+                : new OpenApi3DataProvider({"schema": doc, "url": "http://127.0.0.1:1"}));
+        return prov.getChildProviderEx("holders").getChildProviderEx("POST");
+    }
+
+    private static AbstractRestSchemaValidator published(string kind) {
+        AbstractRestSchemaValidator doc = kind == "Swagger"
+            ? SwaggerLoader::fromString(source(kind), True)
+            : OpenApi3Loader::fromString(source(kind), True);
+        DataProvider::freezePublishedObjects(doc);
+        return doc;
+    }
+
+    private static string source(string kind) {
+        bool swagger = kind == "Swagger";
+        string ref = swagger ? "#/definitions/" : "#/components/schemas/";
+        hash<auto> schemas = {
+            "Owner": {"type": "object", "properties": {
+                "name": {"type": "string", "maxLength": 5},
+                "id": {"type": "string", "readOnly": True},
+            }},
+            "Holder": {"type": "object", "properties": {
+                "owner": {"$ref": ref + "Owner"},
+                "owners": {"type": "array", "items": {"$ref": ref + "Owner"}},
+                "kind": {"type": "string", "enum": ("a", "b"), "default": "a"},
+            }, "required": ("owner",)},
+            "Owners": {"type": "array", "items": {"$ref": ref + "Owner"}},
+            "Node": {"type": "object", "properties": {
+                "next": {"$ref": ref + "Node"},
+                "name": {"type": "string"},
+            }},
+            "All": {"allOf": (
+                {"$ref": ref + "Owner"},
+                {"type": "object", "properties": {"count": {"type": "integer", "minimum": 1}}},
+            )},
+            "Text": {"type": "string"},
+        };
+        hash<auto> body = {"$ref": ref + "Holder"};
+        hash<auto> query = {"name": "q", "in": "query", "description": "a number"};
+        hash<auto> op = swagger
+            ? {
+                "consumes": ("application/json",),
+                "produces": ("application/json",),
+                "parameters": (query + {"type": "integer"},
+                    {"name": "body", "in": "body", "required": True, "schema": body}),
+                "responses": {
+                    "200": {"description": "ok", "schema": body},
+                    "400": {"description": "error", "schema": {"$ref": ref + "Owner"}},
+                },
+            }
+            : {
+                "parameters": (query + {"schema": {"type": "integer"}},),
+                "requestBody": {"required": True, "content": {"application/json": {"schema": body}}},
+                "responses": {
+                    "200": {"description": "ok", "content": {"application/json": {"schema": body}}},
+                    "400": {"description": "error", "content": {"application/json": {"schema": {
+                        "$ref": ref + "Owner",
+                    }}}},
+                },
+            };
+        hash<auto> rv = {
+            "info": {"title": "Tenant", "version": "1"},
+            "paths": {"/holders": {"post": op}},
+        };
+        return make_json(swagger
+            ? {"swagger": "2.0", "definitions": schemas} + rv
+            : {"openapi": "3.0.3", "components": {"schemas": schemas}} + rv);
+    }
+}

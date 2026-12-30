@@ -1,0 +1,155 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires SqlUtil
+%requires OracleSqlUtilBase
+%requires QUnit
+
+%exec-class OracleMixedCaseTableRefusalTest
+
+#! Minimal mock AbstractDatasource returning canned Oracle catalog rows
+class MockOracleDatasource inherits AbstractDatasource {
+    private {
+        list<hash<auto>> user_tables;
+        string user;
+    }
+
+    constructor(list<hash<auto>> tables, string user = "SCOTT") {
+        user_tables = tables;
+        self.user = user;
+    }
+
+    private list<hash<auto>> matchTables(string sql, *softlist<auto> vargs) {
+        if (sql =~ /from user_tables/i) {
+            list<hash<auto>> rv = ();
+            foreach hash<auto> r in (user_tables) {
+                if (vargs.contains(r.table_name)) {
+                    rv += r;
+                }
+            }
+            return rv;
+        }
+        if (sql =~ /from (?:dba|all)_tables/i) {
+            list<hash<auto>> rv = ();
+            # first arg is owner, remaining args are table_name candidates
+            list<auto> tnames = vargs[1..];
+            foreach hash<auto> r in (user_tables) {
+                if (r.owner == vargs[0] && tnames.contains(r.table_name)) {
+                    rv += r;
+                }
+            }
+            return rv;
+        }
+        return ();
+    }
+
+    auto select(string sql, ...) { return vselect(sql, argv); }
+    auto selectRows(string sql, ...) { return vselectRows(sql, argv); }
+    *hash<auto> selectRow(string sql, ...) { return vselectRow(sql, argv); }
+    auto selectTyped(string sql, ...) { return vselect(sql, argv); }
+    auto selectRowsTyped(string sql, ...) { return vselectRows(sql, argv); }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return vselect(sql, vargs); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return vselectRows(sql, vargs); }
+
+    auto vselect(string sql, *softlist<auto> vargs) {
+        return {};
+    }
+
+    auto vselectRows(string sql, *softlist<auto> vargs) {
+        return matchTables(sql, vargs);
+    }
+
+    *hash<auto> vselectRow(string sql, *softlist<auto> vargs) {
+        list<hash<auto>> rows = matchTables(sql, vargs);
+        return rows ? rows[0] : NOTHING;
+    }
+
+    auto exec(string sql, ...) { return NOTHING; }
+    auto vexec(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto execRaw(string sql) { return NOTHING; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    string getDriverName() { return "oracle"; }
+    *string getUserName() { return user; }
+    *string getPassword() { return NOTHING; }
+    *string getDBName() { return "ORCL"; }
+    *string getDBEncoding() { return "UTF8"; }
+    *string getOSEncoding() { return "UTF8"; }
+    *string getHostName() { return "localhost"; }
+    *int getPort() { return 1521; }
+    auto getServerVersion() { return "19.0.0.0.0"; }
+    auto getClientVersion() { return "19.0.0.0.0"; }
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    hash<auto> getConfigHash() { return {"type": "oracle", "user": user, "db": "ORCL"}; }
+    string getConfigString() { return "oracle:SCOTT@ORCL"; }
+    AbstractSQLStatement getSQLStatement() { throw "UNSUPPORTED", "mock"; }
+    auto getOption(string opt) { return NOTHING; }
+    hash<auto> getOptionHash() { return {}; }
+}
+
+public class OracleMixedCaseTableRefusalTest inherits QUnit::Test {
+    constructor() : QUnit::Test("OracleMixedCaseTableRefusalTest", "1.0", \ARGV) {
+        addTestCase("Oracle refuses quoted mixed-case table instead of opening LEDGER", \refusalTest());
+        set_return_value(main());
+    }
+
+    refusalTest() {
+        # Both quoted "Ledger" and ordinary LEDGER exist in user_tables / dba_tables
+        MockOracleDatasource ds((
+            {"owner": "SCOTT", "table_name": "Ledger", "tablespace_name": "USERS", "read_only": "NO", "dropped": "NO"},
+            {"owner": "SCOTT", "table_name": "LEDGER", "tablespace_name": "USERS", "read_only": "NO", "dropped": "NO"},
+            {"owner": "OTHER", "table_name": "Ledger", "tablespace_name": "USERS", "read_only": "NO", "dropped": "NO"},
+            {"owner": "OTHER", "table_name": "LEDGER", "tablespace_name": "USERS", "read_only": "NO", "dropped": "NO"},
+        ));
+
+        # Picking "Ledger" from listTables() must raise TABLE-ERROR, NOT silently open LEDGER
+        {
+            OracleTable t(ds, "Ledger", {"native_case": True});
+            assertThrows("TABLE-ERROR", "quoted mixed-case", sub () {
+                t.checkExistence();
+            });
+        }
+        # Qualified OTHER.Ledger also raises TABLE-ERROR
+        {
+            OracleTable t(ds, "OTHER.Ledger", {"native_case": True});
+            assertThrows("TABLE-ERROR", "quoted mixed-case", sub () {
+                t.checkExistence();
+            });
+        }
+        # Ordinary LEDGER opens cleanly
+        {
+            OracleTable t(ds, "LEDGER", {"native_case": True});
+            assertTrue(t.checkExistence(), "LEDGER exists");
+        }
+        # Lowercase "ledger" when BOTH quoted "ledger" and LEDGER exist:
+        # - default native_case=False still opens LEDGER (backwards-compatible)
+        # - native_case=True refuses with TABLE-ERROR instead of silently opening LEDGER
+        {
+            MockOracleDatasource ds_both_lower((
+                {"owner": "SCOTT", "table_name": "ledger", "tablespace_name": "USERS", "read_only": "NO", "dropped": "NO"},
+                {"owner": "SCOTT", "table_name": "LEDGER", "tablespace_name": "USERS", "read_only": "NO", "dropped": "NO"},
+            ));
+            OracleTable t_default(ds_both_lower, "ledger");
+            assertTrue(t_default.checkExistence(), "default native_case=False opens LEDGER for all-lowercase ledger");
+            OracleTable t_native(ds_both_lower, "ledger", {"native_case": True});
+            assertThrows("TABLE-ERROR", "quoted mixed-case", sub () {
+                t_native.checkExistence();
+            });
+        }
+        # Lowercase "ledger" when only LEDGER exists opens LEDGER cleanly (backwards-compatible)
+        {
+            MockOracleDatasource ds_only_upper((
+                {"owner": "SCOTT", "table_name": "LEDGER", "tablespace_name": "USERS", "read_only": "NO", "dropped": "NO"},
+            ));
+            OracleTable t(ds_only_upper, "ledger");
+            assertTrue(t.checkExistence(), "lowercase ledger resolves to LEDGER when no quoted lowercase table exists");
+        }
+    }
+}

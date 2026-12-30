@@ -64,18 +64,6 @@ DLLLOCAL inline int qore_ssl_set1_host(SSL* ssl, const char* host) {
 #endif
 }
 
-//! 1 if a TLS connection can still be read after a write that failed because the peer closed or reset it
-/** OpenSSL 4.0 refuses every operation on a TLS connection after a fatal error, and a failed write of the transport
-    is one (qore#8477): a TLS socket is then closed after such a write, and what the peer sent before it closed or
-    reset the connection cannot be read; with an earlier OpenSSL, the socket stays open and the data can be read, as
-    for a plain socket (qore#5630)
-*/
-#if OPENSSL_VERSION_NUMBER >= 0x40000000L
-#define QORE_TLS_READ_AFTER_WRITE_FAILURE 0
-#else
-#define QORE_TLS_READ_AFTER_WRITE_FAILURE 1
-#endif
-
 typedef enum {
     READ,
     WRITE,
@@ -171,7 +159,7 @@ public:
     }
 
     //! Runs the one-time initialization of the TLS code; called when the library is initialized
-    /** Creates the process-wide BIO method of layered connections, so that a child process created with fork()
+    /** Creates the process-wide BIO methods of TLS connections, so that a child process created with fork()
         cannot inherit its initialization in progress in another thread
     */
     DLLLOCAL static void initLibrary();
@@ -214,7 +202,7 @@ public:
     */
     DLLLOCAL int doNonBlockingIo(ExceptionSink* xsink, const char* mname, void* buf, size_t size, SslAction action,
             size_t& real_io, size_t* awaiting_drain = nullptr,
-            SslReadFailure read_failure = SslReadFailure::AsClose);
+            SslReadFailure read_failure = SslReadFailure::AsClose, bool keep_open_on_eof = false);
 
     //! A write is acknowledged to its owner only after the record reaches the transport.
     DLLLOCAL int sendNonBlocking(ExceptionSink* xsink, const char* mname, void* buf, size_t size,
@@ -450,13 +438,45 @@ private:
     DLLLOCAL void stopStaging();
 
     //! True once a write failed because the peer closed or reset the connection
-    /** OpenSSL forbids SSL_shutdown() after a fatal error (SSL_ERROR_SYSCALL), so sendCloseNotify() sends no
-        close_notify alert then.  The socket is kept open after the write if @ref QORE_TLS_READ_AFTER_WRITE_FAILURE,
-        and closed otherwise.
+    /** The socket stays open after such a write, so that what the peer sent before it closed or reset the connection
+        can still be read; later writes fail at once with the same error, and sendCloseNotify() sends no close_notify
+        alert, as the alert cannot reach the peer.
 
         @since %Qore 3.0
     */
     std::atomic<bool> write_failed{false};
+
+    //! The error number of a write of the transport that failed because the peer closed or reset the connection, or 0
+    /** Set by the transport BIO (see getTransportBioMethod()) of the connection that owns the socket (wireTls()); once
+        set, no more data is written to the socket.
+
+        @since %Qore 3.0
+    */
+    std::atomic<int> transport_write_error{0};
+    //! The error of the socket call of @ref transport_write_error as the system reported it (see sock_set_raw_error())
+    std::atomic<int> transport_write_raw_error{0};
+    //! True once the first handshake of the connection completed (startConnect(), startAccept()): until then the
+    //! transport BIO passes every error of the socket to OpenSSL, which handles the peer's close in a handshake itself
+    std::atomic<bool> handshake_done{false};
+
+    //! Returns the error number of a failed write of the transport recorded by the transport BIO, or 0
+    DLLLOCAL int recordedWriteError() {
+        return wireTls()->transport_write_error.load(std::memory_order_relaxed);
+    }
+
+    //! Raises the error of a write of the transport that failed because the peer closed or reset the connection
+    /** Marks this connection and the connection that owns the socket as failed (@ref write_failed); the socket stays
+        open, so that what the peer sent before can still be read, unless @p close is true.
+
+        @param xsink the exception sink
+        @param mname the name of the Socket method
+        @param func the name of the OpenSSL function that wrote
+        @param err the error number (recordedWriteError())
+        @param close true to close the socket, as when a handshake cannot be completed
+
+        @return QSE_SSL_ERR
+    */
+    DLLLOCAL int raiseWriteFailure(ExceptionSink* xsink, const char* mname, const char* func, int err, bool close);
 
 #ifdef DEBUG
     //! Debug-only: the next drain of the staged ciphertext fails as when the peer reset the connection; set with the
@@ -505,6 +525,29 @@ private:
     /** @param arg the SSLSocketHelper of the connection
     */
     DLLLOCAL static int pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* arg);
+
+    //! Gives the TLS connection the socket as its transport, through a filter BIO of the transport BIO method
+    /** @return 0 for success, -1 if the BIOs could not be allocated (no exception raised)
+    */
+    DLLLOCAL int setTransport(int sd);
+
+    //! Returns the filter BIO method between OpenSSL and the socket BIO of a TLS connection
+    /** A write of the socket that fails because the peer closed or reset the connection (EPIPE, ECONNRESET or
+        ECONNABORTED) is recorded in @ref transport_write_error and reported to OpenSSL as a write to retry, so that
+        OpenSSL does not take it for a fatal error of the connection: OpenSSL 4 refuses every later operation on a
+        connection after a fatal error, which would make the data that the peer sent before it closed or reset the
+        connection unreadable (openssl/openssl#29991; qore#8477).  Every other error of the socket is passed to OpenSSL
+        unchanged.  The callers of OpenSSL that would wait for the socket to be writable check recordedWriteError()
+        first.  After such a failure, a write of data, or of an alert outside a handshake, fails at once, and a
+        handshake message that OpenSSL still has to send before it reads is dropped (see
+        design/tls-transport-bio.md).
+    */
+    DLLLOCAL static BIO_METHOD* getTransportBioMethod();
+    DLLLOCAL static int transportBioWrite(BIO* bio, const char* data, size_t len, size_t* written);
+    DLLLOCAL static int transportBioRead(BIO* bio, char* data, size_t len, size_t* read);
+    DLLLOCAL static long transportBioCtrl(BIO* bio, int cmd, long num, void* ptr);
+    DLLLOCAL static long transportBioCallbackCtrl(BIO* bio, int cmd, BIO_info_cb* fp);
+    DLLLOCAL static int transportBioCreate(BIO* bio);
 
     //! Returns the BIO method that reads and writes through the outer connection of a layered connection
     DLLLOCAL static BIO_METHOD* getLayeredBioMethod();

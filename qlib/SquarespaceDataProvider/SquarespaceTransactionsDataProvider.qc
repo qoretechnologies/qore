@@ -107,12 +107,7 @@ public class SquarespaceTransactionsDataProvider inherits SquarespaceDataProvide
 
         # Build query params
         hash<auto> params;
-        if (search_options.modified_after) {
-            params.modifiedAfter = search_options.modified_after;
-        }
-        if (search_options.modified_before) {
-            params.modifiedBefore = search_options.modified_before;
-        }
+        params += getModifiedParams(search_options.modified_after, search_options.modified_before);
 
         list<hash<auto>> all_records = fetchAllPages("1.0/commerce/transactions", "documents",
             params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);

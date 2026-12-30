@@ -227,6 +227,9 @@
         @ref dataprovider_v3_21 "DataProvider v3.21", @ref dataprovider_v3_20 "DataProvider v3.20", @ref dataprovider_v3_19 "DataProvider v3.19", @ref dataprovider_v3_18 "DataProvider v3.18", @ref dataprovider_v3_17 "DataProvider v3.17", @ref dataprovider_v3_16 "DataProvider v3.16",
         @ref dataprovider_v3_15 "DataProvider v3.15", @ref dataprovider_v3_14 "DataProvider v3.14", @ref dataprovider_v3_13 "DataProvider v3.13" and @ref dataprovider_v3_12 "DataProvider v3.12" for all changes
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - streams of \c rest(s):// locations and of REST connections read the body from the server as they are
+        read (see @ref filelocationhandler_v3_25 "FileLocationHandler v3.25";
+        <a href="https://github.com/qoretechnologies/qore/issues/10318">issue 10318</a>)
       - \c ftp(s):// and \c sftp:// locations have the \c max_response_body_size option, and \c conn:// locations take
         the limit of the connection (see @ref filelocationhandler_v3_24 "FileLocationHandler v3.24";
         <a href="https://github.com/qoretechnologies/qore/issues/10295">issue 10295</a>)
@@ -730,6 +733,9 @@
       - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, and it is called once
         for a fragmented message (@ref wsc_v2_5 "WebSocketClient 2.5"; <a
         href="https://github.com/qoretechnologies/qore/issues/8795">issue 8795</a>)
+      - the origin-bound header fields of the \c headers option and the fields of the \c token and \c cookie
+        options are sent only to the server of the origin of the URL that the client was created with
+        (@ref websocketclient_login "Login of the Handshake")
       - see @ref wsc_v2_15 "WebSocketClient 2.15", @ref wsc_v2_14 "WebSocketClient 2.14",
         @ref wsc_v2_13 "WebSocketClient 2.13", @ref wsc_v2_8 "WebSocketClient 2.8", @ref wsc_v2_7 "WebSocketClient 2.7",
         @ref wsc_v2_6 "WebSocketClient 2.6" and @ref wsc_v2_5 "WebSocketClient 2.5" for all changes
@@ -901,6 +907,11 @@
       - \c getSqlName() of the table class is final (see @ref oracle18 "OracleSqlUtilBase v1.8";
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - @ref pgsqlsqlutilbaseintro "PgsqlSqlUtilBase" module
+      - PostgreSQL converts strings to the column type for inserts, updates and upserts, including a single value
+        for all rows of a batch (see @ref pgsqlsqlutilbasev1_32 "PgsqlSqlUtilBase v1.32",
+        <a href="https://github.com/qoretechnologies/qore/issues/10275">issue 10275</a>)
+      - PostgreSQL compares strings with typed columns in conditions, joins and key lookups (see
+        @ref pgsqlsqlutilbasev1_33 "PgsqlSqlUtilBase v1.33", <a href="https://github.com/qoretechnologies/qore/issues/10279">issue 10279</a>)
       - tables, sequences, and materialized views are listed only from the schemas of the connection's \c search_path
         (see @ref pgsql_schema_scope "Schema Scope of Object Names" and
         @ref porting_3_0_pgsql_schemas "PostgreSQL Lists Only the Connection's Schemas")
@@ -948,6 +959,10 @@
         @ref sqlite3sqlutilv13 "Sqlite3SqlUtil_1_3 Sqlite3SqlUtil Module v1.3"; <a
         href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - @ref sqlutilintro "SqlUtil" module
+      - a column's data field supplies the literal default value without SQL quotes or casts (see
+        @ref sqlutilv3_36 "SqlUtil v3.36", <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
+      - a mapper can omit a nullable column of a database-specific type such as `uuid` from a batch (see
+        @ref sqlutilv3_38 "SqlUtil v3.38", <a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
       - fixed the data types of columns in a sandboxed Program that cannot use reflection (see
         @ref sqlutilv3_33 "SqlUtil v3.33"; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue
         9939</a>)
@@ -1016,6 +1031,11 @@
         @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()", with which an operator adds a value to the
         arguments of a query (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
     - @ref tablemapperintro "TableMapper" module
+      - queued batches retain the values of columns that appear only in later batches and of constants that change
+        between batches (see @ref tablemapperv1_11 "TableMapper v1.11", <a href="https://github.com/qoretechnologies/qore/issues/10261">issue 10261</a>)
+      - when the input omits a field, the database computes the column's default expression (see
+        @ref tablemapper_missing_fields "missing fields", <a href="https://github.com/qoretechnologies/qore/issues/10278">issue 10278</a>)
+      - a mapping can specify the `mand` option for a column (see @ref tablemapperv1_12 "TableMapper v1.12")
       - @ref tablemapperv1_10 "Input record discovery" executes a generated select only when required by the driver
         and skips validation of raw SQL input fields when prepared metadata is unavailable
       - code whose sandbox refuses SQL text creates no mapper subclass of its own (see
@@ -1032,8 +1052,9 @@
 
     @section module_changes_3_0_updated_formats Updated Modules: Files, Text and Data Formats
 
-    - @ref utilintro "Util" 3.14 accepts <tt>$$</tt> for a literal dollar sign in paths and other input to
-      @ref Util::substitute_env_vars() "substitute_env_vars()"
+    - @ref utilintro "Util": new function
+      @ref Util::substitute_env_vars_with_escape() "substitute_env_vars_with_escape()" for strings where <tt>$$</tt>
+      stands for a literal dollar sign
     - @ref utilintro "Util" 3.7 expands unset environment variables in file paths to empty strings
       (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
@@ -1398,7 +1419,9 @@
       - added the \c -B / \c --dot-batch-size option to \c qdx; the CMake helpers pass \c 1 (\c DOT_BATCH_SIZE=1) for
         Doxygen 1.17+ so generated documentation graphs are reproducible across builds
         (<a href="https://github.com/qoretechnologies/qore/issues/9010">issue 9010</a>)
-      - see @ref qdx_1_1_3 "Qdx v1.1.3" for all changes
+      - type names in module documentation that are given without their namespace, such as \c LoggerInterface, are
+        links to the documentation of the type
+      - see @ref qdx_1_2 "Qdx v1.2" for all changes
     - @ref qorizeintro "Qorize" module (0.1.3)
       - the table of the objects that a call has written already is keyed by the engine's identity of an object, so
         that an object whose class declares \c uniqueHash() is not written as a reference to another

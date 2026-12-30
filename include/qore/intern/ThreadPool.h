@@ -94,6 +94,16 @@ public:
         return charge_sbx;
     }
 
+    //! The sandbox of the submitting thread that the task captured
+    DLLLOCAL const QoreSandboxContext& sandboxContext() const {
+        return sandbox_context;
+    }
+
+    //! Sets the place of the task among the waiting tasks of its sandbox, given back when the task starts or is deleted
+    DLLLOCAL void setQueueSlot(QoreAsyncQueueSlotPtr&& slot) {
+        queue_slot = std::move(slot);
+    }
+
     DLLLOCAL ~ThreadTask() {
         if (charge_sbx) {
             charge_sbx->deref(nullptr);
@@ -126,6 +136,8 @@ public:
         left with qore_program_private::decThreadCount()
     */
     DLLLOCAL QoreValue run(ExceptionSink* xsink, QoreReferenceProgramEntry& entry) {
+        // the task does not wait any more
+        queue_slot.reset();
         // Get the program from the call reference and set up program context
         // This ensures tlpd is set up for thread pool threads
         // a call reference to builtin code has no Program: it runs in the context of the worker
@@ -262,6 +274,8 @@ protected:
     const bool count_module_cleanup;
     //! Counts the task as work of the module cleanup until it is deleted, if it was created for it (qore#7027)
     QoreModuleCleanupWorkFlag module_cleanup_work;
+    //! The place of a task of sandboxed code among the waiting tasks of its sandbox; see QoreAsyncQueueSlot
+    QoreAsyncQueueSlotPtr queue_slot;
 
     //! Applies the sandbox of the submitting thread while the object exists, if a sandbox governed it
     /** Without one, the sandbox lookups of the worker resolve normally, so a task created by sandboxed code (a
@@ -1541,7 +1555,11 @@ public:
             bool count_module_cleanup = false, QoreValue cd = QoreValue(), QoreSandboxManager* charge_sbx = nullptr) {
         // optimistically create the task object outside the lock
         ThreadTaskHolder task(new ThreadTask(c, cc, count_module_cleanup, cd, charge_sbx), xsink);
+        return submit(task, xsink);
+    }
 
+    //! Submits a task that was created in the current thread; it stays in \a task if it is refused
+    DLLLOCAL int submit(ThreadTaskHolder& task, ExceptionSink* xsink) {
         // the sandbox that governs the submitting code, referenced here as the task can run and end, and release its own
         // reference, as soon as it is queued
         struct SubmitterSandbox {

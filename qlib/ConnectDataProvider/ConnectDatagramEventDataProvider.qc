@@ -302,10 +302,12 @@ public class ConnectDatagramEventDataProvider inherits AbstractDataProvider, Del
             while (True) {
                 {
                     AutoLock al(mx);
-                    if (stopping || !local_stream.isOpen()) {
+                    if (stopping) {
                         break;
                     }
                 }
+                # A refusal already seen by isOpen() is still delivered by read().
+                bool closed = !local_stream.isOpen();
                 *auto msg;
                 try {
                     msg = local_stream.read(5s);
@@ -315,11 +317,14 @@ public class ConnectDatagramEventDataProvider inherits AbstractDataProvider, Del
                         rethrow;
                     }
                     if (ex.err == "CONNECT-DATAGRAM-ERROR") {
-                        # Error datagram from server
+                        # Even a refusal that arrived before the first read gives one error event.
                         notifyObservers(EVENT_CONNECT_DATAGRAM_ERROR, {
                             "err": ex.err,
                             "desc": ex.desc,
                         });
+                        if (!local_stream.isOpen()) {
+                            break;
+                        }
                         continue;
                     }
                     rethrow;
@@ -331,7 +336,7 @@ public class ConnectDatagramEventDataProvider inherits AbstractDataProvider, Del
                             sprintf("the message has type %y; events need a hash", msg.type());
                     }
                     notifyObservers(EVENT_CONNECT_DATAGRAM_MESSAGE, msg);
-                } else if (!local_stream.isOpen()) {
+                } else if (closed) {
                     break;
                 }
             }

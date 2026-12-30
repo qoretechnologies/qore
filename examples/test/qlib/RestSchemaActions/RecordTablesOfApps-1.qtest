@@ -1,0 +1,47 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%requires RestSchemaActions
+%requires BitbucketDataProvider
+%requires ConfluenceDataProvider
+%requires GitHubDataProvider
+%requires GitLabDataProvider
+
+%include RecordTablesOfApps.qc
+
+%exec-class RecordTablesOfAppsPart1
+
+#! Checks the record tables of Bitbucket, Confluence, GitHub and GitLab
+class RecordTablesOfAppsPart1 inherits RecordTablesOfAppsBase {
+    constructor() : RecordTablesOfAppsBase("RecordTablesOfAppsPart1") {
+        addTestCase("the tables of Bitbucket", \bitbucketTest());
+        addTestCase("the tables of Confluence", \confluenceTest());
+        addTestCase("the tables of GitHub", \gitHubTest());
+        addTestCase("the tables of GitLab", \gitLabTest());
+        set_return_value(main());
+    }
+
+    bitbucketTest() {
+        checkTables(BitbucketSchema::getActionSet(), BitbucketRecordTables::Tables);
+    }
+
+    confluenceTest() {
+        checkTables(ConfluenceSchema::getActionSet(), ConfluenceRecordTables::Tables);
+    }
+
+    gitHubTest() {
+        checkTables(GitHubSchema::getActionSet(), GitHubRecordTables::Tables);
+    }
+
+    gitLabTest() {
+        checkTables(GitLabSchema::getActionSet(), GitLabRecordTables::Tables);
+    }
+}
