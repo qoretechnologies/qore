@@ -4208,8 +4208,8 @@
           "message": "建立或更新訂單時觸發"
         },
         "app.U2hpcFN0YXRpb24.action.b3JkZXItbm90aWZ5.desc": {
-          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides order details without line item information.",
-          "message": "當在 ShipStation 中建立新訂單或更新現有訂單時觸發。提供訂單詳細資料，不包含明細項目資訊。"
+          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides order details without line item information. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "當在 ShipStation 中建立新訂單或更新現有訂單時觸發。提供訂單詳細資料，不包含明細項目資訊。此服務不會為其傳送內容簽章；接收傳送內容的位址是隨機的，且每次啟動時都會更新。"
         },
         "app.U2hpcFN0YXRpb24.action.b3JkZXItbm90aWZ5.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4232,8 +4232,8 @@
           "message": "建立或更新訂單時觸發（包含項目）"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1vcmRlci1ub3RpZnk.desc": {
-          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides full order details including all line items.",
-          "message": "當在 ShipStation 中建立新訂單或更新現有訂單時觸發。提供完整的訂單詳細資料，包括所有明細項目。"
+          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides full order details including all line items. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "當在 ShipStation 中建立新訂單或更新現有訂單時觸發。提供完整的訂單詳細資料，包括所有明細項目。此服務不會為其傳送內容簽章；接收傳送內容的位址是隨機的，且每次啟動時都會更新。"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1vcmRlci1ub3RpZnk.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4256,8 +4256,8 @@
           "message": "建立運送標籤時觸發"
         },
         "app.U2hpcFN0YXRpb24.action.c2hpcC1ub3RpZnk.desc": {
-          "source": "Fires when a shipping label is generated for an order. Provides shipment details including tracking number, carrier, and shipping address.",
-          "message": "為訂單產生運送標籤時觸發。提供包含追蹤號碼、承運商和運送地址的出貨詳細資料。"
+          "source": "Fires when a shipping label is generated for an order. Provides shipment details including tracking number, carrier, and shipping address. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "為訂單產生運送標籤時觸發。提供包含追蹤號碼、承運商和運送地址的出貨詳細資料。此服務不會為其傳送內容簽章；接收傳送內容的位址是隨機的，且每次啟動時都會更新。"
         },
         "app.U2hpcFN0YXRpb24.action.c2hpcC1ub3RpZnk.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4280,8 +4280,8 @@
           "message": "建立運送標籤時觸發（包含項目）"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.desc": {
-          "source": "Fires when a shipping label is generated for an order. Provides full shipment details including tracking number, carrier, shipping address, and all items in the shipment.",
-          "message": "當為訂單產生運送標籤時觸發。提供完整的出貨詳細資料，包括追蹤號碼、物流商、收件地址以及貨件中的所有項目。"
+          "source": "Fires when a shipping label is generated for an order. Provides full shipment details including tracking number, carrier, shipping address, and all items in the shipment. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "當為訂單產生運送標籤時觸發。提供完整的出貨詳細資料，包括追蹤號碼、物流商、收件地址以及貨件中的所有項目。此服務不會為其傳送內容簽章；接收傳送內容的位址是隨機的，且每次啟動時都會更新。"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",

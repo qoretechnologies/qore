@@ -37,10 +37,29 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
 class ExceptionSink;
+class QoreSandboxManager;
+
+//! What a sandbox can have waiting in the queues of the async I/O controller; see QoreAsyncQueueSlot
+enum QoreAsyncQueueKind : unsigned {
+    //! a task submitted with AsyncIoController::submitTask()
+    QAQK_TASK = 0,
+    //! a timer
+    QAQK_TIMER = 1,
+};
+
+//! The most waiting tasks or timers of a sandbox by default
+constexpr uint32_t QORE_ASYNC_QUEUE_LIMIT_DEFAULT = 10000;
+
+class QoreSandboxCallBudget;
+
+//! The memory in bytes that the cleanups of trusted code may use in a call that exceeds a memory limit, beyond what the
+//! call uses when the first of them runs (see QORE_SANDBOX_CLEANUP_TIME_US)
+constexpr int64_t QORE_SANDBOX_CLEANUP_BYTES = 1024 * 1024;
 
 //! The memory used by the data of one sandbox: one per QoreSandboxManager
 /** Referenced by its manager and by every charge that charges it, so it outlives the manager while data charged to
@@ -61,6 +80,25 @@ public:
         if (refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
             delete this;
         }
+    }
+
+    //! Counts one waiting task or timer more, if the limit allows it; returns false if not
+    DLLLOCAL bool takeAsyncQueueSlot(QoreAsyncQueueKind kind, unsigned generation);
+
+    //! Counts one waiting task or timer less; does nothing in a child process of the one that counted it
+    DLLLOCAL void giveAsyncQueueSlot(QoreAsyncQueueKind kind, unsigned generation);
+
+    //! Returns the number of waiting tasks or timers
+    DLLLOCAL uint32_t getAsyncQueueCount(QoreAsyncQueueKind kind) const;
+
+    //! Returns the limit for waiting tasks or timers from a value of \a async_limits; 0 = none
+    DLLLOCAL static uint32_t asyncQueueLimit(uint64_t limits, QoreAsyncQueueKind kind) {
+        return static_cast<uint32_t>(kind == QAQK_TASK ? limits >> 32 : limits);
+    }
+
+    //! Returns the value of \a async_limits for the two limits
+    DLLLOCAL static constexpr uint64_t asyncQueueLimits(uint32_t max_tasks, uint32_t max_timers) {
+        return (static_cast<uint64_t>(max_tasks) << 32) | max_timers;
     }
 
     //! Returns true if the account has a limit and its use exceeds it
@@ -88,9 +126,123 @@ public:
     //! the time zone memory in bytes charged to the account (qore#7566)
     std::atomic<int64_t> tz_bytes{0};
 
+    //! the CPU time limit for each period of a call (qore#10150): the limit in milliseconds in the upper 32 bits and
+    //! the length of the periods in milliseconds in the lower ones; 0 = none (default)
+    /** One value, so that a call never starts with a part of a change
+    */
+    std::atomic<uint64_t> cpu_period{0};
+    //! the running calls into the sandbox whose CPU time is measured, and their number; guarded by the watchdog lock
+    /** Each is referenced by its threads and removes itself when its last reference goes; see
+        qore_sandbox_get_call_cpu_times()
+    */
+    QoreSandboxCallBudget* cpu_calls = nullptr;
+    size_t cpu_call_count = 0;
+
+    //! the most waiting tasks (upper half) and timers (lower half), 0 for none (see qore_sandbox_set_async_queue_limits())
+    /** In one word, so that they are compared and set together without a lock
+    */
+    std::atomic<uint64_t> async_limits{asyncQueueLimits(QORE_ASYNC_QUEUE_LIMIT_DEFAULT,
+        QORE_ASYNC_QUEUE_LIMIT_DEFAULT)};
+    //! the accounts of the sandboxes that governed the creation of this one and their creators', with references
+    /** Set before the manager of the account can be used by other code, never changed.  What waits for a sandbox counts
+        in the sandboxes that created it as well, also when the host calls the code of the inner one directly
+    */
+    std::vector<QoreSandboxMemoryAccount*> creators;
+
 private:
     std::atomic<int> refs{1};
+    //! the number of waiting tasks and timers (lower half), with the fork generation that counted them (upper half)
+    /** A child process has none of the tasks and timers of its parent: a count of another generation is 0
+    */
+    std::atomic<uint64_t> async_counts[2]{};
+
+    DLLLOCAL ~QoreSandboxMemoryAccount();
 };
+
+//! A list of accounts with a reference to each
+class QoreSandboxAccountList {
+public:
+    DLLLOCAL QoreSandboxAccountList() = default;
+    DLLLOCAL QoreSandboxAccountList(QoreSandboxAccountList&& old) noexcept : accounts(std::move(old.accounts)) {
+        old.accounts.clear();
+    }
+    DLLLOCAL QoreSandboxAccountList(const QoreSandboxAccountList&) = delete;
+    DLLLOCAL QoreSandboxAccountList& operator=(const QoreSandboxAccountList&) = delete;
+
+    DLLLOCAL ~QoreSandboxAccountList() {
+        for (QoreSandboxMemoryAccount* account : accounts) {
+            account->deref();
+        }
+    }
+
+    //! Adds the account of the sandbox, or of each member of a composition, and those of their creators, each once
+    /** May throw std::bad_alloc, with the accounts added so far in the list
+    */
+    DLLLOCAL void add(const QoreSandboxManager* sm);
+
+    //! Returns true if both lists have the same accounts
+    DLLLOCAL bool operator==(const QoreSandboxAccountList& other) const;
+
+    std::vector<QoreSandboxMemoryAccount*> accounts;
+
+private:
+    DLLLOCAL void add(QoreSandboxMemoryAccount* account);
+};
+
+//! The place of a waiting task or timer of sandboxed code in the queues of the async I/O controller
+/** Counts in the account of each sandbox of the code and of their creators.  It is made before anything is queued,
+    goes with the entry, and gives its counts back when it is destroyed, on whatever thread and way the entry ends.
+    The first account that has reached its limit refuses it.
+
+    Work of the host has none: a null pointer.
+*/
+class QoreAsyncQueueSlot {
+public:
+    //! Returns a slot for work of the sandbox, or nullptr if there is no sandbox or \a xsink has an exception
+    /** @param sm the sandbox that governs the work, or nullptr
+        @param kind what is to wait
+        @param method the name of the calling method for the exception
+        @param reuse if given and it has a slot of the same accounts, this one is taken over, which cannot be refused
+        @param xsink \c SANDBOX-QUEUE-LIMIT is raised here
+
+        May throw std::bad_alloc
+    */
+    DLLLOCAL static std::unique_ptr<QoreAsyncQueueSlot> take(const QoreSandboxManager* sm, QoreAsyncQueueKind kind,
+            const char* method, std::unique_ptr<QoreAsyncQueueSlot>* reuse, ExceptionSink* xsink);
+
+    DLLLOCAL ~QoreAsyncQueueSlot();
+
+    DLLLOCAL QoreAsyncQueueSlot(const QoreAsyncQueueSlot&) = delete;
+    DLLLOCAL QoreAsyncQueueSlot& operator=(const QoreAsyncQueueSlot&) = delete;
+
+private:
+    DLLLOCAL QoreAsyncQueueSlot(QoreSandboxAccountList&& accounts, QoreAsyncQueueKind kind);
+
+    const QoreSandboxAccountList list;
+    const QoreAsyncQueueKind kind;
+    const unsigned generation;
+    //! the number of accounts at the start of the list that count the slot
+    size_t counted = 0;
+};
+
+using QoreAsyncQueueSlotPtr = std::unique_ptr<QoreAsyncQueueSlot>;
+
+//! The queue limits of a sandbox and what waits for it
+struct QoreAsyncQueueInfo {
+    int64_t max_tasks = 0;
+    int64_t max_timers = 0;
+    int64_t tasks = 0;
+    int64_t timers = 0;
+};
+
+//! Returns the queue limits and counts; for a composition the strictest limits and the highest counts of its members
+DLLLOCAL QoreAsyncQueueInfo qore_sandbox_get_async_queue_info(const QoreSandboxManager* sm);
+
+//! Sets the queue limits (0 = none); code that is untrusted, or acts for such code, can only make them stricter
+/** @return 0 for success, -1 if an exception was raised
+*/
+DLLLOCAL int qore_sandbox_set_async_queue_limits(QoreSandboxManager* sm, int64_t max_tasks, int64_t max_timers,
+        ExceptionSink* xsink);
 
 //! What the memory of the storage created in one call is charged to: the accounts of the call's sandbox and of every
 //! enclosing sandbox call with a memory limit
@@ -131,6 +283,19 @@ public:
     //! Returns the innermost account over its limit, or nullptr
     DLLLOCAL QoreSandboxMemoryAccount* findOverLimit() const;
 
+    //! Returns true if the cleanup of trusted code may use \a n more bytes although a limit is exceeded
+    /** The first call after the limit was exceeded sets what the call's cleanups may use, live data only; a call before
+        that, for an allocation that would exceed it, sets nothing
+    */
+    DLLLOCAL bool cleanupAllows(int64_t n);
+
+    //! Ends what cleanupAllows() started: no limit is exceeded any more
+    DLLLOCAL void endCleanup() {
+        if (cleanup_limit.load(std::memory_order_relaxed)) {
+            cleanup_limit.store(0, std::memory_order_relaxed);
+        }
+    }
+
     //! Returns the smallest number of bytes that any account with a limit has left (INT64_MAX if none has a limit)
     DLLLOCAL int64_t remaining() const;
 
@@ -140,6 +305,8 @@ public:
 private:
     //! references (in units of REF_UNIT) and charged bytes
     std::atomic<uint64_t> state{REF_UNIT};
+    //! the most bytes that can be charged while cleanups of trusted code run over a limit, 0 if none has run
+    std::atomic<int64_t> cleanup_limit{0};
 
     DLLLOCAL ~QoreSandboxCharge();
 };
@@ -307,6 +474,11 @@ DLLLOCAL QoreSandboxCharge* qore_sb_set_charge(QoreSandboxCharge* charge);
 */
 DLLLOCAL QoreSandboxMemoryAccount* qore_sb_find_over_limit();
 
+//! Returns true if the cleanup of trusted code on this thread can go on although a memory limit is exceeded
+/** Called after qore_sb_find_over_limit() returned an account; see QoreSandboxCharge::cleanupAllows()
+*/
+DLLLOCAL bool qore_sb_cleanup_allows();
+
 //! Raises \c SANDBOX-MEMORY-LIMIT for an account over its limit
 DLLLOCAL void qore_sb_raise_memory_limit(QoreSandboxMemoryAccount* account, ExceptionSink* xsink,
         const char* operation);
@@ -315,6 +487,9 @@ DLLLOCAL void qore_sb_raise_memory_limit(QoreSandboxMemoryAccount* account, Exce
 /** For code that can do with less memory, or get along another way, if a request does not fit
 */
 DLLLOCAL size_t qore_sb_available();
+
+//! Returns the smallest memory limit in bytes that the current thread's memory is charged to; 0 if no limit applies
+DLLLOCAL int64_t qore_sb_memory_limit();
 
 //! Checks a request for \a n more bytes against the current thread's memory limits before it is allocated
 /** @return 0 if the request fits (or no limit applies), -1 if it does not (\c SANDBOX-MEMORY-LIMIT is raised)

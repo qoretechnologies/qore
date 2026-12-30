@@ -391,25 +391,39 @@ void Http2PollOperationPriv::replaceCurrentOpLocked(SocketPollOperationBase* op,
 void Http2PollOperationPriv::continueReading(ExceptionSink* xsink) {
     // released after op_lock (qore#9678)
     ReferenceHolder<QoreHashNode> old_request(xsink);
-    AutoLocker al(op_lock);
-    if (h2_state == H2ServerState::REQUEST_READY && request_pending) {
-        // A request was found by continuePoll() but not yet consumed by
-        // getOutput().  A handler thread (via resumeMultiplexedReading) is
-        // racing with the I/O controller's dispatch callback.
-        xsink->raiseException("HTTP2-STATE-ERROR",
-            "cannot continue reading: request pending dispatch");
-        return;
+    // stop any lightweight REQUEST_READY flush op before resuming reads so the main op is the sole reader (qore#9967)
+    std::string wake_flush_hash;
+    {
+        AutoLocker al(op_lock);
+        if (h2_state == H2ServerState::REQUEST_READY && request_pending) {
+            // A request was found by continuePoll() but not yet consumed by
+            // getOutput().  A handler thread (via resumeMultiplexedReading) is
+            // racing with the I/O controller's dispatch callback.
+            xsink->raiseException("HTTP2-STATE-ERROR",
+                "cannot continue reading: request pending dispatch");
+            return;
+        }
+        if (h2_state != H2ServerState::REQUEST_READY) {
+            xsink->raiseException("HTTP2-STATE-ERROR",
+                "cannot continue reading in state: '%s'", getH2StateLocked());
+            return;
+        }
+        if (flush_cancelled) {
+            flush_cancelled->store(true, std::memory_order_release);
+            flush_cancelled.reset();
+            if (sock) {
+                wake_flush_hash = sock->getIoIdentityHash();
+            }
+        }
+        old_request = request;
+        request = nullptr;
+        request_pending = false;
+        empty_read_count = 0;
+        h2_state = H2ServerState::READING;
     }
-    if (h2_state != H2ServerState::REQUEST_READY) {
-        xsink->raiseException("HTTP2-STATE-ERROR",
-            "cannot continue reading in state: '%s'", getH2StateLocked());
-        return;
+    if (!wake_flush_hash.empty()) {
+        qore_http_stream_wake_socket(wake_flush_hash);
     }
-    old_request = request;
-    request = nullptr;
-    request_pending = false;
-    empty_read_count = 0;
-    h2_state = H2ServerState::READING;
 }
 
 void Http2PollOperationPriv::cleanup(ExceptionSink* xsink) {

@@ -746,20 +746,25 @@
     @ref Qore::PO_BROKEN_NARROWED_TYPES
 
     @par Description:
-    Disables parse-time type narrowing for variables declared with \c auto, \c hash<auto>, and \c list<auto>.
+    Disables parse-time type narrowing for uncaptured, unreferenced function- and method-local variables
+    declared with \c auto, \c hash<auto>, and \c list<auto>.
     When this option is set, the compiler will not narrow variable types based on assignments, and type
-    checking will be deferred to runtime.
+    checking will be deferred to runtime.  (Global, \c thread_local, top-level, closure-captured, and
+    reference-bound variables are never narrowed at parse time.)
 
     This option is provided for backwards compatibility with code that relies on the old behavior where
-    \c auto variables could be assigned values of different types without parse-time errors.
+    container variables declared with \c auto could be assigned values of different types without parse-time
+    errors.
 
     This option cannot be set while @ref modern "%modern" is in effect, and @ref modern "%modern" cannot be set while it is in effect, unless the application set it as a default for legacy code, which a @ref modern "%modern" directive resets (see @ref modern_option_consistency).
 
     @par Example:
-    Without this option, the following code would fail at parse time:
+    Without this option, the following code fails at parse time:
     @code{.py}
-auto val = 1;        # val is narrowed to 'int'
-val = "string";      # PARSE-TYPE-ERROR without %broken-narrowed-types
+sub example() {
+    hash<auto> h = {"x": 1};  # h is narrowed to 'hash<string, int>'
+    h.y = "string";           # PARSE-TYPE-ERROR without %broken-narrowed-types
+}
     @endcode
 
     With \c %%broken-narrowed-types, the code parses successfully and type checking occurs at runtime.
@@ -1550,6 +1555,8 @@ sub validate_input(int value, int max_value) {
 
     @par Description:
     Executes the named class as the application class and turns on @ref no-top-level "%no-top-level" as well. Any top level statements before this directive are silently ignored.
+
+    The name can have a namespace path (ex: <tt>%%exec-class MyApp::Main</tt>).
 
     @see @ref Qore::set_return_value()
 

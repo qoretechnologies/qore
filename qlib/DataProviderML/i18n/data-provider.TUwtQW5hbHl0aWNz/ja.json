@@ -3979,6 +3979,18 @@
           "source": "The number of highest-scoring records to emit after re-ranking. Records below this threshold are dropped.",
           "message": "再ランク付け後に出力するスコア上位のレコード数。このしきい値未満のレコードは除外されます。"
         },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.display_name": {
+          "source": "Max records",
+          "message": "最大レコード数"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.short_desc": {
+          "source": "Maximum number of records to rank together",
+          "message": "まとめてランク付けするレコードの最大数"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.desc": {
+          "source": "The maximum number of records that are kept and ranked together. A record that exceeds it raises an error; the records before it stay kept until the next flush. The rows of a block count as well. The value must be at least 1 and not less than `top_k`. The default is 10,000, or `top_k` if that is larger.",
+          "message": "保持してまとめてランク付けするレコードの最大数。これを超えるレコードはエラーになります。それより前のレコードは次のフラッシュまで保持されます。ブロックの行も数えられます。値は 1 以上で、`top_k` 以上である必要があります。デフォルトは 10,000 です。`top_k` の方が大きい場合は `top_k` の値になります。"
+        },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfdXJs.display_name": {
           "source": "Reranker URL",
           "message": "リランカー URL"

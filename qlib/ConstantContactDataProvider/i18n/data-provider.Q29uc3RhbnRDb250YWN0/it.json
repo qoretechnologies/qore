@@ -840,8 +840,8 @@
           "message": "Aggiorna un contatto esistente"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
-          "message": "Aggiorna un contatto esistente in Constant Contact.\n\nI campi omessi mantengono i loro valori e un campo compilato come vuoto viene svuotato. Il contatto viene prima letto e poi rinviato con le modifiche, quindi una modifica effettuata tra le due richieste può andare persa"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. A list of phone numbers, addresses, contact lists, or tags that is filled in replaces the whole list of the contact; custom fields that are not in a filled list are kept, and an empty list removes all of them. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "Aggiorna un contatto esistente in Constant Contact.\n\nI campi omessi mantengono i loro valori e un campo compilato come vuoto viene svuotato. Un elenco compilato di numeri di telefono, indirizzi, elenchi di contatti o tag sostituisce l'intero elenco del contatto; i campi personalizzati che non sono in un elenco compilato vengono mantenuti, mentre un elenco vuoto li rimuove tutti. Il contatto viene prima letto e poi rinviato con le modifiche, quindi una modifica effettuata tra le due richieste può andare persa"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",
@@ -1906,6 +1906,34 @@
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.bGFiZWw.desc": {
           "source": "The new label for the custom field",
           "message": "La nuova etichetta per il campo personalizzato"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Tipo"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.short_desc": {
+          "source": "Custom field type",
+          "message": "Tipo di campo personalizzato"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.desc": {
+          "source": "The type of the custom field",
+          "message": "Il tipo del campo personalizzato"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+          "source": "String",
+          "message": "String"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.desc": {
+          "source": "String field",
+          "message": "Campo stringa"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.allowed-value.c3RyaW5nOmRhdGU.display_name": {
+          "source": "Date",
+          "message": "Data"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.dHlwZQ.allowed-value.c3RyaW5nOmRhdGU.desc": {
+          "source": "Date field",
+          "message": "Campo data"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.display_name": {
           "source": "Delete a custom field",
@@ -3248,12 +3276,24 @@
           "message": "Intervallo di polling"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervallo di polling in secondi"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Frequenza con cui verificare la presenza di nuovi record (minimo 30 secondi)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervallo di polling in secondi (minimo 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Rilevare solo i record creati dopo questa data"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Rilevare solo i record creati dopo questa data e ora"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.display_name": {
           "source": "New email campaign",
@@ -3272,12 +3312,24 @@
           "message": "Intervallo di polling"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervallo di polling in secondi"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Frequenza con cui verificare la presenza di nuovi record (minimo 30 secondi)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervallo di polling in secondi (minimo 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Rilevare solo i record creati dopo questa data"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Rilevare solo i record creati dopo questa data e ora"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.display_name": {
           "source": "New contact list",
@@ -3296,12 +3348,24 @@
           "message": "Intervallo di polling"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervallo di polling in secondi"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Frequenza con cui verificare la presenza di nuovi record (minimo 30 secondi)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervallo di polling in secondi (minimo 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Rilevare solo i record creati dopo questa data"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Rilevare solo i record creati dopo questa data e ora"
         }
       }
     }

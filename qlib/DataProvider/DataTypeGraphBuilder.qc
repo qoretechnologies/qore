@@ -2,7 +2,7 @@
 #! Qore DataTypeGraphBuilder class definition
 
 
-/** DataTypeGraphBuilder.qc Copyright 2026 Qore Technologies, s.r.o.
+/* DataTypeGraphBuilder.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -157,6 +157,15 @@ public class DataTypeGraphBuilder {
         *hash<Priv::TypeIdentities> outer_identities = Priv::type_identities;
         Priv::type_identities = identities;
         on_exit Priv::type_identities = outer_identities;
+        # a type's own method can add a type while the type is described; the descriptions kept for that description
+        # have no references to the table
+        *hash<string, hash<DataTypeInfo>> outer_descriptions = Priv::imap;
+        remove Priv::imap;
+        on_exit if (outer_descriptions) {
+            Priv::imap = outer_descriptions;
+        } else {
+            remove Priv::imap;
+        }
         # the examples of all fields in the table have one count
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {

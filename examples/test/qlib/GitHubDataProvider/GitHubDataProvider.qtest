@@ -58,6 +58,9 @@ class FakeGitHubRestClient inherits GitHubRestClient::GitHubRestClientIo {
 
         #! Used when the response queue is empty
         hash<auto> default_response = {"body": {}, "headers": {}};
+
+        #! The secret of the last hook that was registered
+        *string secret;
     }
 
     constructor() : GitHubRestClientIo({"token": "fake"}) {
@@ -96,6 +99,9 @@ class FakeGitHubRestClient inherits GitHubRestClient::GitHubRestClientIo {
     }
 
     hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        if (body.config.secret) {
+            secret = body.config.secret;
+        }
         return record("POST", path, body, hdr);
     }
 
@@ -166,17 +172,12 @@ class TestGitHubIssueEventProvider inherits GitHubDataProvider::GitHubNewIssueDa
 
     #! Delivers a webhook request, as the webhook endpoint would
     deliver(hash<auto> request) {
-        handleWebhookEvent(request);
+        handleWebhookEvent(request, secret());
     }
 
     #! Returns the secret the hook was registered with
-    *string secret() {
-        return webhook_secret;
-    }
-
-    #! Returns the ID of the hook created on the repository
-    *int hookId() {
-        return hook_id;
+    string secret() {
+        return cast<FakeGitHubRestClient>(rest).secret;
     }
 
     #! Records what would have been reported to observers
@@ -198,12 +199,11 @@ class TestGitHubBranchEventProvider inherits GitHubDataProvider::GitHubNewBranch
 
     constructor(*GitHubRestClient::GitHubRestClientIo rest, *hash<auto> options)
             : GitHubNewBranchDataProvider(rest, options) {
-        # the deliveries under test are built with a known secret rather than registered with GitHub
-        webhook_secret = "branch-secret";
     }
 
     deliver(hash<auto> request) {
-        handleWebhookEvent(request);
+        # the deliveries under test are built with a known secret rather than registered with GitHub
+        handleWebhookEvent(request, "branch-secret");
     }
 
     notifyObservers(string event_id, hash<auto> data) {
@@ -660,12 +660,31 @@ public class GitHubDataProviderTest inherits QUnit::Test {
         # could be verified
         assertRegex("^[0-9a-f]{64}$", sent.config.secret, "a hook is registered with a generated secret");
         assertEq(sent.config.secret, p.secret());
-        assertEq(4242, p.hookId());
 
         p.stopEvents();
         assertEq("DELETE", rest.last().method);
         assertEq("/repos/qoretechnologies/qorus/hooks/4242", rest.last().path);
         assertEq(1, deleted.size(), "the local endpoint is removed with the hook");
+
+        # the start after one that GitHub refused has a secret of its own, and only that one signs its deliveries
+        rest.push_response({"body": {"message": "invented refusal"}});
+        assertThrows("WEBHOOK-REGISTRATION-ERROR", \p.observersReady());
+        string refused = p.secret();
+        assertEq((2, 2), (created.size(), deleted.size()));
+        rest.push_response({"body": {"id": 4243}});
+        p.observersReady();
+        string current = p.secret();
+        assertEq(3, (map $1, {sent.config.secret: True, refused: True, current: True}.keyIterator()).size());
+        string body = make_json({"action": "opened", "issue": {"number": 8, "title": "a new issue"}});
+        foreach hash<auto> i in ({refused: 0, current: 1}.pairIterator()) {
+            created[2].callback({"body": body, "hdr": {
+                "X-Hub-Signature-256": "sha256=" + WebhookSignature::sign(i.key, body),
+                "X-GitHub-Event": "issues",
+            }});
+            assertEq(i.value, p.notified.size());
+        }
+        p.stopEvents();
+        assertEq(3, deleted.size());
 
         # the repository is what a hook is registered on, so it cannot be left out
         TestGitHubIssueEventProvider bare(rest, {});

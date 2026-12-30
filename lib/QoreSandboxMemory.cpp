@@ -37,6 +37,7 @@
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/qore_thread_intern.h"
 
 #include <cassert>
 #include <climits>
@@ -90,6 +91,24 @@ QoreSandboxMemoryAccount* QoreSandboxCharge::findOverLimit() const {
         }
     }
     return nullptr;
+}
+
+bool QoreSandboxCharge::cleanupAllows(int64_t n) {
+    int64_t bytes = static_cast<int64_t>(state.load(std::memory_order_relaxed) & (REF_UNIT - 1));
+    int64_t most = cleanup_limit.load(std::memory_order_relaxed);
+    if (!most) {
+        // a request before an allocation, which may never be made, starts nothing: what the cleanups may use is
+        // counted from the bytes in use when a limit is exceeded
+        if (!findOverLimit()) {
+            return n <= QORE_SANDBOX_CLEANUP_BYTES;
+        }
+        int64_t start = bytes + QORE_SANDBOX_CLEANUP_BYTES;
+        // another thread of the call can have set it meanwhile, which is then returned in most
+        if (cleanup_limit.compare_exchange_strong(most, start, std::memory_order_relaxed)) {
+            most = start;
+        }
+    }
+    return n <= most - bytes;
 }
 
 int64_t QoreSandboxCharge::remaining() const {
@@ -181,7 +200,17 @@ QoreSandboxMemoryAccount* qore_sb_find_over_limit() {
         t.charge->sub(t.balance);
         t.balance = 0;
     }
-    return t.charge->findOverLimit();
+    QoreSandboxMemoryAccount* over = t.charge->findOverLimit();
+    if (!over) {
+        t.charge->endCleanup();
+    }
+    return over;
+}
+
+bool qore_sb_cleanup_allows() {
+    QoreSandboxMemTls& t = qore_sb_mem;
+    assert(t.charge);
+    return t.charge->cleanupAllows(-t.balance);
 }
 
 void qore_sb_raise_memory_limit(QoreSandboxMemoryAccount* account, ExceptionSink* xsink,
@@ -216,6 +245,19 @@ size_t qore_sb_available() {
     return rv;
 }
 
+int64_t qore_sb_memory_limit() {
+    int64_t rv = 0;
+    if (const QoreSandboxCharge* charge = qore_sb_mem.charge) {
+        for (const QoreSandboxMemoryAccount* account : charge->accounts) {
+            int64_t limit = account->limit.load(std::memory_order_relaxed);
+            if (limit > 0 && (!rv || limit < rv)) {
+                rv = limit;
+            }
+        }
+    }
+    return rv;
+}
+
 int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
     QoreSandboxMemTls& t = qore_sb_mem;
     if (!t.charge) {
@@ -229,6 +271,11 @@ int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
         // the thread's borrowed bytes are available to it
         int64_t used = account->used.load(std::memory_order_relaxed) - t.balance;
         if (n > static_cast<size_t>(INT64_MAX) || used + static_cast<int64_t>(n) > limit) {
+            // the cleanup of trusted code has a little more
+            if (n <= static_cast<size_t>(QORE_SANDBOX_CLEANUP_BYTES) && qore_thread_in_cleanup()
+                    && t.charge->cleanupAllows(static_cast<int64_t>(n) - t.balance)) {
+                continue;
+            }
             account->refusals.fetch_add(1, std::memory_order_relaxed);
             ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
             arg->setKeyValue("memory_limit", limit, xsink);

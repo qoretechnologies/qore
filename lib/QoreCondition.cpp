@@ -32,10 +32,13 @@
 #include <qore/QoreCondition.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreThreadList.h"
+#include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
 #include <cerrno>
 #include <cstring>
+#include <mutex>
 
 // On non-Darwin platforms with a monotonic clock, drive timed waits from CLOCK_MONOTONIC instead of
 // the default CLOCK_REALTIME so that timeouts measure true elapsed (physical) time and cannot be
@@ -64,8 +67,41 @@ static void qore_cond_init(pthread_cond_t& c) {
 #endif
 }
 
+// The high bits of the signal counter of a condition are the fork generation of the process that initialized it
+// (qore_fork_get_generation()): the threads of the parent that waited on it do not exist in a child process of fork(), but
+// the condition still counts them, so that a signal in the child could go to one of them and be lost.  The first use in
+// the child initializes the condition again.  The generations repeat only after 2^16 nested calls of fork(), and the
+// counter does not reach them (2^48 signals)
+static constexpr int QORE_COND_GENERATION_SHIFT = 48;
+
+static inline uint64_t qore_cond_generation() {
+    return static_cast<uint64_t>(qore_fork_get_generation() & 0xffff) << QORE_COND_GENERATION_SHIFT;
+}
+
+static inline bool qore_cond_is_stale(uint64_t signal_gen) {
+    return (signal_gen ^ qore_cond_generation()) >> QORE_COND_GENERATION_SHIFT;
+}
+
+// serializes the first uses of conditions in a child process; it is not acquired before fork(): a child of a thread that
+// finds it held creates it again, and a condition whose initialization was not complete is still marked as an old one
+static QoreNeverDestroyed<std::mutex> qore_cond_renew_lock;
+static QoreNeverDestroyed<QoreForkStdMutex> qore_cond_renew_fork_handler(qore_cond_renew_lock.value, QFLR_LEAF,
+    "condition_renew", QFLM_RESET);
+
 QoreCondition::QoreCondition() {
     qore_cond_init(c);
+    signal_gen.store(qore_cond_generation(), std::memory_order_relaxed);
+}
+
+bool qore_condition_ops::isStaleImpl(const QoreCondition* b) {
+    return qore_cond_is_stale(b->signal_gen.load(std::memory_order_acquire));
+}
+
+void qore_condition_ops::renewImpl(QoreCondition* b) {
+    std::lock_guard<std::mutex> lg(qore_cond_renew_lock.value);
+    if (isStaleImpl(b)) {
+        reinitAfterForkImpl(b);
+    }
 }
 
 void qore_condition_ops::reinitAfterForkImpl(QoreCondition* b) {
@@ -76,27 +112,36 @@ void qore_condition_ops::reinitAfterForkImpl(QoreCondition* b) {
     static const pthread_cond_t initial = PTHREAD_COND_INITIALIZER;
     b->c = initial;
     qore_cond_init(b->c);
+    // marked last: no other thread uses the condition before
+    b->signal_gen.store(qore_cond_generation(), std::memory_order_release);
 }
 
 QoreCondition::~QoreCondition() {
-    pthread_cond_destroy(&c);
+    // it could wait for the waiters that do not exist in this process (see qore_condition_ops::reinitAfterForkImpl())
+    if (!qore_condition_ops::isStaleImpl(this)) {
+        pthread_cond_destroy(&c);
+    }
 }
 
 int QoreCondition::signal() {
+    qore_condition_ops(this).renewIfStale();
     signal_gen.fetch_add(1, std::memory_order_release);
     return pthread_cond_signal(&c);
 }
 
 int QoreCondition::broadcast() {
+    qore_condition_ops(this).renewIfStale();
     signal_gen.fetch_add(1, std::memory_order_release);
     return pthread_cond_broadcast(&c);
 }
 
 uint64_t QoreCondition::getSignalGen() const {
+    qore_condition_ops(this).renewIfStale();
     return signal_gen.load(std::memory_order_acquire);
 }
 
 int QoreCondition::wait(pthread_mutex_t *m) {
+    qore_condition_ops(this).renewIfStale();
 #ifdef DEBUG
     int rc = pthread_cond_wait(&c, m);
     if (rc) {
@@ -122,6 +167,7 @@ int QoreCondition::wait2(pthread_mutex_t* m, int64 timeout_ms) {
     if (timeout_ms < 0) {
         return wait(m);
     }
+    qore_condition_ops(this).renewIfStale();
 #ifdef DARWIN
     // use more efficient pthread_cond_timedwait_relative_np() on Darwin
     struct timespec tmout;

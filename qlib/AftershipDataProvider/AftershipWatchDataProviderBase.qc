@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AftershipDataProvider module definition
 
-/** AftershipWatchDataProviderBase.qc Copyright 2026 Qore Technologies, s.r.o.
+/* AftershipWatchDataProviderBase.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -37,6 +37,13 @@ public class AftershipWatchDataProviderBase inherits AftershipDataProviderBase,
                 "desc": "Polling interval in seconds (minimum `" + MinPollInterval + "`, default `"
                     + DefaultPollInterval + "`)",
                 "default_value": DefaultPollInterval,
+            },
+            "start_date": <DataProviderOptionInfo>{
+                "display_name": "Start date",
+                "short_desc": "Follow trackings updated at or after this date",
+                "type": AbstractDataProviderType::get(SoftDateOrNothingType),
+                "desc": "Follow trackings that were updated at or after this date/time. The first status found for a "
+                    "tracking is only recorded, and each later change is reported. If not provided, starts from now.",
             },
         };
 

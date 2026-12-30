@@ -860,6 +860,10 @@ public:
     //! Releases a temporary strong reference retained while a collectable recursive set is torn down
     DLLLOCAL virtual void releaseCycleReference(ExceptionSink* xsink) = 0;
 
+    //! Activates a per-owner release budget guard if this object is governed by a sandbox (qore#9788)
+    DLLLOCAL virtual void activateReleaseBudget(class QoreObjectReleaseBudgetGuard& guard) const {
+    }
+
     // returns the name of the object
     DLLLOCAL virtual const char* getName() const = 0;
 
@@ -1808,7 +1812,10 @@ private:
     //! Releases the rsection that the scan took for an object, in the mode it took it in
     DLLLOCAL void unlockNode(const ScanNode& n);
 
-    //! Releases the temporary references held for the edges of private data containers
+    class WeakContainerEdges;
+
+    //! Releases the temporary references held for the edges of private data containers and of lists and hashes that
+    //! weak references designate
     DLLLOCAL void releaseHeld();
 
     DLLLOCAL RSetHelper(const RSetHelper&) = delete;

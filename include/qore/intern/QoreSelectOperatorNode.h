@@ -136,7 +136,7 @@ template <bool StrictBoolean>
 class QoreFunctionalSelectListOperator : public FunctionalOperatorInterface, public ConstListIterator {
 public:
     DLLLOCAL QoreFunctionalSelectListOperator(const QoreSelectOperatorNode* s, QoreListNode* l, ExceptionSink* xs)
-            : ConstListIterator(l), select(s), xsink(xs) {
+            : ConstListIterator(qore_weak_loop_list(l, xs)), select(s), xsink(xs) {
     }
 
     DLLLOCAL virtual ~QoreFunctionalSelectListOperator() {

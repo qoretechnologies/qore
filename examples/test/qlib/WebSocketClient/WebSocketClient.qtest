@@ -198,6 +198,7 @@ class WebSocketClientTest inherits QUnit::Test {
         addTestCase("listener stop during WebSocket teardown", \listenerStopDuringTeardownTest());
         addTestCase("reconnect test", \reconnectTest());
         addTestCase("wedged-state reconnect recovery", \wedgedReconnectRecoveryTest());
+        addTestCase("a logger that fails does not start a second reconnect", \failingLoggerReconnectTest());
         addTestCase("data provider test", \dataProviderTest());
         addTestCase("connection data provider is delayed", \connectionDataProviderIsDelayedTest());
         addTestCase("WebSocketClient tests", \webSocketClientTests());
@@ -700,7 +701,7 @@ class WebSocketClientTest inherits QUnit::Test {
     /** Repros the cloud-bot Discord-gateway wedge: when handleAsyncShutdown()
         reaches clearTid() but never schedules startReconnect() (e.g. start_thread()
         throws inside the recovery path), the client is left at
-        @verbatim tid==0, do_reconnect==False, reconnect==True, isOpen()==False @endverbatim
+        @verbatim tid==0, no running reconnect, reconnect==True, isOpen()==False @endverbatim
         and the old reconnect() short-circuited with @ref False, leaving the
         connection permanently dead with auto-reconnect on.
 
@@ -728,7 +729,7 @@ class WebSocketClientTest inherits QUnit::Test {
 
             assertFalse(c.isOpen());
             assertNothing(c.getTidForTest());
-            assertFalse(c.getDoReconnectForTest());
+            assertFalse(c.isReconnectRunningForTest());
 
             bool rv = c.reconnect();
             assertTrue(rv, "reconnect() on wedged-equivalent state must return True");
@@ -768,13 +769,13 @@ class WebSocketClientTest inherits QUnit::Test {
                     linfo = mServer.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": saved_port});
                 }
 
-                # handleAsyncShutdown() clears tid and do_reconnect before reporting CLOSED.
+                # handleAsyncShutdown() clears tid and releases the reconnect before reporting CLOSED.
                 # Only after that notification returns does it call startReconnect().
                 observer.wait(EVENT_WS_CLOSED);
                 assertTrue(c.injected_failure.get(5s), "expected the injected startReconnect failure");
                 assertFalse(c.isOpen(), "expected closed state after server stop");
                 assertNothing(c.getTidForTest(), "expected wedged tid==0 after injected throw");
-                assertFalse(c.getDoReconnectForTest(), "expected do_reconnect cleared after wedge");
+                assertFalse(c.isReconnectRunningForTest(), "expected no running reconnect after wedge");
             }
 
             # The fix in reconnect() must observe tid==0 and kick off a fresh
@@ -786,6 +787,45 @@ class WebSocketClientTest inherits QUnit::Test {
             observer.wait(EVENT_WS_CONNECTED);
             assertTrue(c.isOpen(), "wedged-state recovery must reconnect successfully");
         }
+    }
+
+    #! A logger that fails once the thread of the reconnect was started does not remove the mark of the reconnect
+    failingLoggerReconnectTest() {
+        # the server's port refuses connections until the listener is there again, so the reconnect goes on
+        int saved_port = linfo.port;
+        mServer.stopListenerID(linfo.id);
+        bool listening = False;
+        code listen = sub () {
+            if (!listening) {
+                linfo = mServer.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": saved_port});
+                listening = True;
+            }
+        };
+        on_exit listen();
+
+        Logger failing("reconnect", LoggerLevel::getLevelInfo());
+        ReconnectLogAppender appender();
+        failing.addAppender(appender);
+        MyObserver observer();
+        ReconnectCountingClient c({
+            "url": "ws://127.0.0.1:" + saved_port,
+            "logger": failing,
+            "reconnect": True,
+        });
+        on_exit delete c;
+        c.registerObserver(observer);
+
+        assertTrue(c.reconnect(), "the reconnect is started");
+        assertEq(1, appender.failures, "the logger failed");
+        assertTrue(c.isMarked(), "the reconnect has its mark");
+        # none is started beside it
+        assertTrue(c.reconnect());
+        assertEq(1, appender.failures, "no other thread is started");
+
+        listen();
+        observer.wait(EVENT_WS_CONNECTED);
+        assertTrue(c.isOpen());
+        assertEq(1, c.started.size(), "one reconnect ran");
     }
 
     dataProviderTest() {
@@ -1718,7 +1758,7 @@ class WebSocketClientTest inherits QUnit::Test {
 /** Used by wedgedReconnectRecoveryTest() to reproduce the cloud-bot wedge
     where handleAsyncShutdown() reaches clearTid() but then fails to schedule
     startReconnect() (e.g. start_thread() throws), leaving the client at
-    tid==0, do_reconnect==False, reconnect==True, isOpen()==False with no
+    tid==0, no running reconnect, reconnect==True, isOpen()==False with no
     recovery possible via the old reconnect() short-circuit.
 */
 class WedgedTestWebSocketClient inherits WebSocketClientWithSerialization {
@@ -1734,11 +1774,8 @@ class WedgedTestWebSocketClient inherits WebSocketClientWithSerialization {
 
     #! Accessor for inherited private state (post-clearTid wedge has tid==0/NOTHING)
     *int getTidForTest() { return tid; }
-    #! Accessor for inherited private state (post-clearTid wedge has do_reconnect==False)
-    /** Coerces uninitialised state (NOTHING on a never-connected client) to False
-        so the assertions can use assertFalse() against a clean bool.
-    */
-    bool getDoReconnectForTest() { return do_reconnect ?? False; }
+    #! Accessor for inherited private state (no reconnect runs in the post-clearTid wedge)
+    bool isReconnectRunningForTest() { return isReconnectRunning(); }
 
     private startReconnect() {
         if (throw_on_next_start_reconnect) {
@@ -1747,6 +1784,46 @@ class WedgedTestWebSocketClient inherits WebSocketClientWithSerialization {
             throw "TEST-INJECTED-FAILURE", "simulating start_thread() / startReconnect() failure";
         }
         WebSocketClient::startReconnect();
+    }
+}
+
+#! Fails when the start of a reconnect is logged
+class ReconnectLogAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! the number of failures
+        int failures = 0;
+    }
+
+    constructor() : LoggerAppenderWithLayout("reconnect", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params.toString() =~ /starting reconnect in TID/) {
+            ++failures;
+            throw "LOGGER-ERROR", "the logger fails";
+        }
+    }
+}
+
+#! Records the reconnects that run
+class ReconnectCountingClient inherits WebSocketClientWithSerialization {
+    public {
+        #! an entry for each reconnect
+        Queue started();
+    }
+
+    constructor(hash<auto> opts) : WebSocketClientWithSerialization(opts) {
+    }
+
+    #! Returns @ref True if a reconnect is marked as running
+    bool isMarked() {
+        return isReconnectRunning();
+    }
+
+    private doReconnect(int token) {
+        started.push(token);
+        WebSocketClientWithSerialization::doReconnect(token);
     }
 }
 

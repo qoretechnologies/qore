@@ -37,7 +37,7 @@
 %requires Util
 
 module QoreApiMetadata {
-    version = "1.0.1";
+    version = "1.0.2";
     desc = "structured API metadata extraction for Qore";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -85,6 +85,24 @@ module QoreApiMetadata {
     main entry points for metadata extraction, merging, search, and serialization.
 
     @section qoreapimetadata_relnotes Release Notes
+
+    @subsection qoreapimetadata_v1_0_2 v1.0.2
+    - @ref QoreApiMetadata::AstMetadataExtractor "AstMetadataExtractor" returns the documentation comments of hashdecl
+      fields, class members, class constants, and enum values as their descriptions, finds the comments of all
+      declarations as \c qdx does, sets the source line of methods, and returns destructors with the methods
+      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
+    - enums, generic types, and types with the same name in different namespaces are extracted with their own values,
+      type parameters, and members, and enums in namespaces are no longer returned as constants
+      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
+    - a comment above a namespace is the description of the namespace and no longer of the first declaration in it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
+    - enum values from source code have their values, class constants and destructors are no longer returned a second
+      time in a namespace with the name of the class, and searches find class constants in their classes
+      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
+    - the documentation commands <tt>\@a</tt>, <tt>\@b</tt>, <tt>\@c</tt>, <tt>\@e</tt>, <tt>\@em</tt>, and
+      <tt>\@p</tt> are converted to Markdown in the same way as the forms with a backslash, and the text of a tag no
+      longer ends at a line that starts with one of them or with <tt>\@ref</tt>
+      (<a href="https://github.com/qoretechnologies/qore/issues/10421">issue 10421</a>)
 
     @subsection qoreapimetadata_v1_0_1 v1.0.1
     - \c * and \c ? in the pattern of
@@ -257,7 +275,7 @@ public namespace QoreApiMetadata {
         *list<string> see_also;
         #! Source file path, if known
         *string source_file;
-        #! Source line number, if known
+        #! Zero-based source line number, if known
         *int source_line;
         #! Module that provides this method
         *string module_name;
@@ -299,7 +317,7 @@ public namespace QoreApiMetadata {
     public hashdecl EnumValueInfo {
         #! Enum value name
         string name;
-        #! Numeric value, if known
+        #! The source text of the value, such as \c 1 or \c "text" with its quotes, if known
         *string value;
         #! Value description from documentation
         *string description;
@@ -361,7 +379,7 @@ public namespace QoreApiMetadata {
         *list<string> see_also;
         #! Source file path, if known
         *string source_file;
-        #! Source line number, if known
+        #! Zero-based source line number, if known
         *int source_line;
         #! Module that provides this function
         *string module_name;

@@ -278,6 +278,9 @@ private:
         During this window, the thread waits on asl_cond instead of the user's condition, so any
         broadcast on the user's condition is lost.  The generation counter allows detecting that
         a signal/broadcast was fired during this window.
+
+        The high 16 bits identify the process that initialized the condition: its waiters do not exist in a child
+        process created with fork(), where the first use initializes the condition again.
     */
     std::atomic<uint64_t> signal_gen{0};
 

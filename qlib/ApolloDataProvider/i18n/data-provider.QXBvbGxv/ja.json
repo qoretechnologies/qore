@@ -1259,6 +1259,30 @@
           "source": "Triggers when a new contact is created in Apollo",
           "message": "Apolloで新しい連絡先が作成されたときにトリガー"
         },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "この日付以降に作成されたレコードのみを検出します"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "この日時以降に作成されたレコードのみを検出します"
+        },
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
           "message": "連絡先が更新されました"
@@ -1270,6 +1294,30 @@
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.desc": {
           "source": "Triggers when a contact is updated in Apollo",
           "message": "Apollo で連絡先が更新されたときにトリガーされます"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "この日付以降に作成されたレコードのみを検出します"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "この日時以降に作成されたレコードのみを検出します"
         },
         "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.display_name": {
           "source": "Account created",
@@ -1283,6 +1331,30 @@
           "source": "Triggers when a new account is created in Apollo",
           "message": "Apolloで新しいアカウントが作成されたときにトリガー"
         },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "この日付以降に作成されたレコードのみを検出します"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "この日時以降に作成されたレコードのみを検出します"
+        },
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.display_name": {
           "source": "Deal created",
           "message": "商談作成時"
@@ -1294,6 +1366,30 @@
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.desc": {
           "source": "Triggers when a new deal is created in Apollo",
           "message": "Apolloで新しい商談が作成されたときにトリガー"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "この日付以降に作成されたレコードのみを検出します"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "この日時以降に作成されたレコードのみを検出します"
         }
       }
     }

@@ -117,14 +117,41 @@ while (i.next()) {
             @assert(path.val(), "file path cannot be empty");
             m_path = path;
 
-            # a location:// URL is read with FileLocationHandler, a path from the local file; both in the encoding
-            # option; FileLocationHandler checks the creator for a location, and the path is the creator's input
-            # (qore#7806)
-            if (path !~ /^[a-z]+:\/\//) {
-                check_creator_file_access("the path of an EDIFACT file iterator");
+            initializeFromData(readText(EdifactFileIterator::openInput(path)));
+        }
+
+        #! Opens the file or location for reading
+        /** A <tt>location://</tt> URL is read with FileLocationHandler, a path from the local file
+
+            @param path the path or location
+
+            @return the data as they are stored
+
+            @since %EdifactUtil 1.6
+        */
+        static Qore::InputStream openInput(string path) {
+            # FileLocationHandler checks the creator for a location, and the path is the creator's input (qore#7806)
+            if (path =~ /^[a-z]+:\/\//) {
+                return FileLocationHandler::getBinaryStreamFromLocation(path);
             }
-            initializeFromData(readText(path =~ /^[a-z]+:\/\// ? FileLocationHandler::getBinaryStreamFromLocation(path)
-                : new FileInputStream(path)));
+            check_creator_file_access("the path of an EDIFACT file iterator");
+            return new FileInputStream(path);
+        }
+
+        #! Returns @ref True if the data of the file or location can be read only once, as those of a named pipe
+        /** @param path the path or location, which has been opened
+
+            @return @ref True if the data can be read only once
+
+            @since %EdifactUtil 1.7
+        */
+        static bool isReadOnce(string path) {
+            if (path =~ /^[a-z]+:\/\//) {
+                return FileLocationHandler::isReadOnceLocation(path);
+            }
+            check_creator_file_access("the path of an EDIFACT file iterator");
+            *string type = hstat(path).type;
+            return exists type && type != "REGULAR" && type != "DIRECTORY";
         }
 
         #! Returns the file path

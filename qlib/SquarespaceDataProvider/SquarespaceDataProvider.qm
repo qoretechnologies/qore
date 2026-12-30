@@ -30,8 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) SquarespaceRestClient
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 %try-module uuid
 %define NoUuid
@@ -41,7 +42,7 @@
 module SquarespaceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.8";
     desc = "User module providing a data provider API for Squarespace Commerce";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -477,11 +478,15 @@ module SquarespaceDataProvider {
                 "modified_after": <ActionOptionInfo>{
                     "display_name": "Modified after",
                     "short_desc": "Filter by modification date",
+                    "desc": "Inventory modified after this datetime. Squarespace does not document this filter for "
+                        "the inventory and can ignore or refuse it",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "modified_before": <ActionOptionInfo>{
                     "display_name": "Modified before",
                     "short_desc": "Filter by modification date",
+                    "desc": "Inventory modified before this datetime. Squarespace does not document this filter for "
+                        "the inventory and can ignore or refuse it",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "limit": <ActionOptionInfo>{
@@ -585,16 +590,9 @@ module SquarespaceDataProvider {
                 "Uses polling to detect changes.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_UPDATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                    "preselected": True,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SquarespaceEventsDataProvider::ChildMap{EVENT_ORDER_UPDATED},
+                SquarespaceEventsDataProvider::ConnectionOptions),
         };
 
         # Product Created/Updated
@@ -609,16 +607,9 @@ module SquarespaceDataProvider {
                 "Uses polling to detect changes.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PRODUCT_UPDATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                    "preselected": True,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SquarespaceEventsDataProvider::ChildMap{EVENT_PRODUCT_UPDATED},
+                SquarespaceEventsDataProvider::ConnectionOptions),
         };
 
         # Transaction Created/Updated
@@ -633,16 +624,9 @@ module SquarespaceDataProvider {
                 "Uses polling to detect changes.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_TRANSACTION_UPDATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                    "preselected": True,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SquarespaceEventsDataProvider::ChildMap{EVENT_TRANSACTION_UPDATED},
+                SquarespaceEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -668,6 +652,37 @@ module SquarespaceDataProvider {
       the data provider factory for Squarespace
 
     @section squarespacedataproviderrelnotes Release Notes
+
+    @subsection squarespacedataproviderv1_7 SquarespaceDataProvider v1.7
+    - the actions <tt>create-order</tt> and <tt>update-stock-quantities</tt> send the header
+      <tt>Idempotency-Key</tt>, which Squarespace requires for these requests; a request that is sent again after a
+      connection error has the same key, so that Squarespace performs it only once
+      (@ref SquarespaceDataProvider::SquarespaceDataProviderBase::doPostOnce() "doPostOnce()")
+    - the action <tt>update-stock-quantities</tt> sends the names that Squarespace documents:
+      <tt>incrementOperations</tt> and <tt>decrementOperations</tt>
+    - the action <tt>create-order</tt> has the new fields <tt>fulfillments</tt>, <tt>fulfilledOn</tt>,
+      <tt>shopperFulfillmentNotificationBehavior</tt>, <tt>shippingLines</tt> and <tt>discountLines</tt>, and its line
+      items have <tt>variantId</tt>, <tt>title</tt> and <tt>nonSaleUnitPrice</tt>; saved automations keep their
+      values, <tt>fulfillments</tt> is sent as an empty list if it is not set, and an order with the status
+      <tt>FULFILLED</tt> and no <tt>fulfilledOn</tt> is refused before it is sent
+    - the action <tt>assign-product-image</tt> uses the address and the body that Squarespace documents
+    - the action <tt>get-transaction</tt> returns the fields of the transaction beside \c documents, which saved
+      automations can still read; with several IDs the transactions are only in \c documents, as before
+    - the dates of orders and shipments, and the filters <tt>Modified after</tt> and <tt>Modified before</tt> of
+      <tt>list-inventory</tt>, are sent in UTC, as Squarespace documents its dates
+    - a duration in place of a date is refused before the request is sent; before, it was sent as a date near 1970
+    - the texts of <tt>upload-product-image</tt>, <tt>list-inventory</tt> and <tt>fulfill-order</tt> say what is sent
+      and what Squarespace requires
+
+    @subsection squarespacedataproviderv1_6 SquarespaceDataProvider v1.6
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval, also if another one was set
+    - the event for orders and the search of orders by the time of their modification send the start and the end of the
+      range, as the service refuses one without the other going by its documentation, and all times are sent in UTC; the
+      start of the events is included
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the triggers use the poll interval of their form; before, they always used the default interval
 
     @subsection squarespacedataproviderv1_4 SquarespaceDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

@@ -33,7 +33,7 @@
 %requires(reexport) DataProvider >= 3.67
 %requires(reexport) SalesforceRestClient >= 2.2
 # all Salesforce REST I/O runs on the async socket I/O controller
-%requires RestClientIo
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 
 # The Salesforce Pub/Sub API event source lives in module-grpc, because it is gRPC + Avro and this
@@ -46,7 +46,7 @@
 module SalesforceRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.11";
+    version = "2.14";
     desc = "user module providing a data provider API for Salesforce instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -269,6 +269,16 @@ module SalesforceRestDataProvider {
     because dynamic children are exposed only when this provider was constructed from a connection.
 
     @section salesforcerestdataprovider_relnotes Release Notes
+
+    @subsection salesforcerestdataprovider_v2_14 SalesforceRestDataProvider v2.14
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
+
+    @subsection salesforcerestdataprovider_v2_13 SalesforceRestDataProvider v2.13
+    - SOQL queries with \c orderby_desc sort every field in descending order
+
+    @subsection salesforcerestdataprovider_v2_12 SalesforceRestDataProvider v2.12
+    - a condition with \c "or" is checked once as a whole for the limits of an expression for levels and places (see
+      @ref dpql_levels and @ref dpql_places)
 
     @subsection salesforcerestdataprovider_v2_11 SalesforceRestDataProvider v2.11
     - conditions of updates and deletes with many nested parts are checked faster

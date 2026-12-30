@@ -1447,6 +1447,30 @@
           "source": "Fires when a new contact is created in Systeme.io",
           "message": "Se activa cuando se crea un nuevo contacto en Systeme.io"
         },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Con qué frecuencia se buscan registros nuevos (segundos)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Intervalo de sondeo en segundos (mínimo 60)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Fecha de inicio"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events at or after this date",
+          "message": "Notificar solo los eventos a partir de esta fecha"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
+        },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.display_name": {
           "source": "New tag",
           "message": "Nueva etiqueta"
@@ -1456,8 +1480,20 @@
           "message": "Activar cuando se crea una nueva etiqueta"
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.desc": {
-          "source": "Fires when a new tag is created in Systeme.io",
-          "message": "Se activa cuando se crea una nueva etiqueta en Systeme.io"
+          "source": "Fires when a new tag is created in Systeme.io. The tags that are there at the first look are not reported; at most 10,000 tags can be watched.",
+          "message": "Se activa cuando se crea una nueva etiqueta en Systeme.io. Las etiquetas que existen en la primera consulta no se notifican; se pueden supervisar 10 000 etiquetas como máximo."
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Con qué frecuencia se buscan registros nuevos (segundos)"
+        },
+        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Intervalo de sondeo en segundos (mínimo 60)"
         }
       }
     }

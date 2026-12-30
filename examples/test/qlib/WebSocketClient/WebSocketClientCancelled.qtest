@@ -36,8 +36,9 @@ class WaitingClient inherits WebSocketClient {
         bool send_early;
         #! report the open event in the queue
         bool log_open;
-        #! the thread of the last delivery
-        int delivering_tid = 0;
+        #! the threads that run a delivery; more than one, as a task that reports the connection open hands the
+        #! messages over to another one before
+        hash<string, bool> delivering_tids();
         #! gets a value for each delivery that is scheduled, if set
         *Queue scheduled;
         #! gets the open and closed events and the messages
@@ -108,7 +109,7 @@ class WaitingClient inherits WebSocketClient {
     }
 
     private raiseConnected(WscConnection c) {
-        if (gettid() == delivering_tid) {
+        if (delivering_tids{gettid()}) {
             cancelHere("open");
         }
         WebSocketClient::raiseConnected(c);
@@ -125,7 +126,9 @@ class WaitingClient inherits WebSocketClient {
     }
 
     private deliverPendingMessages(WscConnection c) {
-        delivering_tid = gettid();
+        string tid = gettid().toString();
+        delivering_tids{tid} = True;
+        on_exit remove delivering_tids{tid};
         cancelHere("task");
         WebSocketClient::deliverPendingMessages(c);
     }

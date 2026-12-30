@@ -640,7 +640,8 @@ static int md_cmp(const EVP_MD* const* a, const EVP_MD* const* b) {
 
 static void collect_digests(EVP_MD* digest, void* stack) {
     STACK_OF(EVP_MD)* digest_stack = (STACK_OF(EVP_MD)*)stack;
-    if (is_digest_fetchable(digest) && q_digest_has_length(digest) && sk_EVP_MD_push(digest_stack, digest) > 0) {
+    if (is_digest_fetchable(digest) && q_digest_has_length(digest) && !q_digest_needs_key(digest)
+        && sk_EVP_MD_push(digest_stack, digest) > 0) {
         EVP_MD_up_ref(digest);
     }
 }

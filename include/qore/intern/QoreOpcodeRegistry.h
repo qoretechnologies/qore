@@ -284,7 +284,7 @@ constexpr OpcodeInfo OPCODE_REGISTRY[QORE_IR_MAX_OPCODE + 1] = {
     { QoreIROpcode::MapOffsetFloat, "MapOffsetFloat"                , false, false, false,  2, "MapOffsetFloat", false, true , "ParseNode", true , false, false, false, false }, // 212
     { QoreIROpcode::MapSquareInt, "MapSquareInt"                  , false, false, false,  2, "MapSquareInt", false, true , "ParseNode", true , false, false, false, false }, // 213
     { QoreIROpcode::MapSquareFloat, "MapSquareFloat"                , false, false, false,  2, "MapSquareFloat", false, true , "ParseNode", true , false, false, false, false }, // 214
-    { QoreIROpcode::MapHashKeyValue, "MapHashKeyValue"               , false, false, false,  1, "MapHashKeyValue", false, true , "ParseNode", true , false, false, false, false }, // 215
+    { QoreIROpcode::MapHashKeyValue, "MapHashKeyValue"               , false, false, false, OPCODE_MIN_OPERANDS(1), "MapHashKeyValue", false, true , "ParseNode", true , false, false, false, false }, // 215
     { QoreIROpcode::MapHashKeyInt, "MapHashKeyInt"                 , false, false, false,  1, "MapHashKeyInt", false, true , "ParseNode", true , false, false, false, false }, // 216
     { QoreIROpcode::MapHashKeyOffsetInt, "MapHashKeyOffsetInt"           , false, false, false,  2, "MapHashKeyOffsetInt", false, true , "ParseNode", true , false, false, false, false }, // 217
     { QoreIROpcode::MapHashKeyScaleInt, "MapHashKeyScaleInt"            , false, false, false,  2, "MapHashKeyScaleInt", false, true , "ParseNode", true , false, false, false, false }, // 218
@@ -513,7 +513,9 @@ constexpr OpcodeInfo OPCODE_REGISTRY[QORE_IR_MAX_OPCODE + 1] = {
     { QoreIROpcode::TakeHandedOverReturn, "TakeHandedOverReturn"     , true , false, false, OPCODE_MIN_OPERANDS(0), "Give a return the value that handlers run out of line past the inline cap handed over, if any", true , false, "ReturnStatement", true , false, false, false, false }, // 441
     { QoreIROpcode::ReleaseHandedOverReturn, "ReleaseHandedOverReturn"  , false, false, false, OPCODE_MIN_OPERANDS(0), "Release the value that handlers run out of line past the inline cap handed over, if any", true , true , "ReturnStatement", false, false, false, false, false }, // 442
     { QoreIROpcode::ReleasePlainLocalRead, "ReleasePlainLocalRead"  , false, false, false,  1, "Release an operator source read from a plain local", true , true , "ParseNode", false, false, false, false, false }, // 443
-    { QoreIROpcode::CopyCallArg, "CopyCallArg", false, false, false, 1, "Capture a call argument", true, false, "ParseNode", true, false, false, false, false }, // 444
+    { QoreIROpcode::CopyCallArg, "CopyCallArg", false, false, false, OPCODE_MIN_OPERANDS(1),
+        "Capture a call argument or the list of a loop", true, false, "ParseNode", true, false, false, false,
+        false }, // 444
     { QoreIROpcode::ReleaseCallArgSource, "ReleaseCallArgSource", false, false, false, OPCODE_MIN_OPERANDS(1), "Release the source of an evaluated argument", true, false, "ParseNode", false, false, false, false, false }, // 445
     { QoreIROpcode::ReadReferenceThrough, "ReadReferenceThrough"    , true , false, false,  1, "Read the value of the lvalue that a reference element names", false, true , "QoreReadReferenceOperatorNode", true , false, false, false, false }, // 446
     { QoreIROpcode::HandlerAbandonReturn, "HandlerAbandonReturn"    , false, false, false, OPCODE_MIN_OPERANDS(0), "Release what a handler run handed over when a debugger's request abandons the return (debug IR)", true , true , "StatementBlock", false, false, false, false, false }, // 447

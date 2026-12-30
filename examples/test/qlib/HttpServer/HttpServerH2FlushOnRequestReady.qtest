@@ -39,6 +39,24 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpServerH2FlushOnRequestReadyTest", "1.0", \ARGV) {
         addTestCase("HTTP/2 server flushes pending stream 1 response while paused at REQUEST_READY for stream 2",
             \testFlushWhilePausedAtRequestReady());
+        addTestCase("HTTP/2 server flushes pending stream 1 with small SO_RCVBUF while client sends WINDOW_UPDATEs",
+            \testFlushWithSmallRecvBuffer());
+        addTestCase("third request sent while paused at REQUEST_READY is delivered immediately on continueReading()",
+            \testThirdRequestQueuedWhilePaused());
+        addTestCase("MAX_CONCURRENT_STREAMS limit holds when client floods requests while paused at REQUEST_READY",
+            \testMaxConcurrentStreamsEnforcedWhilePaused());
+        addTestCase("protocol error during flush is surfaced when main op resumes without hanging",
+            \testProtocolErrorDuringFlushResumesCleanly());
+        addTestCase("peer close during flush is surfaced when main op resumes without hanging",
+            \testPeerCloseDuringFlushResumesCleanly());
+        addTestCase("undispatched POST body arriving during REQUEST_READY flush stays within stream window and arrives whole after resume",
+            \testUndispatchedPostBodyBoundedByStreamWindow());
+        addTestCase("Socket::startPollSendHttp2Response drains WINDOW_UPDATEs with small SO_RCVBUF",
+            \testSendResponsePollOpDrainsInputWithSmallRecvBuffer());
+        addTestCase("Socket::startPollSendHttp2Response completes response after client half-close (shutdownWrite)",
+            \testSendResponsePollOpHalfCloseClient());
+        addTestCase("Socket::startPollSendHttp2Response closes cleanly when half-closed client disappears",
+            \testSendResponsePollOpHalfCloseThenDisappears());
         addTestCase("abort() by trusted code stops pending flush op",
             \testAbortByTrustedCodeStopsFlush());
         addTestCase("abort() by sandboxed code stops pending flush op",
@@ -81,7 +99,7 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         }
     }
 
-    private hash<auto> setupPausedWithPendingFlush(bool base_abort_only = False) {
+    private hash<auto> setupPausedWithPendingFlush(bool base_abort_only = False, *int rcvbuf_bytes) {
         list<string> before_flush_keys = flushCacheKeys();
 
         Socket listener();
@@ -90,6 +108,9 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
         listener.setAlpnProtocols(("h2",));
         listener.bind("127.0.0.1:0");
+        if (exists rcvbuf_bytes && Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_socket_set_rcvbuf", listener, rcvbuf_bytes);
+        }
         listener.listen();
         int port = listener.getSocketInfo().port;
 
@@ -97,6 +118,9 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         background sub () {
             try {
                 Socket s = listener.acceptSSL(15s);
+                if (exists rcvbuf_bytes && Option::HAVE_LIBRARY_DEBUGGING) {
+                    call_function("dbg_socket_set_rcvbuf", s, rcvbuf_bytes);
+                }
                 accepted_q.push({"sock": s});
             } catch (hash<ExceptionInfo> ex) {
                 accepted_q.push({"ex": ex});
@@ -168,6 +192,7 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
             "srv_sock": srv_sock,
             "h2op": h2op,
             "ctl": ctl,
+            "res_q": res_q,
             "submit_h2": submit_h2,
             "s1": s1,
             "s2": s2,
@@ -202,6 +227,578 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         hash<RawHttp2StreamResult> r2 = ctx.client.readStream(ctx.s2, 10s);
         assertTrue(r2.ended, "stream 2 ended cleanly");
         assertNothing(r2.reset_code, "stream 2 was not reset");
+    }
+
+    testFlushWithSmallRecvBuffer() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_socket_set_rcvbuf() requires a debug build");
+        }
+        # Shrink SO_RCVBUF to 16 KiB so unread client WINDOW_UPDATE frames (~250 KiB of TLS records across 4096
+        # DATA frames) deterministically fill the server's receive buffer on x86_64 just as on ARM64 Linux (qore#9967).
+        hash<auto> ctx = setupPausedWithPendingFlush(False, 16384);
+        on_exit teardown(ctx);
+
+        hash<RawHttp2StreamResult> r1 = ctx.client.readStream(ctx.s1, 10s);
+        assertEq(BodySize, r1.data_bytes,
+            "entire 64 MB body on stream 1 arrived with 16 KiB SO_RCVBUF while paused at REQUEST_READY");
+        assertTrue(r1.ended, "stream 1 ended cleanly with small SO_RCVBUF");
+        assertNothing(r1.reset_code, "stream 1 was not reset");
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s), "flush op exited once all pending output was taken");
+
+        ctx.srv_sock.submitHttp2Response(ctx.s2, 200, {"content-type": "text/plain"}, binary("ok"));
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<RawHttp2StreamResult> r2 = ctx.client.readStream(ctx.s2, 10s);
+        assertTrue(r2.ended, "stream 2 ended cleanly after small-SO_RCVBUF flush");
+        assertNothing(r2.reset_code, "stream 2 was not reset");
+    }
+
+    testThirdRequestQueuedWhilePaused() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
+        # Send stream 3 while h2op is paused at REQUEST_READY and the flush op is actively draining stream 1;
+        # send NOTHING more after stream 3 so continueReading() must deliver it from completed_streams without
+        # waiting for a new POLLIN event.
+        int s3 = ctx.client.get("/third");
+
+        hash<RawHttp2StreamResult> r1 = ctx.client.readStream(ctx.s1, 10s);
+        assertEq(BodySize, r1.data_bytes, "stream 1 flushed completely while stream 3 arrived during pause");
+        assertTrue(r1.ended, "stream 1 ended cleanly");
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s), "flush op exited after flushing stream 1");
+
+        # Answer stream 2 and resume h2op; stream 3 must arrive immediately with no further client traffic.
+        ctx.srv_sock.submitHttp2Response(ctx.s2, 200, {"content-type": "text/plain"}, binary("ok2"));
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<SocketPollResultInfo> r_req3 = ctx.res_q.get(5s);
+        assertNothing(r_req3.ex, sprintf("stream 3 delivered on resume (ex=%y)", r_req3.ex));
+        hash<auto> req3 = ctx.h2op.getOutput();
+        assertEq(s3, req3.stream_id, "stream 3 delivered immediately from session queue");
+
+        ctx.srv_sock.submitHttp2Response(s3, 200, {"content-type": "text/plain"}, binary("ok3"));
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<RawHttp2StreamResult> r2 = ctx.client.readStream(ctx.s2, 5s);
+        assertTrue(r2.ended, "stream 2 ended cleanly");
+        hash<RawHttp2StreamResult> r3 = ctx.client.readStream(s3, 5s);
+        assertTrue(r3.ended, "stream 3 ended cleanly");
+    }
+
+    testMaxConcurrentStreamsEnforcedWhilePaused() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
+        # Server default SETTINGS_MAX_CONCURRENT_STREAMS is 100; streams 1 and 2 are already open (stream 1 is
+        # flushing, stream 2 is paused at REQUEST_READY). Send 105 more requests + a PING while paused: nghttp2 must
+        # enforce SETTINGS_MAX_CONCURRENT_STREAMS, refuse streams past the limit with RST_STREAM (REFUSED_STREAM = 7),
+        # and acknowledge the PING in order while the flush op drains input.
+        list<int> extra_streams = ();
+        for (int i = 0; i < 105; ++i) {
+            extra_streams += ctx.client.get(sprintf("/extra-%d", i));
+        }
+        ctx.client.sendPing();
+
+        hash<RawHttp2StreamResult> r1 = ctx.client.readStream(ctx.s1, 10s);
+        assertEq(BodySize, r1.data_bytes, "stream 1 flushed completely during request burst");
+        assertTrue(r1.ended, "stream 1 ended cleanly");
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s), "flush op exited");
+
+        int limit = ctx.client.max_concurrent_streams ?? 100;
+        assertGt(0, limit, "server advertised positive SETTINGS_MAX_CONCURRENT_STREAMS");
+
+        # Drain any remaining RST_STREAM frames queued after stream 1's END_STREAM (the PING ACK may already have
+        # arrived during readStream(), so read any immediately available frames without waiting for new server reads).
+        while (ctx.client.isDataAvailable(200ms)) {
+            *hash<auto> f = ctx.client.readUntil(bool sub (hash<auto> frame) { return True; }, 1s);
+            if (!f) {
+                break;
+            }
+        }
+
+        int refused = 0;
+        foreach int sid in (extra_streams) {
+            if (exists ctx.client.resets{sid}) {
+                assertTrue(inlist(ctx.client.resets{sid}, (1, 7)),
+                    sprintf("excess stream %d refused with PROTOCOL_ERROR or REFUSED_STREAM (got %d)",
+                        sid, ctx.client.resets{sid}));
+                ++refused;
+            }
+        }
+        # Streams 1 and 2 were open when the burst arrived; at least (105 - (limit - 2)) streams must be refused
+        # (stream 1 may finish during the burst, freeing 1 slot, so at least 105 - (limit - 1) are refused).
+        assertGe(105 - (limit - 1), refused,
+            sprintf("excess streams refused under MAX_CONCURRENT_STREAMS=%d (refused=%d)", limit, refused));
+
+        # Resume h2op and verify an accepted extra stream (not one of the refused streams) is delivered immediately
+        ctx.srv_sock.submitHttp2Response(ctx.s2, 200, {"content-type": "text/plain"}, binary("ok2"));
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<SocketPollResultInfo> r_next = ctx.res_q.get(5s);
+        assertNothing(r_next.ex, sprintf("first queued stream delivered (ex=%y)", r_next.ex));
+        hash<auto> req_next = ctx.h2op.getOutput();
+        assertTrue(inlist(req_next.stream_id, extra_streams),
+            sprintf("queued stream %y belongs to the extra request burst", req_next.stream_id));
+        assertNothing(ctx.client.resets{req_next.stream_id},
+            sprintf("delivered stream %y was accepted, not refused", req_next.stream_id));
+    }
+
+    testProtocolErrorDuringFlushResumesCleanly() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
+        # Send a malformed SETTINGS ACK with non-empty payload (RFC 9113 §6.5 FRAME_SIZE_ERROR) while h2op is paused
+        # and the flush op is active, then send nothing more.
+        ctx.client.sendRaw(RawHttp2Client::frame(FrameSettings, FlagAck, 0, <000100000001>));
+
+        # Read until GOAWAY (or connection close) so the flush op can write GOAWAY and exit.
+        *hash<auto> goaway = ctx.client.readUntil(bool sub (hash<auto> f) {
+            return f.type == FrameGoaway;
+        }, 5s);
+        assertTrue(exists goaway || exists ctx.client.goaway_code,
+            "server sent GOAWAY for malformed SETTINGS ACK during flush");
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s), "flush op exited after protocol error");
+
+        # Resuming h2op must NOT hang: it must close/report the connection termination promptly.
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<SocketPollResultInfo> r_end = ctx.res_q.get(5s);
+        assertTrue(exists r_end.ex || ctx.h2op.isClosed() || ctx.h2op.hasError(),
+            sprintf("h2op terminated cleanly on resume after flush protocol error (ex=%y closed=%y hasError=%y)",
+                r_end.ex, ctx.h2op.isClosed(), ctx.h2op.hasError()));
+    }
+
+    testPeerCloseDuringFlushResumesCleanly() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
+        # Close the client socket while h2op is paused and the flush op is active.
+        ctx.client.close();
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s), "flush op exited after peer close");
+
+        # Resuming h2op must NOT hang: deferred peer EOF/error must close h2op and the server socket promptly.
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<SocketPollResultInfo> r_end = ctx.res_q.get(5s);
+        assertTrue(exists r_end.ex || ctx.h2op.isClosed() || ctx.h2op.hasError(),
+            sprintf("h2op terminated cleanly on resume after peer close during flush (ex=%y closed=%y hasError=%y)",
+                r_end.ex, ctx.h2op.isClosed(), ctx.h2op.hasError()));
+        assertFalse(ctx.srv_sock.isOpen(), "server socket was closed on resume after peer close during flush");
+        assertFalse(ctx.srv_sock.getKeepOpenOnPeerEof(), "keep_open_on_eof restored to False after flush");
+    }
+
+    testSendResponsePollOpDrainsInputWithSmallRecvBuffer() {
+        Socket listener();
+        on_exit try { listener.close(); } catch () {}
+        listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        listener.setAlpnProtocols(("h2",));
+        listener.bind("127.0.0.1:0");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_socket_set_rcvbuf", listener, 16384);
+        }
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        Queue accepted_q();
+        background sub () {
+            try {
+                Socket s = listener.acceptSSL(15s);
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    call_function("dbg_socket_set_rcvbuf", s, 16384);
+                }
+                accepted_q.push({"sock": s});
+            } catch (hash<ExceptionInfo> ex) {
+                accepted_q.push({"ex": ex});
+            }
+        }();
+
+        RawHttp2Client c(port);
+        on_exit try { c.close(); } catch () {}
+        hash<auto> acc = accepted_q.get(15s);
+        assertNothing(acc.ex, sprintf("server accepted TLS HTTP/2 connection (ex=%y)", acc.ex));
+        Socket srv_sock = acc.sock;
+        AsyncSocketIo::AsyncSocketIoController ctl = AsyncSocketIo::getGlobalAsyncIoController();
+        on_exit {
+            try { ctl.cancel(srv_sock); } catch () {}
+            try { srv_sock.close(); } catch () {}
+        }
+
+        HttpServerAsyncIo::Http2PollOperation h2op(srv_sock, True);
+        Queue<hash<SocketPollResultInfo>> res_q();
+        ctl.submit(<SocketPollOperationInfo>{
+            "sock": srv_sock,
+            "spop": h2op,
+            "owner": "h2-send-resp-9967",
+            "resultQueue": res_q,
+            "to": 30s,
+        });
+
+        int s1 = c.get("/big-send-op");
+        hash<SocketPollResultInfo> r_req1 = res_q.get(15s);
+        assertNothing(r_req1.ex, sprintf("stream 1 request received (ex=%y)", r_req1.ex));
+        assertEq(s1, h2op.getOutput().stream_id, "received stream 1 request");
+
+        # Drive SocketHttp2SendResponsePollOperation directly while no reader is active on srv_sock.
+        # With 16 KiB SO_RCVBUF, unread client WINDOW_UPDATE frames stall TCP writes unless
+        # SocketHttp2SendResponsePollOperation drains incoming frames via http2_flush_with_input() (qore#9967).
+        AbstractPollOperation<auto> send_op = srv_sock.startPollSendHttp2Response(s1, 200,
+            {"content-type": "application/octet-stream"}, big_body);
+        Queue<hash<SocketPollResultInfo>> send_q();
+        ctl.submit(<SocketPollOperationInfo>{
+            "sock": srv_sock,
+            "spop": send_op,
+            "owner": "h2-send-resp-9967",
+            "resultQueue": send_q,
+            "to": 180s,
+        });
+
+        hash<RawHttp2StreamResult> r1 = c.readStream(s1, 10s);
+        assertEq(BodySize, r1.data_bytes,
+            "SocketHttp2SendResponsePollOperation delivered full 64 MB body with small SO_RCVBUF");
+        assertTrue(r1.ended, "stream 1 ended cleanly");
+        assertNothing(r1.reset_code, "stream 1 was not reset");
+        hash<SocketPollResultInfo> r_send = send_q.get(30s);
+        assertNothing(r_send.ex, sprintf("send_op completed without error (ex=%y)", r_send.ex));
+    }
+
+    testUndispatchedPostBodyBoundedByStreamWindow() {
+        list<string> before_flush_keys = flushCacheKeys();
+
+        Socket listener();
+        on_exit try { listener.close(); } catch () {}
+        listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        listener.setAlpnProtocols(("h2",));
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        Queue accepted_q();
+        background sub () {
+            try {
+                Socket s = listener.acceptSSL(15s);
+                accepted_q.push({"sock": s});
+            } catch (hash<ExceptionInfo> ex) {
+                accepted_q.push({"ex": ex});
+            }
+        }();
+
+        RawHttp2Client c(port);
+        on_exit try { c.close(); } catch () {}
+        hash<auto> acc = accepted_q.get(15s);
+        assertNothing(acc.ex, sprintf("server accepted TLS HTTP/2 connection (ex=%y)", acc.ex));
+        Socket srv_sock = acc.sock;
+        AsyncSocketIo::AsyncSocketIoController ctl = AsyncSocketIo::getGlobalAsyncIoController();
+        on_exit {
+            try { ctl.cancel(srv_sock); } catch () {}
+            try { srv_sock.close(); } catch () {}
+        }
+
+        # Headers-only mode (second argument True) — the mode HttpServer uses
+        HttpServerAsyncIo::Http2PollOperation h2op(srv_sock, True);
+        Queue<hash<SocketPollResultInfo>> res_q();
+        code submit_h2 = sub () {
+            ctl.submit(<SocketPollOperationInfo>{
+                "sock": srv_sock,
+                "spop": h2op,
+                "owner": "h2-credit-9967",
+                "resultQueue": res_q,
+                "to": 30s,
+            });
+        };
+        submit_h2();
+
+        # 1. Stream 1 (/big) gets a 64 MB response
+        int s1 = c.get("/big");
+        hash<SocketPollResultInfo> r_req1 = res_q.get(15s);
+        assertNothing(r_req1.ex, sprintf("stream 1 request received (ex=%y)", r_req1.ex));
+        assertEq(s1, h2op.getOutput().stream_id, "received stream 1 request");
+        srv_sock.submitHttp2Response(s1, 200, {"content-type": "application/octet-stream"}, big_body);
+        h2op.continueReading();
+        submit_h2();
+        assertTrue(c.isDataAvailable(10s), "server wrote initial data for stream 1");
+
+        # 2. Stream 2 (POST /second) pauses h2op at REQUEST_READY while stream 1 is still flushing
+        int s2 = c.post("/second");
+        hash<SocketPollResultInfo> r_req2 = res_q.get(15s);
+        assertNothing(r_req2.ex, sprintf("stream 2 request received (ex=%y)", r_req2.ex));
+        assertEq(s2, h2op.getOutput().stream_id, "received stream 2 request");
+        *string flush_key = waitForNewFlushCacheKey(before_flush_keys, 5s);
+        assertTrue(exists flush_key, "flush op active while paused at REQUEST_READY");
+
+        # 3. Stream 3 (POST /third) is sent while paused (undispatched). Try to push up to 2 MiB of body data as
+        #    long as the server grants stream+connection credit while we drain stream 1's 64 MB response.
+        int s3 = c.post("/third");
+        int s3_total_body = 2 * 1024 * 1024;
+        int window = 65535;
+        int conn = 65535;
+        int initial_window = 65535;
+        int sent = 0;
+        int s1_got = 0;
+        bool s1_ended = False;
+        binary chunk = binary(strmul("b", 16384));
+        code push_s3 = sub () {
+            while (window >= 16384 && conn >= 16384 && sent < s3_total_body) {
+                bool is_last = (sent + 16384 >= s3_total_body);
+                c.sendData(s3, chunk, is_last);
+                sent += 16384;
+                window -= 16384;
+                conn -= 16384;
+            }
+        };
+        push_s3();
+        while (!s1_ended) {
+            *hash<auto> f = c.readUntil(bool sub (hash<auto> x) { return True; }, 10s);
+            if (!f) {
+                break;
+            }
+            if (f.type == FrameData && f.stream_id == s1) {
+                s1_got += f.payload.size();
+                if (f.flags & FlagEndStream) {
+                    s1_ended = True;
+                }
+            } else if (f.type == FrameSettings && !(f.flags & FlagAck)) {
+                for (int i = 0; i + 6 <= f.payload.size(); i += 6) {
+                    if (((f.payload[i] << 8) | f.payload[i + 1]) == 4) {
+                        initial_window = (f.payload[i + 2] << 24) | (f.payload[i + 3] << 16)
+                            | (f.payload[i + 4] << 8) | f.payload[i + 5];
+                        window += initial_window - 65535;
+                    }
+                }
+            } else if (f.type == FrameWindowUpdate) {
+                int inc = (f.payload[0] << 24) | (f.payload[1] << 16) | (f.payload[2] << 8) | f.payload[3];
+                if (f.stream_id == s3) {
+                    window += inc;
+                } else if (!f.stream_id) {
+                    conn += inc;
+                }
+            }
+            push_s3();
+        }
+
+        # Stream 1 finished all 64 MB (undispatched stream 3 did not stall the connection)
+        assertTrue(s1_ended, "stream 1 ended cleanly while stream 3 was paused");
+        assertEq(BodySize, s1_got, "all 64 MB of stream 1 arrived");
+        assertTrue(waitForCacheKeyAbsent(flush_key, 5s), "flush op exited");
+        # Stream 3's accepted bytes while paused MUST stay within its initial stream window (no premature credit)
+        assertLe(initial_window, sent,
+            sprintf("undispatched stream 3 body bounded by initial window (%d <= %d)", sent, initial_window));
+        assertLt(s3_total_body, sent,
+            sprintf("stream 3 paused before full 2 MiB body while undispatched (sent=%d)", sent));
+
+        # 4. Resume h2op, answer stream 2, dispatch stream 3, and verify the full 2 MiB body arrives whole!
+        srv_sock.submitHttp2Response(s2, 200, {"content-type": "text/plain"}, binary("ok2"));
+        h2op.continueReading();
+        submit_h2();
+        hash<SocketPollResultInfo> r_req3 = res_q.get(5s);
+        assertNothing(r_req3.ex, sprintf("stream 3 delivered on resume (ex=%y)", r_req3.ex));
+        assertEq(s3, h2op.getOutput().stream_id, "stream 3 dispatched on resume");
+
+        # Register stream queue for stream 3 (exact HttpServer streaming body path: drains buffered bytes and
+        # grants deferred stream credit so the client can send the rest of the 2 MiB body).
+        Queue body_stream_q();
+        h2op.registerStreamQueue(s3, body_stream_q);
+        h2op.continueReading();
+        submit_h2();
+
+        Queue body_q();
+        background sub () {
+            try {
+                int total = 0;
+                while (True) {
+                    auto item = body_stream_q.get(15s);
+                    if (!exists item) {
+                        break;
+                    }
+                    if (item.typeCode() == NT_BINARY) {
+                        total += item.size();
+                    }
+                }
+                body_q.push({"total": total});
+            } catch (hash<ExceptionInfo> ex) {
+                body_q.push({"ex": ex});
+            }
+        }();
+
+        # Client reads server WINDOW_UPDATEs for stream 3 and sends the rest of the 2 MiB body + END_STREAM
+        while (sent < s3_total_body) {
+            *hash<auto> f = c.readUntil(bool sub (hash<auto> x) { return True; }, 10s);
+            if (!f) {
+                break;
+            }
+            if (f.type == FrameWindowUpdate) {
+                int inc = (f.payload[0] << 24) | (f.payload[1] << 16) | (f.payload[2] << 8) | f.payload[3];
+                if (f.stream_id == s3) {
+                    window += inc;
+                } else if (!f.stream_id) {
+                    conn += inc;
+                }
+            }
+            push_s3();
+        }
+        hash<auto> body_res = body_q.get(15s);
+        assertNothing(body_res.ex, sprintf("server read stream 3 body cleanly (ex=%y)", body_res.ex));
+        assertEq(s3_total_body, body_res.total, "entire 2 MiB body of stream 3 arrived whole after resume");
+    }
+
+    testSendResponsePollOpHalfCloseClient() {
+        # Cleartext h2c: client sends request, server starts startPollSendHttp2Response() for 64 MB, and client
+        # half-closes its write side (shutdownWrite / TCP FIN) while the send op is active: the send op must keep
+        # the socket open via keep_open_on_eof (8e4f24ffa6), deliver all 64 MB, and restore keep_open_on_eof.
+        Socket listener();
+        on_exit try { listener.close(); } catch () {}
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        Queue accepted_q();
+        background sub () {
+            try {
+                Socket s = listener.accept(15s);
+                accepted_q.push({"sock": s});
+            } catch (hash<ExceptionInfo> ex) {
+                accepted_q.push({"ex": ex});
+            }
+        }();
+
+        RawHttp2Client c(port, False);
+        c.credit_data = False;
+        on_exit try { c.close(); } catch () {}
+        hash<auto> acc = accepted_q.get(15s);
+        assertNothing(acc.ex, sprintf("server accepted h2c connection (ex=%y)", acc.ex));
+        Socket srv_sock = acc.sock;
+        AsyncSocketIo::AsyncSocketIoController ctl = AsyncSocketIo::getGlobalAsyncIoController();
+        on_exit {
+            try { ctl.cancel(srv_sock); } catch () {}
+            try { srv_sock.close(); } catch () {}
+        }
+
+        HttpServerAsyncIo::Http2PollOperation h2op(srv_sock, True);
+        Queue<hash<SocketPollResultInfo>> res_q();
+        ctl.submit(<SocketPollOperationInfo>{
+            "sock": srv_sock,
+            "spop": h2op,
+            "owner": "h2-halfclose-9967",
+            "resultQueue": res_q,
+            "to": 30s,
+        });
+
+        # Complete the initial SETTINGS exchange before half-closing the client's write side
+        assertTrue(c.ping(5s), "initial SETTINGS exchange completed");
+        int s1 = c.get("/halfclose");
+        hash<SocketPollResultInfo> r_req1 = res_q.get(15s);
+        assertNothing(r_req1.ex, sprintf("stream 1 request received (ex=%y)", r_req1.ex));
+        assertEq(s1, h2op.getOutput().stream_id, "received stream 1 request");
+
+        AbstractPollOperation<auto> send_op = srv_sock.startPollSendHttp2Response(s1, 200,
+            {"content-type": "application/octet-stream"}, big_body);
+        Queue<hash<SocketPollResultInfo>> send_q();
+        ctl.submit(<SocketPollOperationInfo>{
+            "sock": srv_sock,
+            "spop": send_op,
+            "owner": "h2-halfclose-9967",
+            "resultQueue": send_q,
+            "to": 180s,
+        });
+
+        # Half-close the client's write side once send_op is actively writing (so send_op's own flush read sees EOF)
+        assertTrue(c.isDataAvailable(10s), "server wrote initial response data");
+        c.shutdownWrite();
+
+        hash<RawHttp2StreamResult> r1 = c.readStream(s1, 10s);
+        assertEq(BodySize, r1.data_bytes,
+            "startPollSendHttp2Response delivered full 64 MB response after client half-close");
+        assertTrue(r1.ended, "stream 1 ended cleanly after client half-close");
+        assertNothing(r1.reset_code, "stream 1 was not reset");
+        hash<SocketPollResultInfo> r_send = send_q.get(30s);
+        assertNothing(r_send.ex, sprintf("send_op completed cleanly after client half-close (ex=%y)", r_send.ex));
+        assertFalse(srv_sock.getKeepOpenOnPeerEof(), "keep_open_on_eof restored to False after send_op");
+    }
+
+    testSendResponsePollOpHalfCloseThenDisappears() {
+        # Client half-closes (shutdownWrite) while send_op is active and then closes its socket without reading:
+        # startPollSendHttp2Response() must fail promptly on write error, close the server socket, and restore
+        # keep_open_on_eof (no hang / no leaked descriptor).
+        Socket listener();
+        on_exit try { listener.close(); } catch () {}
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        Queue accepted_q();
+        background sub () {
+            try {
+                Socket s = listener.accept(15s);
+                accepted_q.push({"sock": s});
+            } catch (hash<ExceptionInfo> ex) {
+                accepted_q.push({"ex": ex});
+            }
+        }();
+
+        RawHttp2Client c(port, False);
+        c.credit_data = False;
+        on_exit try { c.close(); } catch () {}
+        hash<auto> acc = accepted_q.get(15s);
+        assertNothing(acc.ex, sprintf("server accepted h2c connection (ex=%y)", acc.ex));
+        Socket srv_sock = acc.sock;
+        AsyncSocketIo::AsyncSocketIoController ctl = AsyncSocketIo::getGlobalAsyncIoController();
+        on_exit {
+            try { ctl.cancel(srv_sock); } catch () {}
+            try { srv_sock.close(); } catch () {}
+        }
+
+        HttpServerAsyncIo::Http2PollOperation h2op(srv_sock, True);
+        Queue<hash<SocketPollResultInfo>> res_q();
+        ctl.submit(<SocketPollOperationInfo>{
+            "sock": srv_sock,
+            "spop": h2op,
+            "owner": "h2-halfclose-gone-9967",
+            "resultQueue": res_q,
+            "to": 30s,
+        });
+
+        assertTrue(c.ping(5s), "initial SETTINGS exchange completed");
+        int s1 = c.get("/halfclose-gone");
+        hash<SocketPollResultInfo> r_req1 = res_q.get(15s);
+        assertNothing(r_req1.ex, sprintf("stream 1 request received (ex=%y)", r_req1.ex));
+        assertEq(s1, h2op.getOutput().stream_id, "received stream 1 request");
+
+        AbstractPollOperation<auto> send_op = srv_sock.startPollSendHttp2Response(s1, 200,
+            {"content-type": "application/octet-stream"}, big_body);
+        Queue<hash<SocketPollResultInfo>> send_q();
+        ctl.submit(<SocketPollOperationInfo>{
+            "sock": srv_sock,
+            "spop": send_op,
+            "owner": "h2-halfclose-gone-9967",
+            "resultQueue": send_q,
+            "to": 30s,
+        });
+
+        # Half-close first, then disappear (close without draining 64 MB)
+        assertTrue(c.isDataAvailable(10s), "server wrote initial response data");
+        c.shutdownWrite();
+        c.close();
+
+        hash<SocketPollResultInfo> r_send = send_q.get(10s);
+        assertTrue(exists r_send.ex,
+            sprintf("send_op failed promptly when half-closed client disappeared (ex=%y)", r_send.ex));
+        assertFalse(srv_sock.getKeepOpenOnPeerEof(), "keep_open_on_eof restored to False after send_op error");
+
+        # Resuming h2op after the failed send must close the dead connection immediately
+        h2op.continueReading();
+        ctl.submit(<SocketPollOperationInfo>{
+            "sock": srv_sock,
+            "spop": h2op,
+            "owner": "h2-halfclose-gone-9967",
+            "resultQueue": res_q,
+            "to": 30s,
+        });
+        hash<SocketPollResultInfo> r_end = res_q.get(5s);
+        assertTrue(exists r_end.ex || h2op.isClosed() || h2op.hasError(),
+            sprintf("h2op closed dead connection on resume (ex=%y closed=%y hasError=%y)",
+                r_end.ex, h2op.isClosed(), h2op.hasError()));
+        assertFalse(srv_sock.isOpen(), "server socket was closed when h2op resumed");
     }
 
     testAbortByTrustedCodeStopsFlush() {

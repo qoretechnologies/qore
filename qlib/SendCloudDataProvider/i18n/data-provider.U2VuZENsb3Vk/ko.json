@@ -2592,8 +2592,32 @@
           "message": "소포 상태가 변경될 때 트리거"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.desc": {
-          "source": "Fires whenever the status of a SendCloud parcel changes. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "SendCloud 소포의 상태가 변경될 때마다 실행됩니다. 폴링 간격은 구성 가능하며, SendCloud API 제한을 준수하기 위해 최소 간격이 적용됩니다."
+          "source": "Fires whenever the status of a SendCloud parcel changes. A parcel that is seen for the first time is only noted. A parcel whose time of change cannot be read is left out and logged. An event that was not completely delivered before a restart comes again. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "SendCloud 소포의 상태가 변경될 때마다 실행됩니다. 처음 발견된 소포는 기록만 합니다. 변경 시간을 읽을 수 없는 소포는 제외되고 로그에 기록됩니다. 다시 시작하기 전에 완전히 전달되지 않은 이벤트는 다시 전달됩니다. 폴링 간격은 구성 가능하며, SendCloud API 제한을 준수하기 위해 최소 간격이 적용됩니다."
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "폴링 간격(초 단위, 최소 `30`, 기본값 `60`)"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "시작일"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events at or after this date",
+          "message": "이 날짜부터의 이벤트만 알립니다"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.display_name": {
           "source": "Return updated",
@@ -2604,8 +2628,20 @@
           "message": "반품이 생성되거나 업데이트될 때 트리거"
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.desc": {
-          "source": "Fires whenever a return record is created or updated in SendCloud. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "SendCloud에서 반품 레코드가 생성되거나 업데이트될 때마다 실행됩니다. 폴링 간격은 구성 가능하며, SendCloud API 제한을 준수하기 위해 최소 간격이 적용됩니다."
+          "source": "Fires whenever a return is created in SendCloud, or its status, delivery or refund changes. The returns that are there at the first look are not reported; at most 10,000 returns can be watched. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "SendCloud에서 반품이 생성되거나 반품의 상태, 배송 또는 환불이 변경될 때마다 실행됩니다. 첫 조회 시 이미 있는 반품은 알리지 않으며, 최대 10,000개의 반품을 감시할 수 있습니다. 폴링 간격은 구성 가능하며, SendCloud API 제한을 준수하기 위해 최소 간격이 적용됩니다."
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "폴링 간격(초 단위, 최소 `30`, 기본값 `60`)"
         }
       }
     }

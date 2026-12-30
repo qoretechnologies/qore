@@ -1,0 +1,110 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class SwitchCaseObjectReleaseTest
+
+/** Tests when the objects that the values of switch cases hold are destroyed: once, when the Program is deleted, while
+    its code can still run, and not before the variables that hold them too are released.
+*/
+class SwitchCaseObjectReleaseTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string script;
+
+        TmpDir tmp("qore-switch-case-object-release-");
+
+        const ExpectedOutput = "made
+list: 0
+destroyed
+list: ended
+made
+hash: 0
+destroyed
+hash: ended
+made
+operator: 0
+destroyed
+operator: ended
+made
+method: 0
+destroyed
+method: ended
+made
+constant: [0, 1]
+destroyed
+constant: ended
+made
+constant in a list: [0, 1]
+destroyed
+constant in a list: ended
+made
+variable: [0, \"K\"]
+object of a constant destroyed
+destroyed
+variable: ended
+made
+closure: 0
+destroyed
+closure: ended
+made
+again: 0
+destroyed
+again: 0
+again: ended
+made
+two parses: 0
+destroyed
+two parses: ended
+made
+no match
+top level: run
+destroyed
+top level: ended
+";
+    }
+
+    constructor() : QUnit::Test("release of the objects of switch case values", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        script = get_script_dir() + "/switch-case-object-release.q";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase(mode, sub () {
+                check(execution_mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, execution_mode, script));
+            });
+        }
+        addTestCase("compiled", \testAot());
+
+        set_return_value(main());
+    }
+
+    private check(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(ExpectedOutput, r.stdout, label);
+    }
+
+    testAot() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = tmp.path + "/compiled";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin, bin,
+            script));
+        assertEq(0, r.rc, sprintf("compiled: %s", r.out));
+        check("compiled", bin + " -b");
+    }
+}

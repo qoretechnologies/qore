@@ -158,6 +158,9 @@ typedef std::vector<int> sig_vec_t;
 //! the isRestricting() methods of QoreNetworkSecurityManager and QoreFilesystemSecurityManager
 #define _QORE_HAS_SANDBOX_RESTRICTS_API 1
 
+//! defined for QoreSandboxManager::setCPUPeriodLimit() and getCPUPeriodLimit() (qore#10150)
+#define _QORE_HAS_SANDBOX_CPU_PERIOD_LIMIT 1
+
 //! defined for QoreClass::finalizeBuiltinWithoutRegistration(), which completes the members of the subclasses of a
 //! builtin class that is not registered in a namespace (qore#7701)
 #define _QORE_HAS_QORECLASS_FINALIZE_WITHOUT_REGISTRATION 1
@@ -341,12 +344,18 @@ struct QoreFormatBounds {
 
     //! the maximum number of elements expanded in any single container; 0 means unlimited
     size_t max_elements = 128;
+
+    //! if true, a container referenced more than once is expanded each time, without anchors and aliases
+    /** the output is then the same as that of the standard formatting functions as long as no bound is reached;
+        \a max_bytes should be set, as it is what bounds the cost of formatting a densely-shared value
+    */
+    bool expand_shared = false;
 };
 
 //! formats a value in the format given by the format offset, subject to the bounds given
 /** containers referenced more than once (including recursive references) are expanded only once and are rendered
     with a YAML anchor (ex: \c "&1 {...}"); further references to the same container are rendered as YAML aliases
-    (ex: \c "*1")
+    (ex: \c "*1"), unless \a expand_shared is set in the bounds
 
     @param val the value to format
     @param foff the format offset; one of \c FMT_NONE, \c FMT_NORMAL, \c FMT_YAML_SHORT, or \c FMT_YAML_LONG, or
@@ -1490,11 +1499,15 @@ DLLEXPORT size_t q_thread_stack_remaining();
 DLLEXPORT size_t q_thread_stack_used();
 
 //! Checks if the current thread's stack has exceeded its limit
-/** @param xsink if the stack limit has been exceeded, a \c STACK-LIMIT-EXCEEDED exception is raised here
+/** Code that calls itself for each list, hash or object in a value must call this function for each of them: it also
+    checks if a limit of the sandbox that governs the thread has been reached.  No other check is needed for that.
 
-    @return 0 if OK, -1 if the stack limit has been exceeded (exception raised)
+    @param xsink the exception is raised here: \c STACK-LIMIT-EXCEEDED, or that of the limit (\c SANDBOX-TIMEOUT,
+    \c SANDBOX-MEMORY-LIMIT, \c PROGRAM-INTERRUPTED)
 
-    @note this function does nothing if the Qore library was not compiled with stack management support
+    @return 0 if OK, -1 if an exception was raised
+
+    @note the stack is not checked if the Qore library was not compiled with stack management support
 
     @since %Qore 3.0
 */

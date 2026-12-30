@@ -27,15 +27,15 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) InsightlyRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 
 module InsightlyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.5";
     desc = "User module providing a data provider API for Insightly CRM";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1000,6 +1000,9 @@ module InsightlyDataProvider {
             "desc": "Fires when a new contact is created in Insightly",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InsightlyEventsDataProvider::ChildMap{EVENT_NEW_CONTACT},
+                InsightlyEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -1012,6 +1015,9 @@ module InsightlyDataProvider {
             "desc": "Fires when a new organisation is created in Insightly",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ORGANISATION,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InsightlyEventsDataProvider::ChildMap{EVENT_NEW_ORGANISATION},
+                InsightlyEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -1024,6 +1030,9 @@ module InsightlyDataProvider {
             "desc": "Fires when a new lead is created in Insightly",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_LEAD,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InsightlyEventsDataProvider::ChildMap{EVENT_NEW_LEAD},
+                InsightlyEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -1036,6 +1045,9 @@ module InsightlyDataProvider {
             "desc": "Fires when a new opportunity is created in Insightly",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_OPPORTUNITY,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InsightlyEventsDataProvider::ChildMap{EVENT_NEW_OPPORTUNITY},
+                InsightlyEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -1048,6 +1060,9 @@ module InsightlyDataProvider {
             "desc": "Fires when a new task is created in Insightly",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_TASK,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InsightlyEventsDataProvider::ChildMap{EVENT_NEW_TASK},
+                InsightlyEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -1066,6 +1081,37 @@ module InsightlyDataProvider {
     All the public symbols in the module are defined in the InsightlyDataProvider namespace.
 
     @section insightlydataproviderrelnotes Release Notes
+
+    @subsection insightlydataproviderv1_4 InsightlyDataProvider v1.4
+    - the description of the search option \c updated_after_utc, which is now called "Updated after", says that a time
+      without a time zone is in the server's time zone
+    - the start date, the end date and the reminder date of a calendar event and the reminder date of a task are sent in
+      the form that Insightly documents, in UTC (\c "2026-07-01 08:30:00"); before, they were sent with the offset of
+      their time zone.  Their descriptions say that a time without a time zone is in the server's time zone
+    - the dates in the fields whose names end in \c _UTC have their time zone in the answers of the actions and in the
+      events of all triggers: \c "2026-07-01T08:30:00Z", before \c "2026-07-01 08:30:00".  A date that an automation
+      passes on to another action keeps its moment also if the server's time zone is not UTC.  An automation that
+      compares this text, cuts parts out of it, or adds a time zone or hours to it has to be checked.  A custom date
+      field is returned as before, without a time zone; Insightly documents that it is in UTC.  "Make an API call"
+      returns the answer as Insightly sends it
+
+    @subsection insightlydataproviderv1_3 InsightlyDataProvider v1.3
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
+    - the events have the option \c start_date, which they read before but did not declare
+    - the events report new records again: they looked for the time of the creation in a field that the records do not
+      have, and so reported nothing
+    - the search option \c updated_after_utc is converted to UTC; before, a time with another time zone was sent as if
+      it were in UTC
+    - the triggers for new records read the date from \c DATE_CREATED_UTC; before, they reported nothing.  All pages of
+      the list are read, and a record is reported a minute after it was created at the earliest.
+      A trigger that has reported nothing so far starts at the time of the update; older records are not reported
+    - if the search for changed records fails, the error is logged and the next look repeats it.  The list without a
+      date is read only if Insightly refuses the search (HTTP 400 or 404); before, it was read after every error.  A
+      list that does not end is given up after 10,000 pages
+    - dates are sent to Insightly in UTC; before, a date of another time zone was sent without a conversion.  A date
+      without a time zone is a date of the server's time zone
 
     @subsection insightlydataproviderv1_2 InsightlyDataProvider v1.2
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

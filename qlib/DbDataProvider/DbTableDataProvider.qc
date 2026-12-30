@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DbTableDataProvider class definition
 
-/** DbTableDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* DbTableDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -557,11 +557,14 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         @return the search condition to give to the table
 
         @throw INVALID-FIELD a key of a SqlUtil where clause names no field of the table
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
+        (@ref dpql_levels, @ref dpql_places) (since DbDataProvider 2.24)
 
         @since DbDataProvider 2.5
     */
     *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
         if (DbTableReadHelper::isSqlUtilWhere(where_cond)) {
+            DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", where_cond);
             return DbTableReadHelper::processSqlUtilWhere(getName(),
                 DbTableReadHelper::getSearchRecordType(table, search_options), where_cond);
         }
@@ -575,9 +578,12 @@ public class DbTableDataProvider inherits DbDataProviderBase {
         @param search_options the search options after processing by validateSearchOptions()
 
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
+        (@ref dpql_levels, @ref dpql_places) (since DbDataProvider 2.24)
     */
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
         if (DbTableReadHelper::isSqlUtilWhere(where_cond)) {
+            DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", where_cond);
             DbTableReadHelper::checkSqlUtilMutationWhere(
                 DbTableReadHelper::getSearchRecordType(table, search_options), where_cond, table);
             return;
@@ -1071,10 +1077,12 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
             rows = table.update(set, where_cond);
         } catch (hash<ExceptionInfo> ex) {
             sp.rollback();
+            trans.setUndone();
             rethrow;
         }
         if (rows > 1) {
             sp.rollback();
+            trans.setUndone();
             throw "UPDATE-SINGLE-RECORD-ERROR", sprintf("%d records matched; the update has been rolled back; "
                 "search args: %y (set: %y)", rows, search_options, set);
         }
@@ -1106,10 +1114,12 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
                 rows = table.update(set, where_cond);
             } catch (hash<ExceptionInfo> ex) {
                 sp.rollback();
+                trans.setUndone();
                 rethrow;
             }
             if (rows > max_records) {
                 sp.rollback();
+                trans.setUndone();
                 throw "MAX-RECORDS-EXCEEDED", sprintf("The maximum number of records (max_records = %d) has been "
                     "exceeded by an update affecting %d records; the update has been rolled back", max_records, rows);
             }
@@ -1145,10 +1155,12 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
                 rows = table.del(where_cond);
             } catch (hash<ExceptionInfo> ex) {
                 sp.rollback();
+                trans.setUndone();
                 rethrow;
             }
             if (rows > max_records) {
                 sp.rollback();
+                trans.setUndone();
                 throw "MAX-RECORDS-EXCEEDED", sprintf("The maximum number of records (max_records = %d) has been "
                     "exceeded by a delete affecting %d records; the delete has been rolled back", max_records, rows);
             }
@@ -1260,17 +1272,7 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
     private:internal execDdlSql(list<auto> sqll) {
         AbstractDatasource ds = table.getDatasource();
         {
-            bool in_trans = ds.currentThreadInTransaction();
-            on_error {
-                if (!in_trans) {
-                    ds.rollback();
-                }
-            }
-            on_success {
-                if (!in_trans) {
-                    ds.commit();
-                }
-            }
+            DbOperationTransactionHelper trans(ds);
             # execute alignment
             string sql;
             on_error {

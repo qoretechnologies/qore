@@ -612,8 +612,8 @@
           "message": "양식에 새 제출이 접수될 때 트리거"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXN1Ym1pc3Npb24.desc": {
-          "source": "Fires when a new submission is received on a form via the JotForm UI.\n\n**Note:** This trigger only works for submissions made through the form UI, not for API-created submissions. This is a JotForm platform limitation.",
-          "message": "JotForm UI를 통해 양식에 새 제출이 접수될 때 실행됩니다.\n\n**참고:** 이 트리거는 API로 생성된 제출이 아닌 양식 UI를 통해 이루어진 제출에 대해서만 작동합니다. 이는 JotForm 플랫폼의 제한 사항입니다."
+          "source": "Fires when a new submission is received on a form via the JotForm UI.\n\n**Note:** This trigger only works for submissions made through the form UI, not for API-created submissions. This is a JotForm platform limitation. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "JotForm UI를 통해 양식에 새 제출이 접수될 때 실행됩니다.\n\n**참고:** 이 트리거는 API로 생성된 제출이 아닌 양식 UI를 통해 이루어진 제출에 대해서만 작동합니다. 이는 JotForm 플랫폼의 제한 사항입니다. 이 서비스는 전송에 서명하지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Sm90Rm9ybQ.action.bmV3LXN1Ym1pc3Npb24.option.Zm9ybUlE.display_name": {
           "source": "Form",
@@ -632,12 +632,12 @@
           "message": "새 결제"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.short_desc": {
-          "source": "Trigger when a payment is received",
-          "message": "결제가 수신될 때 트리거"
+          "source": "Trigger when a form is submitted with a payment",
+          "message": "결제가 포함된 양식이 제출되면 트리거됩니다"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.desc": {
-          "source": "Fires when a payment is completed on a form with payment integration.\n\n**Note:** This trigger only works for payments made through the form UI.",
-          "message": "결제 연동이 설정된 양식에서 결제가 완료될 때 실행됩니다.\n\n**참고:** 이 트리거는 양식 UI를 통해 이루어진 결제에 대해서만 작동합니다."
+          "source": "Fires when a form with payment integration is submitted with a payment.\n\n**Note:** This trigger only works for payments made through the form UI. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "결제 연동이 설정된 양식이 결제와 함께 제출될 때 실행됩니다.\n\n**참고:** 이 트리거는 양식 UI를 통해 이루어진 결제에 대해서만 작동합니다. 이 서비스는 전송에 서명하지 않습니다. 전송을 받는 주소는 무작위이며 시작할 때마다 새로 만들어집니다."
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.option.Zm9ybUlE.display_name": {
           "source": "Form",

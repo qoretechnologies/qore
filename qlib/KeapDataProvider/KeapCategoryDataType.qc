@@ -31,7 +31,7 @@ public class KeapCategoryDataType inherits HashDataType {
         #! Field definitions for tag categories
         const Fields = {
             "id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Category ID",
                 "short_desc": "The category ID",
                 "desc": "The unique identifier of the tag category",

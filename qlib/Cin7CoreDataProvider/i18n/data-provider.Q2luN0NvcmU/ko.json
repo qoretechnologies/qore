@@ -2139,6 +2139,18 @@
           "source": "The state, province, or region",
           "message": "주, 성 또는 지역"
         },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.display_name": {
+          "source": "External ID",
+          "message": "외부 ID"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.short_desc": {
+          "source": "Your own ID for this sale",
+          "message": "이 판매에 대한 자체 ID"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.desc": {
+          "source": "Your own ID for this sale, such as the number of the order in your shop. With it, starting the step again does not make a second sale: a sale that has this ID and no products yet gets its products, and a complete one ends the step with an error that names it",
+          "message": "이 판매에 대한 자체 ID(예: 상점의 주문 번호). 이 ID를 사용하면 단계를 다시 시작해도 두 번째 판매가 만들어지지 않습니다. 이 ID가 있고 아직 제품이 없는 판매에는 제품이 추가되고, 완성된 판매가 있으면 해당 판매를 알려 주는 오류로 단계가 끝납니다"
+        },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
           "source": "Order date",
           "message": "주문 날짜"
@@ -2160,8 +2172,8 @@
           "message": "요청 배송 날짜"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.desc": {
-          "source": "Date by which the order must be delivered",
-          "message": "주문이 배송되어야 하는 기한 날짜"
+          "source": "Date by which the order must be delivered. Cin7 Core does not take it here, so it is not sent; use the ship by date",
+          "message": "주문이 배송되어야 하는 기한 날짜. Cin7 Core는 여기에서 이 값을 받지 않으므로 전송되지 않습니다. \"발송 기한\"을 사용하세요"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcEJ5.display_name": {
           "source": "Ship by",
@@ -2184,8 +2196,8 @@
           "message": "창고 위치"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for the sale",
-          "message": "판매 창고 위치"
+          "source": "The name of the warehouse location for the sale (required)",
+          "message": "판매 창고 위치의 이름(필수)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.Q3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -2196,8 +2208,8 @@
           "message": "통화 코드"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.Q3VycmVuY3k.desc": {
-          "source": "Three-letter ISO currency code",
-          "message": "3자리 ISO 통화 코드"
+          "source": "Three-letter ISO currency code. Cin7 Core takes the currency from the customer: if it is another one, the step ends with an error before the products are added",
+          "message": "3자리 ISO 통화 코드. Cin7 Core는 고객의 통화를 사용합니다. 다른 통화이면 제품이 추가되기 전에 단계가 오류로 끝납니다"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.display_name": {
           "source": "Tax rule",
@@ -2208,8 +2220,8 @@
           "message": "세금 규칙"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.desc": {
-          "source": "Tax rule to apply",
-          "message": "적용할 세금 규칙"
+          "source": "Tax rule to apply; also used for each line without its own tax rule",
+          "message": "적용할 세금 규칙. 자체 세금 규칙이 없는 각 줄에도 사용됩니다"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4SW5jbHVzaXZl.display_name": {
           "source": "Tax inclusive",
@@ -2352,8 +2364,20 @@
           "message": "세금 금액"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4.desc": {
-          "source": "Tax amount for this line",
-          "message": "이 줄에 대한 세금 금액"
+          "source": "Tax amount for this line; enter 0 if there is none",
+          "message": "이 줄에 대한 세금 금액. 세금이 없으면 0을 입력하세요"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "세금 규칙"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this line",
+          "message": "이 줄의 세금 규칙"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this line; if it is empty, the tax rule of the sale is used",
+          "message": "이 줄에 적용할 세금 규칙. 비어 있으면 판매의 세금 규칙이 사용됩니다"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -2400,8 +2424,8 @@
           "message": "기존 판매 주문 업데이트"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.desc": {
-          "source": "Update an existing sale order in Cin7Core.",
-          "message": "Cin7Core에서 기존 판매 주문을 업데이트합니다."
+          "source": "Update an existing sale order in Cin7Core. The step reads the sale and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "Cin7Core에서 기존 판매 주문을 업데이트합니다. 이 단계는 판매를 읽은 다음 쓰므로, 그 사이에 다른 사람이 변경한 내용이 손실될 수 있습니다."
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SUQ.display_name": {
           "source": "Sale ID",
@@ -2424,8 +2448,8 @@
           "message": "고객 이름"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VzdG9tZXI.desc": {
-          "source": "The customer name for this sale",
-          "message": "이 판매의 고객 이름"
+          "source": "The customer name for this sale. With another customer, the contact, the addresses and the account of the one until now are not kept",
+          "message": "이 판매의 고객 이름. 다른 고객을 지정하면 이전 고객의 연락처, 주소 및 계정은 유지되지 않습니다"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
           "source": "Sale order date",
@@ -2460,8 +2484,8 @@
           "message": "요청 기한 날짜"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.desc": {
-          "source": "The date by which the customer requires the order",
-          "message": "고객이 주문을 필요로 하는 날짜"
+          "source": "The date by which the customer requires the order. Cin7 Core does not take it here, so it is not sent; use the ship by date",
+          "message": "고객이 주문을 필요로 하는 날짜. Cin7 Core는 여기에서 이 값을 받지 않으므로 전송되지 않습니다. \"발송 기한\"을 사용하세요"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TG9jYXRpb24.display_name": {
           "source": "Location",
@@ -2472,8 +2496,8 @@
           "message": "창고 위치"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for this sale",
-          "message": "이 판매에 대한 창고 위치"
+          "source": "The name of the warehouse location for this sale",
+          "message": "이 판매에 대한 창고 위치의 이름"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.display_name": {
           "source": "Status",
@@ -2484,8 +2508,16 @@
           "message": "판매 상태"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.desc": {
-          "source": "The current status of the sale",
-          "message": "판매의 현재 상태"
+          "source": "The status of the order: `Draft` or `Authorised`. To void the sale, use \"Delete sale\". An order that already has products, like that of a sale that \"Create sale\" made with lines, cannot get a status here: authorise it in Cin7 Core",
+          "message": "주문의 상태: `Draft` 또는 `Authorised`. 판매를 무효화하려면 \"판매 삭제\"를 사용하세요. \"판매 생성\"에서 품목과 함께 만든 판매처럼 이미 제품이 있는 주문에는 여기에서 상태를 설정할 수 없습니다. Cin7 Core에서 승인하세요"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.allowed-value.c3RyaW5nOkRyYWZ0.desc": {
+          "source": "Draft order",
+          "message": "초안 주문"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.allowed-value.c3RyaW5nOkF1dGhvcmlzZWQ.desc": {
+          "source": "Authorised order",
+          "message": "승인된 주문"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -2496,8 +2528,8 @@
           "message": "통화 코드"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3k.desc": {
-          "source": "The currency code for this sale (e.g., USD, EUR)",
-          "message": "이 판매의 통화 코드(예: USD, EUR)"
+          "source": "The currency code for this sale (e.g., USD, EUR). Cin7 Core takes the currency from the customer: if it is another one, the step ends with an error",
+          "message": "이 판매의 통화 코드(예: USD, EUR). Cin7 Core는 고객의 통화를 사용합니다. 다른 통화이면 단계가 오류로 끝납니다"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3lSYXRl.display_name": {
           "source": "Currency rate",
@@ -2534,6 +2566,14 @@
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.desc": {
           "source": "How taxes should be calculated (Inclusive, Exclusive)",
           "message": "세금 계산 방식(Inclusive, Exclusive)"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.allowed-value.c3RyaW5nOkluY2x1c2l2ZQ.desc": {
+          "source": "The prices include the tax",
+          "message": "가격에 세금이 포함됩니다"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.allowed-value.c3RyaW5nOkV4Y2x1c2l2ZQ.desc": {
+          "source": "The tax is added to the prices",
+          "message": "세금이 가격에 더해집니다"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGVybXM.display_name": {
           "source": "Terms",
@@ -2772,8 +2812,8 @@
           "message": "내부 코멘트"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SW50ZXJuYWxDb21tZW50cw.desc": {
-          "source": "Internal notes not visible to customer",
-          "message": "고객에게 표시되지 않는 내부 메모"
+          "source": "Internal notes not visible to customer. Cin7 Core has no such field, so they are not sent",
+          "message": "고객에게 표시되지 않는 내부 메모. Cin7 Core에는 이런 필드가 없으므로 전송되지 않습니다"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q2Fycmllcg.display_name": {
           "source": "Carrier",
@@ -2808,8 +2848,8 @@
           "message": "품목"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.desc": {
-          "source": "The line items for this sale",
-          "message": "이 판매에 대한 품목 목록"
+          "source": "The line items for this sale, if its order has no products and charges yet. Otherwise the step ends with an error and changes nothing: change the order in Cin7 Core",
+          "message": "이 판매의 품목입니다(주문에 아직 제품과 요금이 없는 경우). 그렇지 않으면 단계가 오류로 끝나고 아무것도 변경하지 않습니다. 주문은 Cin7 Core에서 변경하세요"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.Q29tbWVudA.display_name": {
           "source": "Comment",
@@ -2904,8 +2944,20 @@
           "message": "세금 금액"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4.desc": {
-          "source": "Tax amount for this line",
-          "message": "이 줄에 대한 세금 금액"
+          "source": "Tax amount for this line; enter 0 if there is none",
+          "message": "이 줄에 대한 세금 금액. 세금이 없으면 0을 입력하세요"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "세금 규칙"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this line",
+          "message": "이 줄의 세금 규칙"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this line; if it is empty, the tax rule of the sale is used",
+          "message": "이 줄에 적용할 세금 규칙. 비어 있으면 판매의 세금 규칙이 사용됩니다"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -2928,8 +2980,8 @@
           "message": "추가 비용"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.desc": {
-          "source": "Additional charges for this sale",
-          "message": "이 판매에 대한 추가 비용"
+          "source": "Additional charges for this sale, if its order has no products and charges yet. Otherwise the step ends with an error and changes nothing: change the order in Cin7 Core",
+          "message": "이 판매의 추가 요금입니다(주문에 아직 제품과 요금이 없는 경우). 그렇지 않으면 단계가 오류로 끝나고 아무것도 변경하지 않습니다. 주문은 Cin7 Core에서 변경하세요"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.RGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -2976,8 +3028,20 @@
           "message": "세금 금액"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4.desc": {
-          "source": "The tax amount for this charge",
-          "message": "이 청구에 대한 세금 금액"
+          "source": "The tax amount for this charge; enter 0 if there is none",
+          "message": "이 비용에 대한 세금 금액. 세금이 없으면 0을 입력하세요"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "세금 규칙"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this charge",
+          "message": "이 비용의 세금 규칙"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this charge; if it is empty, the tax rule of the sale is used",
+          "message": "이 비용에 적용할 세금 규칙. 비어 있으면 판매의 세금 규칙이 사용됩니다"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -3000,8 +3064,8 @@
           "message": "판매 주문 삭제(무효화)"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXNhbGU.desc": {
-          "source": "Delete or void a sale order in Cin7Core.",
-          "message": "Cin7Core에서 판매 주문을 삭제하거나 무효화합니다."
+          "source": "Void a sale order in Cin7Core. The sale is not removed: it stays visible in Cin7Core as voided.",
+          "message": "Cin7Core에서 판매 주문을 무효화합니다. 판매는 제거되지 않으며 Cin7Core에 무효로 계속 표시됩니다."
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXNhbGU.option.SUQ.display_name": {
           "source": "Sale ID",
@@ -3051,6 +3115,18 @@
           "source": "The GUID of the sale to add the payment to (required)",
           "message": "결제를 추가할 판매의 GUID(필수)"
         },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.display_name": {
+          "source": "Invoice number",
+          "message": "송장 번호"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.short_desc": {
+          "source": "Number of the paid invoice",
+          "message": "결제되는 송장의 번호"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.desc": {
+          "source": "The number of the invoice that is paid. If it is empty, the only authorised invoice of the sale is used; if there is none or several, the step ends with an error and adds no payment",
+          "message": "결제되는 송장의 번호. 비어 있으면 판매의 유일한 승인된 송장이 사용됩니다. 없거나 여러 개이면 단계가 오류로 끝나고 결제가 추가되지 않습니다"
+        },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UmVmZXJlbmNl.display_name": {
           "source": "Reference",
           "message": "참조"
@@ -3096,8 +3172,8 @@
           "message": "결제 수단"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.desc": {
-          "source": "The method of payment",
-          "message": "결제 수단"
+          "source": "The method of payment. Cin7 Core does not take it, so it is not sent; use the reference",
+          "message": "결제 수단. Cin7 Core는 이 값을 받지 않으므로 전송되지 않습니다. 참조를 사용하세요"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.QWNjb3VudA.display_name": {
           "source": "Account",
@@ -3108,8 +3184,8 @@
           "message": "결제 계정"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.QWNjb3VudA.desc": {
-          "source": "The account to record the payment to",
-          "message": "결제를 기록할 계정"
+          "source": "The account to record the payment to (required)",
+          "message": "결제를 기록할 계정(필수)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.display_name": {
           "source": "Update sale payment",
@@ -3120,8 +3196,8 @@
           "message": "기존 결제 업데이트"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.desc": {
-          "source": "Update an existing payment on a sale order.",
-          "message": "판매 주문의 기존 결제를 업데이트합니다."
+          "source": "Update an existing payment on a sale order. The step reads the payment and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "판매 주문의 기존 결제를 업데이트합니다. 이 단계는 결제를 읽은 다음 쓰므로, 그 사이에 다른 사람이 변경한 내용이 손실될 수 있습니다."
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.SUQ.display_name": {
           "source": "Payment ID",
@@ -3192,8 +3268,8 @@
           "message": "결제 수단"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.desc": {
-          "source": "The method of payment (e.g., Cash, Credit Card, Bank Transfer)",
-          "message": "결제 수단(예: Cash, Credit Card, Bank Transfer)"
+          "source": "The method of payment (e.g., Cash, Credit Card, Bank Transfer). Cin7 Core does not take it, so it is not sent; use the reference",
+          "message": "결제 수단(예: Cash, Credit Card, Bank Transfer). Cin7 Core는 이 값을 받지 않으므로 전송되지 않습니다. 참조를 사용하세요"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UmVmZXJlbmNl.display_name": {
           "source": "Reference",
@@ -3336,8 +3412,8 @@
           "message": "판매에 포장/피킹 레코드 추가"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.desc": {
-          "source": "Create a pack or pick task for fulfilling a sale order.",
-          "message": "판매 주문을 이행하기 위한 포장 또는 피킹 작업을 생성합니다."
+          "source": "Create a pack or pick task for fulfilling a sale order. Each run adds the lines again. The pack is a draft unless another status is chosen, and only an authorised pack can be shipped.",
+          "message": "판매 주문을 이행하기 위한 포장 또는 피킹 작업을 생성합니다. 실행할 때마다 줄이 다시 추가됩니다. 다른 상태를 선택하지 않으면 포장은 초안이며, 승인된 포장만 배송할 수 있습니다."
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U2FsZUlE.display_name": {
           "source": "Sale ID",
@@ -3350,6 +3426,46 @@
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U2FsZUlE.desc": {
           "source": "The unique identifier (GUID) of the sale",
           "message": "판매의 고유 식별자(GUID)"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.display_name": {
+          "source": "Task ID",
+          "message": "작업 ID"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.short_desc": {
+          "source": "Fulfilment task ID",
+          "message": "이행 작업 ID"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.desc": {
+          "source": "The fulfilment that is packed. If it is empty, the only fulfilment of the sale is used; if there are several, the step ends with an error that lists them",
+          "message": "포장되는 이행. 비어 있으면 판매의 유일한 이행이 사용됩니다. 여러 개이면 해당 이행을 나열하는 오류로 단계가 끝납니다"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "상태"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.short_desc": {
+          "source": "Status of the pack",
+          "message": "포장 상태"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.desc": {
+          "source": "The status of the pack; a draft can still be changed in Cin7 Core",
+          "message": "포장의 상태. 초안은 Cin7 Core에서 아직 변경할 수 있습니다"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "초안"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft",
+          "message": "초안"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.display_name": {
+          "source": "Authorised",
+          "message": "승인됨"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.desc": {
+          "source": "Authorised: the packing is finished",
+          "message": "승인됨: 포장이 완료되었습니다"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.display_name": {
           "source": "Lines",
@@ -3384,8 +3500,8 @@
           "message": "BIN 위치"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "창고 내 박스 위치"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "창고 내 보관 위치. Cin7 Core는 여기에서 이 값을 받지 않으므로 전송되지 않습니다"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.Qm94.display_name": {
           "source": "Box",
@@ -3468,8 +3584,8 @@
           "message": "포장 메모"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TWVtbw.desc": {
-          "source": "Notes or memo for the pack operation",
-          "message": "포장 작업에 대한 메모 또는 참고 사항"
+          "source": "Notes or memo for the pack operation. Cin7 Core does not take it, so it is not sent",
+          "message": "포장 작업에 대한 메모 또는 참고 사항. Cin7 Core는 이 값을 받지 않으므로 전송되지 않습니다"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.display_name": {
           "source": "Pick date",
@@ -3480,8 +3596,8 @@
           "message": "피킹 날짜"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.desc": {
-          "source": "The date the items were picked",
-          "message": "품목을 피킹한 날짜"
+          "source": "The date the items were picked. Cin7 Core does not take it, so it is not sent",
+          "message": "품목을 피킹한 날짜. Cin7 Core는 이 값을 받지 않으므로 전송되지 않습니다"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TG9jYXRpb24.display_name": {
           "source": "Location",
@@ -3492,8 +3608,8 @@
           "message": "위치"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for the pack",
-          "message": "포장을 위한 창고 위치"
+          "source": "The warehouse location for the pack; it is used for each line",
+          "message": "포장을 위한 창고 위치. 각 줄에 사용됩니다"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXNhbGUtcGFjaw.display_name": {
           "source": "Get sale pack",
@@ -3528,8 +3644,8 @@
           "message": "이행 작업 ID"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXNhbGUtcGFjaw.option.VGFza0lE.desc": {
-          "source": "Optional task ID to get a specific pack record",
-          "message": "특정 포장 레코드를 가져오기 위한 선택적 작업 ID"
+          "source": "Optional task ID to get a specific pack record; needed if the sale has several fulfilments",
+          "message": "특정 포장 레코드를 가져오기 위한 선택적 작업 ID. 판매에 이행이 여러 개이면 필요합니다"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.display_name": {
           "source": "Add sale shipment",
@@ -3540,8 +3656,8 @@
           "message": "판매에 배송/추적 추가"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.desc": {
-          "source": "Add shipment details and tracking information to a sale order.",
-          "message": "판매 주문에 배송 세부 정보 및 추적 정보를 추가합니다."
+          "source": "Add shipment details and tracking information to a sale order. Each run adds the boxes again. The pack has to be authorised first; otherwise Cin7 Core refuses the shipment.",
+          "message": "판매 주문에 배송 세부 정보 및 추적 정보를 추가합니다. 실행할 때마다 상자가 다시 추가됩니다. 먼저 포장이 승인되어 있어야 하며, 그렇지 않으면 Cin7 Core가 배송을 거부합니다."
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2FsZUlE.display_name": {
           "source": "Sale ID",
@@ -3564,8 +3680,44 @@
           "message": "이행 작업 ID"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VGFza0lE.desc": {
-          "source": "The fulfilment task ID to add shipment to",
-          "message": "배송을 추가할 이행 작업 ID"
+          "source": "The fulfilment task ID to add shipment to. If it is empty, the only fulfilment of the sale is used; if there are several, the step ends with an error that lists them",
+          "message": "배송을 추가할 이행 작업 ID. 비어 있으면 판매의 유일한 이행이 사용됩니다. 여러 개이면 해당 이행을 나열하는 오류로 단계가 끝납니다"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "상태"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.short_desc": {
+          "source": "Status of the shipment",
+          "message": "배송 상태"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.desc": {
+          "source": "The status of the shipment; a draft can still be changed in Cin7 Core",
+          "message": "배송의 상태. 초안은 Cin7 Core에서 아직 변경할 수 있습니다"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "초안"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft",
+          "message": "초안"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWSBBVVRIT1JJU0VE.display_name": {
+          "source": "Partially authorised",
+          "message": "부분 승인됨"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWSBBVVRIT1JJU0VE.desc": {
+          "source": "Partially authorised",
+          "message": "부분 승인됨"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.display_name": {
+          "source": "Authorised",
+          "message": "승인됨"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.desc": {
+          "source": "Authorised: the shipment is finished",
+          "message": "승인됨: 배송이 완료되었습니다"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.display_name": {
           "source": "Lines",
@@ -3576,8 +3728,8 @@
           "message": "배송 품목"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.desc": {
-          "source": "List of lines to ship with quantities",
-          "message": "수량이 포함된 배송 품목 목록"
+          "source": "The boxes to ship. Cin7 Core ships whole boxes with everything in them, so a quantity must be the packed one. A line without a box chooses all boxes that have what it names; if there are no lines, all boxes of the pack are shipped",
+          "message": "배송할 상자입니다. Cin7 Core는 상자를 안에 든 모든 것과 함께 통째로 배송하므로 수량은 포장된 수량과 같아야 합니다. 상자가 없는 줄은 그 줄이 가리키는 것이 들어 있는 모든 상자를 선택합니다. 줄이 없으면 포장의 모든 상자가 배송됩니다"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.QmF0Y2g.display_name": {
           "source": "Batch",
@@ -3600,8 +3752,8 @@
           "message": "BIN 위치"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "창고 내 박스 위치"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "창고 내 보관 위치. Cin7 Core는 여기에서 이 값을 받지 않으므로 전송되지 않습니다"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.Qm94.display_name": {
           "source": "Box",
@@ -3684,8 +3836,8 @@
           "message": "배송 날짜"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcERhdGU.desc": {
-          "source": "The date the items were shipped",
-          "message": "품목이 발송된 날짜"
+          "source": "The date the items were shipped (defaults to today)",
+          "message": "품목이 발송된 날짜(기본값은 오늘)"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.Q2Fycmllcg.display_name": {
           "source": "Carrier",
@@ -3720,8 +3872,8 @@
           "message": "추적 URL"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VHJhY2tpbmdVcmw.desc": {
-          "source": "URL to track the shipment",
-          "message": "배송 추적 URL"
+          "source": "URL to track the shipment. Cin7 Core makes it from the carrier and the number and does not take it, so it is not sent",
+          "message": "배송 추적 URL. Cin7 Core는 운송업체와 번호로 이 값을 만들고 받지 않으므로 전송되지 않습니다"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcHBpbmdOb3Rlcw.display_name": {
           "source": "Shipping notes",
@@ -3744,8 +3896,8 @@
           "message": "요청 기한 날짜"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.UmVxdWlyZUJ5.desc": {
-          "source": "Date by which shipment is required",
-          "message": "배송이 필요한 기한 날짜"
+          "source": "Date by which shipment is required; it also becomes the required by date of the order",
+          "message": "배송이 필요한 기한 날짜. 주문의 필요 기한도 이 날짜가 됩니다"
         },
         "app.Q2luN0NvcmU.action.ZmluZC1zYWxlLWZ1bGZpbG1lbnQ.display_name": {
           "source": "Find sale fulfilment",
@@ -3831,6 +3983,34 @@
           "source": "The warehouse location for the adjustment (required)",
           "message": "조정할 창고 위치(필수)"
         },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "상태"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.short_desc": {
+          "source": "Status of the adjustment",
+          "message": "조정 상태"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.desc": {
+          "source": "The status of the adjustment; only `COMPLETED` changes the stock",
+          "message": "조정의 상태. `COMPLETED`만 재고를 변경합니다"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "초안"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft: the stock does not change",
+          "message": "초안: 재고가 변경되지 않습니다"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
+          "source": "Completed",
+          "message": "완료됨"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.desc": {
+          "source": "Completed: the stock changes",
+          "message": "완료됨: 재고가 변경됩니다"
+        },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWNjb3VudA.display_name": {
           "source": "Account",
           "message": "계정"
@@ -3888,8 +4068,8 @@
           "message": "BIN 위치"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "창고 내 박스 위치"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "창고 내 보관 위치. Cin7 Core는 여기에서 이 값을 받지 않으므로 전송되지 않습니다"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
           "source": "Expiry date",
@@ -3932,12 +4112,12 @@
           "message": "수량"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.short_desc": {
-          "source": "Adjustment quantity",
-          "message": "조정 수량"
+          "source": "New stock quantity",
+          "message": "새 재고 수량"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.desc": {
-          "source": "The quantity to adjust (positive to add, negative to remove)",
-          "message": "조정할 수량 (양수는 추가, 음수는 제거)"
+          "source": "The new stock quantity of the product, **not** the difference: `5` sets the stock to 5",
+          "message": "제품의 새 재고 수량이며 차이가 **아닙니다**. `5`는 재고를 5로 설정합니다"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.U0tV.display_name": {
           "source": "SKU",
@@ -3960,8 +4140,8 @@
           "message": "단위당 비용"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.desc": {
-          "source": "The unit cost for the adjustment",
-          "message": "조정의 단위 비용"
+          "source": "The cost of one unit. Cin7 Core requires it",
+          "message": "한 단위의 비용. Cin7 Core에서 필수입니다"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXN0b2NrLWFkanVzdG1lbnQ.display_name": {
           "source": "Get stock adjustment",
@@ -3996,8 +4176,8 @@
           "message": "기존 재고 조정 업데이트"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.desc": {
-          "source": "Update an existing stock adjustment in Cin7Core.",
-          "message": "Cin7Core에서 기존 재고 조정을 업데이트합니다."
+          "source": "Update an existing stock adjustment in Cin7Core. The step reads the stock adjustment and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "Cin7Core에서 기존 재고 조정을 업데이트합니다. 이 단계는 재고 조정을 읽은 다음 쓰므로, 그 사이에 다른 사람이 변경한 내용이 손실될 수 있습니다."
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.VGFza0lE.display_name": {
           "source": "Task ID",
@@ -4032,8 +4212,8 @@
           "message": "조정 라인"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.desc": {
-          "source": "List of products and quantities to adjust",
-          "message": "조정할 제품 및 수량 목록"
+          "source": "List of products with their new stock quantities. They replace all lines of the adjustment; if there are none here, it keeps its own",
+          "message": "제품과 새 재고 수량 목록. 조정의 모든 줄을 대체합니다. 여기에 없으면 조정의 기존 줄이 유지됩니다"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.QmF0Y2g.display_name": {
           "source": "Batch",
@@ -4056,8 +4236,8 @@
           "message": "BIN 위치"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "창고 내 박스 위치"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "창고 내 보관 위치. Cin7 Core는 여기에서 이 값을 받지 않으므로 전송되지 않습니다"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
           "source": "Expiry date",
@@ -4100,12 +4280,12 @@
           "message": "수량"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.short_desc": {
-          "source": "Adjustment quantity",
-          "message": "조정 수량"
+          "source": "New stock quantity",
+          "message": "새 재고 수량"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.desc": {
-          "source": "The quantity to adjust (positive to add, negative to remove)",
-          "message": "조정할 수량 (양수는 추가, 음수는 제거)"
+          "source": "The new stock quantity of the product, **not** the difference: `5` sets the stock to 5",
+          "message": "제품의 새 재고 수량이며 차이가 **아닙니다**. `5`는 재고를 5로 설정합니다"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.U0tV.display_name": {
           "source": "SKU",
@@ -4128,8 +4308,8 @@
           "message": "단위당 비용"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.desc": {
-          "source": "The unit cost for the adjustment",
-          "message": "조정의 단위 비용"
+          "source": "The cost of one unit. Cin7 Core requires it",
+          "message": "한 단위의 비용. Cin7 Core에서 필수입니다"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.display_name": {
           "source": "Adjustment date",
@@ -4176,8 +4356,24 @@
           "message": "조정 상태"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.desc": {
-          "source": "The status of the adjustment (Draft, Authorized, Void)",
-          "message": "조정 상태(Draft, Authorized, Void)"
+          "source": "The status of the adjustment; only `COMPLETED` changes the stock",
+          "message": "조정의 상태. `COMPLETED`만 재고를 변경합니다"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "초안"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft: the stock does not change",
+          "message": "초안: 재고가 변경되지 않습니다"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
+          "source": "Completed",
+          "message": "완료됨"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.desc": {
+          "source": "Completed: the stock changes",
+          "message": "완료됨: 재고가 변경됩니다"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.display_name": {
           "source": "Delete stock adjustment",
@@ -4188,8 +4384,8 @@
           "message": "재고 조정 삭제"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.desc": {
-          "source": "Delete or void a stock adjustment in Cin7Core.",
-          "message": "Cin7Core에서 재고 조정을 삭제하거나 무효화합니다."
+          "source": "Void a stock adjustment in Cin7Core. The stock adjustment is not removed: it stays visible in Cin7Core as voided.",
+          "message": "Cin7Core에서 재고 조정을 무효화합니다. 재고 조정은 제거되지 않으며 Cin7Core에 무효로 계속 표시됩니다."
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.option.VGFza0lE.display_name": {
           "source": "Task ID",
@@ -4227,6 +4423,30 @@
           "source": "Fires when a new payment is detected on a sale via polling.",
           "message": "폴링을 통해 판매에서 새 결제가 감지되면 실행됩니다."
         },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.display_name": {
           "source": "New sale credit note authorized",
           "message": "새 판매 크레딧 노트 승인됨"
@@ -4236,8 +4456,32 @@
           "message": "크레딧 노트가 승인되면 트리거"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.desc": {
-          "source": "Fires when a new sale credit note is authorized via polling.",
-          "message": "폴링을 통해 새 판매 크레딧 노트가 승인되면 실행됩니다."
+          "source": "Fires when a new sale credit note is authorized via polling. When the trigger finds a sale for the first time, its credit notes with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "폴링을 통해 새 판매 크레딧 노트가 승인되면 실행됩니다. 트리거가 판매를 처음 찾으면 날짜가 트리거 시작보다 하루 반 넘게 앞선 대변 메모는 오래된 것으로 간주되어 보고되지 않습니다."
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.display_name": {
           "source": "New sale invoice authorized",
@@ -4248,8 +4492,32 @@
           "message": "송장이 승인되면 트리거"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.desc": {
-          "source": "Fires when a new sale invoice is authorized via polling.",
-          "message": "폴링을 통해 새 판매 송장이 승인되면 실행됩니다."
+          "source": "Fires when a new sale invoice is authorized via polling. When the trigger finds a sale for the first time, its invoices with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "폴링을 통해 새 판매 송장이 승인되면 실행됩니다. 트리거가 판매를 처음 찾으면 날짜가 트리거 시작보다 하루 반 넘게 앞선 송장은 오래된 것으로 간주되어 보고되지 않습니다."
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.display_name": {
           "source": "Sale tracking changed",
@@ -4260,8 +4528,32 @@
           "message": "배송 추적 정보가 변경되면 트리거"
         },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.desc": {
-          "source": "Fires when sale tracking or shipment information changes via polling.",
-          "message": "폴링을 통해 판매 배송 추적 또는 배송 정보가 변경되면 실행됩니다."
+          "source": "Fires when a shipment of a sale gets a tracking number, or another one, via polling. When the trigger finds a sale for the first time, its shipments with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "판매의 배송에 추적 번호가 지정되거나 다른 번호로 바뀌면 폴링을 통해 실행됩니다. 트리거가 판매를 처음 찾으면 날짜가 트리거 시작보다 하루 반 넘게 앞선 배송은 오래된 것으로 간주되어 보고되지 않습니다."
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.display_name": {
           "source": "Sale voided",
@@ -4275,6 +4567,30 @@
           "source": "Fires when a sale order is voided via polling.",
           "message": "폴링을 통해 판매 주문이 무효화되면 실행됩니다."
         },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.display_name": {
           "source": "Stock level update",
           "message": "재고 수준 업데이트"
@@ -4284,8 +4600,32 @@
           "message": "재고 수준이 변경될 때 트리거"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.desc": {
-          "source": "Fires when product stock/inventory levels change via polling.",
-          "message": "폴링을 통해 제품 재고 수준이 변경될 때 실행됩니다."
+          "source": "Fires when product stock/inventory levels change via polling. A stock line that disappears from Cin7 Core gives no event.",
+          "message": "폴링을 통해 제품 재고 수준이 변경될 때 실행됩니다. Cin7 Core에서 사라진 재고 줄은 이벤트를 발생시키지 않습니다."
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.short_desc": {
+          "source": "Not used: Cin7Core does not tell when a stock level has changed",
+          "message": "사용되지 않음: Cin7Core는 재고 수준이 언제 변경되었는지 알려 주지 않습니다"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.desc": {
+          "source": "This value is not used: Cin7Core does not tell when a stock level has changed. The first poll reads all stock levels, and each later change is reported.",
+          "message": "이 값은 사용되지 않습니다. Cin7Core는 재고 수준이 언제 변경되었는지 알려 주지 않습니다. 첫 번째 폴링에서 모든 재고 수준을 읽고, 이후의 각 변경 사항을 보고합니다."
         },
         "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.display_name": {
           "source": "Customer updated",
@@ -4299,6 +4639,30 @@
           "source": "Fires when a customer is created or modified via polling.",
           "message": "폴링을 통해 고객이 생성되거나 수정될 때 트리거됩니다."
         },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.display_name": {
           "source": "Supplier updated",
           "message": "공급업체 업데이트됨"
@@ -4310,6 +4674,30 @@
         "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.desc": {
           "source": "Fires when a supplier is created or modified via polling.",
           "message": "폴링을 통해 공급업체가 생성되거나 수정될 때 실행됩니다."
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         }
       }
     }

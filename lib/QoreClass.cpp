@@ -5175,6 +5175,12 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
         return nullptr;
     }
 
+    // Rule 3 (qore#9788): check cheap thread-over flag before walking class hierarchy
+    if (qore_sandbox_seen() && qore_sandbox_has_over_on_thread() && hasGovernedHierarchyDestructor()
+            && checkPostExpiryConstruction(xsink, "object construction")) {
+        return nullptr;
+    }
+
 #ifdef DEBUG
     // the abstract methods of a published builtin class whose data are not final can change under the lock of the
     // registry of the data until they are (qore#7702): they are checked once they are final, which is when they
@@ -9145,7 +9151,7 @@ const QoreTypeInfo* qore_class_private::runtimeResolveTypeParamDefault(size_t in
         return nullptr;
     }
     {
-        std::lock_guard<std::mutex> lock(runtime_default_lock);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(this));
         if (index < runtime_default_types.size() && runtime_default_types[index]) {
             return runtime_default_types[index];
         }
@@ -9184,7 +9190,7 @@ const QoreTypeInfo* qore_class_private::runtimeResolveTypeParamDefault(size_t in
     }
     // a type that could not be made is looked up again
     if (rv && !QoreTypeInfo::isRefused(rv)) {
-        std::lock_guard<std::mutex> lock(runtime_default_lock);
+        std::lock_guard<std::mutex> lock(qore_cache_stripe_lock(this));
         if (runtime_default_types.size() < type_params.size()) {
             runtime_default_types.resize(type_params.size(), nullptr);
         }
@@ -9680,6 +9686,11 @@ AncestryRegistry& ancestry_registry() {
     static AncestryRegistry* r = new AncestryRegistry;
     return *r;
 }
+
+//! a child of fork() gets the lock of the registry free, and the links complete: it is taken while a module adds the
+//! base classes of its classes and when a class is dropped; never destroyed, like the registry (qore#8458)
+QoreNeverDestroyed<QoreForkStdMutex> ancestry_registry_fork_handler(ancestry_registry().lck,
+    QFLR_CLASS_ANCESTRY_REGISTRY, "class_ancestry_registry");
 }
 
 #ifdef DEBUG
@@ -15281,6 +15292,79 @@ bool qore_class_private::isSandboxedCode() const {
     return p ? qore_program_is_sandboxed(p) : released_sandboxed.load();
 }
 
+bool qore_class_private::hasGovernedHierarchyDestructor() const {
+    bool has_dtor = hasDestructorPart();
+    bool has_governed = isGovernedCode();
+    if (has_dtor && has_governed) {
+        return true;
+    }
+    if (scl) {
+        BCSMList::View v = scl->sml.view();
+        for (const auto& entry : v) {
+            if (entry.second) {
+                continue;
+            }
+            const qore_class_private* base = entry.first->priv;
+            if (!has_dtor && base->hasDestructorPart()) {
+                has_dtor = true;
+            }
+            if (!has_governed && base->isGovernedCode()) {
+                has_governed = true;
+            }
+            if (has_dtor && has_governed) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool qore_class_private::checkPostExpiryConstruction(ExceptionSink* xsink, const char* operation) const {
+    auto check_cls = [xsink, operation](const qore_class_private* c) -> bool {
+        if (c->sys) {
+            return false;
+        }
+        const QoreProgram* p = c->spgm.load();
+        if (!p) {
+            // fail closed as isGovernedCode() does when the source Program cannot be read
+            return qore_sandbox_check_post_expiry_any(xsink, operation);
+        }
+        // Check a Program currently being deleted by this thread (to which no reference can be taken)
+        int del_rc = qore_sandbox_check_post_expiry_for_deleted_program(p, xsink, operation);
+        if (del_rc >= 0) {
+            return del_rc != 0;
+        }
+        // Another Program: read its sandboxes with a reference so it cannot be deleted concurrently
+        QoreProgram* ref = c->getReferencedSourceProgram();
+        if (!ref) {
+            // fail closed as isGovernedCode() does when the source Program is being deleted elsewhere
+            return qore_sandbox_check_post_expiry_any(xsink, operation);
+        }
+        QoreSandboxManager* own_ptr = nullptr;
+        QoreSandboxManager* creator_ptr = nullptr;
+        qore_program_private::get(*ref)->getSandboxManagerRefs(own_ptr, creator_ptr);
+        ref->deref();
+        ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+        ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+        if (!own && !creator) {
+            return false;
+        }
+        return qore_sandbox_check_post_expiry_for_manager(*own, *creator, xsink, operation);
+    };
+    if (check_cls(this)) {
+        return true;
+    }
+    if (scl) {
+        BCSMList::View v = scl->sml.view();
+        for (const auto& entry : v) {
+            if (!entry.second && check_cls(entry.first->priv)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool qore_class_private::isRestrictedDestructorCode() const {
     // builtin classes are trusted, also when a module created them while a sandboxed Program was current; the code of a
     // class of a trusted (governed) sandbox runs its destructor with the deferral of trusted code (qore#7737)
@@ -15674,9 +15758,9 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
         QoreObjectDestructorBudgets budgets(provenance);
         if (hasDestructorPart()) {
             budgets.enterPart(*this);
-            // see above; the destructor of a class of a sandbox can be skipped in a deletion whose time is over, the
-            // native destructor of a builtin class never (qore#9751)
-            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
+            // see above; the destructor of a class of a sandbox can be skipped in a deletion/release whose time is
+            // over, the native destructor of a builtin class never (qore#9751, qore#9788)
+            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this, &de);
             if (!dch.skip()) {
                 budgets.destructorRuns();
                 if (destructor) {
@@ -15694,6 +15778,9 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
 
     assert(xsink || !de);
     if (xsink) {
+        if (de) {
+            qore_sandbox_suppress_duplicate_timeout(&de, xsink);
+        }
         xsink->assimilate(de);
     }
 }
@@ -15708,7 +15795,7 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
     // a class whose private data is released after the destructors has nothing to run (qore#8753)
     if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
-        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
+        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this, &de);
         if (!dch.skip()) {
             if (budgets) {
                 budgets->destructorRuns();
@@ -15723,6 +15810,9 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
 
     assert(xsink || !de);
     if (xsink) {
+        if (de) {
+            qore_sandbox_suppress_duplicate_timeout(&de, xsink);
+        }
         xsink->assimilate(de);
     }
 }
@@ -15813,6 +15903,11 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     // (qore#8108); the common case is one pointer test, or three
     const qore_class_private* old_cls = qore_class_private::get(*old_priv->theclass);
     if (!old_cls->runtimeObjectCallOwnerLive() && old_cls->runtimeCheckObjectCallOwner("copy", xsink)) {
+        return nullptr;
+    }
+    // Rule 3 (qore#9788): check cheap thread-over flag before walking class hierarchy
+    if (qore_sandbox_seen() && qore_sandbox_has_over_on_thread() && old_cls->hasGovernedHierarchyDestructor()
+            && old_cls->checkPostExpiryConstruction(xsink, "object copy")) {
         return nullptr;
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -19700,25 +19795,41 @@ bool BuiltinExternalConstructorValueVariant::evalConstructorRunningBaseClassCons
 
 bool BuiltinConstructorRunningBaseClassesValueVariant::evalConstructor(const QoreClass& thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, *args, bcl, bceal,
         ceh.getRuntimeConfig(), false, xsink);
 }
 
 bool BuiltinConstructorRunningBaseClassesValueVariant::evalLexicalConstructor(const QoreClass& thisclass,
         QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, *args, bcl, bceal,
         ceh.getRuntimeConfig(), true, xsink);
 }
 
 bool BuiltinExternalConstructorRunningBaseClassesValueVariant::evalConstructor(const QoreClass& thisclass,
         QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, *args, bcl, bceal,
         ceh.getRuntimeConfig(), false, xsink);
 }
 
 bool BuiltinExternalConstructorRunningBaseClassesValueVariant::evalLexicalConstructor(const QoreClass& thisclass,
         QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, *args, bcl, bceal,
         ceh.getRuntimeConfig(), true, xsink);
 }
 
@@ -19733,7 +19844,11 @@ QORE_INTERN_ALWAYS_INLINE bool BuiltinConstructorValueVariant::evalConstructorIm
     if (constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink))
         return false;
 
-    constructor(self, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    constructor(self, *args, ceh.getRuntimeConfig(), xsink);
     return !qore_constructor_has_event(xsink);
 }
 
@@ -19788,7 +19903,11 @@ QORE_INTERN_ALWAYS_INLINE bool BuiltinExternalConstructorValueVariant::evalConst
     if (constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink))
         return false;
 
-    constructor(*qmethod, ptr, self, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+    QoreBuiltinArgs args(ceh.getArgs(), xsink);
+    if (*xsink) {
+        return false;
+    }
+    constructor(*qmethod, ptr, self, *args, ceh.getRuntimeConfig(), xsink);
     return !qore_constructor_has_event(xsink);
 }
 
@@ -21659,7 +21778,11 @@ QoreValue LexicalForwardingMethodVariant::evalLexicalMethod(QoreObject* self, Co
             qore_class_private::get(*getClass())->methodID, xsink), xsink);
         if (*xsink) return QoreValue();
         assert(pd);
-        return lexical_method(self, *pd, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+        QoreBuiltinArgs args(ceh.getArgs(), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        return lexical_method(self, *pd, *args, ceh.getRuntimeConfig(), xsink);
     });
 }
 
@@ -21671,9 +21794,30 @@ QoreValue BuiltinNormalMethodVariantBase::evalMethod(QoreObject* self, CodeEvalu
         return QoreValue();
     }
     return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-        return qore_object_private::evalBuiltinMethodWithPrivateData(*self, *qmethod, this, ceh.getArgs(),
+        QoreBuiltinArgs args(ceh.getArgs(), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        return qore_object_private::evalBuiltinMethodWithPrivateData(*self, *qmethod, this, *args,
             ceh.getRuntimeConfig(), xsink);
     });
+}
+
+void qore_set_function_args_by_identity(QoreNamespace& ns, const char* name) {
+    FunctionEntry* fe = qore_ns_private::get(ns)->func_list.findNode(name);
+    assert(fe);
+    QoreFunction* f = fe->getFunction();
+    assert(f->numVariants() == 1);
+    assert(dynamic_cast<BuiltinFunctionValueVariant*>(f->first()));
+    static_cast<BuiltinFunctionValueVariant*>(f->first())->args_by_identity = true;
+}
+
+void qore_set_method_args_by_identity(const QoreMethod* m) {
+    assert(m);
+    MethodFunctionBase* f = qore_method_private::get(*m)->getFunction();
+    assert(f->numVariants() == 1);
+    assert(dynamic_cast<BuiltinMethodVariant*>(f->first()));
+    static_cast<BuiltinMethodVariant*>(static_cast<MethodVariantBase*>(f->first()))->args_by_identity = true;
 }
 
 // inlined in both callers, so that the ordinary call pays no extra call for the shared body; an instance for each
@@ -21695,7 +21839,11 @@ QORE_INTERN_ALWAYS_INLINE QoreValue BuiltinNormalMethodVariantBase::evalPseudoMe
         }
     }
     return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-        return evalImpl(nullptr, (AbstractPrivateData*)&arg, args, rc, xsink);
+        QoreBuiltinArgs builtin_args(args, xsink, args_by_identity);
+        if (*xsink) {
+            return QoreValue();
+        }
+        return evalImpl(nullptr, (AbstractPrivateData*)&arg, *builtin_args, rc, xsink);
     });
 }
 

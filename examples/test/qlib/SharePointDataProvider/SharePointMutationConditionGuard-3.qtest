@@ -26,8 +26,10 @@
 
 %exec-class SharePointMutationConditionGuardTest
 
-#! runs the common table for deletes
+#! runs part 3 of 6 of the cases of SharePointMutationConditionGuardBase
+/** every third condition of the common table for updates, from the second
+*/
 class SharePointMutationConditionGuardTest inherits SharePointMutationConditionGuardBase {
-    constructor() : SharePointMutationConditionGuardBase("SharePointMutationConditionGuardTest-3", "delete") {
+    constructor() : SharePointMutationConditionGuardBase("SharePointMutationConditionGuardTest-3", 3) {
     }
 }

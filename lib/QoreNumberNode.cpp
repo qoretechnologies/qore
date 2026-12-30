@@ -30,10 +30,13 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/ql_math.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_number_private.h"
+#include "qore/intern/QoreFormatBounds.h"
 #include "qore/intern/qore_date_private.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
+#include "qore/intern/qore_thread_intern.h"
 
 #include <algorithm>
 #include <charconv>
@@ -649,6 +652,301 @@ constexpr __int128 LOG2_10_HIGH = 332192810;
 constexpr __int128 LOG2_10_UNIT = 100000000;
 }
 
+namespace {
+// Scientific notation bounds the storage even for exponents far beyond the precision limit.
+constexpr int decimal_digits_limit = QORE_MAX_PREC * 30103 / 100000 + 1;
+
+struct DecimalOperand {
+    QoreMpz coefficient;
+    int64 exponent = 0;
+    int digits = 0;
+
+    bool read(const QoreNumberNode& value, ExceptionSink* xsink) {
+        QoreString text;
+        if (value.toStringRoundTrip(text, true, xsink)) {
+            return false;
+        }
+        std::string s(text.c_str());
+        size_t e = s.find('e');
+        int64 weight;
+        if (e == std::string::npos
+                || std::from_chars(s.data() + e + 1, s.data() + s.size(), weight).ec != std::errc()) {
+            return false;
+        }
+        s.resize(e);
+        size_t dot = s.find('.');
+        if (dot != std::string::npos) {
+            s.erase(dot, 1);
+        }
+        digits = static_cast<int>(s.size()) - (s[0] == '-');
+        exponent = weight - digits + 1;
+        return digits <= decimal_digits_limit && !mpz_set_str(coefficient.z, s.c_str(), 10);
+    }
+
+    bool align(int64 target) {
+        int64 shift = exponent - target;
+        if (shift > decimal_digits_limit - digits) {
+            return false;
+        }
+        if (shift) {
+            QoreMpz factor;
+            mpz_ui_pow_ui(factor.z, 10, shift);
+            mpz_mul(coefficient.z, coefficient.z, factor.z);
+        }
+        return true;
+    }
+};
+
+// Reduce first. A denominator with no prime factors other than 2 and 5 gives a terminating quotient.
+bool decimal_quotient(mpz_t result, int64& exponent, DecimalOperand& a, DecimalOperand& b) {
+    mpz_ptr num = a.coefficient.z;
+    mpz_ptr den = b.coefficient.z;
+    if (mpz_sgn(den) < 0) {
+        mpz_neg(num, num);
+        mpz_neg(den, den);
+    }
+    exponent = a.exponent - b.exponent;
+    QoreMpz factor, reduced;
+    mpz_gcd(factor.z, num, den);
+    mpz_divexact(num, num, factor.z);
+    mpz_divexact(den, den, factor.z);
+    unsigned long twos = mpz_scan1(den, 0);
+    mpz_tdiv_q_2exp(reduced.z, den, twos);
+    mpz_set_ui(factor.z, 5);
+    unsigned long fives = mpz_remove(reduced.z, reduced.z, factor.z);
+    if (!mpz_cmp_ui(reduced.z, 1)) {
+        if (twos > fives) {
+            if (twos - fives > QORE_MAX_PREC / 2) {
+                return false;
+            }
+            mpz_ui_pow_ui(factor.z, 5, twos - fives);
+            mpz_mul(result, num, factor.z);
+        } else {
+            mpz_mul_2exp(result, num, fives - twos);
+        }
+        exponent -= std::max(twos, fives);
+        return true;
+    }
+
+    // Normalize to [1,10) in magnitude. The leading decimal digits determine whether the
+    // tentative quotient is below one. mpz_sizeinbase(10) alone can be one digit too large.
+    int weight = a.digits - b.digits;
+    mpz_ui_pow_ui(factor.z, 10, std::abs(weight));
+    if (weight < 0) {
+        mpz_mul(num, num, factor.z);
+    } else {
+        mpz_mul(den, den, factor.z);
+    }
+    if (mpz_cmpabs(num, den) < 0) {
+        mpz_mul_ui(num, num, 10);
+        --weight;
+    }
+    mpz_ui_pow_ui(factor.z, 10, 37);
+    mpz_mul(num, num, factor.z);
+    qore_mpz_div_round(result, num, den, QoreDecimalRounding::HalfAway);
+    exponent += weight - 37;
+    return true;
+}
+}
+
+namespace {
+// Scientific notation bounds the conversion and lets us count significant digits without expanding zeros.
+struct FloatDecimal {
+    uint64_t coefficient;
+    int exponent;
+
+    bool read(double value) {
+        if (value < 1e15 && std::trunc(value) == value) {
+            coefficient = static_cast<uint64_t>(value);
+            exponent = 0;
+            return true;
+        }
+        // A finite double needs at most 17 digits. Scientific to_chars always emits 'e' and a
+        // signed exponent, so the parser stops at the returned end without a terminating NUL.
+        char text[40];
+        auto end = std::to_chars(text, text + sizeof(text), value, std::chars_format::scientific).ptr;
+        const char* p = text;
+        coefficient = *p++ - '0';
+        int places = 0;
+        if (*p == '.') {
+            ++p;
+            while (*p != 'e') {
+                if (++places > 14) {
+                    return false;
+                }
+                coefficient = coefficient * 10 + (*p++ - '0');
+            }
+        }
+        ++p;
+        bool negative = *p++ == '-';
+        int power = 0;
+        while (p < end) {
+            power = power * 10 + (*p++ - '0');
+        }
+        exponent = (negative ? -power : power) - places;
+        return true;
+    }
+
+    void set(mpq_t result, bool negative) const {
+        mpz_import(mpq_numref(result), 1, 1, sizeof(coefficient), 0, 0, &coefficient);
+        if (negative) {
+            mpz_neg(mpq_numref(result), mpq_numref(result));
+        }
+        if (exponent > 0) {
+            QoreMpz factor;
+            mpz_ui_pow_ui(factor.z, 10, exponent);
+            mpz_mul(mpq_numref(result), mpq_numref(result), factor.z);
+        } else if (exponent < 0) {
+            mpz_ui_pow_ui(mpq_denref(result), 10, -exponent);
+            mpq_canonicalize(result);
+        }
+    }
+};
+}
+
+double qore_decimal_float_op(double a, double b, char op, ExceptionSink* xsink) {
+    if ((op == '/' || op == '%') && !b) {
+        xsink->raiseException("DIVISION-BY-ZERO", "zero divisor for float operator '%c'", op);
+        return 0;
+    }
+    FloatDecimal x, y;
+    if (!std::isfinite(a) || !std::isfinite(b) || !a || !b
+            || (std::abs(a) <= 0x1p53 && std::abs(b) <= 0x1p53 && std::trunc(a) == a && std::trunc(b) == b)
+            || !x.read(std::abs(a)) || !y.read(std::abs(b))) {
+        switch (op) {
+            case '+': return a + b;
+            case '-': return a - b;
+            case '*': return a * b;
+            case '/': return a / b;
+            default: return std::fmod(a, b);
+        }
+    }
+
+    // Common price * quantity: both the coefficient and 10^0 through 10^22 are exactly representable.
+    // Only the final multiplication or division rounds.
+    if (op == '*') {
+        unsigned __int128 product = static_cast<unsigned __int128>(x.coefficient) * y.coefficient;
+        int e = x.exponent + y.exponent;
+        if (product <= (uint64_t(1) << 53) && e >= -22 && e <= 22) {
+            static constexpr double powers[] = {1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+                1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+            double c = static_cast<uint64_t>(product);
+            double result = e < 0 ? c / powers[-e] : c * powers[e];
+            return std::signbit(a) != std::signbit(b) ? -result : result;
+        }
+    }
+
+    mpq_t lhs, rhs;
+    mpq_inits(lhs, rhs, nullptr);
+    x.set(lhs, std::signbit(a));
+    y.set(rhs, std::signbit(b));
+    switch (op) {
+        case '+': mpq_add(lhs, lhs, rhs); break;
+        case '-': mpq_sub(lhs, lhs, rhs); break;
+        case '*': mpq_mul(lhs, lhs, rhs); break;
+        case '/': mpq_div(lhs, lhs, rhs); break;
+        default: {
+            mpq_t quotient;
+            mpq_init(quotient);
+            mpq_div(quotient, lhs, rhs);
+            mpz_tdiv_q(mpq_numref(quotient), mpq_numref(quotient), mpq_denref(quotient));
+            mpz_set_ui(mpq_denref(quotient), 1);
+            mpq_mul(quotient, quotient, rhs);
+            mpq_sub(lhs, lhs, quotient);
+            mpq_clear(quotient);
+        }
+    }
+    QoreMpfrValue rounded(53);
+    mpfr_set_q(rounded.v, lhs, MPFR_RNDN);
+    if (!mpfr_zero_p(rounded.v) && mpfr_get_exp(rounded.v) < -1021) {
+        // Avoid double rounding at subnormal midpoints. A rational with denominator D differs from
+        // a midpoint by at least 1 / (D * 2^1075) unless equal. Resolve that distance before get_d().
+        mpfr_set_prec(rounded.v, mpz_sizeinbase(mpq_denref(lhs), 2) + 56);
+        mpfr_set_q(rounded.v, lhs, MPFR_RNDN);
+    }
+    mpq_clears(lhs, rhs, nullptr);
+    double result = mpfr_get_d(rounded.v, MPFR_RNDN);
+    return op == '%' && !result ? std::copysign(0.0, a) : result;
+}
+
+QoreNumberNode* qore_decimal_op(const QoreNumberNode& lhs, const QoreNumberNode& rhs, char op,
+        ExceptionSink* xsink) {
+    auto fallback = [&]() -> QoreNumberNode* {
+        switch (op) {
+            case '+': return lhs.doPlus(rhs);
+            case '-': return lhs.doMinus(rhs);
+            case '*': return lhs.doMultiply(rhs);
+            case '/': return lhs.doDivideBy(rhs, xsink);
+            default: {
+                int64 divisor = rhs.getAsBigInt();
+                if (!divisor) {
+                    xsink->raiseException("DIVISION-BY-ZERO", "modula operand cannot be zero");
+                    return nullptr;
+                }
+                return new QoreNumberNode(qore_int_mod(lhs.getAsBigInt(), divisor));
+            }
+        }
+    };
+    if (lhs.nan() || rhs.nan() || lhs.inf() || rhs.inf() || (rhs.zero() && (op == '/' || op == '%'))) {
+        return fallback();
+    }
+    DecimalOperand a, b;
+    if (!a.read(lhs, xsink) || !b.read(rhs, xsink)) {
+        return *xsink ? nullptr : fallback();
+    }
+    QoreMpz result;
+    int64 exponent;
+    if (op == '*') {
+        if (a.digits + b.digits - 1 > decimal_digits_limit) {
+            return fallback();
+        }
+        mpz_mul(result.z, a.coefficient.z, b.coefficient.z);
+        exponent = a.exponent + b.exponent;
+    } else if (op == '/') {
+        if (!decimal_quotient(result.z, exponent, a, b)) {
+            return fallback();
+        }
+    } else {
+        exponent = std::min(a.exponent, b.exponent);
+        if (!a.align(exponent) || !b.align(exponent)) {
+            return fallback();
+        }
+        if (op == '+') {
+            mpz_add(result.z, a.coefficient.z, b.coefficient.z);
+        } else if (op == '-') {
+            mpz_sub(result.z, a.coefficient.z, b.coefficient.z);
+        } else {
+            mpz_tdiv_r(result.z, a.coefficient.z, b.coefficient.z);
+        }
+    }
+    if (!mpz_sgn(result.z)) {
+        return new QoreNumberNode(0ll);
+    }
+    if (mpz_sizeinbase(result.z, 2) > QORE_MAX_PREC) {
+        return fallback();
+    }
+    char digits[decimal_digits_limit + 3];
+    mpz_get_str(digits, 10, result.z);
+    std::string text(digits);
+    while (text.back() == '0') {
+        text.pop_back();
+        ++exponent;
+    }
+    text += "e" + std::to_string(exponent);
+    ReferenceHolder<QoreNumberNode> value(new QoreNumberNode(text.c_str()), xsink);
+    if (value->getPrec() == QORE_MAX_PREC) {
+        DecimalOperand check;
+        if (!check.read(**value, xsink) || check.exponent != exponent) {
+            return *xsink ? nullptr : fallback();
+        }
+        mpz_set_str(result.z, text.substr(0, text.find('e')).c_str(), 10);
+        if (mpz_cmp(check.coefficient.z, result.z)) {
+            return fallback();
+        }
+    }
+    return value.release();
+}
+
 mpfr_prec_t qore_number_private::getDecimalRoundPrec(const mpfr_t x, q_mpfr_unary_nr_func_t func, int64 prec) {
     assert(mpfr_regular_p(x));
     assert(prec > 0);
@@ -1053,12 +1351,30 @@ int qore_number_private::formatNumberStringIntern(QoreString& num, int prec, con
     }
 
     if (!tsep.empty()) {
-        // now insert thousands separator
-        // work backwards from the decimal point
-        qore_offset_t i = dp - 3;
-        while (i > ds) {
-            num.replace(i, 0, tsep.c_str());
-            i -= 3;
+        // now insert the thousands separators
+        qore_offset_t separators = (dp - ds - 1) / 3;
+        if (separators <= 16) {
+            // work backwards from the decimal point
+            for (qore_offset_t i = dp - 3; i > ds; i -= 3) {
+                num.replace(i, 0, tsep.c_str());
+            }
+        } else {
+            // the text is made anew in one pass, as an insertion would move the rest of the text for each separator
+            // the first group has one to three digits
+            qore_offset_t i = dp - separators * 3;
+            QoreString text(num.getEncoding());
+            text.concat(num.c_str(), i);
+            QoreWalkWork work;
+            for (; i < dp; i += 3) {
+                if (work.add(tsep.size(), xsink, "number formatting")) {
+                    return -1;
+                }
+                text.concat(tsep.c_str(), tsep.size());
+                text.concat(num.c_str() + i, 3);
+            }
+            text.concat(num.c_str() + dp, num.size() - dp);
+            size_t size = text.size();
+            num.takeAndTerminate(text.giveBuffer(), size);
         }
     }
 
@@ -1193,6 +1509,11 @@ static bool concat_yaml_nonfinite_number(QoreString& str, const qore_number_priv
 int QoreNumberNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
     if (q_yaml_format(foff) && concat_yaml_nonfinite_number(str, *priv)) {
         return 0;
+    }
+    if (QoreFormatBoundsContext* fb = thread_get_format_bounds()) {
+        if (fb->elideNumber(str, priv->getMaxTextSize())) {
+            return 0;
+        }
     }
     getStringRepresentation(str);
     return 0;

@@ -708,6 +708,15 @@ public:
     //! Returns true if the fields of the HTTP messages read are also given at the top level of their hashes
     DLLLOCAL bool getHttpFieldsAtTopLevel() const;
 
+    //! Sets whether clean peer read-EOF (plain FIN or TLS close_notify) keeps the socket open (qore#10277)
+    DLLLOCAL void setKeepOpenOnPeerEof(bool enabled) const;
+
+    //! Returns true if clean peer read-EOF keeps the socket open (qore#10277)
+    DLLLOCAL bool getKeepOpenOnPeerEof() const;
+
+    //! Returns true if a read kept this socket open on clean peer read-EOF since setKeepOpenOnPeerEof() (qore#10277)
+    DLLLOCAL bool wasPeerEofKeptOpen() const;
+
     //! Returns the configured maximum chunked body size, or 0 if unlimited
     DLLLOCAL int64 getMaxChunkedBodySize() const;
 
@@ -854,5 +863,18 @@ static inline int qore_pollable_server_guard(const QoreObject* obj, AbstractPoll
     }
     return qore_socket_server_guard(const_cast<QoreObject*>(obj), *sock, 0, xsink);
 }
+
+//! gives the body of a message as a string or binary node
+/** @param body the value given by the caller: a string or a binary value, or a member of an enumeration with such a base
+    value; NOTHING gives no node
+    @param holder takes a node made here for a string that the value itself holds
+    @param node the node, valid while \a body and \a holder are, or nullptr
+    @param xsink for a value of another type
+    @param ex_name the error code
+
+    @return 0 = OK, -1 = exception raised
+*/
+DLLLOCAL int qore_socket_get_data_body_node(const QoreValue& body, ValueHolder& holder, const AbstractQoreNode*& node,
+        ExceptionSink* xsink, const char* ex_name);
 
 #endif // _QORE_CLASS_QORESOCKET_H

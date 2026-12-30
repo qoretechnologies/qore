@@ -256,7 +256,13 @@ class TestProxy {
             hash<auto> hdr = peer.readHTTPHeader(10s);
             {
                 AutoLock al(m);
-                requests += {"method": hdr.method, "target": hdr.path, "authorization": hdr."proxy-authorization"};
+                requests += {
+                    "method": hdr.method,
+                    "target": hdr.path,
+                    "authorization": hdr."proxy-authorization",
+                    # the Proxy-Authorization fields, in any case
+                    "proxy_auth_fields": (map {$1: hdr{$1}}, keys hdr, $1 =~ /^proxy-authorization$/i),
+                };
             }
             string result = verifier.verify(hdr."proxy-authorization", hdr.method, hdr.path);
             if (result != "ok") {
@@ -301,6 +307,7 @@ public class HttpClientIoAuthTest inherits QUnit::Test {
         addTestCase("request APIs", \testApis());
         addTestCase("origin-bound credentials", \testOrigin());
         addTestCase("plain HTTP proxy", \testProxyPlain());
+        addTestCase("plain HTTP proxy: the caller's field instead of the Digest answer", \testProxyCallerField());
         addTestCase("CONNECT proxy", \testProxyConnect());
         addTestCase("RestClientIo", \testRestClientIo());
 
@@ -441,6 +448,33 @@ public class HttpClientIoAuthTest inherits QUnit::Test {
         assertEq(200, resp.status_code);
         # the credentials are not sent to another origin
         assertEq((NOTHING,), other.getReceived("/open"));
+    }
+
+    testProxyCallerField() {
+        string proxy_url = sprintf("http://%s:%s@127.0.0.1:%d", TestProxy::User,
+            encode_url(DigestVerifier::Pass, True), proxy.getPort());
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "proxy_url": proxy_url,
+        });
+        on_exit mgr.closeAll();
+        # the manager learns the Digest challenge of the proxy
+        proxy.clear();
+        assertEq(200, mgr.request("http://example.invalid:8080", "GET", "/x").status_code);
+        assertTrue(mgr.getProxyAuthenticator().hasDigestChallenge(), "the Digest challenge is known");
+        # a field of the caller's in another case is sent instead of the manager's own Digest answer: the proxy
+        # gets exactly one field that it reads as Proxy-Authorization
+        foreach string name in (("proxy-authorization", "PROXY-AUTHORIZATION")) {
+            proxy.clear();
+            string value = "Digest username=\"caller\", response=\"FAKEPW186\"";
+            hash<auto> resp = mgr.request("http://example.invalid:8080", "GET", "/c", {name: value});
+            # the proxy does not accept the caller's value; the manager does not answer for it
+            assertEq(407, resp.status_code, name);
+            list<hash<auto>> reqs = proxy.getRequests();
+            assertEq(1, reqs.size(), name + ": one request");
+            assertEq(1, reqs[0].proxy_auth_fields.size(), name + ": one Proxy-Authorization field");
+            assertEq((value,), reqs[0].proxy_auth_fields.values(), name + ": the caller's field");
+        }
     }
 
     testProxyPlain() {

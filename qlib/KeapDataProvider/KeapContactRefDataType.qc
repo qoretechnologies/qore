@@ -31,7 +31,7 @@ public class KeapContactRefDataType inherits HashDataType {
         #! Field definitions for contact references
         const Fields = {
             "id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Contact ID",
                 "short_desc": "The contact ID",
                 "desc": "The unique identifier of the referenced contact",
@@ -48,6 +48,20 @@ public class KeapContactRefDataType inherits HashDataType {
                 "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The last name of the referenced contact",
+                "example_value": "Smith",
+            },
+            "given_name": {
+                "type": StringOrNothingType,
+                "display_name": "Given name",
+                "short_desc": "The contact's given name",
+                "desc": "The given name of the referenced contact of an order",
+                "example_value": "John",
+            },
+            "family_name": {
+                "type": StringOrNothingType,
+                "display_name": "Family name",
+                "short_desc": "The contact's family name",
+                "desc": "The family name of the referenced contact of an order",
                 "example_value": "Smith",
             },
             "email": {
@@ -68,6 +82,12 @@ public class KeapContactRefDataType inherits HashDataType {
                 "display_name": "Job title",
                 "short_desc": "The contact's job title",
                 "desc": "The job title of the referenced contact",
+            },
+            "phone_number": {
+                "type": StringOrNothingType,
+                "display_name": "Phone number",
+                "short_desc": "The contact's phone number",
+                "desc": "The phone number of the referenced contact of an opportunity",
             },
         };
     }

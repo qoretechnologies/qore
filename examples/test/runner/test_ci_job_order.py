@@ -86,18 +86,15 @@ class CiJobOrderTest(unittest.TestCase):
             with self.subTest(job=job):
                 inputs = needs(self.blocks[job])
                 if job == "check-build-warnings":
-                    # The checker fetches build logs, including both macOS shards.
+                    # The checker fetches build logs, including the shared macOS build.
                     self.assertEqual(common | {"build-ubuntu-amd64", "build-ubuntu-arm64", "build-alpine-amd64",
-                                               "build-alpine-arm64", "build-perf", "test-macos",
+                                               "build-alpine-arm64", "build-perf", "build-macos",
                                                "check-build-separate-units"}, set(inputs))
                 elif job == "build-macos":
-                    self.assertEqual({"tree-already-tested", "test-macos"}, set(inputs))
-                    self.assertFalse(inputs["test-macos"]["artifacts"])
-                elif job == "test-macos-trial":
+                    self.assertEqual({"tree-already-tested"}, set(inputs))
+                elif job == "test-macos":
                     self.assertEqual({"tree-already-tested", "build-macos"}, set(inputs))
                     self.assertEqual({"optional": False, "artifacts": True}, inputs["build-macos"])
-                elif job == "test-macos":
-                    self.assertEqual({"tree-already-tested"}, set(inputs))
                 elif job == "test-tsan-ubuntu-amd64":
                     self.assertEqual(common, set(inputs))
                 elif job.startswith("test-"):

@@ -50,7 +50,11 @@ print_usage () {
   echo "                           it is stopped by SIGTTOU."
   echo "  QORE_TEST_CGROUP         The cgroup directory whose cpu.stat and memory.events are printed then (default:"
   echo "                           the test's cgroup v2 directory under /sys/fs/cgroup). When set, limit parallel"
-  echo "                           tests to four when less than 1536 MiB remains under memory.max."
+  echo "                           tests to four when less than 1536 MiB remains under memory.max, and print"
+  echo "                           the \"anon\" memory of memory.stat after each test."
+  echo "  QORE_TEST_UNHANDLED      'report' (default) lists unhandled Qore exceptions from successful tests at"
+  echo "                           the end. 'fail' also fails those tests. 'off' disables the check."
+  echo "                           See examples/test/runner/unhandled-known.tsv for exceptions printed on purpose."
   echo "  QORE_TEST_TMP_LEAKS      'report' (the default), 'fail' or 'off': each test gets a temporary directory of"
   echo "                           its own as TMPDIR, and what it leaves there is removed and reported as a warning,"
   echo "                           or fails the test ('fail', as in CI) unless the test is listed in"
@@ -2708,6 +2712,10 @@ find_test_survivors() {
     if [ -n "$TEST_LOG" ]; then
         test_outputs="$TEST_LOG"
         outputs_shared=0
+    elif [ "$QORE_TEST_UNHANDLED" != off ]; then
+        # The serial runner's capture FIFOs belong to this runner alone. A child may have been
+        # adopted by init and shed its test mark while still holding one of them open.
+        outputs_shared=0
     fi
     if [ -n "$test_outputs" ]; then
         # the commands that look for them must not hold the output themselves
@@ -2852,6 +2860,19 @@ fi
 # Tests can invoke a runner of their own. Its retries must be enabled explicitly.
 unset QORE_TEST_RETRY_FLAKY QORE_TEST_FLAKY_FILE
 
+QORE_TEST_UNHANDLED=${QORE_TEST_UNHANDLED-report}
+case "$QORE_TEST_UNHANDLED" in
+    report|fail|off) ;;
+    *)
+        echo "ERROR: QORE_TEST_UNHANDLED must be report, fail or off" >&2
+        exit 1
+        ;;
+esac
+UNHANDLED_KNOWN_FILE="$BASE_TEST_PATH/runner/unhandled-known.tsv"
+if [ ! -f "$UNHANDLED_KNOWN_FILE" ]; then
+    UNHANDLED_KNOWN_FILE=/dev/null
+fi
+
 # What a test leaves in its temporary directory: QORE_TEST_TMP_LEAKS, "report" (the default: a warning), "fail" (the
 # test fails; CI sets it) or "off" (or empty: the tests share the run's TMPDIR); each test gets a TMPDIR of its own
 # unless it is "off" (see run_test() and check_test_tmpdir(); qore#7817, qore#7823)
@@ -2937,6 +2958,8 @@ remove_runner_files() {
         remove_test_tmpdir "$TEST_TMPDIR"
     fi
     if [ -n "$TEST_EVENT_DIR" ]; then
+        rm -f "$TEST_EVENT_DIR/unhandled" "$TEST_EVENT_DIR/summary" "$TEST_EVENT_DIR/stdout" "$TEST_EVENT_DIR/stderr" \
+            "$TEST_EVENT_DIR/out" "$TEST_EVENT_DIR/err"
         rmdir "$TEST_EVENT_DIR" 2>/dev/null
     fi
 }
@@ -3206,6 +3229,7 @@ TEST_CORES_BEFORE=$(mktemp "$CORE_DIR_ABS/test-cores.XXXXXX") || exit 1
 TEST_EVENT_TMP=${TMPDIR:-/tmp}
 TEST_EVENT_DIR=$(mktemp -d "${TEST_EVENT_TMP%/}/qore-test-events.XXXXXX") || exit 1
 TEST_EVENT_FIFO="$TEST_EVENT_DIR/events"
+UNHANDLED_SUMMARY="$TEST_EVENT_DIR/summary"
 if [ "${QORE_TEST_STRICT_CTYPE}" = "1" ]; then
     if [ "`uname -s`" != "Linux" ]; then
         echo "ERROR: QORE_TEST_STRICT_CTYPE=1 is supported only on Linux (LD_PRELOAD)" >&2
@@ -4253,6 +4277,11 @@ print_test_footer() {
     if [ $PRINT_TEXT -eq 1 ]; then
         # read by update-test-durations.py
         echo "Test time: $1: $2s"
+        # the memory that the processes of the job need then ("anon", without the file cache that the peak counts too)
+        if [ -n "$QORE_TEST_CGROUP" ] && read -r anon_name anon < "$QORE_TEST_CGROUP/memory.stat" \
+                && [ "$anon_name" = anon ] && [ "$anon" -ge 0 ]; then
+            echo "Memory of the job after the test: anon $((anon / 1048576)) MiB"
+        fi 2>/dev/null
         echo "-------------------------------------"
         echo
     fi
@@ -4514,9 +4543,121 @@ EOF
 
 }
 
+# Only inspect the successful attempt, after the watchdog and process checks. A failure here must not trigger a
+# flaky retry. A worker records the headers in its own directory, and the parent collects them before removing it.
+check_unhandled_exceptions() {
+    [ "$QORE_TEST_UNHANDLED" != off ] && [ "$test_exit" -eq 0 ] && [ "$WATCHDOG_ERROR" -eq 0 ] || return 0
+    if [ -n "$TEST_LOG" ]; then
+        set -- "$TEST_LOG"
+    else
+        set -- "$TEST_EVENT_DIR/out" "$TEST_EVENT_DIR/err"
+    fi
+    report_path=$test
+    case "$test" in
+        /*)
+            # macOS can spell the same working directory /var/... and /private/var/... .
+            if report_dir=$(CDPATH= cd -P "${test%/*}" && pwd -P); then
+                report_path=$report_dir/${test##*/}
+                report_path=${report_path#"$(pwd -P)"/}
+            fi
+            ;;
+    esac
+    LC_ALL=C awk -F '\t' -v path="${report_path#./}" '
+        FILENAME == ARGV[1] {
+            if ($1 == path && $2 != "" && $3 ~ /[^[:space:]]/) {
+                patterns[++n] = $2
+                codes[n] = $4
+                limits[n] = $5
+            }
+            next
+        }
+        # The code follows the header on the same stream. Never match against a description or another stream.
+        function check_header(line,    j) {
+            sub(/^[[]caller Program [0-9]+[]] /, "", line)
+            sub(/:.*/, "", line)
+            for (j = 1; j <= n; ++j) {
+                if (header !~ patterns[j]) continue
+                if (codes[j] == "") return
+                if (line == codes[j] && (limits[j] == "*" || ++seen[j] <= limits[j] + 0)) return
+            }
+            print path ": " header
+        }
+        header != "" {
+            check_header(FNR == 1 ? "" : $0)
+            header = ""
+        }
+        /unhandled QORE (System|User) exception([^[:alnum:]_]|$)/ { header = $0 }
+        END { if (header != "") check_header("") }
+    ' "$UNHANDLED_KNOWN_FILE" "$@" > "$TEST_EVENT_DIR/unhandled" || {
+        echo "*** Could not check the output of $test for unhandled exceptions ***" >&2
+        if [ "$QORE_TEST_UNHANDLED" = fail ]; then
+            test_exit=1
+        fi
+    }
+    if [ -s "$TEST_EVENT_DIR/unhandled" ] && [ "$QORE_TEST_UNHANDLED" = fail ]; then
+        test_exit=1
+    fi
+}
+
+collect_unhandled_exceptions() {
+    if [ -s "$1/unhandled" ]; then
+        cat "$1/unhandled" >> "$UNHANDLED_SUMMARY"
+    fi
+}
+
+# Once all writers are gone, let tee finish even if the terminal has stopped reading. Check all
+# descriptors here because a process may have redirected stdout and stderr but kept a duplicate.
+capture_is_held() {
+    [ -d /proc/self/fd ] || return 0
+    LC_ALL=C ls -l /proc/[0-9]*/fd/ 2>/dev/null |
+        awk -v out="$TEST_EVENT_DIR/stdout" -v err="$TEST_EVENT_DIR/stderr" -v readers=" $1 $2 " '
+            /^\/proc\/[0-9]+\/fd\/:$/ { split($0, p, "/"); next }
+            ($NF == out || $NF == err) && !index(readers, " " p[3] " ") { found = 1 }
+            END { exit !found }'
+}
+
+# Serial runs stream both channels while the test runs. A harness may need a line from the test before it
+# lets the test proceed. Keep run_test in this shell (its signal traps need the test and watchdog PIDs).
+run_test_attempt() {
+    if [ -n "$TEST_LOG" ] || [ "$QORE_TEST_UNHANDLED" = off ]; then
+        run_test "$@"
+        return
+    fi
+    # A previous attempt can still have a writer open. Give each attempt its own pair of pipes.
+    rm -f "$TEST_EVENT_DIR/stdout" "$TEST_EVENT_DIR/stderr" || exit 1
+    mkfifo "$TEST_EVENT_DIR/stdout" "$TEST_EVENT_DIR/stderr" || exit 1
+    (trap '' HUP INT TERM; exec tee "$TEST_EVENT_DIR/out") < "$TEST_EVENT_DIR/stdout" &
+    out_pid=$!
+    (trap '' HUP INT TERM; exec tee "$TEST_EVENT_DIR/err") < "$TEST_EVENT_DIR/stderr" >&2 &
+    err_pid=$!
+    run_test "$@" > "$TEST_EVENT_DIR/stdout" 2> "$TEST_EVENT_DIR/stderr"
+    # Where /proc is unavailable a process the test left behind can still hold a writer.
+    # Bound the drain on both streams, and only signal a reader that is still our child.
+    drain_ticks=0
+    for reader in "$out_pid" "$err_pid"; do
+        while kill -0 "$reader" 2>/dev/null && test_is_shell_child "$reader"; do
+            if [ "$drain_ticks" -ge 50 ]; then
+                if capture_is_held "$out_pid" "$err_pid" && test_is_shell_child "$reader"; then
+                    kill -KILL "$reader" 2>/dev/null
+                fi
+                break
+            fi
+            sleep 0.1
+            drain_ticks=$((drain_ticks + 1))
+        done
+        if ! wait "$reader"; then
+            echo "*** Could not finish capturing output for $test ***" >&2
+            # Without /proc we cannot tell a slow terminal from a leaked writer.
+            if [ "$test_exit" -eq 0 ] && { [ -d /proc/self/fd ] || [ "$QORE_TEST_UNHANDLED" = fail ]; }; then
+                test_exit=1
+            fi
+        fi
+    done
+}
+
 run_test_with_retry() {
     flaky_issue=""
-    run_test "$1" "$2"
+    run_test_attempt "$1" "$2"
     # Retry a test failure while keeping watchdog, timeout, signal, crash and cleanup-only failures visible.
     if [ "$test_command_exit" -eq 0 ] || [ "$test_command_exit" -ge 124 ] || [ "$WATCHDOG_ERROR" -ne 0 ] \
             || [ "$WATCHDOG_TIMED_OUT" -ne 0 ] \
@@ -4526,7 +4667,7 @@ run_test_with_retry() {
     flaky_issue=$(printf '%s\n' "$FLAKY_RETRY_ENTRIES" | awk -v path="${1#./}" '$1 == path { print $2; exit }')
     if [ -n "$flaky_issue" ]; then
         echo "FLAKY RETRY: $1 ($flaky_issue), first attempt exited $test_exit"
-        run_test "$1" "$2" 2
+        run_test_attempt "$1" "$2" 2
     fi
 }
 
@@ -4704,6 +4845,7 @@ EOF
                         test_exit=1
                         run_test_with_retry "$next" "$number"
                         print_test_footer "$next" `expr \`date +%s\` - $test_start`
+                        check_unhandled_exceptions
                         rm -f "$dir/shell"
                         echo "$test_exit $WATCHDOG_ERROR $flaky_issue" > "$dir/exit"
                     )
@@ -4747,6 +4889,7 @@ EOF
             echo "*** the shell that ran $test ended without its result ***" >> "$dir/output"
         fi
         cat "$dir/output"
+        collect_unhandled_exceptions "$dir"
         count_test_result "$test" "$result" "$watchdog_error" "$flaky_issue"
         DONE_COUNT=`expr $DONE_COUNT + 1`
         case `cat "$dir/lane"` in
@@ -4810,12 +4953,26 @@ parallel_runner_signaled() {
 
 # Run tests.
 if [ "$TEST_JOBS" -le 1 ]; then
+    TEST_LOG=""
+    if [ "$QORE_TEST_UNHANDLED" != off ]; then
+        TEST_OUTPUT_PIPES="$TEST_EVENT_DIR/stdout $TEST_EVENT_DIR/stderr"
+        # A subshell sourcing this script has its parent's $$, but holds the FIFO itself during run_test.
+        # Read with the shell builtin so the survivor check excludes that shell too.
+        if [ -r /proc/self/stat ] && read -r runner_pid rest < /proc/self/stat; then
+            RUN_TESTS_ANCESTORS="$RUN_TESTS_ANCESTORS $runner_pid"
+            RUNNER_SHELL_PID=$runner_pid
+        else
+            RUNNER_SHELL_PID=$(sh -c 'echo "$PPID"')
+        fi
+    fi
     i=1
     for test in $TESTS; do
         print_test_header "$test" $i
         test_start=`date +%s`
-        TEST_LOG=""
         run_test_with_retry "$test" "$i"
+        check_unhandled_exceptions
+        collect_unhandled_exceptions "$TEST_EVENT_DIR"
+        rm -f "$TEST_EVENT_DIR/unhandled"
         count_test_result "$test" "$test_exit" "$WATCHDOG_ERROR" "$flaky_issue"
         print_test_footer "$test" `expr \`date +%s\` - $test_start`
         i=`expr $i + 1`
@@ -4832,6 +4989,11 @@ if [ `expr $PASSED_TEST_COUNT + $FAILED_TEST_COUNT` -ne $TEST_COUNT ]; then
     if [ $FAILED_TEST_COUNT -lt 1 ]; then
         FAILED_TEST_COUNT=1
     fi
+fi
+
+if [ "$PRINT_TEXT" -eq 1 ] && [ -s "$UNHANDLED_SUMMARY" ]; then
+    echo "Unhandled Qore exceptions in tests that exited successfully:"
+    LC_ALL=C sort "$UNHANDLED_SUMMARY"
 fi
 
 # Print test summary.

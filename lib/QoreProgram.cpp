@@ -69,6 +69,7 @@
 #include "qore/intern/ReturnStatement.h"
 #include "qore/intern/ScopedObjectCallNode.h"
 #include "qore/intern/SwitchStatement.h"
+#include "qore/intern/CaseNodeWithOperator.h"
 #include "qore/intern/ThrowStatement.h"
 #include "qore/intern/WhileStatement.h"
 #include "qore/intern/VarRefNode.h"
@@ -1521,12 +1522,14 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
             thread_hub->deref();
             thread_hub = nullptr;
         }
+        releaseFailedConstructionData();
+        // last, as in the teardown of a Program: the release of the data can run destructors
         try {
             releaseSandboxManagers(&failed_construction_xsink);
         } catch (...) {
             // the managers are taken from their slots before they are released
         }
-        releaseFailedConstructionData();
+        failed_construction_xsink.clear();
         throw;
     }
 }
@@ -3793,7 +3796,12 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
         std::lock_guard<std::mutex> lg(dset_lock);
         // fork() waits for the change (see recordLock())
         std::lock_guard<std::mutex> rl(threadContainerLock());
-        deferred_switches.erase(deferred_switches.lower_bound({commit_serial, 0}), deferred_switches.end());
+        deferred_switch_map_t::iterator i = deferred_switches.lower_bound({commit_serial, 0});
+        while (i != deferred_switches.end()) {
+            // the statement can exist longer than the Program
+            i->second->forgetCommit();
+            i = deferred_switches.erase(i);
+        }
     }
 
     // no code is pending any more (qore#9230)
@@ -4041,6 +4049,14 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
             qore_release_stored_objects(xsink);
         }
 
+        // an object that a switch case and a variable held is held only by the case now: it is deleted while its
+        // destructor can still read the constants, and before clearConstants() deletes the initializers that are kept
+        // for compiled code, which can contain such a switch statement in a closure
+        if (!ns_const && hasCaseValues()) {
+            while (deleteConstantOnlyObjects(xsink)) {
+            }
+        }
+
         // the constants are cleared after the variables, whose destructors can read them, also through a reference
         // to a constant compiled into the code (qore#8590); the values are released outside the lock, as releasing
         // one can run a destructor. Keep the entries and their names until thread data is released too: its
@@ -4075,6 +4091,10 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         freeFamilyThreadData(false, xsink);
 
         clearProgramThreadData(xsink);
+
+        // the values of the switch cases, also those with an object that the data released since then held too; before
+        // the entries of the constants are deleted, which a destructor run here can read
+        releaseCaseValues(xsink);
         constants.reset();
 
         {
@@ -4103,14 +4123,8 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         // clear any exec-class return value
         replaceExecClassValue(exec_class_rv, QoreValue(), xsink);
 
-        // clear the sandbox managers if set; the references to the managers of the creator's sandbox are kept for
-        // qore_program_get_creator_sandbox() until the data that modules keep in the Program is released (del()), so
-        // that a module that asks while its data is released finds them (qore#7028); they govern no code meanwhile
-        {
-            releaseSandboxManagers(xsink, true);
-        }
-
-        // delete code
+        // delete code; the Program keeps its sandbox managers until everything that can hold the last reference to an
+        // object is gone: a destructor that runs here can ask for the sandboxes of the Program
         // method call can be repeated
         forgetPendingModuleErrors(xsink);
         sb.del();
@@ -4129,8 +4143,10 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
 
         del(xsink);
 
-        // the managers of the creator's sandbox that were kept above (qore#7028)
-        releaseRetiredCreatorSandbox(xsink);
+        // the sandbox managers go last: the destructors run above find the sandboxes of the Program, and so does a
+        // module that asks while the data that it keeps in the Program is released (qore#7028); stack walks find them
+        // also from now on (qore#9396)
+        releaseSandboxManagers(xsink, true);
 
         // release parse caches now that the program is cleared; their structure is changed under the stripe lock
         // (see recordLock())
@@ -4497,18 +4513,25 @@ bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
         // the values are visited without references, as in collectOwnedConstantObjects()
         std::vector<QoreValue> vals;
         qore_root_ns_private::collectConstantValues(*RootNS, vals);
+        // a switch case holds its value as a constant does: once, and never changed; its code is deleted when no
+        // destructor can run any more
+        collectCaseValues(vals);
+        // a captured variable of a closure can hold a list or hash that a weak reference in another Program designates:
+        // it is not changed until the objects found are referenced (qore#9670); copies would change the reference
+        // counts.  The case values are collected before, as that takes a lock
+        QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
         QoreConstantOnlyObjectFinder f;
         for (QoreValue v : vals) {
             f.visitConstant(v);
         }
         f.get(objs);
+        // the references are taken once nothing can fail; the constants hold the objects until then
+        for (const QoreConstantOnlyObjectFinder::Found& i : objs) {
+            i.obj->ref();
+        }
     }
     if (objs.empty()) {
         return false;
-    }
-    // the references are taken once nothing can fail; the constants hold the objects until then
-    for (const QoreConstantOnlyObjectFinder::Found& i : objs) {
-        i.obj->ref();
     }
 #ifdef DEBUG
     ++dbg_constant_only_rounds;
@@ -4543,6 +4566,8 @@ void qore_program_private::collectOwnedConstantObjects() {
     std::vector<QoreValue> vals;
     qore_root_ns_private::collectConstantValues(*RootNS, vals);
     std::vector<QoreObject*> objs;
+    // as in deleteConstantOnlyObjects()
+    QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
     QoreOwnedConstantObjectCollector c(pgm, objs);
     for (QoreValue v : vals) {
         c.visit(v);
@@ -5802,47 +5827,52 @@ void qore_program_private_base::clearOpaqueTargets(ExceptionSink* xsink) {
     std::set<AbstractQoreNode*> seen;
     std::vector<AbstractQoreNode*> pending(roots.begin(), roots.end());
     std::vector<QoreObject*> targets;
-    while (!pending.empty()) {
-        AbstractQoreNode* n = pending.back();
-        pending.pop_back();
-        if (!n || !seen.insert(n).second) {
-            continue;
-        }
-        switch (n->getType()) {
-            case NT_OBJECT: {
-                QoreObject* o = static_cast<QoreObject*>(n);
-                if (o->getProgram() == pgm && o->isValid()) {
-                    // keep the object alive until it has been deleted below; sdh releases the
-                    // reference even if anything here throws
-                    o->ref();
-                    sdh.deref(QoreValue(o));
-                    targets.push_back(o);
-                }
-                // members are not walked: deleting the object releases them
-                break;
+    {
+        // the values in the containers are borrowed: no other thread changes one through a weak reference meanwhile
+        // (qore#9670); nothing is released during the walk, which runs no code
+        QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
+        while (!pending.empty()) {
+            AbstractQoreNode* n = pending.back();
+            pending.pop_back();
+            if (!n || !seen.insert(n).second) {
+                continue;
             }
-            case NT_HASH: {
-                ConstHashIterator hi(static_cast<const QoreHashNode*>(n));
-                while (hi.next()) {
-                    QoreValue v = hi.get();
-                    if (v.hasNode()) {
-                        pending.push_back(v.getInternalNode());
+            switch (n->getType()) {
+                case NT_OBJECT: {
+                    QoreObject* o = static_cast<QoreObject*>(n);
+                    if (o->getProgram() == pgm && o->isValid()) {
+                        // keep the object alive until it has been deleted below; sdh releases the
+                        // reference even if anything here throws
+                        o->ref();
+                        sdh.deref(QoreValue(o));
+                        targets.push_back(o);
                     }
+                    // members are not walked: deleting the object releases them
+                    break;
                 }
-                break;
-            }
-            case NT_LIST: {
-                ConstListIterator li(static_cast<const QoreListNode*>(n));
-                while (li.next()) {
-                    QoreValue v = li.getValue();
-                    if (v.hasNode()) {
-                        pending.push_back(v.getInternalNode());
+                case NT_HASH: {
+                    ConstHashIterator hi(static_cast<const QoreHashNode*>(n));
+                    while (hi.next()) {
+                        QoreValue v = hi.get();
+                        if (v.hasNode()) {
+                            pending.push_back(v.getInternalNode());
+                        }
                     }
+                    break;
                 }
-                break;
+                case NT_LIST: {
+                    ConstListIterator li(static_cast<const QoreListNode*>(n));
+                    while (li.next()) {
+                        QoreValue v = li.getValue();
+                        if (v.hasNode()) {
+                            pending.push_back(v.getInternalNode());
+                        }
+                    }
+                    break;
+                }
+                default:
+                    break;
             }
-            default:
-                break;
         }
     }
 
@@ -6717,6 +6747,68 @@ int qore_program_private::initDeferredCode() {
         }
     }
     return err;
+}
+
+bool qore_program_private::addCaseValue(const QoreDeferredCaseValueNode* n) {
+    std::lock_guard<std::mutex> lg(dset_lock);
+    if (case_values_released) {
+        return false;
+    }
+    // code of the evaluation or another thread can have computed the value too
+    if (!n->value_key) {
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        case_values.emplace(case_value_count + 1, n);
+        n->value_key = ++case_value_count;
+    }
+    return true;
+}
+
+void qore_program_private::removeCaseValue(const QoreDeferredCaseValueNode* n) {
+    std::lock_guard<std::mutex> lg(dset_lock);
+    // fork() waits for the change (see recordLock())
+    std::lock_guard<std::mutex> rl(threadContainerLock());
+    case_values.erase(n->value_key);
+    n->value_key = 0;
+}
+
+bool qore_program_private::hasCaseValues() {
+    std::lock_guard<std::mutex> lg(dset_lock);
+    return !case_values.empty();
+}
+
+void qore_program_private::collectCaseValues(std::vector<QoreValue>& l) {
+    std::lock_guard<std::mutex> lg(dset_lock);
+    for (auto& i : case_values) {
+        // a node is recorded before its value is published
+        if (i.second->hasValue()) {
+            l.push_back(i.second->getValueOrExp());
+        }
+    }
+}
+
+void qore_program_private::releaseCaseValues(ExceptionSink* xsink) {
+    while (true) {
+        // one at a time and outside of the lock, as a destructor can run code that matches a case
+        QoreValue v;
+        {
+            std::lock_guard<std::mutex> lg(dset_lock);
+            case_value_map_t::iterator i = case_values.begin();
+            if (i == case_values.end()) {
+                case_values_released = true;
+                break;
+            }
+            const QoreDeferredCaseValueNode* n = i->second;
+            {
+                // fork() waits for the change (see recordLock())
+                std::lock_guard<std::mutex> rl(threadContainerLock());
+                case_values.erase(i);
+            }
+            n->value_key = 0;
+            v = n->takeValue();
+        }
+        v.discard(xsink);
+    }
 }
 
 void qore_program_private::commitDeferredSwitches(uint64_t serial) {
@@ -8906,8 +8998,14 @@ void QoreProgram::printIRFallbackReport() const {
 
 void QoreProgram::runClass(const char* classname, ExceptionSink* xsink) {
     printd(5, "QoreProgram::runClass('%s') entered\n", classname);
-    // find class
-    const QoreClass* qc = qore_root_ns_private::runtimeFindClass(*priv->RootNS, classname);
+    // find class; the name can have a namespace path
+    const QoreClass* qc;
+    if (strstr(classname, "::")) {
+        const qore_ns_private* ns = nullptr;
+        qc = qore_root_ns_private::runtimeFindClass(*priv->RootNS, classname, ns);
+    } else {
+        qc = qore_root_ns_private::runtimeFindClass(*priv->RootNS, classname);
+    }
     if (!qc) {
         xsink->raiseException("CLASS-NOT-FOUND", "cannot find any class '%s' in any namespace", classname);
         return;
@@ -9259,6 +9357,23 @@ static bool qore_value_holds_host_code(const QoreValue& val, const QoreProgram* 
         }
     } held_nodes;
     std::vector<AbstractQoreNode*>& held = held_nodes.nodes;
+    // makes room for the entries to be added, so that a failed allocation leaves no reference behind
+    auto reserve_held = [&held](size_t entries) {
+        if (held.capacity() - held.size() < entries) {
+            held.reserve(std::max(held.size() + entries, held.size() * 2));
+        }
+    };
+    // returns the list or hash given, or a copy of it, which is held, if weak references designate it: another thread
+    // can remove the values in it that are looked at later (qore#9670)
+    auto readable = [&held, &reserve_held](const AbstractQoreNode* n) -> const AbstractQoreNode* {
+        if (!qore_weak_designated_container(n)) [[likely]] {
+            return n;
+        }
+        reserve_held(1);
+        AbstractQoreNode* copy = qore_weak_designated_snapshot(n, false, nullptr).getInternalNode();
+        held.push_back(copy);
+        return copy;
+    };
     // looks at an object: returns true if it is refused, otherwise queues what it holds
     auto scan_object = [&](const QoreObject* o) -> bool {
         if (!seen.insert(o).second) {
@@ -9269,7 +9384,7 @@ static bool qore_value_holds_host_code(const QoreValue& val, const QoreProgram* 
             return true;
         }
         // a shallow copy of its members (also the private ones), held while they are looked at; none if it was deleted
-        held.reserve(held.size() + 2);
+        reserve_held(2);
         ExceptionSink xsink;
         QoreHashNode* members = qore_object_private::get(*o)->copyData(&xsink, false);
         xsink.clear();
@@ -9307,7 +9422,7 @@ static bool qore_value_holds_host_code(const QoreValue& val, const QoreProgram* 
                 }
             }
             try {
-                held.reserve(held.size() + nodes);
+                reserve_held(nodes);
                 todo.reserve(todo.size() + vals.size());
             } catch (...) {
                 for (QoreValue& qv : vals) {
@@ -9402,7 +9517,7 @@ static bool qore_value_holds_host_code(const QoreValue& val, const QoreProgram* 
                 if (!seen.insert(h).second) {
                     break;
                 }
-                ConstHashIterator i(h);
+                ConstHashIterator i(static_cast<const QoreHashNode*>(readable(h)));
                 while (i.next()) {
                     todo.push_back(i.get());
                 }
@@ -9414,7 +9529,7 @@ static bool qore_value_holds_host_code(const QoreValue& val, const QoreProgram* 
                 if (!seen.insert(l).second) {
                     break;
                 }
-                ConstListIterator i(l);
+                ConstListIterator i(static_cast<const QoreListNode*>(readable(l)));
                 while (i.next()) {
                     todo.push_back(i.getValue());
                 }

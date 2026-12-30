@@ -1086,6 +1086,18 @@
         "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.desc": {
           "source": "Fires when a file or folder is created, modified, or deleted in OneDrive. Uses delta queries to track changes efficiently",
           "message": "OneDriveでファイルまたはフォルダーが作成、変更、または削除されたときにトリガーされます。差分クエリを使用して変更を効率的に追跡します"
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "ポーリング間隔（秒）"
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "ポーリング間隔（秒単位、最小 `30`、デフォルト `60`）"
         }
       }
     }

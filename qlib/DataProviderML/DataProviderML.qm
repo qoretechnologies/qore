@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.73
 %requires ml
 %requires json
 
@@ -45,7 +45,7 @@ module DataProviderML {
     # binds ONNX device outputs behind explicit SandboxManager::isUncontrolledApiAllowed() and
     # isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS) checks
     domains = "PROCESS_CONTROL,UNCONTROLLED_API";
-    version = "1.4";
+    version = "1.6";
     desc = "user module providing ML-based data pipeline processors wrapping the ml binary module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1382,7 +1382,7 @@ module DataProviderML {
                 }
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 QoreRerankerProcessor::ConstructorOptions{
-                    "top_k", "reranker_url", "reranker_api_key",
+                    "top_k", "max_records", "reranker_url", "reranker_api_key",
                     "reranker_model_path", "tokenizer_config_path", "max_length", "output_names",
                     "registry_model_name", "registry_model_version",
                     "registry_model_artifact_name", "registry_tokenizer_artifact_name",
@@ -1995,6 +1995,16 @@ list<string> generated = replies.getColumn("generated_text").toList();
     @endcode
 */
 /** @page dataproviderml_relnotes Release Notes
+
+    @section dataproviderml_v1_6 DataProviderML v1.6
+    - the validation errors of extracted rows keep the positions of the rows also if only some rows have an error
+
+    @section dataproviderml_v1_5 DataProviderML v1.5
+    - the rerank-text processor asks the limit set with
+      @ref DataProvider::AbstractDataProcessor::setKeepLimit() "setKeepLimit()" before it keeps a record
+    - added the \c max_records option to the rerank-text processor: a record beyond the limit raises an error; without
+      the option, the limit is 10,000 records, or \c top_k if that is larger, where there was none before
+    - data that the rerank-text processor refuses as a whole no longer changes the form of its output
 
     @section dataproviderml_v1_4 DataProviderML v1.4
     - added the \c max_pages option to the document-ocr and pdf-ocr processors; documents with more than 1,000 pages are

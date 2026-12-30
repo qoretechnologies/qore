@@ -1,0 +1,481 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%append-module-path "${SCRIPT_DIR}/../.."
+%requires json
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires DataProvider
+%requires OpenAiRestClient
+%requires OpenAiDataProvider
+%requires GrokRestClient
+%requires GrokDataProvider
+%requires GeminiRestClient
+%requires GeminiDataProvider
+%requires PerplexityRestClient
+%requires PerplexityDataProvider
+%requires AnthropicRestClient
+%requires AnthropicDataProvider
+
+%exec-class AiStreamProvidersTest
+
+#! A server whose stream sends one event and stays open until the test ends it
+class OpenStreamHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! Released when the stream may end
+        Counter end(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        bool sent;
+        code<*data()> next = *data sub () {
+            if (sent) {
+                end.waitForZero(60s);
+                return;
+            }
+            sent = True;
+            return "data: " + make_json({"type": "test"}) + "\n\n";
+        };
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/event-stream"},
+            "send_callback": next,
+        };
+    }
+}
+
+#! Calls the given code with each event
+class CodeObserver inherits Observer {
+    public {
+        code<nothing(hash<auto>)> on_event;
+    }
+
+    constructor(code<nothing(hash<auto>)> on_event) {
+        self.on_event = on_event;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        on_event(data_);
+    }
+}
+
+#! Tells when a thread begins to wait
+class TellingWaitGroup inherits WaitGroup {
+    public {
+        Counter waiting(1);
+    }
+
+    int wait(timeout timeout_ms = 0) {
+        if (waiting.getCount()) {
+            waiting.dec();
+        }
+        return WaitGroup::wait(timeout_ms);
+    }
+}
+
+#! Holds the thread of the stream after it has reported its end
+class HoldingWaitGroup inherits TellingWaitGroup {
+    public {
+        #! Released when the thread has reported its end
+        Counter held(1);
+        #! Released when the thread may go on
+        Counter go(1);
+    }
+
+    done() {
+        WaitGroup::done();
+        held.dec();
+        defer_thread_cancel(sub () {
+            go.waitForZero(30s);
+        });
+    }
+}
+
+#! The providers record the thread that they end in
+class EndingOpenAiStream inherits OpenAiResponseStreamDataProvider {
+    private {
+        Queue ends;
+    }
+
+    constructor(WaitGroup wg, Queue ends, string url)
+            : OpenAiResponseStreamDataProvider(new OpenAiRestClientIo({"url": url, "token": "x"})) {
+        cnt = wg;
+        self.ends = ends;
+    }
+
+    destructor() {
+        ends.push(gettid());
+    }
+}
+
+class EndingGrokStream inherits GrokResponseStreamDataProvider {
+    private {
+        Queue ends;
+    }
+
+    constructor(WaitGroup wg, Queue ends, string url)
+            : GrokResponseStreamDataProvider(new GrokRestClientIo({"url": url, "token": "x"}), {"id": "grok-3"}) {
+        cnt = wg;
+        self.ends = ends;
+    }
+
+    destructor() {
+        ends.push(gettid());
+    }
+}
+
+class EndingGeminiStream inherits GeminiStreamContentDataProvider {
+    private {
+        Queue ends;
+    }
+
+    constructor(WaitGroup wg, Queue ends, string url)
+            : GeminiStreamContentDataProvider(new GeminiRestClientIo({"url": url, "apikey": "x"})) {
+        cnt = wg;
+        self.ends = ends;
+    }
+
+    destructor() {
+        ends.push(gettid());
+    }
+}
+
+class EndingPerplexityStream inherits PerplexityChatStreamDataProvider {
+    private {
+        Queue ends;
+    }
+
+    constructor(WaitGroup wg, Queue ends, string url)
+            : PerplexityChatStreamDataProvider(new PerplexityRestClientIo({"url": url, "apikey": "x"})) {
+        cnt = wg;
+        self.ends = ends;
+    }
+
+    destructor() {
+        ends.push(gettid());
+    }
+}
+
+class EndingAnthropicStream inherits AnthropicMessageStreamDataProvider {
+    private {
+        Queue ends;
+    }
+
+    constructor(WaitGroup wg, Queue ends, string url)
+            : AnthropicMessageStreamDataProvider(new AnthropicRestClientIo({"url": url, "apikey": "x"})) {
+        cnt = wg;
+        self.ends = ends;
+    }
+
+    destructor() {
+        ends.push(gettid());
+    }
+}
+
+#! A stream that gives one event, and ends without an error when it is closed while the thread is between two reads
+class ClosingGeminiStream inherits GeminiResponseSseStreamIo {
+    private {
+        bool sent = False;
+        #! Released when the stream has been closed
+        Counter open(1);
+    }
+
+    constructor(GeminiRestClientIo rest, string model, hash<auto> req)
+            : GeminiResponseSseStreamIo(rest, model, req) {
+    }
+
+    *hash<SseMessageInfo> readEvent(*timeout to) {
+        if (!sent) {
+            sent = True;
+            return GeminiResponseSseStreamIo::readEvent(30s);
+        }
+        open.waitForZero(30s);
+        return NOTHING;
+    }
+
+    close() {
+        GeminiResponseSseStreamIo::close();
+        if (open.getCount()) {
+            open.dec();
+        }
+    }
+}
+
+class ClosingGeminiClient inherits GeminiRestClientIo {
+    constructor(string url) : GeminiRestClientIo({"url": url, "apikey": "x"}) {
+    }
+
+    GeminiResponseSseStreamIo openStreamingConnection(string model, hash<auto> req, *hash<auto> hdr, *timeout to) {
+        return new ClosingGeminiStream(self, model, req);
+    }
+}
+
+public class AiStreamProvidersTest inherits QUnit::Test {
+    private {
+        #! The providers and a request for each
+        const Providers = {
+            "OpenAi": {"model": "m", "input": ({"text": "Hello"},)},
+            "Grok": {"model": "grok-3", "input": ({"text": "Hello"},)},
+            "Gemini": {"model": "m", "prompt": "Hello"},
+            "Perplexity": {"model": "sonar", "messages": ({"role": "user", "content": "Hello"},)},
+            "Anthropic": {"model": "m", "max_tokens": 1, "messages": ({"role": "user", "content": "Hello"},)},
+        };
+    }
+
+    constructor() : Test("AiStreamProviders", "1.0", \ARGV) {
+        foreach string name in (keys Providers) {
+            addTestCase(name + ": the thread does not hold a stopped provider", \testThreadReleasesProvider(), name);
+            addTestCase(name + ": the provider ends in the thread", \testEndInThread(), name);
+            addTestCase(name + ": an observer stops the events", \testStopInThread(), name);
+            addTestCase(name + ": the error of a cancelled thread is reported", \testCancelledThread(), name);
+            addTestCase(name + ": a copy has a state of its own", \testCopy(), name);
+        }
+        addTestCase("the thread keeps the provider from its start on", \testReleaseAfterStart());
+        addTestCase("Gemini: a stream closed by stopping has not ended", \testClosedStream());
+        set_return_value(main());
+    }
+
+    #! The thread does not hold the provider when stopEvents() has returned (issue #10454)
+    testThreadReleasesProvider(string name) {
+        HttpServer http = getServer();
+        OpenStreamHandler handler = setHandler(http);
+        on_exit {
+            handler.end.dec();
+            http.stop();
+        }
+        HoldingWaitGroup wg();
+        # the thread ends also if an assertion fails
+        on_exit wg.go.dec();
+        Queue ends();
+        Queue events();
+        {
+            object prov = startStream(name, wg, ends, http, sub (hash<auto> event) { events.push(event); });
+            assertEq("test", events.get(30s).type);
+            prov.stopEvents();
+        }
+        # closing the stream causes an error in the thread, which is no event
+        assertEq(0, events.size());
+        assertEq(0, wg.held.waitForZero(30s));
+        assertEq(1, ends.size());
+        assertEq(gettid(), ends.get(30s));
+    }
+
+    #! The thread can hold the last reference to the provider, whose destructor stops the events (issue #10454)
+    testEndInThread(string name) {
+        HttpServer http = getServer();
+        OpenStreamHandler handler = setHandler(http);
+        on_exit {
+            handler.end.dec();
+            http.stop();
+        }
+        TellingWaitGroup wg();
+        Queue ends();
+        Queue result();
+        Counter go(1);
+        # the thread ends also if an assertion fails
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        Queue events();
+        Queue job();
+        job.push(startStream(name, wg, ends, http, sub (hash<auto> event) {
+            defer_thread_cancel(sub () {
+                events.push(event);
+                go.waitForZero(30s);
+            });
+        }));
+        assertEq("test", events.get(30s).type);
+        int tid = background AiStreamProvidersTest::stopProviderThread(job, result);
+        # the thread that stops the events is cancelled while it waits, and gives up the provider
+        assertEq(0, wg.waiting.waitForZero(30s));
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(30s));
+        assertEq("released", result.get(30s));
+        assertEq(0, ends.size());
+        go.dec();
+        int end_tid = ends.get(10s);
+        assertNeq(gettid(), end_tid);
+        assertNeq(tid, end_tid);
+        # the thread has reported its end
+        assertEq(0, wg.wait(10s));
+    }
+
+    #! The provider can be released as soon as the request has been made, also if the thread has not run yet
+    testReleaseAfterStart() {
+        HttpServer http = getServer();
+        OpenStreamHandler handler = setHandler(http);
+        on_exit http.stop();
+        Queue ends();
+        Queue events();
+        code<nothing(hash<auto>)> on_event = sub (hash<auto> event) { events.push(event.type); };
+        foreach int i in (xrange(0, 20)) {
+            startStream((keys Providers)[i % Providers.size()], new WaitGroup(), ends, http, on_event);
+        }
+        foreach int i in (xrange(0, 20)) {
+            assertEq("test", events.get(30s));
+        }
+        assertEq(0, ends.size());
+        handler.end.dec();
+        foreach int i in (xrange(0, 20)) {
+            assertNeq(gettid(), ends.get(30s));
+        }
+    }
+
+    private static stopProviderThread(Queue job, Queue result) {
+        on_exit result.push("released");
+        AiStreamProvidersTest::stopProvider(job, result);
+    }
+
+    private static stopProvider(Queue job, Queue result) {
+        object prov = job.get(30s);
+        try {
+            prov.stopEvents();
+            result.push("stopped");
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex.err);
+        }
+    }
+
+    #! An observer can stop the events in the thread of the stream (issue #10454)
+    testStopInThread(string name) {
+        HttpServer http = getServer();
+        OpenStreamHandler handler = setHandler(http);
+        on_exit {
+            handler.end.dec();
+            http.stop();
+        }
+        TellingWaitGroup wg();
+        Queue ends();
+        Queue result();
+        {
+            Queue provs();
+            object prov = startStream(name, wg, ends, http, sub (hash<auto> event) {
+                object p = provs.get(30s);
+                p.stopEvents();
+                result.push("stopped");
+            });
+            provs.push(prov);
+            assertEq("stopped", result.get(10s));
+            # another thread waits
+            prov.stopEvents();
+            assertEq(0, wg.wait(1ms));
+        }
+        assertEq(1, ends.size());
+        assertEq(0, result.size());
+    }
+
+    #! The observers get the error of the stream also in a cancelled thread
+    testCancelledThread(string name) {
+        HttpServer http = getServer();
+        OpenStreamHandler handler = setHandler(http);
+        on_exit {
+            handler.end.dec();
+            http.stop();
+        }
+        Queue events();
+        Queue go();
+        object prov = startStream(name, new WaitGroup(), new Queue(), http, sub (hash<auto> event) {
+            if (event.type == "test") {
+                defer_thread_cancel(sub () {
+                    events.push(event + {"tid": gettid()});
+                    go.get(30s);
+                });
+                return;
+            }
+            # a cancellation point: the code of an observer waits for a lock or for data
+            thread_yield();
+            Mutex lck();
+            lck.lock();
+            lck.unlock();
+            events.push(event);
+        });
+        cancel_thread(events.get(30s).tid);
+        go.push(True);
+        hash<auto> event = events.get(10s);
+        assertEq("error", event.type);
+        assertEq("THREAD-CANCELLED", event.error.err);
+        prov.stopEvents();
+        assertEq(0, events.size());
+    }
+
+    #! Neither stopping nor destroying a copy touches the stream of the original
+    testCopy(string name) {
+        HttpServer http = getServer();
+        OpenStreamHandler handler = setHandler(http);
+        on_exit http.stop();
+        Queue events();
+        WaitGroup wg();
+        object prov = startStream(name, wg, new Queue(), http, sub (hash<auto> event) { events.push(event); });
+        assertEq("test", events.get(30s).type);
+        {
+            object other = prov.copy();
+            other.stopEvents();
+        }
+        # the original goes on until the server ends the stream
+        handler.end.dec();
+        assertEq(0, wg.wait(30s));
+        prov.stopEvents();
+        assertEq((), (map $1.error.err, getAll(events), $1.type == "error"));
+    }
+
+    #! The observers are not told that the answer is complete if the events are stopped before
+    testClosedStream() {
+        HttpServer http = getServer();
+        OpenStreamHandler handler = setHandler(http);
+        on_exit {
+            handler.end.dec();
+            http.stop();
+        }
+        Queue events();
+        GeminiStreamContentDataProvider prov(new ClosingGeminiClient("http://127.0.0.1:"
+            + http.getListeners().firstValue().port));
+        prov.registerObserver(new CodeObserver(sub (hash<auto> event) { events.push(event); }));
+        prov.observersReady();
+        prov.doRequest(Providers.Gemini);
+        assertEq("test", events.get(30s).type);
+        prov.stopEvents();
+        assertEq((), getAll(events));
+    }
+
+    private static list<auto> getAll(Queue q) {
+        list<auto> rv();
+        while (*hash<auto> item = q.tryGet()) {
+            push rv, item.value;
+        }
+        return rv;
+    }
+
+    private HttpServer getServer() {
+        return new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+    }
+
+    private OpenStreamHandler setHandler(HttpServer http) {
+        OpenStreamHandler handler();
+        http.setDefaultHandler("stream", handler);
+        http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        return handler;
+    }
+
+    #! Returns the only reference to a provider whose stream has been requested, apart from that of its thread
+    private object startStream(string name, WaitGroup wg, Queue ends, HttpServer http,
+            code<nothing(hash<auto>)> on_event) {
+        string url = "http://127.0.0.1:" + http.getListeners().firstValue().port;
+        object prov = create_object("Ending" + name + "Stream", wg, ends, url);
+        prov.registerObserver(new CodeObserver(on_event));
+        prov.observersReady();
+        prov.doRequest(Providers{name});
+        return prov;
+    }
+}

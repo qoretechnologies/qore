@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore OllamaDataProviderCommon class definition
 
-/** OllamaDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
+/* OllamaDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -114,7 +114,7 @@ public class OllamaDataProviderCommon inherits DataProvider::AbstractDataProvide
                         return rest.restDoRequest(method, path, body, hdr);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(method, ex, \retries)) {
                     continue;
                 }
                 rethrow ex.err, sprintf("%s (request path: %y)", ex.desc,
@@ -123,7 +123,10 @@ public class OllamaDataProviderCommon inherits DataProvider::AbstractDataProvide
         }
     }
 
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retry(string method, hash<ExceptionInfo> ex, reference<int> retries) {
+        if (!RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
+            return False;
+        }
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
             if (++retries == MaxIoRetries) {
                 LoggerWrapper::error("Maximum retries exceeded (%d)", retries);

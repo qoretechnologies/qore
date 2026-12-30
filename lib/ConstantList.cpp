@@ -922,13 +922,8 @@ int ConstantEntry::parseInit(ClassNs ptr) {
     return err;
 }
 
-namespace {
-
-//! returns the code of the error if the initializer of a constant ended because of the thread that ran it, or nullptr
-/** The thread was cancelled or left with thread_exit, its Program was interrupted, or it reached a limit of its sandbox
-    or its stack: this says nothing about the value of the constant, which another thread can still compute
-*/
-static const char* constant_init_thread_error(ExceptionSink& xsink) {
+//! see QoreLibIntern.h
+const char* qore_thread_error_code(ExceptionSink& xsink) {
     QoreValue err = xsink.getExceptionErr();
     if (err.getType() != NT_STRING) {
         return nullptr;
@@ -944,9 +939,11 @@ static const char* constant_init_thread_error(ExceptionSink& xsink) {
     return nullptr;
 }
 
+namespace {
+
 //! returns true if the initializer of a constant ended because of the thread that ran it, also with thread_exit
 static bool constant_init_ended_by_thread(ExceptionSink& xsink) {
-    return !xsink.isException() || xsink.isThreadExit() || constant_init_thread_error(xsink);
+    return !xsink.isException() || xsink.isThreadExit() || qore_thread_error_code(xsink);
 }
 
 //! An initializer of a constant that the thread runs; see ConstantEntry::parseCommitRuntimeInit()
@@ -1012,7 +1009,7 @@ static void constant_init_hide_error(const ConstantEntry& ce, ExceptionSink& xsi
     if (!xsink.isException()) {
         return;
     }
-    const char* code = constant_init_thread_error(xsink);
+    const char* code = qore_thread_error_code(xsink);
     const bool thread_exit = xsink.isThreadExit();
     QoreHashNode* arg = code
         ? qore_cancel_scope_redacted_arg(xsink.getExceptionErr(), xsink.getExceptionArg())
@@ -1033,17 +1030,19 @@ struct ConstantInitFailure {
     std::string err;
     QoreString desc;
     QoreExceptionLocation loc;
-    QoreCallStackFramePids loc_pids;
+    QoreRuntimeLocationPids loc_pids;
     // the marks of the exception, which decide what restricted code sees of it
     qore_program_id_t sandboxed_pgm_id;
     bool sandboxed;
     bool host_origin;
+    // true if the location is only what a hash says (see QoreException::from_info)
+    bool from_info;
 
     //! @param ex the exception that the initializer raised
     //! @param ce_loc the location of the constant, for an exception without one; may be nullptr
     DLLLOCAL ConstantInitFailure(const QoreException& ex, const QoreProgramLocation* ce_loc) : loc(ex),
             loc_pids(ex.loc_pids), sandboxed_pgm_id(ex.sandboxed_pgm_id), sandboxed(ex.sandboxed),
-            host_origin(ex.host_origin) {
+            host_origin(ex.host_origin), from_info(ex.from_info) {
         {
             QoreStringValueHelper str(ex.err);
             err = str->c_str();
@@ -1081,6 +1080,8 @@ struct ConstantInitFailure {
             ex->sandboxed_pgm_id = sandboxed_pgm_id;
         }
         ex->host_origin = ex->host_origin || host_origin;
+        // the location set above is that of the exception kept, or that of the constant if the exception had none
+        ex->from_info = from_info;
     }
 };
 

@@ -33,6 +33,8 @@
 %requires DataProvider
 %requires ConnectionProvider
 %requires json
+%requires RestSchemaActions
+%requires reflection
 
 %exec-class ActionRequestFieldsCheck
 
@@ -70,6 +72,14 @@ class ActionRequestFieldsCheck {
         /** A refused value would hide the effect of all other options of the trigger
         */
         const TriggerValues = {
+            "FTP": {
+                # the encoding must be known, and the directory must exist
+                "ftp-file-event": {
+                    "encoding": ("utf-8", "iso-8859-1"),
+                    "local_dir": ("/tmp", "/var/tmp"),
+                    "sort_type": ("name", "date"),
+                },
+            },
             "Filesystem": {
                 "file-received": {"sort_type": ("name", "date")},
             },
@@ -327,6 +337,19 @@ class ActionRequestFieldsCheck {
         return ("first-value", "second-value");
     }
 
+    #! Returns two values for each option in the form of a trigger, except those in its path
+    private static hash<string, list<auto>> getFormValues(hash<DataProviderAppInfo> app,
+            hash<DataProviderActionInfo> action) {
+        list<string> path_options = (action.path =~ x/\{([^\}]+)\}/g) ?? ();
+        hash<string, list<auto>> rv = {};
+        foreach hash<auto> i in (action.options.pairIterator()) {
+            if (!inlist(i.key, path_options)) {
+                rv{i.key} = TriggerValues{app.name}{action.action}{i.key} ?? getTriggerValues(i.key, i.value);
+            }
+        }
+        return rv;
+    }
+
     #! Creates the data provider of a trigger with the values of its form, and starts it if it is one of StartedTriggers
     private static AbstractDataProvider getTrigger(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
             list<string> credentials, hash<auto> values) {
@@ -375,13 +398,7 @@ class ActionRequestFieldsCheck {
     */
     private list<string> getTriggerDifferences(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
             list<string> credentials) {
-        list<string> path_options = (action.path =~ x/\{([^\}]+)\}/g) ?? ();
-        hash<string, list<auto>> values = {};
-        foreach hash<auto> i in (action.options.pairIterator()) {
-            if (!inlist(i.key, path_options)) {
-                values{i.key} = TriggerValues{app.name}{action.action}{i.key} ?? getTriggerValues(i.key, i.value);
-            }
-        }
+        hash<string, list<auto>> values = getFormValues(app, action);
         hash<auto> form = {};
         map form{$1.key} = $1.value[0], values.pairIterator();
         hash<string, bool> description = describeTrigger(app, action, credentials, form);
@@ -416,7 +433,15 @@ class ActionRequestFieldsCheck {
     */
     private static hash<auto> checkAction(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
             list<string> credentials) {
-        AbstractDataProvider prov = getProvider(app, action, credentials);
+        # a trigger may need the values of its form
+        hash<auto> form = {};
+        if (action.action_code == DPAT_EVENT) {
+            map form{$1.key} = $1.value[0], getFormValues(app, action).pairIterator();
+        }
+        DataProviderDataContextHelper dch(form);
+        *RestSchemaActionSet manifest;
+        list<string> connection = ();
+        AbstractDataProvider prov = getProvider(app, action, credentials, form, \connection, \manifest);
         switch (action.action_code) {
             case DPAT_API: {
                 if (!prov.supportsRequest()) {
@@ -445,6 +470,10 @@ class ActionRequestFieldsCheck {
                 if (!prov.supportsObservable()) {
                     return {"differences": ("no events",)};
                 }
+                list<string> differences = getEventDifferences(app, action, prov, connection, manifest);
+                if (differences) {
+                    return {"differences": differences};
+                }
                 # the options of a trigger that is a request as well are the request
                 if (prov.supportsRequest() && (*AbstractDataProviderType type = prov.getRequestTypeWithOptions())) {
                     return {"differences": getDifferences(action, type)};
@@ -452,6 +481,63 @@ class ActionRequestFieldsCheck {
                 return {"trigger": True};
         }
         return getRecordResult(app, action, credentials, prov);
+    }
+
+    #! Checks the other direction as well: the form must offer each option of the event, even an optional one
+    private static list<string> getEventDifferences(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
+            AbstractDataProvider prov, list<string> connection, *RestSchemaActionSet manifest) {
+        list<string> rv = ();
+        *hash<string, bool> supported = prov.getSupportedReferenceData();
+        foreach hash<auto> field in (action.options.pairIterator()) {
+            if (*string name = field.value.ref_data) {
+                if (!supported{name}) {
+                    rv += sprintf("missing reference data %s for event option %s", name, field.key);
+                }
+                if (manifest && (*hash<RestSchemaReferenceDataInfo> rd = manifest.getReferenceDataDecl(name))) {
+                    *ClassConstant aliases = Class::getClass(prov).tryGetConstant("ReferenceDataOptionMap");
+                    *hash<auto> names = aliases ? aliases.getValue() : NOTHING;
+                    foreach hash<auto> arg in (rd.options_from.pairIterator()) {
+                        string option = names{arg.value} ?? arg.value;
+                        if (!action.options.hasKey(option)) {
+                            rv += sprintf("reference data %s needs missing option %s", name, option);
+                        }
+                    }
+                }
+            }
+        }
+        foreach hash<auto> i in ((prov.getInfo().constructor_options - connection).pairIterator()) {
+            # The parent selects the event type from the path.
+            if (i.key == "event_type" && ((app.name == "Linear" && action.action =~ /^issue-(created|updated)$/)
+                    || (app.name == "Wave" && action.action == "invoice-created"))) {
+                continue;
+            }
+            # Mailgun's action names the override of the connection's domain api_domain.
+            bool domain = app.name == "Mailgun" && i.key == "domain";
+            string name = domain ? "api_domain" : i.key;
+            if (!action.options.hasKey(name)) {
+                rv += "missing event option " + name;
+                continue;
+            }
+            hash<ActionOptionInfo> option = action.options{name};
+            # These providers also construct a template without a bucket or form. Starting the watch needs it.
+            bool form_id = (app.name == "JotForm" && name == "formID")
+                || (app.name == "Tally" && name == "form_id");
+            bool required = domain || form_id || (app.name == "AmazonS3" && name == "bucket") || i.value.required;
+            if (option.required != required) {
+                rv += "wrong required flag for event option " + name;
+            }
+            # The forms take a non-null form ID or domain. Tally offers strict values for its soft options.
+            string expected = i.value.type[0].getName();
+            if ((domain || form_id) && expected == "*string") {
+                expected = "string";
+            } else if (app.name == "Tally" && (name == "include_partial" || name == "poll_interval")) {
+                expected =~ s/soft//;
+            }
+            if (option.type.getName() != expected) {
+                rv += sprintf("event option %s has type %s, expected %s", name, option.type.getName(), expected);
+            }
+        }
+        return rv;
     }
 
     #! Returns the values of a form that a connection gets to make the data provider of a trigger with a subtype
@@ -471,9 +557,12 @@ class ActionRequestFieldsCheck {
     /** The connection must have the type that the application is registered with, and a data provider
 
         @param values the values of the form, only for a trigger
+        @param connection receives the connection option names for the event check
+        @param manifest receives the nearest action set on the path for the same check
     */
     private static AbstractDataProvider getProvider(hash<DataProviderAppInfo> app,
-            hash<DataProviderActionInfo> action, list<string> credentials, *hash<auto> values) {
+            hash<DataProviderActionInfo> action, list<string> credentials, *hash<auto> values,
+            *reference<list<string>> connection, *reference<*RestSchemaActionSet> manifest) {
         AbstractDataProvider prov;
         if (app.scheme) {
             AbstractConnection conn = createConnection(app.scheme, credentials);
@@ -493,12 +582,20 @@ class ActionRequestFieldsCheck {
                 $1.value.loc == "constructor" && $1.value.required && !exists $1.value.default_value;
             prov = opts ? Class::forName(action.cls).newObject(opts) : Class::forName(action.cls).newObject();
         }
+        if (exists connection && app.scheme && action.action_code == DPAT_EVENT) {
+            connection = keys prov.getInfo().constructor_options ?? ();
+        }
         foreach string segment in (action.path[1..].split("/")) {
             if (*string name = (segment =~ x/^\{([^\}]+)\}$/)[0]) {
                 # an option in the path has a name that the data provider gives, unless it accepts any
                 *hash<auto> option = action.path_vars{name} ?? action.options{name};
                 segment = (option.example_value ?? option.allowed_values[0].value ?? prov.getChildProviderNames()[0]
                     ?? "x").toString();
+            }
+            # A schema action set may itself be a child, e.g. Unstructured's platform.
+            if (exists connection && action.action_code == DPAT_EVENT
+                    && prov instanceof RestSchemaActionSetDataProvider) {
+                manifest = cast<RestSchemaActionSetDataProvider>(prov).getActionSet();
             }
             prov = prov.getChildProviderEx(segment);
         }

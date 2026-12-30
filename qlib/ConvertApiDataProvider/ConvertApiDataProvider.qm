@@ -27,15 +27,16 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
+%requires RestClientIo >= 1.42
 %requires(reexport) DataProvider >= 3.67
-%requires(reexport) ConvertApiRestClient
+%requires(reexport) ConvertApiRestClient >= 1.2
 %requires json
 %requires Logger >= 1.12
 
 module ConvertApiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.7";
     desc = "User module providing a data provider API for ConvertAPI file conversion";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -413,6 +414,9 @@ f.write(result.Files[0].FileData);
     @endcode
 
     @section convertapidataproviderrelnotes Release Notes
+
+    @subsection convertapidataproviderv1_6 ConvertApiDataProvider v1.6
+    - A conversion that returns no usable file raises an error even when the response status indicates success.
 
     @subsection convertapidataproviderv1_5 ConvertApiDataProvider v1.5
     - calling \c setLogger() on a data provider now updates its REST client(s) atomically via

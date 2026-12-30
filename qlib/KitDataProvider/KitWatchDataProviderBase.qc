@@ -38,6 +38,12 @@ public class KitWatchDataProviderBase inherits KitDataProviderBase,
                 "desc": "Polling interval in seconds (minimum " + MinPollInterval + ")",
                 "default_value": DefaultPollInterval,
             },
+            "start_date": <DataProviderOptionInfo>{
+                "display_name": "Start date",
+                "short_desc": "Only report events from this date/time on",
+                "type": AbstractDataProviderType::get(SoftDateOrNothingType),
+                "desc": "Only report events from this date/time on. If not provided, starts from now.",
+            },
         };
     }
 
@@ -108,6 +114,60 @@ public class KitWatchDataProviderBase inherits KitDataProviderBase,
     /** Override in subclasses that use <tt>updated_after</tt> instead of <tt>created_after</tt> */
     private string getTimestampField() {
         return "created_at";
+    }
+
+    #! Fetches subscribers in the order of the given date field, the oldest one first
+    /** Kit can list a subscriber late, when a later one is there already.  If the later one was reported, the position
+        of the feed would be behind the other one, so the subscribers of the last minutes are left to a later look
+
+        @param field the field with the date of the event
+        @param params more query parameters
+        @param limit the maximum number of subscribers to return
+    */
+    private list<hash<auto>> fetchSubscribersByDate(string field, hash<auto> params, *int limit) {
+        date look = now_us() - MaxListDelay;
+        return select fetchAllPages("subscribers", "subscribers", params + {
+            "sort_field": field,
+            "sort_order": "asc",
+        }, limit), isOlderThanLook($1, look);
+    }
+
+    #! Fetches the subscribers with the given status
+    /** Kit returns no date for a status, so the list is compared with the ones of the last looks: a subscriber who is
+        missing in two of them in a row is forgotten.  If the list is too long for
+        that, only the subscribers that changed since the last look are read from then on, with any status: one that
+        has another status now is forgotten, so that it is reported again when it gets the status a second time.
+    */
+    private list<hash<auto>> fetchSubscribersByStatus(string status) {
+        if (last_undated_list != WUR_CHANGED_LIST) {
+            list<hash<auto>> rv = fetchAllPages("subscribers", "subscribers", {
+                "status": status,
+                "sort_field": "id",
+                "sort_order": "asc",
+            }, isExampleRequest() ? DefaultPageSize : MaxUndatedIds + 1);
+            if (rv.size() <= MaxUndatedIds) {
+                return rv;
+            }
+            last_undated_list = WUR_CHANGED_LIST;
+            logWatchInfo("there are more than %d subscribers with the status %y; only changed ones are read from now "
+                "on", MaxUndatedIds, status);
+        }
+        # the first look only learns who has the status already
+        bool first = !hasKnownUndatedRecords();
+        list<hash<auto>> changed = fetchAllPages("subscribers", "subscribers", {
+            # Kit documents the parameter by the day
+            "updated_after": getScanDate().format("YYYY-MM-DD"),
+            "status": first ? status : "all",
+            "sort_field": "updated_at",
+            "sort_order": "asc",
+        }, isExampleRequest() ? DefaultPageSize : NOTHING);
+        if (first) {
+            return changed;
+        }
+        # a list that changes while its pages are read can have a subscriber twice: the last state counts
+        hash<string, string> states = map {string($1.id): $1.state ?? ""}, changed;
+        forgetUndatedRecords(map $1.key, states.pairIterator(), $1.value.val() && $1.value != status);
+        return select changed, states{string($1.id)} == status;
     }
 
     #! Fetches records since the given date

@@ -279,8 +279,6 @@ private:
     // outlive the Program that made them (issue #6419)
     QoreTypeRefSlot typeInfo;
     QoreTypeRefSlot refTypeInfo;
-    QoreTypeRefSlot narrowedTypeInfo;  // narrowed type from assignment
-    const QoreProgramLocation* narrowedLoc = nullptr;  // location where narrowing occurred
     QoreValue aot_init_expr{};       // preserved declaration initializer for AOT lowering
     uint64_t aot_init_order = 0;     // process-unique parse order for initializer ordering
     bool aot_init_self_storing = false; // initializer IR performs the global-variable store
@@ -846,22 +844,6 @@ public:
 
     DLLLOCAL void setNoNarrowing() {
         no_narrowing = true;
-    }
-
-    DLLLOCAL void parseSetNarrowedType(const QoreTypeInfo* ti, const QoreProgramLocation* loc = nullptr);
-    DLLLOCAL void parseMergeNarrowedType(const QoreTypeInfo* ti);
-
-    DLLLOCAL const QoreTypeInfo* parseGetNarrowedType() const {
-        return narrowedTypeInfo;
-    }
-
-    DLLLOCAL const QoreProgramLocation* parseGetNarrowedLoc() const {
-        return narrowedLoc;
-    }
-
-    DLLLOCAL void parseResetNarrowedType() {
-        narrowedTypeInfo = nullptr;
-        narrowedLoc = nullptr;
     }
 
     //! Returns the module name that defined this variable, or nullptr if not set
@@ -1675,6 +1657,26 @@ private:
     RegisteredCellWrite* registered_cell;
 public:
     struct WeakRegisteredWrite;
+
+    //! while it exists, the check of a value with the lock of the lvalue held hands the releases of objects and of
+    //! captured variables over to the helper, which makes them after its locks (qore_weak_defer_release())
+    /** The check of a conversion that needs code releases what it has made up to there, and such a release can wait for
+        the lock of another thread, which waits for this one.  Only with a QoreConversionProbe that refuses code.
+        Nothing is done if the helper holds the lock of lockWeakWrite(), whose end does the same.
+    */
+    class CheckReleaseScope {
+    public:
+        //! nothing is done if \a lvh is nullptr
+        DLLLOCAL explicit CheckReleaseScope(LValueHelper* lvh) noexcept;
+
+        DLLLOCAL ~CheckReleaseScope();
+
+        CheckReleaseScope(const CheckReleaseScope&) = delete;
+        CheckReleaseScope& operator=(const CheckReleaseScope&) = delete;
+
+    private:
+        LValueHelper* lvh;
+    };
 private:
     //! the bits of cold_flags (qore#7391)
     enum : uint16_t {
@@ -1688,7 +1690,8 @@ private:
         //! an entry was added to vivified (qore#7882: tested with ColdRegisteredWrite in one instruction)
         ColdVivified = 32,
         //! the helper keeps values for lack of memory (pending_release, pending_values), which are valid only with
-        //! this bit; released after the locks (qore#8081)
+        //! this bit; released after the locks (qore#8081); set as well if the helper makes the releases that were
+        //! handed over to the end of the lock of lockWeakWrite() (ownDeferredReleases())
         ColdPendingRelease = 64,
         //! registered_cell is set: the write of a variable that a registered closure captured (qore#7937)
         ColdRegisteredCell = 128,
@@ -2031,6 +2034,8 @@ public:
             //! true for a copy made by weakRegisteredTarget(), which is always applied; a recorded copy is applied only
             //! if the copy of its parent still holds it when the parent is applied (reached)
             bool root;
+            //! the commits of changes of the original when the copy was made (weak_registered_commits())
+            uint16_t commits;
             //! set when the copy of the parent of a recorded copy is applied and holds it
             bool reached = false;
         };
@@ -2055,6 +2060,10 @@ public:
     //! Commits the copies of weak_registered, with the lvalue's locks held: marks the graph of each copy, and applies
     //! the changes to the originals only if all of them are marked (qore#8936); raises no C++ exception
     DLLLOCAL __attribute__((cold)) void commitWeakRegistered() noexcept;
+
+    //! Returns true if another change of an original of weak_registered was committed after its copy was made; called
+    //! with the lock of the changes through weak references held
+    DLLLOCAL __attribute__((cold)) bool weakRegisteredChanged() const noexcept;
 
     //! Marks the graphs of the root copies of weak_registered for commitWeakRegistered(); returns -1 with the exception
     //! raised if one cannot be marked in full
@@ -2370,8 +2379,7 @@ public:
             try {
                 doLValue(exp, for_remove);
             } catch (...) {
-                // the lvalue can be reached through references, whose Programs the destructor leaves; it does not run
-                ref_pgms.release(nullptr);
+                constructionFailed();
                 throw;
             }
         }
@@ -2434,14 +2442,6 @@ public:
         return (cold_flags & BindRetrySet) && bind_retry->isPending();
     }
 
-    //! leaves an operation on a container to be made again with its operand converted (qore#9672)
-    /** See QoreBindRetry::setOperandConversion() for the arguments.  Called with a lock held.
-
-        @return true if the operation is made again; false if the store site has no retry
-    */
-    DLLLOCAL QORE_INTERN_COLD bool deferOperandConversion(const QoreValue& operand, bool merge, bool list,
-            const QoreTypeInfo* ti, const TypedHashDecl* hd, const LexicalSemanticPolicy* policy);
-
     //! leaves the store to be made again with a copy of the members of its operand \a o (qore#9641)
     /** For += of an object to a hash that is changed with a lock held (see QoreBindRetry::setOperandCopy()).
         Nothing is stored: the entries created to reach the target are removed.  The caller returns with no exception,
@@ -2453,6 +2453,39 @@ public:
     DLLLOCAL bool hasOperandCopy() const {
         return (cold_flags & BindRetrySet) && bind_retry->getOperandCopy();
     }
+
+    //! leaves the store to be made again with its operand \a n converted with no lock held (qore#9670)
+    /** For a conversion that runs Qore code, which does not run with the lock of the changes through weak references
+        held, or that reads an iterator with an lvalue lock held (see QoreReferenceBind.h).  Nothing is stored, as in
+        deferBinds(), and the retry of the store takes \a n.
+        See QoreBindRetry::setConversion() for the arguments.
+
+        @return -1 in every case: with no exception if the store is made again
+    */
+    DLLLOCAL int deferConversion(QoreValue& n, QoreStoreConversion::Kind kind, const QoreTypeInfo* type,
+            const TypedHashDecl* context, const char* desc, const LexicalSemanticPolicy* policy, bool native);
+
+    //! returns true if the store can be made again (see allocBindRetry())
+    DLLLOCAL bool canRetry() const {
+        return (cold_flags & (BindRetrySet | BindRetryEnabled)) || assignment_only;
+    }
+
+    //! returns true if the operand of the store has been converted with no lock held (see deferConversion())
+    DLLLOCAL bool hasConversion() const {
+        return (cold_flags & BindRetrySet) && bind_retry->hasConversion();
+    }
+
+    //! returns true if the values that an operation adds to the lvalue's container are checked for a conversion that
+    //! runs Qore code before the container is changed, or if the operand has been converted already (qore#9670)
+    DLLLOCAL bool operandMayRunCode() const {
+        return hasConversion() || (holdsWeakWrite() && operandMayRunCodeIntern());
+    }
+
+    //! operandMayRunCode() for a helper that holds the lock of the changes through weak references
+    DLLLOCAL QORE_INTERN_COLD bool operandMayRunCodeIntern() const;
+
+    //! returns true if the conversion of a value for the lvalue's type is made by checkTypesMayBind() (qore#9670)
+    DLLLOCAL QORE_INTERN_COLD bool assignmentMayRunCode() const;
 
     //! hands the pending retry to \a retry and releases the helper with its locks, as its destructor does (qore#7391)
     /** The helper is left empty, as made by LValueHelper(ExceptionSink*, bool): the store site makes the store again
@@ -2794,6 +2827,12 @@ private:
     //! removedValue() for a value at the given nesting depth below the removed value
     DLLLOCAL void removedValueIntern(const QoreValue& v, unsigned depth);
 
+    //! returns the list or hash \a n of a removed value, or a copy of it if weak references designate it
+    /** Another thread can remove values from such a container through a weak reference (qore#9670): the copy is saved
+        until the helper ends (saveTemp()), as the objects removed are borrowed until they are scanned
+    */
+    DLLLOCAL const AbstractQoreNode* removedContainerContents(const AbstractQoreNode* n);
+
     //! removedValue() for a deeply nested list or hash, with a work stack instead of recursion (qore#6117)
     DLLLOCAL void removedValueWithoutRecursion(const QoreValue& v);
 
@@ -3048,7 +3087,8 @@ public:
 
     //! true if the helper keeps a value for lack of memory
     DLLLOCAL bool hasPending() const {
-        return cold_flags & ColdPendingRelease;
+        // the flag alone tells only that releasePending() is to be called (see ownDeferredReleases())
+        return (cold_flags & ColdPendingRelease) && (pending_release[0] || pending_release[1] || pending_values);
     }
 
     //! Releases the values kept for lack of memory, after the locks (see ColdPendingRelease); out of line and cold
@@ -3081,17 +3121,16 @@ public:
     //! keeps the reference \a n that lockWeakList() or lockWeakHash() took until the helper releases its temporaries
     DLLLOCAL void holdWeakLock(AbstractQoreNode* n);
 
-    //! takes the lock that serializes the changes of the list or hash \a container that are made through weak references
+    //! takes the lock that serializes the changes of lists and hashes that are made through weak references
     //! (qore#9641), after the lock of the lvalue that holds the weak reference, which the helper holds; not taken for a
     //! container of a registered graph (see weakRegisteredTarget()), whose changes are not serialized (qore#9670)
     /** The container has no lock of its own, and each weak reference is held by an lvalue with a lock of its own, so
-        without it two threads changing the container through two weak references change it at once.  A path that goes
-        on from one such container to another one takes the lock of the second one with that of the first one held if no
-        other thread holds it; otherwise it leaves the first container (leaveWeakContainer()), as no thread waits for
-        such a lock while it holds one.  They are released before the helper releases or replaces the lock of its
-        lvalue (releaseWeakWrite()), with no code of the change running.
+        without it two threads changing the container through two weak references change it at once.  There is one lock
+        for all such containers, which is recursive: a path that goes on from one of them to another one holds it
+        already (qore#9670).  It is released before the helper releases or replaces the lock of its lvalue
+        (releaseWeakWrite()), with no code of the change running.
     */
-    DLLLOCAL __attribute__((cold)) void lockWeakWrite(const void* container);
+    DLLLOCAL __attribute__((cold)) void lockWeakWrite();
 
     //! releases the lock of lockWeakWrite(), if the helper holds it
     DLLLOCAL void releaseWeakWrite() noexcept {
@@ -3102,6 +3141,30 @@ public:
 
     //! releases the lock of lockWeakWrite(), which the helper holds
     DLLLOCAL __attribute__((cold)) void releaseWeakWriteLocked() noexcept;
+
+    //! the releases handed over to the end of that lock (qore_weak_defer_release()) are made by releasePending(), after
+    //! the locks of the lvalue, or by the outermost helper of the thread that called this
+    DLLLOCAL __attribute__((cold)) void ownDeferredReleases() noexcept;
+
+    //! releases what a constructor that ends with a C++ exception (std::bad_alloc) holds, as no destructor runs then:
+    //! the lock of lockWeakWrite(), before the lock of the lvalue, and the Programs of the references of the path
+    DLLLOCAL __attribute__((cold)) void constructionFailed() noexcept;
+
+    //! releases the lock of lockWeakWrite(), if the helper holds it, before the thread waits for another lock in the
+    //! destructor of the helper, after the operation (markRegisteredWrite(), markRegisteredCellWrite())
+    /** An lvalue in a container that is changed through a weak reference, and the containers of its path, can be
+        changed or freed by another thread from here on: what the destructor does with them is done first, and they are
+        not read again
+    */
+    DLLLOCAL __attribute__((cold)) void leaveWeakWriteForWait();
+
+    //! writes the lvalue of an element of a buffer to the buffer
+    DLLLOCAL void writeBufferElement();
+
+    //! writes the change of the object count of the lvalue's value to the containers of its path
+    /** @param obj_chg set to true if a value that needs a scan for recursive references was added or removed
+    */
+    DLLLOCAL void writeObjectCounts(bool& obj_chg);
 
     //! true if the helper designates the container of the lvalue's weak reference (see viewWeakContainer())
     DLLLOCAL bool viewsWeakContainer() const noexcept {
@@ -3240,6 +3303,24 @@ public:
             saveTempKept(val->getInternalNode());
         }
     }
+
+    //! Returns \a node, or a copy of it if a weak reference designates it, for a read with the locks held
+    /** Another thread can change such a container in place while its values are read here; the copy is released after
+        the locks (qore#9670)
+        @param P the private class of the container: qore_list_private or qore_hash_private
+    */
+    template <typename P, typename T>
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE const T* getOperandForRead(const T* node) {
+        if (T* copy = P::get(*node)->copyIfDesignated()) [[unlikely]] {
+            saveTemp(copy);
+            return copy;
+        }
+        return node;
+    }
+
+    //! Replaces \a v, a value inserted into the list that the lvalue holds, by a copy if it is a list that a weak
+    //! reference designates (see getOperandForRead())
+    DLLLOCAL void readInsertedList(QoreValue& v);
 
     DLLLOCAL void saveTempRef(QoreValue& n);
 
@@ -3674,18 +3755,6 @@ public:
 
     //! leaves the store unmade as deferBinds() does: removes the entries created to reach the target (qore#7391)
     DLLLOCAL void leaveStoreUnmade();
-
-    //! leaves the store of \a n unmade until its value has been converted with no lock held (qore#9672)
-    /** For a value whose conversion reads an iterator, whose methods run Qore code (see
-        QoreTypeInfo::storeReadsIterator()).  Called with a lock held.
-
-        @param policy the lexical semantic policy of the store, or nullptr
-
-        @return true if the store is made again: nothing is stored, and the retry has taken \a n; false if the
-        store site has no retry, or if the retry has converted the value for the target's type already
-    */
-    DLLLOCAL bool deferConversion(QoreValue& n, const char* desc, const LexicalSemanticPolicy* policy, bool native,
-            AssignmentMode mode);
 
     DLLLOCAL QoreValue removeValue(bool for_del);
 

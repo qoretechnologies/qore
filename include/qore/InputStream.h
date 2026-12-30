@@ -92,7 +92,8 @@ public:
             return -1;
         }
         if (count < 0 || count > limit) {
-            xsink->raiseException("INPUT-STREAM-ERROR", "%s::read() returned " QLLD " bytes with a limit of " QLLD,
+            xsink->raiseException("INPUT-STREAM-ERROR", "a read from the %s object returned " QLLD " bytes with a limit "
+                "of " QLLD,
                 getName(), count, limit);
             return -1;
         }

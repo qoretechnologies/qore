@@ -1313,14 +1313,18 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
                         >= cur.get<const QoreListNode>()->size()) {
                     break;
                 }
-                cur = cur.get<const QoreListNode>()->retrieveEntry(step.getAsBigInt());
+                // referenced, as another thread can remove it from the list through a weak reference (qore#9670)
+                held.emplace_back(cur.get<const QoreListNode>()->getReferencedEntry(step.getAsBigInt()), xsink);
+                cur = *held.back();
                 continue;
             }
             if (cur.getType() != NT_HASH) {
                 break;
             }
             QoreStringDataHelper key(step);
-            cur = cur.get<const QoreHashNode>()->getKeyValue(key.c_str());
+            held.emplace_back(qore_hash_private::get(*cur.get<const QoreHashNode>())->getReferencedKeyValueIntern(
+                key.c_str()), xsink);
+            cur = *held.back();
         }
     }
 
@@ -1390,6 +1394,8 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
     // the snapshot; none of a thread_local variable when the current thread does not run the code of the Program
     if (!w->isThreadLocal() || tl_tlpd) {
         DataWatchCount cnt(max_elements);
+        // no other thread changes a part of the value through a weak reference while it is copied (qore#9670)
+        QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
         w->snapshot = dw_snap_copy(dw_descend(*root_holder, w->path), xsink, cnt);
         if (*xsink) {
             return 0;
@@ -1585,6 +1591,8 @@ int QoreDataWatchRegistry::setEnabled(unsigned id, bool enabled, ExceptionSink* 
             root = qore_object_private::get(*obj)->getMemberValueForDataWatch(member.c_str(), deleted);
         }
         if (!*xsink && !deleted) {
+            // as when the watch is added
+            QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
             snap = dw_snap_copy(dw_descend(*root, path), xsink, cnt);
         }
     }
@@ -2113,10 +2121,18 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
                     break;
                 }
             }
-            QoreValue cur = dw_descend(*root, c.path);
+            ValueHolder cur_holder(xsink);
+            {
+                QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
+                cur_holder = dw_descend(*root, c.path).refSelf();
+            }
+            const QoreValue cur = *cur_holder;
 #ifdef DEBUG
             data_watch_compare_gate();
 #endif
+            // compared and copied in one state: no other thread changes a part of the value through a weak reference
+            // meanwhile (qore#9670)
+            QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
             if (c.take_snapshot) {
                 DataWatchCount cnt(c.max_elements);
                 c.new_snapshot = dw_snap_copy(cur, xsink, cnt);

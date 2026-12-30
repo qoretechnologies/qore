@@ -927,6 +927,18 @@
           "source": "Starting document offset (default `0`). Needs to be non-negative and defaults to `0`.\n\nBy default, you cannot page through more than 10,000 hits using the from and size parameters. To page through more hits, use the `search_after` parameter",
           "message": "起始文件位移（預設為 `0`）。必須為非負數且預設為 `0`。\n\n預設情況下，您無法使用 from 和 size 參數分頁瀏覽超過 10,000 個命中項目。若要分頁瀏覽更多命中項目，請使用 `search_after` 參數"
         },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.display_name": {
+          "source": "Highlight",
+          "message": "重點標示"
+        },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.short_desc": {
+          "source": "Highlight matching snippets",
+          "message": "重點標示相符片段"
+        },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.desc": {
+          "source": "Retrieves highlighted snippets from one or more fields in the search results.\n\nCommon properties of the `highlight` object:\n- `fields`: (Required, object) Maps field names (wildcards supported) to per-field highlighter configuration objects (use `{}` for defaults)\n- `pre_tags`: (Optional, list of strings) Opening tags used to wrap highlighted text (default `[\"<em>\"]`)\n- `post_tags`: (Optional, list of strings) Closing tags used to wrap highlighted text (default `[\"</em>\"]`)\n- `fragment_size`: (Optional, integer) Size of each highlighted fragment in characters (default `100`)\n- `number_of_fragments`: (Optional, integer) Maximum number of fragments to return per field (default `5`; `0` returns the entire field)\n- `type`: (Optional, string) Highlighter type: `unified` (default), `plain`, or `fvh`\n- `order`: (Optional, string) Set to `score` to sort highlighted fragments by score\n- `encoder`: (Optional, string) Encoding for highlighted text: `default` or `html`\n- `require_field_match`: (Optional, boolean) If `true` (default), highlights only fields that matched the query\n- `highlight_query`: (Optional, object) Custom query to use for highlighting instead of the search query",
+          "message": "從搜尋結果中的一或多個欄位擷取重點標示的文字片段。\n\n`highlight` 物件的常用屬性：\n- `fields`：（必填，物件）將欄位名稱（支援萬用字元）對應至各欄位的重點標示設定物件（使用 `{}` 套用預設值）\n- `pre_tags`：（選填，字串清單）用於包覆重點標示文字的起始標籤（預設 `[\"<em>\"]`）\n- `post_tags`：（選填，字串清單）用於包覆重點標示文字的結束標籤（預設 `[\"</em>\"]`）\n- `fragment_size`：（選填，整數）每個重點標示片段的字元大小（預設 `100`）\n- `number_of_fragments`：（選填，整數）每個欄位傳回的最大片段數量（預設 `5`；`0` 表示傳回整個欄位）\n- `type`：（選填，字串）重點標示類型：`unified`（預設）、`plain` 或 `fvh`\n- `order`：（選填，字串）設為 `score` 以依分數排序重點標示片段\n- `encoder`：（選填，字串）重點標示文字的編碼方式：`default` 或 `html`\n- `require_field_match`：（選填，布林值）若為 `true`（預設），僅重點標示與查詢相符的欄位\n- `highlight_query`：（選填，物件）用於重點標示的自訂查詢，取代搜尋查詢"
+        },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aW5kaWNlc19ib29zdA.display_name": {
           "source": "Indices boost",
           "message": "索引權重 (Boost)"

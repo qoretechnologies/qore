@@ -43,6 +43,7 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/QoreFormatBounds.h"
+#include "qore/intern/QoreFormatPublicMembers.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreAllocFailure.h"
 #ifdef QORE_HAVE_ALLOC_TRACKING
@@ -861,6 +862,10 @@ QoreHashNode* qore_object_private::getSlice(const QoreListNode* l, ExceptionSink
         class_ctx = nullptr;
     bool has_public_members = theclass->hasPublicMembersInHierarchy();
 
+    // the keys can be converted; a copy is released after the object's lock (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> key_list(l, xsink);
+    l = *key_list;
+
     QoreSafeVarRWReadLocker sl(rml);
 
     if (status == OS_DELETED) {
@@ -1568,6 +1573,13 @@ void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDeref
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
         LexicalSemanticPolicy policy, uint8_t checked_state, bool walk, uint8_t prepared_state) {
+    // the members are read more than once; the copy is released after the locks (qore#9670)
+    if (QoreHashNode* copy = qore_hash_private::get(*h)->copyIfDesignated()) [[unlikely]] {
+        ReferenceHolder<QoreHashNode> holder(copy, xsink);
+        // std::bad_alloc
+        sdh.add(copy);
+        h = holder.release();
+    }
     // a constant of the whole process gets no member from any code (qore#6749)
     if (!h->empty() && checkMemberWrite(nullptr, h, runtime_get_class(), xsink)) {
         return;
@@ -2118,10 +2130,11 @@ bool qore_object_private::inOwnUpdateScope(bool governed) const {
         return false;
     }
     const QoreProgram* pgm = getProgram();
+    const QoreEnteredCode code = governed ? QoreEnteredCode::GOVERNED : QoreEnteredCode::SHARED_OBJECTS;
     // decided once, only for a scope of the object that another Program's code opened: -1: not decided
     int inherited = -1;
     for (const SharedUpdateScope& scope : qore_shared_update_scopes) {
-        if (scope.obj != this || qore_thread_sandboxed_entered_since(scope.marker, governed)) {
+        if (scope.obj != this || qore_thread_sandboxed_entered_since(scope.marker, code)) {
             continue;
         }
         if (scope.pgm == pgm) {
@@ -2148,7 +2161,7 @@ bool qore_object_private::inProgramUpdateScope() const {
     const SharedUpdateScope& scope = qore_shared_update_scopes.back();
     const QoreProgram* cur_pgm = ::getProgram();
     return cur_pgm && pgm == cur_pgm && scope.pgm == cur_pgm
-        && !qore_thread_sandboxed_entered_since(scope.marker, false)
+        && !qore_thread_sandboxed_entered_since(scope.marker)
         && !qore_thread_restricted_entered_since(scope.marker);
 }
 
@@ -5123,6 +5136,9 @@ void qore_scan_removed_value_objects(QoreValue v, RObject* root, ExceptionSink* 
         }
         return;
     }
+    // copies of the lists and hashes that weak references designate, which other threads can change meanwhile: they
+    // hold the values visited until the scans are made (qore#9670)
+    QoreWeakTargetHolder copies(xsink);
     std::vector<const AbstractQoreNode*> todo;
     std::unordered_set<const AbstractQoreNode*> visited;
     auto add = [&todo, &visited] (QoreValue val) {
@@ -5148,14 +5164,14 @@ void qore_scan_removed_value_objects(QoreValue v, RObject* root, ExceptionSink* 
                 break;
             }
             case NT_LIST: {
-                ConstListIterator li(static_cast<const QoreListNode*>(n));
+                ConstListIterator li(static_cast<const QoreListNode*>(copies.readable(n)));
                 while (li.next()) {
                     add(li.getValue());
                 }
                 break;
             }
             case NT_HASH: {
-                ConstHashIterator hi(static_cast<const QoreHashNode*>(n));
+                ConstHashIterator hi(static_cast<const QoreHashNode*>(copies.readable(n)));
                 while (hi.next()) {
                     add(hi.get());
                 }
@@ -6327,7 +6343,7 @@ bool qore_object_private::callerReadsNonPublicMembersIntern() const {
 }
 
 QoreHashNode* qore_object_private::copyDataForCaller(ExceptionSink* xsink, bool throw_exception) const {
-    if (callerReadsNonPublicMembers()) {
+    if (!QoreFormatPublicMembersHelper::active() && callerReadsNonPublicMembers()) {
         return copyData(xsink, throw_exception);
     }
     QoreSafeVarRWReadLocker sl(rml);
@@ -7065,11 +7081,27 @@ AbstractPrivateData* qore_object_private::getScanPrivateData(qore_classid_t key)
     return privateData->getReferencedPrivateData(key);
 }
 
+void qore_object_private::activateReleaseBudget(QoreObjectReleaseBudgetGuard& guard) const {
+    if (sandbox_provenance && (sandbox_provenance->manager || sandbox_provenance->provenance_manager)) {
+        guard.activate(sandbox_provenance->manager, sandbox_provenance->provenance_manager);
+    }
+}
+
 void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
     printd(5, "qore_object_private::doDeleteIntern() execing destructor() obj: %p\n", obj);
 
     // the destructor can run while a value is converted
     QoreUncheckedConversionHelper checked(false);
+
+    // destructors run by releasing a governed object and its members share a per-owner budget (qore#9788);
+    // host objects start no scope so their destructors and calls into sandboxes remain independent, and a 1-pointer
+    // guard keeps the non-governed fast path to a single null check with no vector construction or out-of-line call
+    QoreObjectReleaseBudgetGuard release_budget;
+    if (sandbox_provenance) {
+        if (sandbox_provenance->manager || sandbox_provenance->provenance_manager) {
+            release_budget.activate(sandbox_provenance->manager, sandbox_provenance->provenance_manager);
+        }
+    }
 
     // increment reference count temporarily for destructor, unless the dereference that decided to delete the object
     // has taken it while marking the object (takeLastDeleteReference(), takeCollectDeleteReference()); an explicit
@@ -7217,6 +7249,9 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
 }
 
 void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int fast) {
+    if (qore_weak_lock_depth && qore_weak_defer_release(this, false, real, fast)) [[unlikely]] {
+        return;
+    }
     // Keep this object ALLOCATED for the duration of the call, and if an earlier dereference queued objects on the
     // DGC OOM retry list, drain it once this dereference finishes releasing all locks, helpers, and its weak
     // reference (qore#9057, qore#9629).
@@ -8767,7 +8802,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
 
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             q_concat_yaml_key(str, hi.getKey());
@@ -8799,7 +8834,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
         ConstHashIterator hi(*h);
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             ++count;
@@ -8846,7 +8881,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             //if (!class_ctx && priv->checkMemberAccessIntern(hi.getKey(), false, false) == QOA_PRIV_ERROR)
             //   continue;
 
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), false)) {
                 break;
             }
             ++count;

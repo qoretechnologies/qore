@@ -1,0 +1,316 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+%requires json
+
+%exec-class SwaggerSharedResponseTypesTest
+
+#! A document that every Program shares keeps no response type that sandboxed code built
+/** The type of a response value differs from the type of a request value if the document has \c readOnly properties: a
+    Swagger document makes a copy of the type for it and keeps the copy.  Each document is published, as a schema that
+    a module shares with DataProviderActionCatalog::registerLazyValue() is, unless the case is about one that is not.
+*/
+class SwaggerSharedResponseTypesTest inherits QUnit::Test {
+    private {
+        #! the callers by name; \c "host" is this Program
+        hash<string, Program> tenants;
+
+        #! the sandboxed Program that makes the code of the refused type; no action's code refers to it
+        static *Program code_maker;
+
+        const TenantSource = "%modern
+auto sub call_fn(code fn) {
+    return fn();
+}
+
+code sub make_code() {
+    return string sub () { return 'tenant'; };
+}
+";
+
+        const Orders = (
+            ("restricted", "isolated", "host"),
+            ("restricted", "host", "isolated"),
+            ("isolated", "restricted", "host"),
+            ("isolated", "host", "restricted"),
+            ("host", "restricted", "isolated"),
+            ("host", "isolated", "restricted"),
+        );
+
+        const Rounds = 20;
+    }
+
+    constructor() : Test("shared response types", "1.0", \ARGV) {
+        tenants.restricted = makeTenant(PO_NO_PROCESS_CONTROL | PO_NO_NETWORK | PO_NO_FILESYSTEM);
+        tenants.isolated = makeTenant(PO_DEFAULT, "tenant-a");
+        tenants.isolated2 = makeTenant(PO_DEFAULT, "tenant-b");
+
+        addTestCase("two sandboxed Programs and the host, in each order", \orderTest());
+        addTestCase("the copies of another build stay when those of a sandboxed one are removed", \otherCopiesTest());
+        addTestCase("sandboxed Programs and the host at the same time", \concurrentTest());
+        addTestCase("a document that the host lends and that is not published", \lentDocumentTest());
+        addTestCase("the actions of a publication batch", \batchTest());
+        addTestCase("a refused publication batch", \refusedBatchTest());
+        set_return_value(main());
+    }
+
+    private static Program makeTenant(int po, *string domain) {
+        SandboxManager sm();
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        Program p(po);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! Returns the response type of a schema object of the document as the given caller gets it
+    private AbstractDataProviderType responseType(string who, AbstractRestSchemaValidator doc, string name) {
+        code get = AbstractDataProviderType sub () {
+            return doc.getResponseDataType(doc.getTypeForReference(name));
+        };
+        return who == "host" ? get() : tenants{who}.callFunction("call_fn", get);
+    }
+
+    private checkFields(string label, AbstractDataProviderType type) {
+        assertEq(("name", "id"), keys type.getFields(), label + ": a response has the read-only property");
+    }
+
+    private checkPublished(string label, AbstractDataProviderType type) {
+        assertTrue(SandboxManager::isRegisteredObject(type), label + ": published");
+        assertTrue(SandboxManager::isSharedObject(type), label + ": frozen");
+    }
+
+    orderTest() {
+        # with "typed", the host has asked for the type of a request value before: the document has the type, and only
+        # its response copy is missing
+        foreach hash<auto> i in (
+            {"kind": "Swagger", "typed": False},
+            {"kind": "Swagger", "typed": True},
+            {"kind": "OpenAPI 3", "typed": False},
+            {"kind": "OpenAPI 3", "typed": True},
+        ) {
+            string kind = i.kind;
+            foreach list<string> order in (Orders) {
+                AbstractRestSchemaValidator doc = published(kind);
+                if (i.typed) {
+                    assertTrue(SandboxManager::isRegisteredObject(doc.getTypeForReference("Owner")));
+                }
+                *AbstractDataProviderType kept;
+                foreach string who in (order) {
+                    string label = sprintf("%s%s: %s in %s", kind, i.typed ? " with the type" : "", who,
+                        order.join(", "));
+                    AbstractDataProviderType type = responseType(who, doc, "Owner");
+                    checkFields(label, type);
+                    if (kind != "Swagger") {
+                        # an OpenAPI 3 document makes the response type for each call and keeps none
+                        continue;
+                    }
+                    if (who == "host") {
+                        checkPublished(label, type);
+                        assertTrue(type === responseType("host", doc, "Owner"), label + ": kept in the document");
+                        kept = type;
+                    } else if (kept) {
+                        assertTrue(type === kept, label + ": the host's type");
+                    } else {
+                        assertFalse(SandboxManager::isRegisteredObject(type), label + ": not published");
+                    }
+                }
+                # the document can still be reached by a value that is published
+                HashDataType user("User");
+                user.addField(new QoreDataField("owner", "owner", responseType("host", doc, "Owner")));
+                DataProvider::freezePublishedObjects((user, doc));
+                assertTrue(SandboxManager::isRegisteredObject(user), kind + ": a value with the type is published");
+            }
+        }
+    }
+
+    otherCopiesTest() {
+        AbstractRestSchemaValidator doc = published("Swagger");
+        AbstractDataProviderType owner = responseType("host", doc, "Owner");
+        doc.getTypeForReference("Holder");
+        # the tenants' build uses the host's copy of Owner, and makes a copy of Holder
+        foreach string who in ("restricted", "isolated") {
+            AbstractDataProviderType holder = responseType(who, doc, "Holder");
+            assertTrue(holder.getFields().owner.getType() === owner, who + ": uses the copy of the document");
+            assertFalse(SandboxManager::isRegisteredObject(holder), who + ": Holder is the tenant's");
+            assertTrue(responseType("host", doc, "Owner") === owner, who + ": the host's copy stays");
+        }
+        AbstractDataProviderType holder = responseType("host", doc, "Holder");
+        checkPublished("Holder", holder);
+        assertTrue(holder.getFields().owner.getType() === owner, "the host's Holder uses the host's Owner");
+        assertTrue(responseType("restricted", doc, "Holder") === holder, "a tenant gets the host's type afterwards");
+    }
+
+    concurrentTest() {
+        list<string> callers = ("restricted", "isolated", "isolated2", "host", "host");
+        for (int round = 0; round < Rounds; ++round) {
+            AbstractRestSchemaValidator doc = published("Swagger");
+            if (round % 2) {
+                map doc.getTypeForReference($1), ("Owner", "Holder");
+            }
+            Counter ready(callers.size());
+            Queue results();
+            foreach string caller in (callers) {
+                # a variable of its own for each thread
+                string who = caller;
+                background sub () {
+                    try {
+                        ready.dec();
+                        ready.waitForZero();
+                        AbstractDataProviderType holder = responseType(who, doc, "Holder");
+                        AbstractDataProviderType owner = responseType(who, doc, "Owner");
+                        results.push({"who": who, "holder": holder, "owner": owner});
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push({"who": who, "err": ex.err + ": " + ex.desc});
+                    }
+                }();
+            }
+            list<hash<auto>> all = map results.get(), xrange(callers.size());
+            assertEq((), (map $1.who + " " + $1.err, all, $1.err) ?? (), "no caller is refused");
+            AbstractDataProviderType owner = responseType("host", doc, "Owner");
+            checkPublished("Owner", owner);
+            map assertTrue($1.owner === owner, "both host threads get the kept type"), all, $1.who == "host";
+            assertTrue(responseType("host", doc, "Holder").getFields().owner.getType() === owner,
+                "the kept types use each other");
+        }
+    }
+
+    lentDocumentTest() {
+        foreach string who in ("restricted", "isolated") {
+            AbstractRestSchemaValidator doc = SwaggerLoader::fromString(swaggerSource(), True);
+            assertTrue(SandboxManager::isSharedObject(doc));
+            assertFalse(SandboxManager::isRegisteredObject(doc));
+            doc.getTypeForReference("Owner");
+            checkFields(who, responseType(who, doc, "Owner"));
+            AbstractDataProviderType type = responseType("host", doc, "Owner");
+            checkFields("host after " + who, type);
+            assertTrue(SandboxManager::isSharedObject(type), "nobody can change the type");
+            assertTrue(type === responseType("host", doc, "Owner"), "the document keeps the type");
+        }
+    }
+
+    batchTest() {
+        AbstractRestSchemaValidator doc = published("Swagger");
+        string app = "SwaggerSharedResponseTypesBatch";
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerAction(app, "holder", AbstractDataProviderType sub () {
+            return doc.getResponseDataType(doc.getTypeForReference("Holder"));
+        });
+        registerAction(app, "holders", AbstractDataProviderType sub () {
+            return doc.getResponseDataType(doc.getTypeForReference("Holders"));
+        });
+        *list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(app);
+        assertEq(2, actions.size());
+        hash<string, AbstractDataProviderType> types = map {$1.action: $1.output_type}, actions;
+        map checkPublished($1.key, $1.value), types.pairIterator();
+        assertTrue(types.holders.getElementType() === types.holder, "an action uses the copy of an earlier one");
+        assertTrue(responseType("host", doc, "Holder") === types.holder, "the document keeps the copy");
+        assertTrue(responseType("host", doc, "Holders") === types.holders, "the document keeps the list's copy");
+        assertTrue(responseType("restricted", doc, "Holder") === types.holder, "a tenant gets it");
+    }
+
+    refusedBatchTest() {
+        AbstractRestSchemaValidator doc = published("Swagger");
+        string app = "SwaggerSharedResponseTypesRefused";
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        *AbstractDataProviderType refused;
+        registerAction(app, "good", AbstractDataProviderType sub () {
+            refused = doc.getResponseDataType(doc.getTypeForReference("Owner"));
+            return refused;
+        });
+        # sandboxed code creates the default value's code, so the batch is refused
+        code_maker = tenants.restricted;
+        on_exit remove code_maker;
+        registerAction(app, "bad", AbstractDataProviderType sub () {
+            HashDataType bad("Refused");
+            bad.addField(new QoreDataField("code", "code", AutoType,
+                SwaggerSharedResponseTypesTest::makeTenantCode()));
+            return bad;
+        });
+        assertThrows("ACTION-OUTPUT-TYPE-ERROR", sub () { DataProviderActionCatalog::getActions(app); });
+        assertTrue(exists refused, "the first action built its type");
+        AbstractDataProviderType type = responseType("host", doc, "Owner");
+        assertTrue(type !== refused, "the document kept nothing of the refused batch");
+        checkPublished("Owner after the refused batch", type);
+    }
+
+    private static code makeTenantCode() {
+        return code_maker.callFunction("make_code");
+    }
+
+    private static registerApp(string app) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "test app",
+            "desc": "test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "<svg/>",
+            "logo_file_name": "test.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "scheme": NOTHING,
+            "dynamic": True,
+        });
+    }
+
+    private static registerAction(string app, string action, code get_type) {
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": action,
+            "display_name": action,
+            "short_desc": "test action",
+            "desc": "test action",
+            "action_code": DPAT_API,
+            "path": "/" + action,
+            "get_output_type": get_type,
+        });
+    }
+
+    private static AbstractRestSchemaValidator published(string kind) {
+        AbstractRestSchemaValidator doc = kind == "Swagger"
+            ? SwaggerLoader::fromString(swaggerSource(), True)
+            : OpenApi3Loader::fromString(openApi3Source(), True);
+        DataProvider::freezePublishedObjects(doc);
+        return doc;
+    }
+
+    private static hash<auto> schemas(string ref) {
+        return {
+            "Owner": {"type": "object", "properties": {
+                "name": {"type": "string"},
+                "id": {"type": "string", "readOnly": True},
+            }},
+            "Holder": {"type": "object", "properties": {"owner": {"$ref": ref + "Owner"}},
+                "required": ("owner",)},
+            "Holders": {"type": "array", "items": {"$ref": ref + "Holder"}},
+        };
+    }
+
+    private static string swaggerSource() {
+        return make_json({
+            "swagger": "2.0", "info": {"title": "Shared", "version": "1"}, "paths": {},
+            "definitions": schemas("#/definitions/"),
+        });
+    }
+
+    private static string openApi3Source() {
+        return make_json({
+            "openapi": "3.0.3", "info": {"title": "Shared", "version": "1"}, "paths": {},
+            "components": {"schemas": schemas("#/components/schemas/")},
+        });
+    }
+}

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file SensitiveOptionAudit.qc the audit of the options that hold credentials and are not declared sensitive
 
-/** SensitiveOptionAudit.qc Copyright 2026 Qore Technologies, s.r.o.
+/* SensitiveOptionAudit.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

@@ -115,8 +115,8 @@ restricting code relies on that call context for the rule. Clearing a creator wi
 transfers its own manager and keeps references to both creator managers under `sm_lock`, publishing
 `has_context_sandbox` before clearing `any_sandbox_manager`. Only stack walks see these references, with the same
 policy selection and additive rules as before, so deletion leaves the exact restriction and policy state the Program
-had while alive. They last until the Program is destroyed (or a later full release), independently of the shorter
-lifetime of the references kept for module teardown.
+had while alive. They last until the Program is destroyed (or a later full release). `clear()` transfers them last, once
+everything of the Program that can run a destructor is released.
 The Program constructor
 throws `std::bad_alloc` if the creator's sandbox cannot be resolved (no Program is created); the parse entry points
 raise an out-of-memory exception and do not parse.
@@ -786,7 +786,7 @@ the class writes them. The function does nothing while no weak reference to a li
   store stores it
 
 A list or a hash that a weak reference designates is copied, and marked, with the lock of the changes through weak
-references held (`qore_weak_write_lock_to_read()`): a change that has the lock first is in the copy, a later one sees
+references held (`QoreWeakReadGuard`): a change that has the lock first is in the copy, a later one sees
 the mark. A value that is stored in a registered object is copied in the same way (`qore_weak_target_detach()`); in
 both cases what the copy gives up is released after the locks, as the copy can hold the last reference to a value that
 another thread replaced meanwhile. A change of a container of a registered graph, which is made in a copy, takes the

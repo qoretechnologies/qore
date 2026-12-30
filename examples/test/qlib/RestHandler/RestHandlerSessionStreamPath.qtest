@@ -1,0 +1,144 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  The session that a stream handler of another owner opens belongs to the path of the class that returned it.  The
+    server compares the path that the client sent; a request that preprocessRequest() sends to another path is
+    compared again after that, before a method is called.
+
+    See RestHandlerSessionStream.qtest for the sessions that streams open.
+*/
+
+%modern
+%allow-weak-references
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestSchemaValidator
+%requires RestHandler
+
+%exec-class RestHandlerSessionStreamPathTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the limit for a response, as the first request takes the code into use, which can take long
+const FirstUseLimit = 300s;
+
+#! The host's REST handler, which sends a request to the path in its header field "X-Path"
+class SendingHandler inherits RestHandler {
+    constructor() : RestHandler(NOTHING, new NullRestSchemaValidator()) {
+        # the handler hands its requests to code that is not trusted
+        setHandlerSocketView();
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        if (hdr."x-path") {
+            cx.raw_path = "/" + hdr."x-path";
+        }
+        return NOTHING;
+    }
+}
+
+#! The host's REST class, whose stream handlers are another owner's
+class StreamClass inherits AbstractRestClass {
+    private {
+        string class_name;
+        Program owner;
+        Queue closed;
+    }
+
+    constructor(string class_name, Program owner, Queue closed) {
+        self.class_name = class_name;
+        self.owner = owner;
+        self.closed = closed;
+    }
+
+    string name() {
+        return class_name;
+    }
+
+    AbstractRestStreamRequestHandler streamPostStream(hash<auto> cx, *hash<auto> ah) {
+        Queue q = closed;
+        return owner.callFunction("make_stream", cx, ah, sub () { q.push(gettid()); });
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, sprintf("%s %d", class_name, gettid()));
+    }
+}
+
+class RestHandlerSessionStreamPathTest inherits QUnit::Test {
+    private {
+        #! the Program of the stream handlers' owner, which is never deleted
+        Program owner;
+    }
+
+    constructor() : Test("RestHandlerSessionStreamPath", "1.0", \ARGV) {
+        owner = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        owner.parse(ReadOnlyFile::readTextFile(get_script_dir() + "RestHandlerPersistentSessionOwner.q"), "owner");
+        owner.setSandboxManager(new SandboxManager());
+
+        addTestCase("a request that preprocessRequest() sends to a path outside the session", \sentTest());
+
+        # no Program may be deleted before the server's threads have released the objects of its classes: exit() ends
+        # the process without deleting the Programs, also after a failure or an exception
+        int rc = 1;
+        try {
+            rc = main();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+        }
+        flush();
+        exit(rc);
+    }
+
+    #! returns the status, and the name and the thread of the class that answered, or the text of the response
+    private list<auto> send(Socket s, string method, string path, string fields = "", string body = "") {
+        s.send(sprintf("%s /%s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/x-yaml\r\n%sContent-Length: "
+            "%d\r\n\r\n%s", method, path, fields, body.size(), body));
+        hash<auto> hdr = s.readHTTPHeader(FirstUseLimit);
+        int size = hdr."content-length".toInt();
+        string text = size ? s.recv(size, HangGuard) : "";
+        *list<*string> l = (text =~ x/([a-z0-9]+) ([0-9]+)/);
+        return l ? (hdr.status_code, l[0], l[1].toInt()) : (hdr.status_code, text);
+    }
+
+    sentTest() {
+        Queue closed();
+        SendingHandler handler();
+        foreach string name in ("tx", "other") {
+            StreamClass c(name, owner, closed);
+            c.addClass(new StreamClass("inner", owner, closed));
+            handler.addClass(c);
+        }
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        # the handler has the root path "/", so it has nothing to remove from the path of a request
+        server.setHandler("rest", "/", NOTHING, handler);
+        server.setDefaultHandler("rest", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        Socket s();
+        s.connect("127.0.0.1:" + port, HangGuard);
+        on_exit s.close();
+        list<auto> r = send(s, "POST", "tx?action=stream", "Content-Type: application/x-yaml\r\n", "{a: 1}\n");
+        assertEq((200, "stream"), (r[0], r[1]), "a stream opens the session");
+        int tid = r[2];
+        foreach string path in ("other", "other/inner", "") {
+            list<auto> refused = send(s, "GET", "tx", "X-Path: " + (path ? path : "?none=1") + "\r\n");
+            assertEq(503, refused[0], sprintf("%y: the request is refused", path));
+            assertRegex("the request was not executed", refused[1], "no method was called");
+        }
+        assertEq((200, "inner", tid), send(s, "GET", "tx", "X-Path: tx/inner\r\n"), "a path of the session is served");
+        assertEq((200, "tx", tid), send(s, "GET", "tx"), "the session continues");
+        assertEq(0, closed.size(), "it has not ended");
+        s.close();
+        assertEq(tid, closed.get(HangGuard), "it ends with its connection, on its thread");
+        assertEq(0, closed.size(), "the close notification ran once");
+    }
+}

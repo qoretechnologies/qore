@@ -2139,6 +2139,18 @@
           "source": "The state, province, or region",
           "message": "L'état, province ou région"
         },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.display_name": {
+          "source": "External ID",
+          "message": "ID externe"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.short_desc": {
+          "source": "Your own ID for this sale",
+          "message": "Votre propre ID pour cette vente"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.RXh0ZXJuYWxJRA.desc": {
+          "source": "Your own ID for this sale, such as the number of the order in your shop. With it, starting the step again does not make a second sale: a sale that has this ID and no products yet gets its products, and a complete one ends the step with an error that names it",
+          "message": "Votre propre ID pour cette vente, par exemple le numéro de la commande dans votre boutique. Avec lui, relancer l'étape ne crée pas une deuxième vente : une vente qui a cet ID et pas encore de produits reçoit ses produits, et une vente complète termine l'étape par une erreur qui la nomme"
+        },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
           "source": "Order date",
           "message": "Date de la commande"
@@ -2160,8 +2172,8 @@
           "message": "Date de livraison requise"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.desc": {
-          "source": "Date by which the order must be delivered",
-          "message": "Date limite à laquelle la commande doit être livrée"
+          "source": "Date by which the order must be delivered. Cin7 Core does not take it here, so it is not sent; use the ship by date",
+          "message": "Date limite à laquelle la commande doit être livrée. Cin7 Core ne l'accepte pas ici, elle n'est donc pas envoyée ; utilisez la date « Expédier avant le »"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcEJ5.display_name": {
           "source": "Ship by",
@@ -2184,8 +2196,8 @@
           "message": "Emplacement de l'entrepôt"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for the sale",
-          "message": "L'emplacement d'entrepôt pour la vente"
+          "source": "The name of the warehouse location for the sale (required)",
+          "message": "Le nom de l'emplacement d'entrepôt pour la vente (obligatoire)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.Q3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -2196,8 +2208,8 @@
           "message": "Code de devise"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.Q3VycmVuY3k.desc": {
-          "source": "Three-letter ISO currency code",
-          "message": "Code de devise ISO à trois lettres"
+          "source": "Three-letter ISO currency code. Cin7 Core takes the currency from the customer: if it is another one, the step ends with an error before the products are added",
+          "message": "Code de devise ISO à trois lettres. Cin7 Core reprend la devise du client : si c'en est une autre, l'étape se termine par une erreur avant l'ajout des produits"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.display_name": {
           "source": "Tax rule",
@@ -2208,8 +2220,8 @@
           "message": "Règle fiscale"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4UnVsZQ.desc": {
-          "source": "Tax rule to apply",
-          "message": "Règle fiscale à appliquer"
+          "source": "Tax rule to apply; also used for each line without its own tax rule",
+          "message": "Règle fiscale à appliquer ; elle est aussi utilisée pour chaque ligne sans règle fiscale propre"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.VGF4SW5jbHVzaXZl.display_name": {
           "source": "Tax inclusive",
@@ -2352,8 +2364,20 @@
           "message": "Montant des taxes"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4.desc": {
-          "source": "Tax amount for this line",
-          "message": "Montant de taxe pour cette ligne"
+          "source": "Tax amount for this line; enter 0 if there is none",
+          "message": "Montant de taxe pour cette ligne ; saisissez 0 s'il n'y en a pas"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "Règle fiscale"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this line",
+          "message": "Règle fiscale de cette ligne"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this line; if it is empty, the tax rule of the sale is used",
+          "message": "Règle fiscale à appliquer à cette ligne ; si elle est vide, la règle fiscale de la vente est utilisée"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -2400,8 +2424,8 @@
           "message": "Mettre à jour une commande client existante"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.desc": {
-          "source": "Update an existing sale order in Cin7Core.",
-          "message": "Mettre à jour une commande client existante dans Cin7Core."
+          "source": "Update an existing sale order in Cin7Core. The step reads the sale and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "Mettre à jour une commande client existante dans Cin7Core. L'étape lit la vente puis l'écrit, une modification faite par quelqu'un entre-temps peut donc être perdue."
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SUQ.display_name": {
           "source": "Sale ID",
@@ -2424,8 +2448,8 @@
           "message": "Nom du client"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VzdG9tZXI.desc": {
-          "source": "The customer name for this sale",
-          "message": "Le nom du client pour cette vente"
+          "source": "The customer name for this sale. With another customer, the contact, the addresses and the account of the one until now are not kept",
+          "message": "Le nom du client pour cette vente. Avec un autre client, le contact, les adresses et le compte du client précédent ne sont pas conservés"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
           "source": "Sale order date",
@@ -2460,8 +2484,8 @@
           "message": "Date requise"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.desc": {
-          "source": "The date by which the customer requires the order",
-          "message": "La date à laquelle le client souhaite recevoir la commande"
+          "source": "The date by which the customer requires the order. Cin7 Core does not take it here, so it is not sent; use the ship by date",
+          "message": "La date à laquelle le client souhaite recevoir la commande. Cin7 Core ne l'accepte pas ici, elle n'est donc pas envoyée ; utilisez la date « Expédier avant le »"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TG9jYXRpb24.display_name": {
           "source": "Location",
@@ -2472,8 +2496,8 @@
           "message": "Emplacement de l'entrepôt"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for this sale",
-          "message": "L'emplacement d'entrepôt pour cette vente"
+          "source": "The name of the warehouse location for this sale",
+          "message": "Le nom de l'emplacement d'entrepôt pour cette vente"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.display_name": {
           "source": "Status",
@@ -2484,8 +2508,16 @@
           "message": "Statut de la vente"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.desc": {
-          "source": "The current status of the sale",
-          "message": "Le statut actuel de la vente"
+          "source": "The status of the order: `Draft` or `Authorised`. To void the sale, use \"Delete sale\". An order that already has products, like that of a sale that \"Create sale\" made with lines, cannot get a status here: authorise it in Cin7 Core",
+          "message": "Le statut de la commande : `Draft` ou `Authorised`. Pour annuler la vente, utilisez « Supprimer la vente ». Une commande qui a déjà des produits, comme celle d'une vente créée avec des lignes par « Créer une vente », ne peut pas recevoir de statut ici : autorisez-la dans Cin7 Core"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.allowed-value.c3RyaW5nOkRyYWZ0.desc": {
+          "source": "Draft order",
+          "message": "Commande en brouillon"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U3RhdHVz.allowed-value.c3RyaW5nOkF1dGhvcmlzZWQ.desc": {
+          "source": "Authorised order",
+          "message": "Commande autorisée"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -2496,8 +2528,8 @@
           "message": "Code de devise"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3k.desc": {
-          "source": "The currency code for this sale (e.g., USD, EUR)",
-          "message": "Le code de devise pour cette vente (ex. USD, EUR)"
+          "source": "The currency code for this sale (e.g., USD, EUR). Cin7 Core takes the currency from the customer: if it is another one, the step ends with an error",
+          "message": "Le code de devise pour cette vente (ex. USD, EUR). Cin7 Core reprend la devise du client : si c'en est une autre, l'étape se termine par une erreur"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3lSYXRl.display_name": {
           "source": "Currency rate",
@@ -2534,6 +2566,14 @@
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.desc": {
           "source": "How taxes should be calculated (Inclusive, Exclusive)",
           "message": "Comment les taxes doivent être calculées (Inclusive, Exclusive)"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.allowed-value.c3RyaW5nOkluY2x1c2l2ZQ.desc": {
+          "source": "The prices include the tax",
+          "message": "Les prix comprennent la taxe"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGF4Q2FsY3VsYXRpb24.allowed-value.c3RyaW5nOkV4Y2x1c2l2ZQ.desc": {
+          "source": "The tax is added to the prices",
+          "message": "La taxe s'ajoute aux prix"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.VGVybXM.display_name": {
           "source": "Terms",
@@ -2772,8 +2812,8 @@
           "message": "Commentaires internes"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.SW50ZXJuYWxDb21tZW50cw.desc": {
-          "source": "Internal notes not visible to customer",
-          "message": "Notes internes non visibles par le client"
+          "source": "Internal notes not visible to customer. Cin7 Core has no such field, so they are not sent",
+          "message": "Notes internes non visibles par le client. Cin7 Core n'a pas de champ de ce type, elles ne sont donc pas envoyées"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q2Fycmllcg.display_name": {
           "source": "Carrier",
@@ -2808,8 +2848,8 @@
           "message": "Lignes d'articles"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.desc": {
-          "source": "The line items for this sale",
-          "message": "Les lignes d'articles pour cette vente"
+          "source": "The line items for this sale, if its order has no products and charges yet. Otherwise the step ends with an error and changes nothing: change the order in Cin7 Core",
+          "message": "Les lignes de cette vente, si sa commande n'a pas encore de produits ni de frais. Sinon, l'étape se termine par une erreur et ne change rien : modifiez la commande dans Cin7 Core"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.Q29tbWVudA.display_name": {
           "source": "Comment",
@@ -2904,8 +2944,20 @@
           "message": "Montant des taxes"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4.desc": {
-          "source": "Tax amount for this line",
-          "message": "Montant de taxe pour cette ligne"
+          "source": "Tax amount for this line; enter 0 if there is none",
+          "message": "Montant de taxe pour cette ligne ; saisissez 0 s'il n'y en a pas"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "Règle fiscale"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this line",
+          "message": "Règle fiscale de cette ligne"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this line; if it is empty, the tax rule of the sale is used",
+          "message": "Règle fiscale à appliquer à cette ligne ; si elle est vide, la règle fiscale de la vente est utilisée"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.TGluZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -2928,8 +2980,8 @@
           "message": "Frais supplémentaires"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.desc": {
-          "source": "Additional charges for this sale",
-          "message": "Frais supplémentaires pour cette vente"
+          "source": "Additional charges for this sale, if its order has no products and charges yet. Otherwise the step ends with an error and changes nothing: change the order in Cin7 Core",
+          "message": "Frais supplémentaires de cette vente, si sa commande n'a pas encore de produits ni de frais. Sinon, l'étape se termine par une erreur et ne change rien : modifiez la commande dans Cin7 Core"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.RGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -2976,8 +3028,20 @@
           "message": "Montant des taxes"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4.desc": {
-          "source": "The tax amount for this charge",
-          "message": "Le montant de taxe pour cette charge"
+          "source": "The tax amount for this charge; enter 0 if there is none",
+          "message": "Le montant de taxe pour ces frais ; saisissez 0 s'il n'y en a pas"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.display_name": {
+          "source": "Tax rule",
+          "message": "Règle fiscale"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.short_desc": {
+          "source": "Tax rule of this charge",
+          "message": "Règle fiscale de ces frais"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VGF4UnVsZQ.desc": {
+          "source": "Tax rule to apply to this charge; if it is empty, the tax rule of the sale is used",
+          "message": "Règle fiscale à appliquer à ces frais ; si elle est vide, la règle fiscale de la vente est utilisée"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QWRkaXRpb25hbENoYXJnZXM.field.VG90YWw.display_name": {
           "source": "Total",
@@ -3000,8 +3064,8 @@
           "message": "Supprimer (annuler) une commande client"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXNhbGU.desc": {
-          "source": "Delete or void a sale order in Cin7Core.",
-          "message": "Supprimer ou annuler une commande client dans Cin7Core."
+          "source": "Void a sale order in Cin7Core. The sale is not removed: it stays visible in Cin7Core as voided.",
+          "message": "Annuler une commande client dans Cin7Core. La vente n'est pas supprimée : elle reste visible dans Cin7Core comme annulée."
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXNhbGU.option.SUQ.display_name": {
           "source": "Sale ID",
@@ -3051,6 +3115,18 @@
           "source": "The GUID of the sale to add the payment to (required)",
           "message": "Le GUID de la vente à laquelle ajouter le paiement (obligatoire)"
         },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.display_name": {
+          "source": "Invoice number",
+          "message": "Numéro de facture"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.short_desc": {
+          "source": "Number of the paid invoice",
+          "message": "Numéro de la facture payée"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.SW52b2ljZU51bWJlcg.desc": {
+          "source": "The number of the invoice that is paid. If it is empty, the only authorised invoice of the sale is used; if there is none or several, the step ends with an error and adds no payment",
+          "message": "Le numéro de la facture qui est payée. S'il est vide, la seule facture autorisée de la vente est utilisée ; s'il n'y en a pas ou s'il y en a plusieurs, l'étape se termine par une erreur et n'ajoute aucun paiement"
+        },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UmVmZXJlbmNl.display_name": {
           "source": "Reference",
           "message": "Référence"
@@ -3096,8 +3172,8 @@
           "message": "Mode de paiement"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.desc": {
-          "source": "The method of payment",
-          "message": "Le mode de paiement"
+          "source": "The method of payment. Cin7 Core does not take it, so it is not sent; use the reference",
+          "message": "Le mode de paiement. Cin7 Core ne l'accepte pas, il n'est donc pas envoyé ; utilisez la référence"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.QWNjb3VudA.display_name": {
           "source": "Account",
@@ -3108,8 +3184,8 @@
           "message": "Compte de paiement"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.QWNjb3VudA.desc": {
-          "source": "The account to record the payment to",
-          "message": "Le compte sur lequel enregistrer le paiement"
+          "source": "The account to record the payment to (required)",
+          "message": "Le compte sur lequel enregistrer le paiement (obligatoire)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.display_name": {
           "source": "Update sale payment",
@@ -3120,8 +3196,8 @@
           "message": "Mettre à jour un paiement existant"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.desc": {
-          "source": "Update an existing payment on a sale order.",
-          "message": "Mettre à jour un paiement existant sur une commande client."
+          "source": "Update an existing payment on a sale order. The step reads the payment and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "Mettre à jour un paiement existant sur une commande client. L'étape lit le paiement puis l'écrit, une modification faite par quelqu'un entre-temps peut donc être perdue."
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.SUQ.display_name": {
           "source": "Payment ID",
@@ -3192,8 +3268,8 @@
           "message": "Mode de paiement"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.desc": {
-          "source": "The method of payment (e.g., Cash, Credit Card, Bank Transfer)",
-          "message": "Le mode de paiement (par ex., espèces, carte bancaire, virement bancaire)"
+          "source": "The method of payment (e.g., Cash, Credit Card, Bank Transfer). Cin7 Core does not take it, so it is not sent; use the reference",
+          "message": "Le mode de paiement (par ex., espèces, carte bancaire, virement bancaire). Cin7 Core ne l'accepte pas, il n'est donc pas envoyé ; utilisez la référence"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UmVmZXJlbmNl.display_name": {
           "source": "Reference",
@@ -3336,8 +3412,8 @@
           "message": "Ajouter un enregistrement d'emballage/prélèvement à une vente"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.desc": {
-          "source": "Create a pack or pick task for fulfilling a sale order.",
-          "message": "Créer une tâche d'emballage ou de prélèvement pour exécuter une commande client."
+          "source": "Create a pack or pick task for fulfilling a sale order. Each run adds the lines again. The pack is a draft unless another status is chosen, and only an authorised pack can be shipped.",
+          "message": "Créer une tâche d'emballage ou de prélèvement pour exécuter une commande client. Chaque exécution ajoute de nouveau les lignes. L'emballage est un brouillon si aucun autre statut n'est choisi, et seul un emballage autorisé peut être expédié."
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U2FsZUlE.display_name": {
           "source": "Sale ID",
@@ -3350,6 +3426,46 @@
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U2FsZUlE.desc": {
           "source": "The unique identifier (GUID) of the sale",
           "message": "L'identifiant unique (GUID) de la vente"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.display_name": {
+          "source": "Task ID",
+          "message": "ID de tâche"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.short_desc": {
+          "source": "Fulfilment task ID",
+          "message": "ID de tâche d'exécution"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.VGFza0lE.desc": {
+          "source": "The fulfilment that is packed. If it is empty, the only fulfilment of the sale is used; if there are several, the step ends with an error that lists them",
+          "message": "L'exécution qui est emballée. Si le champ est vide, la seule exécution de la vente est utilisée ; s'il y en a plusieurs, l'étape se termine par une erreur qui les énumère"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Statut"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.short_desc": {
+          "source": "Status of the pack",
+          "message": "Statut de l'emballage"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.desc": {
+          "source": "The status of the pack; a draft can still be changed in Cin7 Core",
+          "message": "Le statut de l'emballage ; un brouillon peut encore être modifié dans Cin7 Core"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "Brouillon"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft",
+          "message": "Brouillon"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.display_name": {
+          "source": "Authorised",
+          "message": "Autorisé"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.desc": {
+          "source": "Authorised: the packing is finished",
+          "message": "Autorisé : l'emballage est terminé"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.display_name": {
           "source": "Lines",
@@ -3384,8 +3500,8 @@
           "message": "Emplacement du bin"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "L'emplacement du rayon dans le entrepôt"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "L'emplacement du rayon dans l'entrepôt. Cin7 Core ne l'accepte pas ici, il n'est donc pas envoyé"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.Qm94.display_name": {
           "source": "Box",
@@ -3468,8 +3584,8 @@
           "message": "Mémo d'emballage"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TWVtbw.desc": {
-          "source": "Notes or memo for the pack operation",
-          "message": "Notes ou mémo pour l'opération d'emballage"
+          "source": "Notes or memo for the pack operation. Cin7 Core does not take it, so it is not sent",
+          "message": "Notes ou mémo pour l'opération d'emballage. Cin7 Core ne les accepte pas, elles ne sont donc pas envoyées"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.display_name": {
           "source": "Pick date",
@@ -3480,8 +3596,8 @@
           "message": "Date de prélèvement"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.UGlja0RhdGU.desc": {
-          "source": "The date the items were picked",
-          "message": "La date à laquelle les articles ont été prélevés"
+          "source": "The date the items were picked. Cin7 Core does not take it, so it is not sent",
+          "message": "La date à laquelle les articles ont été prélevés. Cin7 Core ne l'accepte pas, elle n'est donc pas envoyée"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TG9jYXRpb24.display_name": {
           "source": "Location",
@@ -3492,8 +3608,8 @@
           "message": "Emplacement"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TG9jYXRpb24.desc": {
-          "source": "The warehouse location for the pack",
-          "message": "L'emplacement de l'entrepôt pour l'emballage"
+          "source": "The warehouse location for the pack; it is used for each line",
+          "message": "L'emplacement de l'entrepôt pour l'emballage ; il est utilisé pour chaque ligne"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXNhbGUtcGFjaw.display_name": {
           "source": "Get sale pack",
@@ -3528,8 +3644,8 @@
           "message": "L'ID de la tâche d'exécution"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXNhbGUtcGFjaw.option.VGFza0lE.desc": {
-          "source": "Optional task ID to get a specific pack record",
-          "message": "ID de tâche facultatif pour obtenir un enregistrement d'emballage spécifique"
+          "source": "Optional task ID to get a specific pack record; needed if the sale has several fulfilments",
+          "message": "ID de tâche facultatif pour obtenir un enregistrement d'emballage spécifique ; nécessaire si la vente a plusieurs exécutions"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.display_name": {
           "source": "Add sale shipment",
@@ -3540,8 +3656,8 @@
           "message": "Ajouter une expédition/un suivi à une vente"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.desc": {
-          "source": "Add shipment details and tracking information to a sale order.",
-          "message": "Ajouter les détails de l'expédition et les informations de suivi à une commande client."
+          "source": "Add shipment details and tracking information to a sale order. Each run adds the boxes again. The pack has to be authorised first; otherwise Cin7 Core refuses the shipment.",
+          "message": "Ajouter les détails de l'expédition et les informations de suivi à une commande client. Chaque exécution ajoute de nouveau les cartons. L'emballage doit d'abord être autorisé, sinon Cin7 Core refuse l'expédition."
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2FsZUlE.display_name": {
           "source": "Sale ID",
@@ -3564,8 +3680,44 @@
           "message": "ID de tâche d'exécution"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VGFza0lE.desc": {
-          "source": "The fulfilment task ID to add shipment to",
-          "message": "L'ID de la tâche d'exécution à laquelle ajouter l'expédition"
+          "source": "The fulfilment task ID to add shipment to. If it is empty, the only fulfilment of the sale is used; if there are several, the step ends with an error that lists them",
+          "message": "L'ID de la tâche d'exécution à laquelle ajouter l'expédition. S'il est vide, la seule exécution de la vente est utilisée ; s'il y en a plusieurs, l'étape se termine par une erreur qui les énumère"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Statut"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.short_desc": {
+          "source": "Status of the shipment",
+          "message": "Statut de l'expédition"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.desc": {
+          "source": "The status of the shipment; a draft can still be changed in Cin7 Core",
+          "message": "Le statut de l'expédition ; un brouillon peut encore être modifié dans Cin7 Core"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "Brouillon"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft",
+          "message": "Brouillon"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWSBBVVRIT1JJU0VE.display_name": {
+          "source": "Partially authorised",
+          "message": "Partiellement autorisé"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWSBBVVRIT1JJU0VE.desc": {
+          "source": "Partially authorised",
+          "message": "Partiellement autorisé"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.display_name": {
+          "source": "Authorised",
+          "message": "Autorisé"
+        },
+        "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkFVVEhPUklTRUQ.desc": {
+          "source": "Authorised: the shipment is finished",
+          "message": "Autorisé : l'expédition est terminée"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.display_name": {
           "source": "Lines",
@@ -3576,8 +3728,8 @@
           "message": "Lignes d'expédition"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.desc": {
-          "source": "List of lines to ship with quantities",
-          "message": "Liste des lignes à expédier avec les quantités"
+          "source": "The boxes to ship. Cin7 Core ships whole boxes with everything in them, so a quantity must be the packed one. A line without a box chooses all boxes that have what it names; if there are no lines, all boxes of the pack are shipped",
+          "message": "Les cartons à expédier. Cin7 Core expédie des cartons entiers avec tout leur contenu, la quantité doit donc être celle emballée. Une ligne sans carton choisit tous les cartons qui contiennent ce qu'elle indique ; s'il n'y a pas de lignes, tous les cartons du colis sont expédiés"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.QmF0Y2g.display_name": {
           "source": "Batch",
@@ -3600,8 +3752,8 @@
           "message": "Emplacement du bin"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "L'emplacement du rayon dans le entrepôt"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "L'emplacement du rayon dans l'entrepôt. Cin7 Core ne l'accepte pas ici, il n'est donc pas envoyé"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.Qm94.display_name": {
           "source": "Box",
@@ -3684,8 +3836,8 @@
           "message": "Date d'expédition"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcERhdGU.desc": {
-          "source": "The date the items were shipped",
-          "message": "La date à laquelle les articles ont été expédiés"
+          "source": "The date the items were shipped (defaults to today)",
+          "message": "La date à laquelle les articles ont été expédiés (aujourd'hui par défaut)"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.Q2Fycmllcg.display_name": {
           "source": "Carrier",
@@ -3720,8 +3872,8 @@
           "message": "URL de suivi"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VHJhY2tpbmdVcmw.desc": {
-          "source": "URL to track the shipment",
-          "message": "URL pour suivre l'expédition"
+          "source": "URL to track the shipment. Cin7 Core makes it from the carrier and the number and does not take it, so it is not sent",
+          "message": "URL pour suivre l'expédition. Cin7 Core la crée à partir du transporteur et du numéro et ne l'accepte pas, elle n'est donc pas envoyée"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcHBpbmdOb3Rlcw.display_name": {
           "source": "Shipping notes",
@@ -3744,8 +3896,8 @@
           "message": "Date requise"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.UmVxdWlyZUJ5.desc": {
-          "source": "Date by which shipment is required",
-          "message": "Date à laquelle l'expédition est requise"
+          "source": "Date by which shipment is required; it also becomes the required by date of the order",
+          "message": "Date à laquelle l'expédition est requise ; elle devient aussi la date requise de la commande"
         },
         "app.Q2luN0NvcmU.action.ZmluZC1zYWxlLWZ1bGZpbG1lbnQ.display_name": {
           "source": "Find sale fulfilment",
@@ -3831,6 +3983,34 @@
           "source": "The warehouse location for the adjustment (required)",
           "message": "Emplacement de l'entrepôt pour l'ajustement (requis)"
         },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Statut"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.short_desc": {
+          "source": "Status of the adjustment",
+          "message": "Statut de l'ajustement"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.desc": {
+          "source": "The status of the adjustment; only `COMPLETED` changes the stock",
+          "message": "Le statut de l'ajustement ; seul `COMPLETED` modifie le stock"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "Brouillon"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft: the stock does not change",
+          "message": "Brouillon : le stock ne change pas"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
+          "source": "Completed",
+          "message": "Terminé"
+        },
+        "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.desc": {
+          "source": "Completed: the stock changes",
+          "message": "Terminé : le stock change"
+        },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWNjb3VudA.display_name": {
           "source": "Account",
           "message": "Compte"
@@ -3888,8 +4068,8 @@
           "message": "Emplacement du bin"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "L'emplacement du rayon dans le entrepôt"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "L'emplacement du rayon dans l'entrepôt. Cin7 Core ne l'accepte pas ici, il n'est donc pas envoyé"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
           "source": "Expiry date",
@@ -3932,12 +4112,12 @@
           "message": "Quantité"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.short_desc": {
-          "source": "Adjustment quantity",
-          "message": "Quantité d'ajustement"
+          "source": "New stock quantity",
+          "message": "Nouvelle quantité en stock"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.desc": {
-          "source": "The quantity to adjust (positive to add, negative to remove)",
-          "message": "La quantité à ajuster (positive pour ajouter, négative pour supprimer)"
+          "source": "The new stock quantity of the product, **not** the difference: `5` sets the stock to 5",
+          "message": "La nouvelle quantité en stock du produit, **pas** la différence : `5` fixe le stock à 5"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.U0tV.display_name": {
           "source": "SKU",
@@ -3960,8 +4140,8 @@
           "message": "Coût par unité"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.desc": {
-          "source": "The unit cost for the adjustment",
-          "message": "Le coût unitaire pour l'ajustement"
+          "source": "The cost of one unit. Cin7 Core requires it",
+          "message": "Le coût d'une unité. Cin7 Core l'exige"
         },
         "app.Q2luN0NvcmU.action.Z2V0LXN0b2NrLWFkanVzdG1lbnQ.display_name": {
           "source": "Get stock adjustment",
@@ -3996,8 +4176,8 @@
           "message": "Mettre à jour un ajustement de stock existant"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.desc": {
-          "source": "Update an existing stock adjustment in Cin7Core.",
-          "message": "Mettre à jour un ajustement de stock existant dans Cin7Core."
+          "source": "Update an existing stock adjustment in Cin7Core. The step reads the stock adjustment and then writes it, so a change that somebody makes in between can be lost.",
+          "message": "Mettre à jour un ajustement de stock existant dans Cin7Core. L'étape lit l'ajustement de stock puis l'écrit, une modification faite par quelqu'un entre-temps peut donc être perdue."
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.VGFza0lE.display_name": {
           "source": "Task ID",
@@ -4032,8 +4212,8 @@
           "message": "Lignes d'ajustement"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.desc": {
-          "source": "List of products and quantities to adjust",
-          "message": "Liste des produits et des quantités à ajuster"
+          "source": "List of products with their new stock quantities. They replace all lines of the adjustment; if there are none here, it keeps its own",
+          "message": "Liste des produits avec leurs nouvelles quantités en stock. Ils remplacent toutes les lignes de l'ajustement ; s'il n'y en a pas ici, l'ajustement garde les siennes"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.QmF0Y2g.display_name": {
           "source": "Batch",
@@ -4056,8 +4236,8 @@
           "message": "Emplacement du bin"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.Qmlu.desc": {
-          "source": "The bin location within the warehouse",
-          "message": "L'emplacement du rayon dans le entrepôt"
+          "source": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
+          "message": "L'emplacement du rayon dans l'entrepôt. Cin7 Core ne l'accepte pas ici, il n'est donc pas envoyé"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
           "source": "Expiry date",
@@ -4100,12 +4280,12 @@
           "message": "Quantité"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.short_desc": {
-          "source": "Adjustment quantity",
-          "message": "Quantité d'ajustement"
+          "source": "New stock quantity",
+          "message": "Nouvelle quantité en stock"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.UXVhbnRpdHk.desc": {
-          "source": "The quantity to adjust (positive to add, negative to remove)",
-          "message": "La quantité à ajuster (positive pour ajouter, négative pour supprimer)"
+          "source": "The new stock quantity of the product, **not** the difference: `5` sets the stock to 5",
+          "message": "La nouvelle quantité en stock du produit, **pas** la différence : `5` fixe le stock à 5"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.U0tV.display_name": {
           "source": "SKU",
@@ -4128,8 +4308,8 @@
           "message": "Coût par unité"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.VW5pdENvc3Q.desc": {
-          "source": "The unit cost for the adjustment",
-          "message": "Le coût unitaire pour l'ajustement"
+          "source": "The cost of one unit. Cin7 Core requires it",
+          "message": "Le coût d'une unité. Cin7 Core l'exige"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.display_name": {
           "source": "Adjustment date",
@@ -4176,8 +4356,24 @@
           "message": "Statut de l'ajustement"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.desc": {
-          "source": "The status of the adjustment (Draft, Authorized, Void)",
-          "message": "Le statut de l'ajustement (Draft, Authorized, Void)"
+          "source": "The status of the adjustment; only `COMPLETED` changes the stock",
+          "message": "Le statut de l'ajustement ; seul `COMPLETED` modifie le stock"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.display_name": {
+          "source": "Draft",
+          "message": "Brouillon"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkRSQUZU.desc": {
+          "source": "Draft: the stock does not change",
+          "message": "Brouillon : le stock ne change pas"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.display_name": {
+          "source": "Completed",
+          "message": "Terminé"
+        },
+        "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.U3RhdHVz.allowed-value.c3RyaW5nOkNPTVBMRVRFRA.desc": {
+          "source": "Completed: the stock changes",
+          "message": "Terminé : le stock change"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.display_name": {
           "source": "Delete stock adjustment",
@@ -4188,8 +4384,8 @@
           "message": "Supprimer un ajustement de stock"
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.desc": {
-          "source": "Delete or void a stock adjustment in Cin7Core.",
-          "message": "Supprimer ou annuler un ajustement de stock dans Cin7Core."
+          "source": "Void a stock adjustment in Cin7Core. The stock adjustment is not removed: it stays visible in Cin7Core as voided.",
+          "message": "Annuler un ajustement de stock dans Cin7Core. L'ajustement de stock n'est pas supprimé : il reste visible dans Cin7Core comme annulé."
         },
         "app.Q2luN0NvcmU.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.option.VGFza0lE.display_name": {
           "source": "Task ID",
@@ -4227,6 +4423,30 @@
           "source": "Fires when a new payment is detected on a sale via polling.",
           "message": "Se déclenche lorsqu'un nouveau paiement est détecté sur une vente par interrogation."
         },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Renvoyer les enregistrements modifiés depuis cette date"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXBheW1lbnQ.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Renvoyer uniquement les enregistrements modifiés après cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.display_name": {
           "source": "New sale credit note authorized",
           "message": "Nouvel avoir de vente autorisé"
@@ -4236,8 +4456,32 @@
           "message": "Déclencher lorsqu'un avoir est autorisé"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.desc": {
-          "source": "Fires when a new sale credit note is authorized via polling.",
-          "message": "Se déclenche lorsqu'un nouvel avoir de vente est autorisé par interrogation."
+          "source": "Fires when a new sale credit note is authorized via polling. When the trigger finds a sale for the first time, its credit notes with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "Se déclenche lorsqu'un nouvel avoir de vente est autorisé par interrogation. Quand le déclencheur trouve une vente pour la première fois, ses avoirs dont la date précède de plus d'un jour et demi le démarrage du déclencheur sont considérés comme anciens et ne sont pas signalés."
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Renvoyer les enregistrements modifiés depuis cette date"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtY3JlZGl0LW5vdGUtYXV0aG9yaXplZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Renvoyer uniquement les enregistrements modifiés après cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.display_name": {
           "source": "New sale invoice authorized",
@@ -4248,8 +4492,32 @@
           "message": "Déclencher lorsqu'une facture est autorisée"
         },
         "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.desc": {
-          "source": "Fires when a new sale invoice is authorized via polling.",
-          "message": "Se déclenche lorsqu'une nouvelle facture de vente est autorisée par interrogation."
+          "source": "Fires when a new sale invoice is authorized via polling. When the trigger finds a sale for the first time, its invoices with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "Se déclenche lorsqu'une nouvelle facture de vente est autorisée par interrogation. Quand le déclencheur trouve une vente pour la première fois, ses factures dont la date précède de plus d'un jour et demi le démarrage du déclencheur sont considérées comme anciennes et ne sont pas signalées."
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120)"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Renvoyer les enregistrements modifiés depuis cette date"
+        },
+        "app.Q2luN0NvcmU.action.bmV3LXNhbGUtaW52b2ljZS1hdXRob3JpemVk.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Renvoyer uniquement les enregistrements modifiés après cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.display_name": {
           "source": "Sale tracking changed",
@@ -4260,8 +4528,32 @@
           "message": "Déclencher lorsque les informations de suivi changent"
         },
         "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.desc": {
-          "source": "Fires when sale tracking or shipment information changes via polling.",
-          "message": "Se déclenche lorsque les informations de suivi ou d'expédition de la vente changent par interrogation."
+          "source": "Fires when a shipment of a sale gets a tracking number, or another one, via polling. When the trigger finds a sale for the first time, its shipments with a date more than a day and a half before the start of the trigger count as old and are not reported.",
+          "message": "Se déclenche lorsqu'une expédition d'une vente reçoit un numéro de suivi, ou un autre, par interrogation périodique. Quand le déclencheur trouve une vente pour la première fois, ses expéditions dont la date précède de plus d'un jour et demi le démarrage du déclencheur sont considérées comme anciennes et ne sont pas signalées."
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Renvoyer les enregistrements modifiés depuis cette date"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS10cmFja2luZy1jaGFuZ2Vk.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Renvoyer uniquement les enregistrements modifiés après cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         },
         "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.display_name": {
           "source": "Sale voided",
@@ -4275,6 +4567,30 @@
           "source": "Fires when a sale order is voided via polling.",
           "message": "Se déclenche lorsqu'une commande client est annulée par interrogation."
         },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120)"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Renvoyer les enregistrements modifiés depuis cette date"
+        },
+        "app.Q2luN0NvcmU.action.c2FsZS12b2lkZWQ.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Renvoyer uniquement les enregistrements modifiés après cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.display_name": {
           "source": "Stock level update",
           "message": "Mise à jour du niveau de stock"
@@ -4284,8 +4600,32 @@
           "message": "Déclencher lorsque les niveaux de stock changent"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.desc": {
-          "source": "Fires when product stock/inventory levels change via polling.",
-          "message": "Se déclenche lorsque les niveaux de stock/d'inventaire des produits changent par interrogation."
+          "source": "Fires when product stock/inventory levels change via polling. A stock line that disappears from Cin7 Core gives no event.",
+          "message": "Se déclenche lorsque les niveaux de stock/d'inventaire des produits changent par interrogation. Une ligne de stock qui disparaît de Cin7 Core ne donne aucun événement."
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120)"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.short_desc": {
+          "source": "Not used: Cin7Core does not tell when a stock level has changed",
+          "message": "Non utilisé : Cin7Core n'indique pas quand un niveau de stock a changé"
+        },
+        "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.desc": {
+          "source": "This value is not used: Cin7Core does not tell when a stock level has changed. The first poll reads all stock levels, and each later change is reported.",
+          "message": "Cette valeur n'est pas utilisée : Cin7Core n'indique pas quand un niveau de stock a changé. La première interrogation lit tous les niveaux de stock, et chaque changement ultérieur est signalé."
         },
         "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.display_name": {
           "source": "Customer updated",
@@ -4299,6 +4639,30 @@
           "source": "Fires when a customer is created or modified via polling.",
           "message": "Se déclenche lorsqu'un client est créé ou modifié via interrogation."
         },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120)"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Renvoyer les enregistrements modifiés depuis cette date"
+        },
+        "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Renvoyer uniquement les enregistrements modifiés après cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
+        },
         "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.display_name": {
           "source": "Supplier updated",
           "message": "Fournisseur mis à jour"
@@ -4310,6 +4674,30 @@
         "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.desc": {
           "source": "Fires when a supplier is created or modified via polling.",
           "message": "Se déclenche lorsqu'un fournisseur est créé ou modifié par interrogation."
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "L'intervalle d'interrogation en secondes (minimum 30, par défaut 120)"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Depuis"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "Renvoyer les enregistrements modifiés depuis cette date"
+        },
+        "app.Q2luN0NvcmU.action.c3VwcGxpZXItdXBkYXRlZA.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "Renvoyer uniquement les enregistrements modifiés après cette date/heure. Si elle n'est pas indiquée, commence à partir de maintenant."
         }
       }
     }

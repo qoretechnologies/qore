@@ -21,6 +21,20 @@
     The \c %%E field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" without a variable name
     formats as an empty string instead of crashing the process.
 
+    The \c %%x field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" formats an exception without
+    the \c Util module as well: the module makes the string itself, in the form of \c get_exception_string(), and
+    calls no function of the program that logs.  An object of a deleted @ref Qore::Program "Program" as the argument
+    is shown with its members, where that function leaves the argument out.  Objects are shown with their public
+    members only, also in a log of the code that they belong to.
+
+    The builtin \c resolveField() method of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" raises
+    the exception that a method of a @ref Qore::Logger::LoggerEvent "LoggerEvent" subclass raises, and accepts an event
+    of a class that inherits @ref Qore::Logger::LoggerEvent "LoggerEvent" with \c private:internal inheritance.
+
+    A @ref Qore::Logger::LoggerPattern "LoggerPattern" raises \c LOGGER-ERROR for a field with a larger minimum width
+    than @ref Qore::sprintf() "sprintf()" accepts.  The text before a field can have any
+    characters, and the minimum width of a field is a number of characters and not of bytes.
+
     @ref Qore::Logger::LoggerAppenderFile "LoggerAppenderFile" raises \c FILE-OPEN2-ERROR when it opens a file name
     with a NUL character instead of opening the file named by the name cut at the NUL character, and raises only
     \c APPENDER-OPEN-ERROR when the file name is not a string.

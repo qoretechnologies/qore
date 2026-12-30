@@ -29,6 +29,7 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
         addTestCase("values that are no numbers", \notNumericTest());
         addTestCase("infinite and undefined numbers", \infiniteTest());
         addTestCase("other values", \otherTest());
+        addTestCase("decimal amounts after arithmetic", \amountTest());
         set_return_value(main());
     }
 
@@ -121,6 +122,38 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
         assertEq("0.33333333", write("float", 1.0 / 3, 10, {"truncate": True}));
     }
 
+    private amountTest() {
+        number total = 0n;
+        for (int i = 0; i < 100000; ++i) {
+            total += 1.01n;
+        }
+        foreach hash<auto> item in ({
+            "0.1": 1000.1n - 1000n,
+            "-0.1": 1000n - 1000.1n,
+            "98.28": 79094.15n - 78995.87n,
+            "0.000001": 10000000000000.000001n - 10000000000000n,
+            "101000": total,
+            # The long text reads back at the precision of the sum even when parsing it adds precision.
+            "1.100000000000000000001": 1.1n + number("1e-21"),
+            "1.000000000000000000001": 1n + number("1e-21"),
+            "2.00000000000000000000000000000000001": 2n + number("1e-35"),
+            "-1.00000000000000000000000000000000001": -1n - number("1e-35"),
+            "0.9999999999999999999999999": 1n - number("1e-25"),
+            "1.00000000000001": 1.00000000000001n,
+            "1.00000000000000000000000000000000001": 1.00000000000000000000000000000000001n,
+            "2.000000000000000000000000000001": 1.000000000000000000000000000001n + 1n,
+            "2.000000000000000000000000000002": 1.000000000000000000000000000001n * 2n,
+            "0": 0n,
+            "5.00000000000000001": 5.00000000000000001n,
+            "1.000000000000000000000000000001": 1.000000000000000000000000000001n,
+            "-0.9999999999999999999999999999999999999999": -0.9999999999999999999999999999999999999999n,
+        }.pairIterator()) {
+            string line = write("number", item.value, item.key.size());
+            assertEq(item.key, line);
+            assertEq(number(item.key), read("number", line));
+        }
+    }
+
     private numberTest() {
         foreach hash<auto> i in ({
             "0": 0n,
@@ -138,8 +171,10 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
             assertTrue(abs(i.value - read("number", line)) <= abs(i.value) * 1e-36n, i.key);
             assertEq(i.key, trim(write("string", i.value)), i.key + " in a string field");
         }
-        number third = 1n / 3;
-        assertTrue(abs(third - read("number", write("number", third, 40))) < 1e-36n);
+        number third = 1n / 3n;
+        string row = write("number", third, 40);
+        assertEq("  0.333333333333333333333333333333333333", row);
+        assertTrue(abs(third - read("number", row)) < 1e-36n);
         # no exponent, also with 36 digits
         assertRegex("^ *0\\.0000000000333333333333333333333333333333333333[0-9]*$", write("number", 1e-10n / 3, 50));
     }

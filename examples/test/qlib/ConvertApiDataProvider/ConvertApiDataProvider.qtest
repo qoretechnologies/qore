@@ -80,10 +80,13 @@ class FakeConvertApiHandler inherits AbstractHttpRequestHandler {
         int rate_limited;
         #! the status of the throttling responses: 429 Too Many Requests, or 503 Service Unavailable as ConvertAPI does
         int throttle_code = 429;
+        bool proxy_error = False;
         #! the Retry-After header of the throttling responses; there is none when it is empty
         string retry_after = "1";
         #! how long a conversion request takes before it is answered, in milliseconds
         int delay_ms;
+        *hash<auto> conversion_answer;
+        int conversion_status = 200;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -108,7 +111,7 @@ class FakeConvertApiHandler inherits AbstractHttpRequestHandler {
             return <HttpResponseInfo>{
                 "code": throttle_code,
                 "hdr": throttle_hdr,
-                "body": make_json(throttle_code == 503
+                "body": make_json(proxy_error ? {"Message":"Upstream unavailable"} : throttle_code == 503
                     ? {"Code": 503, "Message": "No available conversion PODs. Please retry after a few seconds."}
                     : {"Code": 4290, "Message": "Too many requests"}),
             };
@@ -119,7 +122,11 @@ class FakeConvertApiHandler inherits AbstractHttpRequestHandler {
             code = 400;
             rv = {"Code": 4000, "Message": "Converter not found"};
         } else if (hdr.path =~ /^convert\//) {
-            rv = {
+            if (conversion_status == 302) {
+                return makeResponse(302, NOTHING, {"Location": "/user"});
+            }
+            code = conversion_status;
+            rv = conversion_answer ?? {
                 "ConversionCost": 1,
                 "Files": (
                     {
@@ -751,8 +758,11 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
             "parameters": {"url": "https://example.com"},
         }, NOTHING, "Url"));
 
-        # a conversion (POST) is not sent again after a transport error, which can come after ConvertAPI performed
-        # the conversion; other requests are
+        # A conversion may already have incurred a charge unless the transport proves it was unsent.
+        assertTrue(ConvertApiDataProvider::ConvertApiDataProviderBase::isRetriableTransportError(
+            {"err":"SOCKET-CLOSED", "desc":"closed", "arg":{"request_sent":False}}, "POST"));
+        assertFalse(ConvertApiDataProvider::ConvertApiDataProviderBase::isRetriableTransportError(
+            {"err":"SOCKET-CLOSED", "desc":"closed"}, "PATCH"));
         assertFalse(ConvertApiDataProvider::ConvertApiDataProviderBase::isRetriableTransportError(
             {"err": "SOCKET-CLOSED", "desc": "closed"}, "POST"));
         assertFalse(ConvertApiDataProvider::ConvertApiDataProviderBase::isRetriableTransportError(
@@ -923,6 +933,50 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
         assertEq("1-2", pmap.PageRange.Value);
         assertEq(False, pmap.StoreFile.Value);
 
+        # A conversion may already have been billed. Do not retry or report success without a usable result.
+        AbstractDataProvider word = provider.getChildProviderEx("convert-word-to-pdf");
+        hash<auto> doc = {"file": {"name": "a.docx", "content": binary("DOCX")}};
+        foreach hash<auto> answer in (({}, {"ConversionCost": 0, "Files": ()}, {"Files": "unexpected"},
+                {"Files": ("invalid",)}, {"Files": ({"FileName": "private.pdf"},)},
+                {"Files": ({"FileData": ""},)}, {"Files": ({"FileData": "!!!!"},)},
+                {"Files": ({"Url": " "},)}, {"Files": ({"Url": "missing-scheme"},)},
+                {"Files": ({"FileData": "QQ=="}, {"FileData": 1})})) {
+            handler.requests = ();
+            handler.conversion_answer = answer;
+            # Confirm we report the actual status even for a nonstandard success response.
+            handler.conversion_status = answer.Files.typeCode() == NT_STRING ? 201 : 200;
+            int count = answer.Files.typeCode() == NT_LIST ? answer.Files.size() : 0;
+            try {
+                word.doRequest(doc);
+                fail("accepted a missing or unusable conversion result");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONVERTAPI-API-ERROR", ex.err);
+                assertEq(sprintf("HTTP %d returned no usable file result (file count %d). The conversion may have "
+                    "completed and you may have been charged.", handler.conversion_status, count), ex.desc);
+                assertEq({"status_code": handler.conversion_status, "file_count": count}, ex.arg);
+            }
+            assertEq(1, handler.requests.size());
+        }
+        handler.requests = ();
+        handler.conversion_status = 302;
+        assertThrows("REST-RESPONSE-ERROR", "302", sub () { word.doRequest(doc); });
+        assertEq(1, handler.requests.size());
+        handler.conversion_status = 200;
+        handler.conversion_answer = {"Files": ({"FileSize": 0, "FileData": ""},)};
+        assertEq(binary(), word.doRequest(doc).Files[0].FileData);
+        foreach string key in (("Url", "FileUrl")) {
+            hash<auto> stored = {};
+            stored{key} = "https://example.com/out.pdf";
+            handler.conversion_answer = {"Files": (stored,)};
+            assertEq(stored{key}, word.doRequest(doc + {"store_file": True}).Files[0].Url);
+        }
+        handler.conversion_answer = {"Files": ({"FileData": "QQ=="}, {"FileData": "Qg=="})};
+        hash<auto> images = provider.getChildProviderEx("convert-pdf-to-image").doRequest({
+            "url": "https://example.com/a.pdf", "format": "png",
+        });
+        assertEq((binary("A"), binary("B")), map $1.FileData, images.Files);
+        handler.conversion_answer = NOTHING;
+
         # the generic action uses the formats in the URL path and renders HTML URLs as web pages; it reads the
         # converter's parameters first, which this server does not know for html to pdf
         handler.requests = ();
@@ -1022,6 +1076,17 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
                 handler.rate_limited = 0;
                 handler.retry_after = "1";
             }
+
+            # A generic proxy error lacks the service's throttle code.
+            handler.requests = ();
+            handler.proxy_error = True;
+            on_exit handler.proxy_error = False;
+            handler.rate_limited = 1;
+            assertThrows("CONVERTAPI-API-ERROR", sub () {
+                provider.getChildProviderEx("compress-pdf").doRequest({"url":"https://example.com/a.pdf"});
+            });
+            assertEq(1, handler.requests.size());
+            handler.proxy_error = False;
 
             # the conversion is sent again after the time that the server gives, until the server accepts it
             handler.requests = ();

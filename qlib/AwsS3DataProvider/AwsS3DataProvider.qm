@@ -30,9 +30,9 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires AwsRestClient >= 1.5
-%requires RestClientIo >= 1.25
+%requires RestClientIo >= 1.42
 %requires FileLocationHandler >= 3.10
 
 # NOTE: the Amazon S3 API speaks XML, so this module needs the xml module to function.  It is declared with
@@ -49,7 +49,7 @@ module AwsS3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.6";
+    version = "1.8";
     desc = "user module providing a data provider API for Amazon S3 object storage";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -616,6 +616,12 @@ module AwsS3DataProvider {
     none: <tt>conn://s3/bucket/key</tt>.
 
     @section awss3dataprovider_relnotes Release Notes
+
+    @subsection awss3dataprovider_v1_7 AwsS3DataProvider v1.7
+    - the triggers use the poll interval and the start date of their form; before, they always used the default
+      interval and started at the current time.  A trigger that has delivered events goes on where it is.  One that
+      was saved with a start date and has not delivered anything yet delivers the events since that date once
+    - the trigger for new and updated files uses the bucket, the prefix, and the limit of keys of its form
 
     @subsection awss3dataprovider_v1_5 AwsS3DataProvider v1.5
     - objects are downloaded as the bytes that are stored, whatever their content type is; an object with a content type

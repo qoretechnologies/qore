@@ -459,8 +459,9 @@ enum class QoreIROpcode : uint16_t {
     MapSquareInt        = 213,  // map $1 * $1, list
     MapSquareFloat      = 214,
     // Fully specialized hash-key map operations (single C++ runtime call)
-    MapHashKeyValue     = 215,  // map $1.key, list<hash> -> list<auto>
-    MapHashKeyInt       = 216,  // map $1.key, list<hash> -> list<int> (int values)
+    MapHashKeyValue     = 215,  // map $1.key, list<hash> -> list<auto>; operands[1], if present: an empty list with
+                                // the declared type of the values, which are checked as values of that list
+    MapHashKeyInt       = 216,  // map $1.key, list<hash> -> list<int> or list<*int> (int values)
     MapHashKeyOffsetInt = 217,  // map ($1.key + N), list<hash> -> list<int>
     MapHashKeyScaleInt  = 218,  // map ($1.key * N), list<hash> -> list<int>
     HashMapTwoKeys      = 219,  // map {$1.k1: $1.k2}, list<hash> -> hash<auto>
@@ -976,6 +977,12 @@ enum class QoreIROpcode : uint16_t {
     //! (QoreSelectOperatorNode::evalImpl()), or, without operands[1], with `element_type`.  A select operator stores
     //! the values of its source, which have the value type of the source, so the stored values have the types that
     //! the AST interpreter folds.
+    //!
+    //! With operands[1], it also gives the empty list of a take, drop, takewhile or takeuntil operator, or of the
+    //! source of foldr, the element type of an iterator object before any value is stored: the values are then checked
+    //! for this type (see ListAppendElement).
+    //!
+    //! operands[2], a constant (native int), is present if the source has QoreIRListSourceFlag flags.
     ListSetScannedType = 416,
 
     //! Append a value to the result list of a map or map/select operator as the AST interpreter pushes it, and fold
@@ -989,6 +996,11 @@ enum class QoreIROpcode : uint16_t {
     //! final type after the loop.  The type of the value as it is stored, after the conversion, is folded as the AST
     //! interpreter folds it (QoreMapOperatorNode::evalImpl(), QoreMapSelectOperatorNode::evalImpl()): the first value
     //! starts the common type.
+    //!
+    //! When the declared type of the values is one that every value must have exactly (int, float, string, bool), or the
+    //! list keeps the type that it was created with (the list of a take, drop, takewhile or takeuntil operator), no
+    //! type is folded: operands[2] is then the constant 0 and the result is not used, and the instruction only checks
+    //! and stores the value, as the declared type of an expression does not prove the type of its value.
     ListAppendElement = 417,
 
     //! Check for cancellation every 100 elements of an expression that the AST interpreter checks the same way
@@ -1206,6 +1218,10 @@ enum class QoreIROpcode : uint16_t {
     //! interpreter keeps it (qore#6638, qore#8702)
     ReleasePlainLocalRead = 443,
     //! Take an argument's own reference, copying a list or hash designated by a weak reference.
+    /** With a second operand, the source again: the capture of the list that an indexed loop walks (qore#9670).  The
+        statement keeps the source until the loop has ended, so that native code takes no reference to a source that
+        something holds for the whole loop, and gives the source itself unless a weak reference designates it.
+    */
     CopyCallArg = 444,
     //! Release the owned source of CopyCallArg. With a second operand (the argument), keep the original call
     //! temporary in the statement scope when the argument took a copy.
@@ -1408,6 +1424,17 @@ enum class QoreIRListSelectorFlag : int64_t {
     //! the source is that of a streaming operator, which processes the elements of a single value that is selected (a
     //! part of a string, for one); IteratorCreateSelectors and IteratorCreateSource only (qore#9904)
     Elements = 1 << 6,
+};
+
+//! The flags of the source of QoreIROpcode::ListSetScannedType (operands[2])
+enum class QoreIRListSourceFlag : int64_t {
+    //! a take, drop, takewhile or takeuntil operator reads the source: these operators iterate also a hash as its
+    //! pairs, a string as its characters, a binary value as its bytes and an int as a range of ints, which are single
+    //! values for the others
+    Iterated = 1 << 0,
+    //! the values are those that a list of selectors gives from the source, a sequence (see IteratorCreateSelectors):
+    //! an index outside a list gives NOTHING
+    Selectors = 1 << 1,
 };
 
 //! The operator, or the kind of source, of QoreIROpcode::IteratorCreateSource (operands[0])
@@ -6076,12 +6103,13 @@ public:
         before the next member, so that the layout of the function does not change
     */
     bool param_take_over = false;
-    //! Whether a parameter of the function takes its argument over, for the IR of the AOT compiler, which does not
-    //! set param_take_over: 0 if not computed yet, 1 if none does, 2 if one does; computed by the code generation of
-    //! the calls of the function (see qore_ir_fast_entry_refuses_given_args() in QoreIRToLLVM.cpp) and reset to 0 by
+    //! Whether a parameter of the function takes its argument over, also for IR made from an AOT image, which does not
+    //! set param_take_over: 0 if not computed yet, 1 if none does, 2 if one does; set before the IR is published for
+    //! its variant (qore_ir_compute_param_take_over(), UserVariantBase::setCachedIR()) and read by the code generation
+    //! of the calls of the function (see qore_ir_fast_entry_refuses_given_args() in QoreIRToLLVM.cpp); reset to 0 by
     //! every change of the write inventories that it is computed from (computeIROnlyLocals(), the scalar replacement
-    //! of containers), in the padding after param_take_over
-    mutable std::atomic<int8_t> take_over_params_state{0};
+    //! of containers), which is made only before the IR is published, in the padding after param_take_over
+    std::atomic<int8_t> take_over_params_state{0};
 
     // Set of LocalVar* pointers that are already instantiated by the caller
     // (tiered compilation: params from setupCall(), argvid/selfid from evalTiered(),

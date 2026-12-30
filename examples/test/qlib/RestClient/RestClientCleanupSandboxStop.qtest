@@ -74,27 +74,24 @@ class BlockingWrapper inherits LoggerWrapper {
     }
 }
 
-#! a client whose setURL() and setConnectionPath() stop once they are armed and called again, until the host
+#! a client whose setURL() and setConnectionPath() stop once they are armed, until the host
 #! releases them, and whose getConnectionPath() stops in the thread given until the host releases it
 class OverridingClient inherits RestClient {
     public {
         bool armed;
-        int url_calls;
-        int path_calls;
+        int url_calls = 0;
+        int path_calls = 0;
         Counter release(1);
         #! the thread whose getConnectionPath() stops
         int get_tid = -1;
         *Counter get_entered;
-        #! the thread whose setConnectionPath() reports that it is called
-        int set_tid = -1;
-        *Counter set_entered;
     }
 
     constructor(hash<auto> opts) : RestClient(opts, True) {
     }
 
     nothing setURL(string url) {
-        if (armed && ++url_calls > 1) {
+        if (armed && ++url_calls) {
             release.waitForZero();
         }
         RestClient::setURL(url);
@@ -109,10 +106,7 @@ class OverridingClient inherits RestClient {
     }
 
     setConnectionPath(*string path) {
-        if (set_tid == gettid()) {
-            set_entered.dec();
-        }
-        if (armed && ++path_calls > 1) {
+        if (armed && ++path_calls) {
             release.waitForZero();
         }
         RestClient::setConnectionPath(path);
@@ -270,8 +264,8 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
         }
         addTestCase("a host thread is cancelled at the end of a token request while code of a sandbox holds the lock "
             "of the client's logger changes", \lockTest());
-        addTestCase("the end of a token request restores the URL and the connection path with no method that a "
-            "subclass overrides", \overrideTest());
+        addTestCase("a token request calls no method of a subclass that sets the URL or the connection path",
+            \overrideTest());
         addTestCase("a host thread is cancelled at the end of a token request while code of a sandbox runs in its "
             "getConnectionPath() from getRequestTargetPath()", \pathLockTest());
         foreach string who in (("host", "sandbox")) {
@@ -376,9 +370,8 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
         }
     }
 
-    #! a token request of a sandbox with a client of its own class, whose setURL() and setConnectionPath() stop when
-    #! they are called again: the end of the request restores the URL and the connection path without them, and the
-    #! thread ends
+    #! a token request of a sandbox with a client of its own class, whose setURL() and setConnectionPath() would stop:
+    #! the request does not change the URL and the connection path, so it calls neither, and the thread ends
     overrideTest() {
         foreach string kind in (Kinds) {
             string label = kind;
@@ -408,19 +401,16 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
                 done.waitForZero(Bound);
             }
             assertTrue(ended, label + ": the thread ends");
-            assertEq(1, rc.url_calls, label + ": the request sets the URL of the token endpoint only");
-            assertEq(1, rc.path_calls, label + ": the request clears the connection path only");
-            assertEq(url, rc.getURL(), label + ": the URL is restored");
-            assertEq(path, rc.getConnectionPath(), label + ": the connection path is restored");
+            assertEq(0, rc.url_calls, label + ": the request does not set the URL");
+            assertEq(0, rc.path_calls, label + ": the request does not set the connection path");
+            assertEq(url, rc.getURL(), label + ": the URL");
+            assertEq(path, rc.getConnectionPath(), label + ": the connection path");
         }
     }
 
     #! the host's token request of a client of a sandbox whose getConnectionPath() stops in a thread of the sandbox that
-    #! resolves a request target (getRequestTargetPath()): the host's thread, cancelled when its request clears the
-    #! connection path, ends, as the restore of the path, which runs with the cancellation deferred, waits for no lock
-    #! that the sandbox's code holds; this case also passes on the code before the restore of the path waited for no
-    #! such lock (2fe7ad72f9), which called the setConnectionPath() of the subclass (not analysed further); it fails
-    #! when getRequestTargetPath() holds the lock while it calls getConnectionPath()
+    #! resolves a request target (getRequestTargetPath()): the host's thread, cancelled while it waits for the token
+    #! server, ends: the end of the request waits for no lock that the sandbox's code holds
     pathLockTest() {
         foreach string kind in (Kinds) {
             string label = kind;
@@ -428,9 +418,7 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
             hash<auto> l = listener();
             object rc = sb.pgm.callFunction("overriding_client", l.opts);
             Counter get_entered(1);
-            Counter set_entered(1);
             rc.get_entered = get_entered;
-            rc.set_entered = set_entered;
             Counter pdone(1);
             auto pres;
             Counter done(1);
@@ -444,11 +432,11 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
             }
             run(auto sub () { return sb.pgm.callFunction("target_path", rc); }, pdone, \pres);
             assertEq(0, get_entered.waitForZero(Bound), label + ": the sandbox's getConnectionPath() runs");
-            int tid = run(sub () {
-                rc.set_tid = gettid();
-                rc.get("/x");
-            }, done, \res);
-            assertEq(0, set_entered.waitForZero(Bound), label + ": the token request clears the connection path");
+            int tid = run(sub () { rc.get("/x"); }, done, \res);
+            *Socket s = l.srv.accept(Bound);
+            assertTrue(exists s, label + ": the token request");
+            on_exit s.close();
+            s.readHTTPHeader(Bound);
             stopAndCheck(label, "cancel", tid, sb, done, rc.release);
             assertEq("THREAD-CANCELLED", res, label + ": the request is cancelled");
             finish(rc.release, (pdone,));

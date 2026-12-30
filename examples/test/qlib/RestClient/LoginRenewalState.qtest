@@ -1,0 +1,1115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads that wait for a token request over loopback HTTP, and thread cancellation
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires DataStreamClient
+%requires TableauRestClient
+%requires EmpathicBuildingDataProvider
+%requires json
+%requires yaml
+
+%exec-class LoginRenewalStateTest
+
+#! Answers token requests and API requests and records them
+class RecordingServer inherits AbstractHttpRequestHandler {
+    public {
+        #! called with the number of the token request before it is answered; returns True to answer with an error
+        *code<bool(int)> on_token;
+        #! called with the path of an API request before it is answered
+        *code<nothing(string)> on_api;
+        #! The token that the API accepts
+        string valid = "none";
+        #! The API requests: path, token, content type and body
+        list<hash<auto>> requests = ();
+        #! The token requests: path, headers and body
+        list<hash<auto>> tokens = ();
+        #! The status and headers of an error answer to a token request
+        hash<auto> token_error = {"status": 400, "headers": {}};
+        #! Puts the token answer in a hash of its own, as some vendors do
+        bool wrapped = False;
+        int token_requests = 0;
+    }
+
+    private {
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = cx.url.path ?? "";
+        hash<auto> json = {"Content-Type": MimeTypeJson};
+        if (path =~ /(token|signin|login|token-refresh)(\?|$)/) {
+            int n;
+            {
+                AutoLock al(m);
+                n = ++token_requests;
+                tokens += {"path": path, "hdr": hdr, "body": body.toString()};
+            }
+            if (on_token && on_token(n)) {
+                return makeResponse(token_error.status, make_json({"error": "invalid_grant"}),
+                    json + token_error.headers);
+            }
+            AutoLock al(m);
+            valid = "token-" + n;
+            if (path =~ /signin$/) {
+                return makeResponse(200, make_json({"credentials": {"token": valid, "site": {"id": "site"}}}), json);
+            }
+            hash<auto> answer = {"access_token": valid, "token": valid, "token_type": "bearer",
+                "refresh_token": "refresh-" + n, "expires_in": 3600};
+            return makeResponse(200, make_json(wrapped ? {"data": answer} : answer), json);
+        }
+        *string auth = hdr."x-tableau-auth" ?? (hdr.authorization ? hdr.authorization.substr(7) : NOTHING);
+        {
+            AutoLock al(m);
+            requests += {"path": path, "token": auth, "type": hdr."content-type", "body": body.toString()};
+        }
+        if (on_api) {
+            on_api(path);
+        }
+        AutoLock al(m);
+        if (auth != valid) {
+            return makeResponse(401, make_json({"error": "invalid_token"}), json);
+        }
+        return hdr.accept =~ /yaml/ && hdr.accept !~ /json/
+            ? makeResponse(200, make_yaml({"ok": True}), {"Content-Type": "text/x-yaml"})
+            : makeResponse(200, make_json({"ok": True}), json);
+    }
+}
+
+#! Calls code while a request is prepared
+class HookedClient inherits RestClient::RestClient {
+    public {
+        *code<nothing()> on_prepare;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    auto preprocessRequestBody(auto request_body) {
+        if (on_prepare) {
+            on_prepare();
+        }
+        return request_body;
+    }
+}
+
+#! Calls a hook once while a request is prepared, which can submit a ping request
+class PingingClientIo inherits RestClientIo::RestClientIo {
+    public {
+        *code<nothing()> on_prepare;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts + {"skip_login": True}) {
+    }
+
+    private auto preprocessRequestBody(auto request_body) {
+        if (*code<nothing()> hook = remove on_prepare) {
+            hook();
+        }
+        return request_body;
+    }
+
+    #! sends a ping request with a header of the caller, as a ping poll operation does
+    ping() {
+        {
+            # the poll operation submits the request when there is a connection
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+            stream.getConnection().waitForReady();
+        }
+        string path = "/ping";
+        *hash<auto> hdr = {"Authorization": "Bearer caller"};
+        EventNotifier notifier();
+        auto gss_context;
+        hash<RestClient::RestRequestContext> ctx = resolveRequestTarget(<RestRequestTarget>{"path": path}, "GET");
+        submitPingRequestWithNotifier("GET", \path, NOTHING, \hdr, notifier, \gss_context, ctx).future.get(30s);
+    }
+}
+
+#! Takes the token answer of a vendor out of its hash
+class WrappedAnswerClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts, bool do_not_connect = False) : RestClient(opts, do_not_connect) {
+    }
+
+    private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
+            *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
+            *code signer, *bool no_auth_retry) {
+        hash<auto> rv = RestClient::sendAndDecodeResponse(body, m, path, hdr, \info, decode_errors,
+            assume_content_type, shdr, signer, no_auth_retry);
+        if (rv.body.typeCode() == NT_HASH && rv.body.data) {
+            rv.body = rv.body.data;
+        } else if (rv.body.typeCode() == NT_HASH && rv.body.access_token) {
+            rv.body.access_token = "adapted-" + rv.body.access_token;
+        }
+        return rv;
+    }
+}
+
+#! Fails after the token server has given a token and before the client has it
+class FailingClient inherits RestClient::RestClient {
+    public {
+        *code<nothing()> on_answer;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        if (on_answer) {
+            on_answer();
+        }
+        RestClient::setOAuth2LoginInfo(h);
+    }
+}
+
+#! Fails after the token server has given a token and before the client has it
+class FailingClientIo inherits RestClientIo::RestClientIo {
+    public {
+        *code<nothing()> on_answer;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts + {"skip_login": True}) {
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        if (on_answer) {
+            on_answer();
+        }
+        RestClientIo::setOAuth2LoginInfo(h);
+    }
+}
+
+#! Makes a request for its login before and after the client has the new token
+class RequestingClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        doRequestIntern("GET", "before", NOTHING, NOTHING, False);
+        RestClient::setOAuth2LoginInfo(h);
+        doRequestIntern("GET", "after");
+    }
+}
+
+#! Makes the token request itself, with the arguments that it is given
+class TokenRequestingClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private hash<auto> doOAuth2LoginRequest(string url, hash<auto> login, *reference<hash<auto>> info,
+            *string real_url) {
+        return doRequestIntern("POST", url, login, \info, True, getOAuth2AuthHeaders(), NOTHING, NOTHING, NOTHING,
+            True).body;
+    }
+}
+
+#! Gets another URL from a server
+class MovedClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    move(string url) {
+        setServerGivenURL(url);
+    }
+}
+
+#! Has no session after ensureAuthenticated()
+class NoSessionClient inherits TableauRestClient::TableauRestClient {
+    public {
+        int calls = 0;
+    }
+
+    constructor(hash<auto> opts) : TableauRestClient(opts, True) {
+    }
+
+    private ensureAuthenticated() {
+        if (++calls > 10) {
+            throw "TOO-MANY-CALLS";
+        }
+    }
+}
+
+#! Calls code when the refused session has been removed
+class HookedTableauClient inherits TableauRestClient::TableauRestClient {
+    public {
+        *code<nothing()> on_invalidated;
+    }
+
+    constructor(hash<auto> opts) : TableauRestClient(opts, True) {
+    }
+
+    private invalidateSession() {
+        TableauRestClient::invalidateSession();
+        if (on_invalidated) {
+            on_invalidated();
+        }
+    }
+}
+
+class LoginRenewalStateTest inherits QUnit::Test {
+    private {
+        #! The size of the part of an answer that is sent before the client is stopped
+        const PartialAnswerSize = 24 * 1024 * 1024;
+        #! The login of the client for a request that has only the headers of the caller
+        const hash<auto> Given = {"Authorization": "Bearer given"};
+        const Clients = ("RestClient", "RestClientIo");
+        const Threads = 5;
+    }
+
+    constructor() : QUnit::Test("LoginRenewalState", "1.0") {
+        foreach string cls in (Clients) {
+            addTestCase(cls + ": the error of a renewal after a refused request is the result of the refused requests",
+                \refusedErrorTest(), cls);
+            addTestCase(cls + ": a renewal that is stopped while the answer is read is not an answer",
+                \stoppedAnswerTest(), cls);
+            addTestCase(cls + ": several refused requests: one report", \oneReportTest(), cls);
+        }
+        addTestCase("a request that waited with a token that is still valid has the error if it is refused",
+            \lateErrorTest());
+        addTestCase("a request that is prepared and sent while another thread's token request runs", \prepareTest());
+        foreach string kind in ("path", "URL", "URL with a query") {
+            addTestCase("a token request does not change the client: " + kind, \stateTest(), kind);
+        }
+        addTestCase("a token request does not answer a challenge with the user name of the client", \challengeTest());
+        addTestCase("requests for the login while the answer is processed", \loginRequestTest());
+        addTestCase("two clients whose requests use each other", \twoClientsTest());
+        addTestCase("user information in the token URL", \tokenUrlLoginTest());
+        addTestCase("a subclass that makes the token request", \ownTokenRequestTest());
+        addTestCase("a server-given URL: the headers of a token request to the configured origin",
+            \configuredHeadersTest());
+        addTestCase("a request that is prepared while another one of the same thread is", \preparedTwiceTest());
+        foreach string cls in (Clients) {
+            addTestCase(cls + ": a header of the caller is not replaced", \callerHeaderTest(), cls);
+            addTestCase(cls + ": an error after the answer of the token server is not shared", \hookErrorTest(), cls);
+        }
+        addTestCase("a subclass that adapts the answer of the token server", \wrappedAnswerTest());
+        addTestCase("a request that needs a token while it is prepared", \nestedTest());
+        addTestCase("Tableau: a refused request and a new one", \tableauTest());
+        addTestCase("Tableau: a subclass with a session method of its own", \tableauSubclassTest());
+        addTestCase("DataStreamClient: requests during a token request", \dataStreamTest());
+        addTestCase("DataStreamClient: a callback that waits for another request during a token request",
+            \dataStreamCallbackTest());
+        addTestCase("a poll request during a token request", \pollTest());
+        addTestCase("the internal methods for poll operations cannot be overridden", \finalTest());
+        addTestCase("RestClientIo: a new token on request waits for a renewal", \newTokenIoTest());
+        addTestCase("Empathic Building: the options of a report", \empathicTest());
+        addTestCase("Empathic Building: a request during a token request", \empathicStateTest());
+        set_return_value(main());
+    }
+
+    refusedErrorTest(string cls) {
+        RecordingServer server();
+        Counter refused(Threads);
+        server.on_api = getApiHold(refused);
+        run(server, sub (string url) {
+            object client = getClient(cls, url);
+            # the answer is held until all others have been refused and wait
+            server.on_token = bool sub (int n) {
+                refused.waitForZero(30s);
+                waitForThreads(Threads - 1, cls == "RestClient" ? "Gate::enter" : "Condition::wait");
+                return True;
+            };
+            list<hash<auto>> results = runThreads(auto sub () { return get(client); });
+            assertEq(1, (keys (map {$1.err: True}, results)).size(), "the same error for each request");
+            assertTrue(results[0].err.val());
+            assertEq(1, server.token_requests, "one token request");
+        });
+    }
+
+    #! The answer has a status, but its body does not come
+    stoppedAnswerTest(string cls) {
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        string url = "http://127.0.0.1:" + listener.getSocketInfo().port;
+        Counter held(1);
+        Counter ended(1);
+        Queue errors();
+        background sub () {
+            on_exit ended.dec();
+            try {
+                Socket first = listener.accept(30s);
+                readRequest(first);
+                # more than the sockets hold: the client is reading the body when this has been sent
+                string part = strmul(" ", PartialAnswerSize);
+                first.send(sprintf("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\n"
+                    "Content-Length: %d\r\n\r\n", part.size() + 100) + part);
+                held.dec();
+                Socket second = listener.accept(30s);
+                readRequest(second);
+                string body = make_json({"access_token": "token-2", "token_type": "Bearer", "expires_in": 3600});
+                second.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                    "Content-Length: %d\r\n\r\n%s", body.size(), body));
+                second.shutdown();
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        on_exit ended.waitForZero(30s);
+
+        RecordingServer api();
+        api.valid = "token-2";
+        run(api, sub (string api_url) {
+            # a request with a refresh token is finished also if the thread is stopped (see StoppedLoginRenewal.qtest)
+            object client = getClient(cls, api_url, {"oauth2_token_url": url + "/token",
+                "oauth2_token_expiry": now_us() - 1m, "oauth2_grant_type": "client_credentials",
+                "oauth2_refresh_token": NOTHING});
+            Queue first();
+            int tid = background sub () { first.push(get(client)); }();
+            assertEq(0, held.waitForZero(30s));
+            Queue other();
+            background sub () { other.push(get(client)); }();
+            waitForThreads(1, cls == "RestClient" ? "Gate::enter" : "Condition::wait", tid);
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", first.get(30s).err);
+            assertEq({"body": {"ok": True}}, other.get(30s), "the other request renews");
+        });
+        assertEq(0, errors.size());
+    }
+
+    oneReportTest(string cls) {
+        RecordingServer server();
+        Counter refused(Threads);
+        server.on_api = getApiHold(refused);
+        server.on_token = bool sub (int n) {
+            refused.waitForZero(30s);
+            return False;
+        };
+        Queue reports();
+        run(server, sub (string url) {
+            object client = getClient(cls, url, {"update_options": sub (hash<auto> opts) { reports.push(opts); }});
+            list<hash<auto>> results = runThreads(auto sub () { return get(client); });
+            map assertEq({"body": {"ok": True}}, $1), results;
+        });
+        assertEq(1, server.token_requests);
+        assertEq(1, reports.size());
+        hash<auto> report = reports.get();
+        assertEq("token-1", report.token);
+        assertEq("refresh-1", report.oauth2_refresh_token);
+    }
+
+    lateErrorTest() {
+        RecordingServer server();
+        Counter requested(1);
+        run(server, sub (string url) {
+            object client = getClient("RestClient", url);
+            server.on_token = bool sub (int n) {
+                requested.dec();
+                # the other request is sent now, and is refused
+                waitForThreads(1, "Gate::enter");
+                return True;
+            };
+            Queue first();
+            background sub () { first.push(get(client)); }();
+            requested.waitForZero(30s);
+            hash<auto> late = get(client);
+            assertEq(first.get(30s), late, "the same error");
+            assertTrue(late.err.val());
+        });
+        assertEq(1, server.token_requests, "one token request");
+        assertEq(2, server.requests.size(), "the token has not expired, so the second request was sent with it");
+    }
+
+    #! The request does not wait, and has the settings and the token of the client
+    prepareTest() {
+        RecordingServer server();
+        run(server, sub (string url) {
+            HookedClient client(getOptions(url + "/base"));
+            Counter requested(1);
+            Counter refused(1);
+            server.on_token = bool sub (int n) {
+                requested.dec();
+                refused.waitForZero(30s);
+                return False;
+            };
+            server.on_api = sub (string path) {
+                if (refused.getCount()) {
+                    refused.dec();
+                }
+            };
+            Queue renewed();
+            client.on_prepare = sub () {
+                remove client.on_prepare;
+                background sub () { renewed.push(getNewToken(client)); }();
+                requested.waitForZero(30s);
+            };
+            hash<auto> rv = client.put("api", {"a": 1});
+            assertEq({"ok": True}, rv.body);
+            assertEq("token-1", renewed.get(30s));
+        });
+        assertEq(1, server.token_requests, "the refused request uses the token that the other thread got");
+        assertEq(("given", "token-1"), (map $1.token, server.requests));
+        foreach hash<auto> request in (server.requests) {
+            assertEq({"path": "base/api", "body": make_json({"a": 1})}, request{"path", "body"});
+            assertRegex("json", request.type);
+        }
+    }
+
+    stateTest(string kind) {
+        RecordingServer server();
+        run(server, sub (string url) {
+            AbstractRestSchemaValidator validator = new NullRestSchemaValidator();
+            hash<auto> opts = {
+                "validator": validator,
+                "headers": {"X-Own": "own"},
+                "username": "user",
+                "password": "pass",
+            };
+            # (the token request that is prepared next is not sent with the login of the client)
+            string target;
+            switch (kind) {
+                case "path":
+                    target = "auth/v1/token";
+                    opts.oauth2_token_url = "/" + target;
+                    break;
+                case "URL":
+                    target = "auth/v2/token";
+                    opts.oauth2_token_url = url + "/" + target;
+                    break;
+                default:
+                    target = "auth/v3/token?tenant=a%20b";
+                    opts.oauth2_token_url = url + "/" + target;
+                    break;
+            }
+            RestClient client(getOptions(url + "/base", opts), True);
+            client.setSerialization("yaml");
+            hash<auto> before = getState(client);
+            Queue during();
+            server.on_token = bool sub (int n) {
+                during.push(getState(client));
+                return False;
+            };
+            assertEq("token-1", getNewToken(client));
+            hash<auto> state = during.get();
+            assertEq(before - "validator", state - "validator", "settings during the request");
+            assertTrue(state.validator === validator, "validator during the request");
+            assertEq(before - ("validator", "auth"), getState(client) - ("validator", "auth"), "settings afterwards");
+            assertEq("Bearer token-1", getState(client).auth);
+
+            hash<auto> request = server.tokens[0];
+            assertEq(target, request.path);
+            assertEq(NOTHING, request.hdr.authorization);
+            assertEq("own", request.hdr."x-own");
+            assertRegex("^application/x-www-form-urlencoded", request.hdr."content-type");
+            assertEq("refresh-0", parse_uri_query("?" + request.body).params.refresh_token);
+        });
+    }
+
+    challengeTest() {
+        foreach bool absolute in (False, True) {
+            RecordingServer server();
+            server.token_error = {"status": 401, "headers": {"WWW-Authenticate": "Basic realm=\"token\""}};
+            server.on_token = bool sub (int n) { return True; };
+            run(server, sub (string url) {
+                RestClient client(getOptions(url, {
+                    "username": "user",
+                    "password": "pass",
+                    "oauth2_token_url": (absolute ? url : "") + "/token",
+                }), True);
+                assertThrows("HTTP-CLIENT-RECEIVE-ERROR", "401", \client.getNewToken());
+            });
+            assertEq(1, server.token_requests);
+            assertEq(NOTHING, server.tokens[0].hdr.authorization);
+        }
+    }
+
+    #! It is sent as basic authentication with a URL of the origin of the client as with another one
+    tokenUrlLoginTest() {
+        RecordingServer server();
+        run(server, sub (string url) {
+            # escaped characters are part of the user name and password
+            string token_url = regex_subst(url, "//", "//i%40d:sec%3Aret@") + "/token";
+            foreach string client_url in ((url, "http://127.0.0.1:1")) {
+                RestClient client(getOptions(client_url, {
+                    "username": "user",
+                    "password": "pass",
+                    "oauth2_token_url": token_url,
+                }), True);
+                assertRegex("^token-", getNewToken(client));
+            }
+        });
+        assertEq(2, server.tokens.size());
+        map assertEq("Basic " + "i@d:sec:ret".toBase64(), $1.hdr.authorization), server.tokens;
+    }
+
+    ownTokenRequestTest() {
+        foreach bool absolute in (False, True) {
+            RecordingServer server();
+            run(server, sub (string url) {
+                TokenRequestingClient client(getOptions(url + "/base", {
+                    "oauth2_token_url": (absolute ? url : "") + "/auth/token?tenant=a",
+                }));
+                assertEq("token-1", getNewToken(client));
+            });
+            assertEq("auth/token?tenant=a", server.tokens[0].path);
+        }
+    }
+
+    configuredHeadersTest() {
+        RecordingServer server();
+        run(server, sub (string url) {
+            hash<string, string> own = {"X-Api-Key": "key", "X-Own": "own"};
+            foreach bool added in (False, True) {
+                MovedClient client(getOptions(url, added ? NOTHING : {"headers": own}));
+                if (added) {
+                    client.addDefaultHeaders(own);
+                }
+                client.move("http://127.0.0.1:1/instance");
+                assertRegex("^token-", getNewToken(client));
+            }
+        });
+        assertEq(2, server.tokens.size());
+        foreach hash<auto> i in (server.tokens) {
+            assertEq("key", i.hdr."x-api-key");
+            assertEq("own", i.hdr."x-own");
+            assertEq(NOTHING, i.hdr.authorization);
+        }
+    }
+
+    #! The other one is not sent by the thread: the first one still gets the new token when it is refused
+    preparedTwiceTest() {
+        foreach string kind in ("request", "target", "poll", "poll target") {
+            RecordingServer server();
+            server.valid = "given";
+            run(server, sub (string url) {
+                HookedClient client(getOptions(url));
+                Sequence calls(0);
+                client.on_prepare = sub () {
+                    if (calls.next()) {
+                        return;
+                    }
+                    # with a header of the caller, which is not the login of the client
+                    hash<auto> hdr = {"Authorization": "Bearer caller", "X-Count": 1};
+                    auto body = {"b": 1};
+                    string path = "other";
+                    switch (kind) {
+                        case "request": client.prepareToSend("PUT", \path, \body, \hdr); break;
+                        case "target":
+                            client.prepareToSendTarget("PUT", <RestRequestTarget>{"path": "/other"}, \body, \hdr);
+                            break;
+                        case "poll": client.startPollDoRequest("PUT", path, body, True, hdr); break;
+                        default:
+                            client.startPollRequestTarget("PUT", <RestRequestTarget>{"path": "/other"}, body, hdr);
+                            break;
+                    }
+                    # the client gets another token before the request is sent
+                    server.valid = "newer";
+                    client.setToken("Bearer", "newer");
+                };
+                assertEq({"ok": True}, client.put("api", {"a": 1}).body, kind);
+            });
+            assertEq(0, server.token_requests, kind);
+            assertEq(("newer",), (map $1.token, server.requests, $1.path == "api"), kind);
+        }
+
+        # a ping request of the asynchronous client
+        RecordingServer server();
+        server.valid = "given";
+        run(server, sub (string url) {
+            PingingClientIo client(getOptions(url));
+            client.on_prepare = sub () {
+                server.valid = "caller";
+                client.ping();
+                server.valid = "newer";
+                client.setToken("Bearer", "newer");
+            };
+            assertEq({"ok": True}, client.restDoRequest("PUT", "/api", {"a": 1}).body, "ping");
+        });
+        assertEq(0, server.token_requests, "ping");
+        assertTrue((map True, server.requests, $1.token == "caller").size() == 1, "the ping was sent");
+    }
+
+    #! They have no path of the client and no replaced token; a refused one does not start another token request
+    loginRequestTest() {
+        RecordingServer server();
+        run(server, sub (string url) {
+            RequestingClient client(getOptions(url + "/base"));
+            client.setErrorPassthru(True);
+            assertEq("token-1", getNewToken(client));
+            assertEq(200, client.get("api").status_code);
+        });
+        assertEq((
+            {"path": "before", "token": NOTHING},
+            {"path": "after", "token": "token-1"},
+            {"path": "base/api", "token": "token-1"},
+        ), (map $1{"path", "token"}, server.requests));
+    }
+
+    #! A thread prepares a request of a client and makes one of the other; a token request of each client runs
+    twoClientsTest() {
+        RecordingServer server();
+        server.valid = "given";
+        Counter requested(2);
+        Counter release(1);
+        server.on_token = bool sub (int n) {
+            requested.dec();
+            release.waitForZero(30s);
+            return False;
+        };
+        run(server, sub (string url) {
+            HookedClient a(getOptions(url));
+            HookedClient b(getOptions(url));
+            Queue renewed();
+            Queue results();
+            {
+                on_exit release.dec();
+                foreach HookedClient client in ((a, b)) {
+                    background sub (HookedClient c) { renewed.push(getNewToken(c)); }(client);
+                }
+                requested.waitForZero(30s);
+                Counter preparing(2);
+                code hook = sub (HookedClient mine, HookedClient other) {
+                    remove mine.on_prepare;
+                    preparing.dec();
+                    preparing.waitForZero(30s);
+                    other.get("api");
+                };
+                a.on_prepare = sub () { hook(a, b); };
+                b.on_prepare = sub () { hook(b, a); };
+                foreach HookedClient client in ((a, b)) {
+                    background sub (HookedClient c) {
+                        try {
+                            results.push(c.put("api", {"a": 1}).body);
+                        } catch (hash<ExceptionInfo> ex) {
+                            results.push(ex.err + ": " + ex.desc);
+                        }
+                    }(client);
+                }
+                assertEq({"ok": True}, results.get(30s));
+                assertEq({"ok": True}, results.get(30s));
+            }
+            assertEq(("token-1", "token-2"), sort((renewed.get(30s), renewed.get(30s))));
+        });
+    }
+
+    #! Also not if it has the value of an earlier login of the client
+    callerHeaderTest(string cls) {
+        RecordingServer server();
+        run(server, sub (string url) {
+            object client = getClient(cls, url);
+            map client.setToken("Bearer", $1), ("alice", "bob", "carol");
+            code request = auto sub (string token) {
+                server.valid = token;
+                hash<auto> hdr = {"authorization": "Bearer " + token};
+                return (cls == "RestClientIo" ? client.restGet("api", hdr) : client.get("api", NOTHING, NOTHING, hdr))
+                    .body;
+            };
+            map assertEq({"ok": True}, request($1), $1), ("alice", "dave", "carol");
+        });
+        assertEq(("alice", "dave", "carol"), (map $1.token, server.requests));
+        assertEq(0, server.token_requests);
+    }
+
+    #! The next request that needs a token makes a token request of its own
+    hookErrorTest(string cls) {
+        RecordingServer server();
+        run(server, sub (string url) {
+            hash<auto> opts = getOptions(url);
+            object client = cls == "RestClientIo" ? new FailingClientIo(opts) : new FailingClient(opts);
+            Counter refused(2);
+            server.on_api = sub (string path) {
+                if (refused.getCount()) {
+                    refused.dec();
+                }
+            };
+            client.on_answer = sub () {
+                remove client.on_answer;
+                # the other request has been refused and waits
+                refused.waitForZero(30s);
+                waitForThreads(1, cls == "RestClient" ? "Gate::enter" : "Condition::wait");
+                throw "HOOK-ERROR", "hook";
+            };
+            Queue results();
+            for (int i = 0; i < 2; ++i) {
+                background sub () { results.push(get(client)); }();
+            }
+            list<hash<auto>> l = (results.get(60s), results.get(60s));
+            assertEq(1, (select l, $1.body == {"ok": True}).size(), "the other request renews");
+            assertEq(1, (select l, $1.err.val()).size());
+        });
+        assertEq(2, server.token_requests);
+    }
+
+    #! The client gets the login that the subclass returns, also when it shares it with a copy
+    wrappedAnswerTest() {
+        RecordingServer server();
+        server.wrapped = True;
+        run(server, sub (string url) {
+            WrappedAnswerClient client(getOptions(url), True);
+            assertEq({"ok": True}, client.get("api").body);
+            assertEq("token-1", client.getToken());
+            assertEq(1, server.token_requests);
+
+            AbstractRestClient copy = client.copyWithUrl(url);
+            assertEq("WrappedAnswerClient", get_class_name(copy));
+            server.valid = "another";
+            assertEq({"ok": True}, copy.get("api").body);
+            assertEq({"ok": True}, client.get("api").body);
+            assertEq("token-2", client.getToken());
+            assertEq(2, server.token_requests, "the client has the login that its copy renewed");
+            # the second renewal had the refresh token of the first answer
+            assertRegex("refresh_token=refresh-1(&|$)", server.tokens.last().body);
+        });
+
+        # a token that the server gave and the subclass changes
+        RecordingServer plain();
+        run(plain, sub (string url) {
+            WrappedAnswerClient client(getOptions(url), True);
+            client.getNewToken();
+            assertEq("adapted-token-1", client.getToken());
+        });
+    }
+
+    #! Two threads that prepare requests need new tokens: neither waits for the request of the other
+    nestedTest() {
+        RecordingServer server();
+        run(server, sub (string url) {
+            HookedClient client(getOptions(url));
+            Counter preparing(2);
+            Sequence calls(0);
+            client.on_prepare = sub () {
+                if (calls.next() < 2) {
+                    preparing.dec();
+                    preparing.waitForZero(30s);
+                    client.getNewToken();
+                }
+            };
+            Queue results();
+            for (int i = 0; i < 2; ++i) {
+                background sub () {
+                    try {
+                        results.push(client.put("api", {"a": 1}).body);
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+            }
+            assertEq({"ok": True}, results.get(60s));
+            assertEq({"ok": True}, results.get(60s));
+        });
+        assertEq(2, server.token_requests, "each asked for a new token");
+    }
+
+    tableauTest() {
+        RecordingServer server();
+        run(server, sub (string url) {
+            HookedTableauClient client({"url": url, "token_name": "name", "token_secret": "secret"});
+            assertEq({"ok": True}, client.get("views").body);
+            # the server ends the session
+            server.valid = "none";
+            Queue other();
+            client.on_invalidated = sub () {
+                remove client.on_invalidated;
+                background sub () {
+                    try {
+                        other.push(client.get("views").body);
+                    } catch (hash<ExceptionInfo> ex) {
+                        other.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+                assertEq({"ok": True}, other.get(60s), "a request without a session signs in");
+            };
+            assertEq({"ok": True}, client.get("views").body);
+        });
+        assertEq(2, server.token_requests, "the refused request takes the session of the other one");
+    }
+
+    tableauSubclassTest() {
+        RecordingServer server();
+        run(server, sub (string url) {
+            hash<auto> opts = {"url": url, "token_name": "name", "token_secret": "secret"};
+            NoSessionClient client(opts);
+            assertEq({"ok": True}, client.get("views").body, "the client signs in itself");
+            assertEq(1, client.calls);
+        });
+        assertEq(1, server.token_requests);
+    }
+
+    #! They do not wait, and are sent with the settings of the client; raw streams have only the headers of the caller
+    dataStreamTest() {
+        hash<string, code> calls = {
+            "get": auto sub (DataStreamClient client) { return client.get("api").body; },
+            "getRawStream": auto sub (DataStreamClient client) {
+                return client.getRawStream(sub (hash<auto> h) {}, "GET", "/api", NOTHING, 30s, NOTHING, Given)
+                    .status_code;
+            },
+            "sendRawStream": auto sub (DataStreamClient client) {
+                return client.sendRawStream(auto sub () {}, "POST", "/api", 30s, NOTHING, Given).status_code;
+            },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            RecordingServer server();
+            server.valid = "given";
+            run(server, sub (string url) {
+                DataStreamClient client = getDataStreamClient(url);
+                duringTokenRequest(server, client, sub () {
+                    assertEq(i.key == "get" ? {"ok": True} : 200, i.value(client), i.key);
+                });
+            });
+            assertEq(({"path": "api", "token": "given"},), (map $1{"path", "token"}, server.requests), i.key);
+        }
+    }
+
+    private static DataStreamClient getDataStreamClient(string url) {
+        DataStreamClient rv(getOptions(url), True);
+        rv.setToken("Bearer", "given", "refresh-0");
+        return rv;
+    }
+
+    dataStreamCallbackTest() {
+        RecordingServer server();
+        server.valid = "given";
+        run(server, sub (string url) {
+            DataStreamClient client = getDataStreamClient(url);
+            duringTokenRequest(server, client, sub () {
+                Queue other();
+                bool first = True;
+                code<*data()> send = *data sub () {
+                    if (first) {
+                        first = False;
+                        background sub () { other.push(get(client)); }();
+                        assertEq({"body": {"ok": True}}, other.get(30s));
+                        return "data";
+                    }
+                };
+                assertEq(200, client.sendRawStream(send, "POST", "/api", 60s, NOTHING, Given).status_code);
+            });
+        });
+        assertEq(2, server.requests.size());
+    }
+
+    #! Makes requests while the token server has not answered the request of another thread
+    private duringTokenRequest(RecordingServer server, RestClient client, code c) {
+        Counter requested(1);
+        Counter release(1);
+        server.on_token = bool sub (int n) {
+            requested.dec();
+            release.waitForZero(30s);
+            return False;
+        };
+        Queue renewed();
+        background sub () { renewed.push(getNewToken(client)); }();
+        {
+            on_exit release.dec();
+            requested.waitForZero(30s);
+            c();
+        }
+        assertEq("token-1", renewed.get(30s));
+    }
+
+    pollTest() {
+        RecordingServer server();
+        server.valid = "given";
+        run(server, sub (string url) {
+            RestClient client(getOptions(url), True);
+            duringTokenRequest(server, client, sub () {
+                foreach RestRequestPollOperation op in ((client.startPollGet("api"),
+                        client.startPollRequestTarget("GET", <RestRequestTarget>{"path": "/api"}))) {
+                    while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                        Socket::poll((info,), 30s);
+                    }
+                    assertEq({"ok": True}, op.getOutput().body);
+                }
+            });
+        });
+        assertEq(("api", "api"), (map $1.path, server.requests));
+    }
+
+    finalTest() {
+        # a subclass that got the call would have the value by which the class knows the calls of its module
+        hash<string, string> methods = {
+            "setPingValidatorFor": "auto access, auto validator, auto base_path",
+            "setAltTokenSignerFor": "auto access, auto signer, auto header, auto conn, auto lost, auto check",
+            "noteConnectionTransportFor": "auto access",
+            "setPathErrorCodeFor": "auto access, auto path_error, auto created_only",
+            "hasAltTokenSignerFor": "auto access, auto signer",
+        };
+        foreach hash<auto> i in (methods.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+            p.loadModule("RestClient");
+            string code = sprintf("class C inherits RestClient::RestClient { constructor() : RestClient({}, True) {} "
+                "auto %s(%s) { return access; } }", i.key, i.value);
+            assertThrows("PARSE-EXCEPTION", "final", \p.parse(), (code, "c"), i.key);
+        }
+    }
+
+    newTokenIoTest() {
+        RecordingServer server();
+        run(server, sub (string url) {
+            RestClientIo client = getClient("RestClientIo", url, {"oauth2_token_expiry": now_us() - 1m});
+            Counter requested(1);
+            server.on_token = bool sub (int n) {
+                if (n == 1) {
+                    requested.dec();
+                    waitForThreads(1, "Condition::wait");
+                    assertEq(1, server.token_requests, "one token request at a time");
+                }
+                return False;
+            };
+            Queue first();
+            background sub () { first.push(get(client)); }();
+            requested.waitForZero(30s);
+            assertEq("token-2", client.getNewToken().access_token);
+            first.get(30s);
+        });
+        assertEq(2, server.token_requests);
+    }
+
+    empathicTest() {
+        RecordingServer server();
+        run(server, sub (string url) {
+            Queue reports();
+            EmpathicBuildingRestClient client({"url": url, "token": "given", "refresh_token": "refresh-0",
+                "update_options": sub (hash<auto> opts) { reports.push(opts); }}, True);
+            assertEq({"ok": True}, client.get("api").body);
+            assertEq(1, reports.size());
+            hash<auto> report = reports.get();
+            assertEq({"token": "token-1", "refresh_token": "refresh-1"}, report{"token", "refresh_token"});
+            assertEq((), (select keys report, $1 =~ /^oauth2_/), "only the options that the client has");
+        });
+    }
+
+    empathicStateTest() {
+        foreach *hash<auto> login in (NOTHING, {"username": "user", "password": "pass"}) {
+            RecordingServer server();
+            Queue during();
+            run(server, sub (string url) {
+                EmpathicBuildingRestClient client({"url": url, "token": "given",
+                    "refresh_token": "refresh-0", "data": "json"} + login, True);
+                string before = client.getSerialization();
+                server.on_token = bool sub (int n) {
+                    # another request of the client is not refused
+                    server.valid = "given";
+                    during.push(client.getSerialization());
+                    during.push(client.put("api", {"a": 1}).body);
+                    return False;
+                };
+                assertEq({"ok": True}, client.get("api").body, "after a refused request");
+                assertEq(before, during.get(30s), "serialization during the token request");
+                assertEq({"ok": True}, during.get(30s));
+                assertEq(before, client.getSerialization());
+            });
+            assertRegex("^application/json", server.requests[1].type);
+            assertEq({"a": 1}, parse_json(server.requests[1].body));
+            assertRegex("^application/x-www-form-urlencoded", server.tokens[0].hdr."content-type");
+        }
+    }
+
+    private static readRequest(Socket s) {
+        hash<auto> hdr = s.readHTTPHeader(30s);
+        if (*int size = hdr."content-length".toInt()) {
+            s.recv(size, 30s);
+        }
+    }
+
+    #! waits until the given number of other threads are in a function
+    /** the threads give no other sign that they wait; the result does not depend on how long that takes
+    */
+    #! Returns code that holds the answers of the API until all requests have arrived
+    /** A thread that starts late thus gets the same answer as the others
+    */
+    private static code<nothing(string)> getApiHold(Counter arriving) {
+        return sub (string path) {
+            if (arriving.getCount()) {
+                arriving.dec();
+                arriving.waitForZero(30s);
+            }
+        };
+    }
+
+    private static waitForThreads(int count, string name, *int except) {
+        date end = now_us() + 60s;
+        while (True) {
+            hash<string, list<hash<CallStackInfo>>> stacks = get_all_thread_call_stacks();
+            remove stacks{gettid().toString()};
+            if (except) {
+                remove stacks{except.toString()};
+            }
+            int n = 0;
+            foreach hash<auto> i in (stacks.pairIterator()) {
+                if ((select i.value, $1.function =~ /\w/ && regex($1.function, name + "$")).size()) {
+                    ++n;
+                }
+            }
+            if (n >= count) {
+                return;
+            }
+            if (now_us() > end) {
+                throw "TEST-TIMEOUT", sprintf("%d of %d threads are in %s()", n, count, name);
+            }
+            usleep(2ms);
+        }
+    }
+
+    private static list<hash<auto>> runThreads(code c) {
+        Queue results();
+        for (int i = 0; i < Threads; ++i) {
+            background sub () { results.push(c()); }();
+        }
+        return map results.get(60s), xrange(0, Threads);
+    }
+
+    private static hash<auto> get(object client) {
+        try {
+            hash<auto> rv = client instanceof RestClientIo ? client.restGet("api") : client.get("api");
+            return {"body": rv.body};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    private static string getNewToken(RestClient client) {
+        try {
+            return client.getNewToken().access_token;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! The settings of the client that other threads use; only the user name and password are not there during a request
+    private static hash<auto> getState(RestClient client) {
+        return {
+            "url": regex_subst(client.getURL(), "//[^/]*@", "//"),
+            "path": client.getConnectionPath(),
+            "serialization": client.getSerialization(),
+            "auth": client.getDefaultHeaders().Authorization,
+            "validator": client.getValidator(),
+        };
+    }
+
+    private static hash<auto> getOptions(string url, *hash<auto> opts) {
+        string server = url;
+        server =~ s/(:\d+)\/.*$/$1/;
+        return {
+            "url": url,
+            "token": "given",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_auth_url": server + "/auth",
+            "oauth2_redirect_url": server + "/redirect",
+            "oauth2_token_url": server + "/token",
+            "oauth2_refresh_token": "refresh-0",
+        } + opts;
+    }
+
+    private static object getClient(string cls, string url, *hash<auto> opts) {
+        hash<auto> h = getOptions(url, opts);
+        return cls == "RestClientIo" ? new RestClientIo(h + {"skip_login": True}) : new RestClient(h, True);
+    }
+
+    private run(RecordingServer handler, code c) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("api", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        c(sprintf("http://127.0.0.1:%d", port));
+    }
+}

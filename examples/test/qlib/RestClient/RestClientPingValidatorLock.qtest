@@ -53,7 +53,7 @@ class DestructorProbeValidator inherits NullRestSchemaValidator {
     }
 }
 
-#! Non-NullRestSchemaValidator probe so oauth2AuthIntern() actually swaps it into token_validator
+#! A validator with a schema whose destructor probes lock state on the owning RestClient
 class DestructorProbeSwaggerValidator inherits SwaggerSchema {
     private {
         RestClient client;
@@ -144,8 +144,8 @@ class RestClientPingValidatorLockTest inherits QUnit::Test {
     constructor() : Test("RestClientPingValidatorLockTest", "1.0") {
         addTestCase("replaced validator destructor runs after validator_state_lock is released",
             \replacedValidatorDestructorTest());
-        addTestCase("replaced token_validator destructor runs after validator_state_lock is released",
-            \replacedTokenValidatorDestructorTest());
+        addTestCase("a validator replaced during a token request is destroyed without validator_state_lock",
+            \replacedDuringTokenRequestTest());
         addTestCase("setPingValidatorFor does not contend on log_mask_lock",
             \noLogMaskLockContentionTest());
         addTestCase("concurrent setPingValidatorFor and validator readers observe consistent state",
@@ -274,7 +274,7 @@ class RestClientPingValidatorLockTest inherits QUnit::Test {
         }
     }
 
-    replacedTokenValidatorDestructorTest() {
+    replacedDuringTokenRequestTest() {
         Queue in_token();
         Queue release_token();
         handler.in_token = in_token;
@@ -316,59 +316,56 @@ class RestClientPingValidatorLockTest inherits QUnit::Test {
             }
         }
 
-        # Wait until oauth2AuthIntern() has swapped probe into token_validator and is waiting on /token
+        # Wait until the token request is waiting on /token
         in_token.get(120s);
-        assertFalse(state.destroyed, "probe is still alive in token_validator while token request is in flight");
-        # getValidator() sees the NullRestSchemaValidator placeholder while copyWithUrl() reads token_validator ?? validator
-        assertTrue(rc.getValidator() instanceof NullRestSchemaValidator,
-            "self.validator is the placeholder while token request is in flight");
+        assertFalse(state.destroyed, "probe is still alive while the token request is in flight");
+        assertTrue(rc.getValidator() instanceof DestructorProbeSwaggerValidator,
+            "the client has its validator while the token request is in flight");
         {
             RestClient snap1 = cast<RestClient>(rc.copyWithUrl(base_url));
             assertTrue(snap1.getValidator() instanceof DestructorProbeSwaggerValidator,
-                "probe is held in token_validator while token request is in flight");
+                "a copy has the validator while the token request is in flight");
         }
 
+        AbstractRestSchemaValidator installed = SwaggerLoader::fromString(ReadOnlyFile::readTextFile(swagger_file));
+        rc.setValidator(installed);
+        assertTrue(state.destroyed, "the token request does not hold the replaced validator");
+        assertNothing(state.err, "the destructor ran without validator_state_lock and log_mask_lock held");
+        assertEq("/api", state.base_path, "the destructor observed the new validator");
+        assertEq(False, state.has_mask, "the destructor queried log_mask_lock cleanly");
+        assertTrue(state.view_ok, "the destructor entered runInValidatorView cleanly");
+        assertTrue(rc.getValidator() === installed, "the new validator");
+        {
+            RestClient snap2 = cast<RestClient>(rc.copyWithUrl(base_url));
+            assertTrue(snap2.getValidator() === installed, "a copy has the new validator");
+        }
+
+        # the validator that a ping sets for a client without a schema is also in place at once; the ping does not wait
+        # for the token request: it uses the token that the client has
+        rc.setValidator(new NullRestSchemaValidator());
         hash<auto> opts = {
             "swagger": "file://" + swagger_file,
             "swagger_base_path": "/tokping",
             "ping_method": "GET",
-            "ping_path": "/tokping/ping",
+            "ping_path": "/ping",
         };
         RestConnection conn("c-tok", "desc", rest_url, {}, opts);
-        RestPingPollOperation op(conn, rc, opts);
-        # After setPingValidatorFor() replaces token_validator, RestPingPollOperation tries to start a non-blocking
-        # token fetch because getNewToken() is in flight and raises RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS
-        assertThrows("RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", \drivePollOp(), op);
-
-        AbstractRestSchemaValidator installed = rc.getValidator();
-        assertFalse(installed instanceof DestructorProbeSwaggerValidator,
-            "setPingValidatorFor() installed the new ping validator");
-        assertEq("/tokping", rc.getValidatorBasePath(installed),
-            "new ping base path visible immediately while token request is in flight");
+        drivePollOp(new RestPingPollOperation(conn, rc, opts));
+        AbstractRestSchemaValidator ping_validator = rc.getValidator();
+        assertTrue(ping_validator !== installed, "the validator of the ping");
+        assertEq("/tokping", rc.getValidatorBasePath(ping_validator), "the base path of the ping");
         {
-            RestClient snap2 = cast<RestClient>(rc.copyWithUrl(base_url));
-            assertFalse(snap2.getValidator() instanceof DestructorProbeSwaggerValidator,
-                "setPingValidatorFor() cleared token_validator so copies see the new ping validator");
-            assertTrue(snap2.getValidator() === installed,
-                "copyWithUrl() sees the newly installed ping validator rather than stale token_validator");
+            RestClient snap3 = cast<RestClient>(rc.copyWithUrl(base_url));
+            assertTrue(snap3.getValidator() === ping_validator, "a copy has the validator of the ping");
         }
 
-        # Release the token request and confirm restoreSwappedValidator() does not clobber the ping validator
-        # and the swapped-out probe is destroyed cleanly with no lock errors
+        # Release the token request and confirm that it leaves the new validator in its place
         release_token.push(True);
         hash<auto> tres = token_done.get(120s);
         token_joined = True;
-        assertTrue(tres.ok || tres.err =~ /SCHEMA-VALIDATION-ERROR/,
-            sprintf("getNewToken() unwound cleanly: %y", tres));
-        assertTrue(state.destroyed, "swapped-out token_validator probe was destroyed after token request ended");
-        assertNothing(state.err,
-            "token_validator destructor ran without holding validator_state_lock or log_mask_lock");
-        assertEq("/tokping", state.base_path, "token_validator destructor observed new base path");
-        assertEq(False, state.has_mask, "token_validator destructor queried log_mask_lock cleanly");
-        assertTrue(state.view_ok, "token_validator destructor entered runInValidatorView cleanly");
-        assertTrue(rc.getValidator() === installed,
-            "restoreSwappedValidator() preserved validator installed by setPingValidatorFor()");
-        assertEq("/tokping", rc.getValidatorBasePath(installed), "ping base path preserved after token request");
+        assertTrue(tres.ok, sprintf("getNewToken(): %y", tres));
+        assertTrue(rc.getValidator() === ping_validator, "the token request leaves the new validator");
+        assertEq("/tokping", rc.getValidatorBasePath(ping_validator), "base path preserved after token request");
     }
 
     noLogMaskLockContentionTest() {

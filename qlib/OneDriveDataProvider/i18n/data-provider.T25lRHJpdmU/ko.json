@@ -1086,6 +1086,18 @@
         "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.desc": {
           "source": "Fires when a file or folder is created, modified, or deleted in OneDrive. Uses delta queries to track changes efficiently",
           "message": "OneDrive에서 파일 또는 폴더가 생성, 수정 또는 삭제될 때 발생합니다. 델타 쿼리를 사용하여 변경 사항을 효율적으로 추적합니다."
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.T25lRHJpdmU.action.ZmlsZS1jaGFuZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "폴링 간격(초 단위, 최소 `30`, 기본값 `60`)"
         }
       }
     }

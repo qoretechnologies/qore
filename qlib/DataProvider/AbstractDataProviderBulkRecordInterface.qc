@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractDataProviderBulkRecordInterface class definition
 
-/** AbstractDataProviderBulkRecordInterface.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* AbstractDataProviderBulkRecordInterface.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -126,6 +126,10 @@ public class AbstractDataProviderBulkRecordInterface {
           block whose records all have no fields is a \c RowRecords list of empty hashes, which is counted as one
           record for each hash in the record count, \c limit and \c max_records, and which does not end the stream
           (see @ref dataprovider_bulk_empty_records)
+        - The stream ends with a short block, with the block that reaches \c limit, and with the exceptions above, and
+          releases then what it holds, such as an implicit transaction.  If the number of records is exactly
+          \c max_records and the last block is a full one, only the next call finds that there are no more records, so
+          the stream does not end before that call
 
         @since DataProvider 3.5
     */
@@ -143,14 +147,18 @@ public class AbstractDataProviderBulkRecordInterface {
             }
             record_count += size;
             if ((max_records > 0) && (record_count > max_records)) {
+                # an error of the end of the stream follows this error in the exception
+                on_exit markInvalid();
                 throw "MAX-RECORDS-EXCEEDED", sprintf("The maximum number of records (%d) has been exceeded in the "
                     "record stream (%d records retrieved)", max_records, record_count);
             }
         } else if (!record_count && requires_result) {
             # if we are required to return at least one result, return an empty block once
+            on_exit markInvalid();
             throw "NO-DATA", "No data available to return from bulk iterator but the 'requires_result' flag is set";
         }
-        if (size < block_size) {
+        # the block that reaches the limit is the last one also if it is a full block (qore#10446)
+        if (size < block_size || (limit && record_count >= limit)) {
             markInvalid();
             if (!size) {
                 return;

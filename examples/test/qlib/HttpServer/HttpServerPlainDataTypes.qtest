@@ -1,0 +1,310 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+/*  The HTTP server decides by the type of a value whether it is plain data, a header value that frames a response or
+    the information of an exception.  An object can have methods of its own with the names typeCode(), type() and
+    callp(): it is taken for an object all the same, and none of these methods is called.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+
+%exec-class HttpServerPlainDataTypesTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! An object with methods that have the names of pseudo-methods; they give another type and record their calls
+class NamedValue {
+    public {
+        Queue calls;
+        int code;
+        #! the name of a key of the header information of a request
+        string charset = "UTF-8";
+    }
+
+    constructor(Queue calls, int code) {
+        self.calls = calls;
+        self.code = code;
+    }
+
+    int typeCode() {
+        calls.push("typeCode");
+        return code;
+    }
+
+    string type() {
+        calls.push("type");
+        return "string";
+    }
+
+    bool callp() {
+        calls.push("callp");
+        return False;
+    }
+
+    bool hasKey(string key) {
+        calls.push("hasKey");
+        return True;
+    }
+
+    AbstractIterator pairIterator() {
+        calls.push("pairIterator");
+        return {}.pairIterator();
+    }
+
+    int toInt() {
+        calls.push("toInt");
+        return 2;
+    }
+
+    string lwr() {
+        calls.push("lwr");
+        return "chunked";
+    }
+}
+
+string sub try_it(code c) {
+    try {
+        c();
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+
+#! Tries response headers on the socket of its request; the responses that are accepted are sent
+class FramingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the headers of the response by the path of the request
+        hash<string, hash<auto>> headers = {};
+        #! what became of each response
+        Queue results();
+    }
+
+    constructor() {
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data b) {
+        string path = hdr.path;
+        path =~ s/^.*\///;
+        hash<auto> h = headers{path};
+        int status = path =~ /^none/ ? 204 : 200;
+        string rv = try_it(sub () { s.sendHTTPResponseHeader(status, "OK", "1.1", h); });
+        results.push(rv);
+        if (rv != "ok") {
+            return <HttpResponseInfo>{"code": 200, "body": "refused"};
+        }
+        if (status == 200) {
+            if (h."Transfer-Encoding") {
+                s.sendHTTPChunkedBodyFromInputStream(new BinaryInputStream(binary("ok")));
+            } else {
+                s.send("ok");
+            }
+        }
+        return <HttpResponseInfo>{"code": status, "reply_sent": True};
+    }
+}
+
+class HttpServerPlainDataTypesTest inherits QUnit::Test {
+    private {
+        Queue calls();
+    }
+
+    constructor() : Test("HttpServerPlainDataTypes", "1.0", \ARGV) {
+        addTestCase("the values of a request context", \contextTest());
+        addTestCase("values that the server's checks give as before", \valueTest());
+        addTestCase("the information of an exception", \exceptionTest());
+        addTestCase("the text of a value in a log message", \logTest());
+        addTestCase("the headers with a masked host", \hostTest());
+        addTestCase("the framing of a response", \framingTest());
+        set_return_value(main());
+    }
+
+    private NamedValue value(int code) {
+        return new NamedValue(calls, code);
+    }
+
+    private noCalls(string label) {
+        string names = "";
+        while (!calls.empty()) {
+            names += calls.get() + " ";
+        }
+        assertEq("", names, label + ": no method of the object is called");
+    }
+
+    contextTest() {
+        foreach int code in (NT_STRING, NT_HASH, NT_LIST, NT_NOTHING) {
+            string label = "an object that gives type code " + code;
+            NamedValue v = value(code);
+            foreach auto i in (v, {"a": {"b": v}}, (1, (v,))) {
+                string l = label + " in a value of type " + type(i);
+                assertTrue(AbstractStreamRequest::isServerValue("other", i), l + ": isServerValue()");
+                assertTrue(AbstractStreamRequest::isServerInfoValue(i), l + ": isServerInfoValue()");
+                assertTrue(AbstractStreamRequest::holdsObject(i), l + ": holdsObject()");
+                assertTrue(AbstractHttpRequestHandler::holdsObjectOrCode(i), l + ": holdsObjectOrCode()");
+                assertFalse(AbstractHttpRequestHandler::holdsCode(i), l + ": holdsCode()");
+                noCalls(l);
+            }
+            hash<auto> cx = AbstractStreamRequest::withholdServerValues({
+                "id": 1,
+                "other": v,
+                "nested": {"a": (v,)},
+                "header-info": {"plain": "text", "other": v},
+                "peer-info": v,
+            });
+            assertEq({"id": 1, "header-info": {"plain": "text"}}, cx, label + ": withholdServerValues()");
+            noCalls(label);
+            # the filter of the request for the code of a handler
+            foreach string key in ("header-info", "peer-info", "raw_path", "orig_path", "masked_path", "hdr", "url",
+                    "trailers") {
+                assertEq({"id": 1}, AbstractStreamRequest::filterRequest({"id": 1, key: v}, {}).cx,
+                    label + ": filterRequest() with " + key);
+                noCalls(label + " as " + key);
+            }
+        }
+    }
+
+    valueTest() {
+        code closure = int sub () { return 1; };
+        code callref = \value();
+        # plain data, and containers of it
+        foreach auto i in (NOTHING, NULL, 1, 1.5, 1.5n, True, "text", 2026-12-27Z, <abcd>, {}, (), {"a": (1, "b")},
+                ({"a": NOTHING}, NULL), <ExceptionInfo>{"err": "ERR"}) {
+            string l = sprintf("a value of type %s: %y", type(i), i);
+            assertFalse(AbstractStreamRequest::isServerValue("other", i), l + ": isServerValue()");
+            assertFalse(AbstractStreamRequest::isServerInfoValue(i), l + ": isServerInfoValue()");
+            assertFalse(AbstractStreamRequest::holdsObject(i), l + ": holdsObject()");
+            assertFalse(AbstractHttpRequestHandler::holdsObjectOrCode(i), l + ": holdsObjectOrCode()");
+            assertFalse(AbstractHttpRequestHandler::holdsCode(i), l + ": holdsCode()");
+            assertEq({"other": i}, AbstractStreamRequest::withholdServerValues({"other": i}), l + ": the context");
+        }
+        # code, also in containers
+        foreach auto i in (closure, callref, {"a": closure}, (1, {"b": callref})) {
+            string l = "code in a value of type " + type(i);
+            assertTrue(AbstractStreamRequest::isServerValue("other", i), l + ": isServerValue()");
+            assertTrue(AbstractStreamRequest::isServerInfoValue(i), l + ": isServerInfoValue()");
+            assertTrue(AbstractStreamRequest::isServerInfoValue(i, True), l + ": isServerInfoValue() of the handler");
+            assertFalse(AbstractStreamRequest::holdsObject(i), l + ": holdsObject()");
+            assertTrue(AbstractHttpRequestHandler::holdsObjectOrCode(i), l + ": holdsObjectOrCode()");
+            assertTrue(AbstractHttpRequestHandler::holdsCode(i), l + ": holdsCode()");
+        }
+        # the handler's own code keeps the objects of its request
+        assertFalse(AbstractStreamRequest::isServerInfoValue(new Queue(), True), "an object of the request");
+    }
+
+    exceptionTest() {
+        NamedValue v = value(NT_HASH);
+        hash<auto> ex = {"err": "ERR", "desc": "text", "type": "User"};
+        hash<ExceptionInfo> info = http_get_client_exception_info(ex + {"arg": v});
+        assertTrue(info.arg === v, "an object as the argument is given as it is");
+        noCalls("an object as the argument");
+        info = http_get_client_exception_info(ex + {"arg": {"ex": v}});
+        assertTrue(info.arg.ex === v, "an object in the argument is given as it is");
+        noCalls("an object in the argument");
+        info = http_get_client_exception_info(ex + {"arg": {"err": "INNER", "callstack": v}});
+        assertTrue(info.arg.callstack === v, "a hash with an object as its call stack is no exception information");
+        noCalls("an object as the call stack");
+        info = http_get_client_exception_info(ex + {"next": v});
+        assertNothing(info.next, "an object is no other exception");
+        noCalls("an object as the next exception");
+        # the information of an exception is given without its location, as before
+        try {
+            throw "INNER", "inner text";
+        } catch (hash<ExceptionInfo> inner) {
+            foreach auto arg in (inner, {"ex": inner}) {
+                info = http_get_client_exception_info(ex + {"arg": arg});
+                auto rv = info.arg.hasKey("ex") ? info.arg.ex : info.arg;
+                assertEq("INNER", rv.err, "the error of an exception as the argument");
+                assertFalse(exists rv.callstack && rv.callstack, "without its call stack");
+            }
+        }
+    }
+
+    logTest() {
+        AbstractHttpRequestHandler h();
+        foreach int code in (NT_STRING, NT_BINARY, NT_NUMBER, NT_HASH, NT_LIST) {
+            string label = "an object that gives type code " + code;
+            string str = h.getMaskedLogString({"a": value(code), "b": "text"});
+            assertRegex("text", str, label + ": the rest of the value is given");
+            assertRegex("<masked: object of class NamedValue>", str, label + ": the text names the class");
+            noCalls(label);
+            # a value of which a part is omitted
+            str = h.getMaskedLogString({"query_log_mask": value(code), "b": strmul("x", 20000)});
+            assertRegex("parts of the value are omitted", str, label + ": a part is omitted");
+            assertRegex("<masked: object of class NamedValue>", str, label + ": the text with an omitted part");
+            assertNRegex("MaskAll|mode", str, label + ": the object is no masking of a request context");
+            noCalls(label + " in a value with an omitted part");
+        }
+        # a masking of a request context masks everything if a part is omitted, as before
+        assertRegex("mode", h.getMaskedLogString({"query_log_mask": {"other": 1}, "b": strmul("x", 20000)}),
+            "a masking of a request context");
+    }
+
+    hostTest() {
+        foreach int code in (NT_STRING, NT_NOTHING, NT_LIST) {
+            string label = "an object that gives type code " + code;
+            assertEq({"Host": "<masked>"}, http_mask_host_headers({"Host": value(code)}), label);
+            assertEq({"Host": ("<masked>", "host")}, http_mask_host_headers({"Host": (value(code), "host")}),
+                label + " in a list");
+            noCalls(label);
+        }
+        NamedValue v = value(NT_HASH);
+        assertTrue(http_mask_host_headers(v) === v, "an object is no hash of headers");
+        noCalls("an object as the headers");
+        # other values as before
+        hash<auto> hdr = {"Host": "host:80", "host": ("host", ("other",), 1, NOTHING), ":authority": NOTHING, "A": 1};
+        assertEq({"Host": "host:80", "host": ("host", "<masked>", "<masked>", NOTHING), ":authority": NOTHING,
+            "A": 1}, http_mask_host_headers(hdr), "values without an object");
+    }
+
+    framingTest() {
+        FramingHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("framing", "/framing", NOTHING, handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        HTTPClient c({"url": "http://127.0.0.1:" + port, "timeout": HangGuard, "error_passthru": True});
+        on_exit c.disconnect();
+
+        string invalid = "the Content-Length of the response is not valid";
+        string chunked = "the Transfer-Encoding of the response is not chunked";
+        string none = "a 204 or 304 response has no Content-Length but 0";
+        foreach hash<auto> i in ((
+            {"path": "length-int", "hdr": {"Content-Length": value(NT_INT)}, "text": invalid},
+            {"path": "length-string", "hdr": {"Content-Length": value(NT_STRING)}, "text": invalid},
+            {"path": "chunked", "hdr": {"Transfer-Encoding": value(NT_STRING)}, "text": chunked},
+            {"path": "none-int", "hdr": {"Content-Length": value(NT_INT)}, "text": none},
+            {"path": "none-string", "hdr": {"Content-Length": value(NT_STRING)}, "text": none},
+            # other values as before
+            {"path": "length-list", "hdr": {"Content-Length": (2, 2)}, "text": invalid},
+            {"path": "length-number", "hdr": {"Content-Length": 2.0}, "text": invalid},
+            {"path": "chunked-list", "hdr": {"Transfer-Encoding": ("chunked",)}, "text": chunked},
+            {"path": "none-2", "hdr": {"Content-Length": 2}, "text": none},
+            {"path": "length-ok", "hdr": {"Content-Length": 2}},
+            {"path": "length-text-ok", "hdr": {"Content-Length": "2"}},
+            {"path": "chunked-ok", "hdr": {"Transfer-Encoding": "chunked"}},
+            {"path": "none-ok", "hdr": {"Content-Length": 0}},
+            {"path": "none-text-ok", "hdr": {"Content-Length": "0"}},
+        )) {
+            handler.headers{i.path} = i.hdr;
+            hash<auto> r = c.send(NOTHING, "GET", "/framing/" + i.path);
+            string result = handler.results.get(HangGuard);
+            if (i.text) {
+                assertTrue(result.find(i.text) >= 0, i.path + ": the header is refused: " + result);
+                assertEq("refused", (r.body ?? "").toString(), i.path + ": the answer");
+            } else {
+                assertEq("ok", result, i.path + ": the header is sent");
+                assertEq(i.path =~ /^none/ ? "" : "ok", (r.body ?? "").toString(), i.path + ": the answer");
+            }
+            noCalls(i.path);
+        }
+    }
+}

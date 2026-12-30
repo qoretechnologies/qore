@@ -83,6 +83,9 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
         #! Report only items held directly in this folder
         *string watch_folder_id;
 
+        #! The folder in the options of the constructor, if any; the folder of an action is not kept here
+        *string configured_folder_id;
+
         #! Watch this shared drive rather than "My Drive"
         *string watch_drive_id;
     }
@@ -90,17 +93,17 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
     #! Creates the object from a RestClientIo client
     constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             : GoogleDriveDataProviderBase(rest),
-              AbstractWatchDataProviderBase(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
-        setWatchOptions(options);
+              AbstractWatchDataProviderBase(options, DefaultPollInterval, MinPollInterval) {
+        setWatchOptions(DataProviderDataContextHelper::getOptions(CommonWatchOptions, options));
+        configured_folder_id = options.folder_id;
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options, hash<string, hash<DataProviderOptionInfo>> con_opts = CommonWatchOptions)
             : GoogleDriveDataProviderBase(options, con_opts),
-              AbstractWatchDataProviderBase(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
-        setWatchOptions(options);
+              AbstractWatchDataProviderBase(options, DefaultPollInterval, MinPollInterval) {
+        setWatchOptions(DataProviderDataContextHelper::getOptions(CommonWatchOptions, options));
+        configured_folder_id = options.folder_id;
     }
 
     #! Applies the watch-specific options
@@ -120,14 +123,15 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
 
     #! Returns the configuration that defines which change feed this provider follows
     /** A shared drive keeps a change feed of its own, so the drive selects the feed and a change to it must
-        start a new cursor.  The folder filter is included for the same reason: a cursor established under one
-        filter has already passed over everything the other filter would have wanted.  The poll interval is
-        excluded, since it changes how often the same feed is read rather than what it covers.
+        start a new cursor.  A folder filter in the options of the constructor is included for the same reason: a
+        cursor established under one filter has already passed over everything the other filter would have wanted.  The
+        folder of an action is not: the feed is the same, so the trigger goes on where it is when its folder changes.
+        The poll interval is excluded, since it changes how often the same feed is read rather than what it covers.
     */
     private *hash<auto> getWatchStreamIdentityImpl() {
         return {
             "drive": watch_drive_id ?? "me",
-            "folder_id": watch_folder_id,
+            "folder_id": configured_folder_id,
             "event": getEventName(),
         };
     }

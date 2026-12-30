@@ -1,0 +1,2620 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires CustomerIoRestClient
+%requires CustomerIoDataProvider
+%requires EasyPostRestClient
+%requires EasyPostDataProvider
+%requires GitHubRestClient
+%requires GitHubDataProvider
+%requires InstantlyRestClient
+%requires InstantlyDataProvider
+%requires LemlistRestClient
+%requires LemlistDataProvider
+%requires LinearRestClient
+%requires LinearDataProvider
+%requires PaddleRestClient
+%requires PaddleDataProvider
+%requires ShipStationRestClient
+%requires ShipStationDataProvider
+%requires StripeRestClient
+%requires StripeDataProvider
+%requires WooCommerceRestClient
+%requires WooCommerceDataProvider
+%requires Logger
+%requires Mime
+%requires json
+
+%exec-class WebhookRegistrationIdTest
+
+#! Keeps the text of the log
+class LogAppender inherits LoggerAppenderWithLayout {
+    public {
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("log", new LoggerLayoutPattern("%m%n")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            text += params;
+        }
+    }
+}
+
+#! A logger whose warnings cannot be written
+class RefusingLogger inherits Logger {
+    constructor() : Logger("test", LoggerLevel::getLevelInfo()) {
+    }
+
+    warn(string message, ...) {
+        throw "TEST-LOG-ERROR", "the line cannot be written";
+    }
+}
+
+#! Counts the events of a trigger
+class EventObserver inherits Observer {
+    public {
+        int count = 0;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        ++count;
+    }
+}
+
+#! Cancels the thread that logs the registration of a webhook
+class CancellingAppender inherits LoggerAppenderWithLayout {
+    public {
+        bool called = False;
+    }
+
+    constructor() : LoggerAppenderWithLayout("cancel", new LoggerLayoutPattern("%m%n")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && !called && params =~ /registered webhook/) {
+            called = True;
+            int tid = gettid();
+            background sub () { cancel_thread(tid, "test"); }();
+            # ends with the cancellation
+            (new Queue()).get(60s);
+        }
+    }
+}
+
+#! The API of a service: it gives each new webhook an ID
+class ApiHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the ID of the next webhook
+        auto id;
+        #! the text of the answer to a registration, if it is another one
+        *string answer;
+        #! True if a registration is refused with an answer that repeats the request
+        bool refuse;
+        #! the text of that answer, if it is a plain text
+        *string plain;
+        #! True if that answer also repeats the login of the request, as it is, decoded, and each part of it alone
+        bool repeat_login;
+        #! the login is repeated without its last characters, which the client cannot find in the answer
+        bool shorten_login;
+        #! the number of the registrations
+        int registered = 0;
+        #! True if the answer to a registration has no secret
+        bool no_secret;
+        #! called while a registration is processed
+        *code on_register;
+        #! the status of the answer to a deletion, if it is refused
+        *int delete_status;
+        #! called while a webhook is deleted; the status of the answer, if the deletion is refused, can be returned
+        *code on_delete;
+        #! the ID of each webhook that was deleted, as it is in the request
+        list<string> deleted = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.method == "POST" && (*code call = remove on_register)) {
+            call();
+        }
+        # the status is read before another thread can change it
+        *int status = delete_status;
+        if (hdr.method == "DELETE" && (*code call = remove on_delete)) {
+            status = call() ?? delete_status;
+        }
+        if (refuse) {
+            if (plain) {
+                return <HttpResponseInfo>{"code": 422, "hdr": {"Content-Type": "text/plain"}, "body": plain};
+            }
+            # the values of the request are there as they are and as a part of a JSON text
+            string text = body.toString();
+            if (repeat_login) {
+                string login = hdr.authorization;
+                if (*string encoded = (login =~ x/^Basic (.*)$/i)[0]) {
+                    string decoded = parse_base64_string_to_string(encoded);
+                    login += sprintf(" %s, user %s", decoded, (foldl $1 + ", password " + $2, decoded.split(":")));
+                    if (shorten_login) {
+                        login = foldl $1 + ", " + $2, (map $1.substr(0, -2) + "...", decoded.split(":"), $1);
+                    }
+                } else if (shorten_login) {
+                    login = (login =~ x/([^ ]+)$/)[0].substr(0, -2) + "...";
+                }
+                hash<HttpResponseInfo> reply = makeReply({"message": "no access with " + login});
+                reply.code = 401;
+                return reply;
+            }
+            hash<HttpResponseInfo> reply = makeReply({"message": "the service says no", "errors": (
+                {"message": text},
+                sprintf("%y", hdr."content-type" =~ /form-urlencoded/
+                    ? mime_parse_form_urlencoded_string(text)
+                    : parse_json(text)),
+            )});
+            reply.code = 400;
+            return reply;
+        }
+        if (hdr.method == "DELETE" && status) {
+            hash<HttpResponseInfo> reply = makeReply({"message": "the service says no"});
+            reply.code = status;
+            return reply;
+        }
+        if (hdr.method == "DELETE") {
+            # the path as it was sent
+            deleted += (cx.raw_path =~ x/([^\/?]*)([?].*)?$/)[0];
+            return makeReply({});
+        }
+        if (hdr.path =~ /graphql/) {
+            hash<auto> request = parse_json(body.toString());
+            if (request.query =~ /DeleteWebhook/) {
+                if (*code call = remove on_delete) {
+                    call();
+                }
+                deleted += request.variables.id;
+                if (status) {
+                    return makeReply({"errors": ({"message": "no access to " + request.variables.id},)});
+                }
+                return makeReply({"data": {"webhookDelete": {"success": True}}});
+            }
+            ++registered;
+            if (exists answer) {
+                return makeTextReply(answer);
+            }
+            return makeReply({"data": {"webhookCreate": {"success": True, "webhook": {"id": id}}}});
+        }
+        ++registered;
+        if (exists answer) {
+            return makeTextReply(answer);
+        }
+        # some services make the secret themselves
+        if (no_secret) {
+            return makeReply(hdr.path =~ /notification-settings/ ? {"data": {"id": id}} : {"id": id});
+        }
+        if (hdr.path =~ /webhook_endpoints/) {
+            return makeReply({"id": id, "secret": "whsec_invented"});
+        }
+        return makeReply(hdr.path =~ /notification-settings/
+            ? {"data": {"id": id, "endpoint_secret_key": "pdl_invented"}}
+            : {"id": id});
+    }
+
+    private hash<HttpResponseInfo> makeReply(hash<auto> body) {
+        return makeTextReply(make_json(body));
+    }
+
+    private hash<HttpResponseInfo> makeTextReply(string body) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeJson}, "body": body};
+    }
+}
+
+#! A client that loses the answer to a request
+class LostAnswerClient inherits EasyPostRestClient::EasyPostRestClientIo {
+    public {
+        #! the number of POST requests
+        int posts = 0;
+    }
+    private {
+        string err;
+    }
+
+    constructor(string err, string url) : EasyPostRestClientIo({"apikey": "invented-key", "url": url}) {
+        self.err = err;
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        ++posts;
+        throw err, "the answer is lost";
+    }
+}
+
+#! A client whose login is in the headers and in the options
+class BareClient {
+    public {
+        const Login = "some-user:some-password";
+    }
+
+    hash<auto> getOAuth2Options() {
+        return {"token": "the-key-4711"};
+    }
+
+    hash<auto> getDefaultHeaders() {
+        return {"Authorization": "Basic " + Login.toBase64()};
+    }
+}
+
+#! The state of a trigger that lets the test do something once, right after a stop has emptied it
+class GatedState inherits WebhookTriggerState {
+    public {
+        *code after_stop;
+    }
+
+    hash<auto> stop(bool last = False) {
+        hash<auto> rv = WebhookTriggerState::stop(last);
+        if (*code call = remove after_stop) {
+            call(rv);
+        }
+        return rv;
+    }
+}
+
+#! A trigger whose stop can be halted before and after its state is emptied
+class GatedShipStationTrigger inherits ShipStationDataProvider::ShipStationOrderNotifyEventDataProvider {
+    public {
+        #! called once when the logger is read
+        *code on_logger;
+    }
+
+    constructor(ShipStationRestClient::ShipStationRestClientIo client, *hash<auto> options)
+            : ShipStationOrderNotifyEventDataProvider(client, options) {
+        state = new GatedState();
+    }
+
+    #! Sets what is called once right after a stop has emptied the state
+    setAfterStop(code call) {
+        cast<GatedState>(state).after_stop = call;
+    }
+
+    #! Deletes the client, as code that has it can
+    deleteClient() {
+        delete rest;
+    }
+
+    *LoggerInterface getLogger() {
+        *LoggerInterface rv = ShipStationOrderNotifyEventDataProvider::getLogger();
+        if (*code call = remove on_logger) {
+            call();
+        }
+        return rv;
+    }
+}
+
+#! A trigger can delete its webhook whatever form its ID has
+class WebhookRegistrationIdTest inherits QUnit::Test {
+    private {
+        const Services = ("Customer.io", "EasyPost", "GitHub", "Instantly", "Lemlist", "Linear", "Paddle",
+            "ShipStation", "Stripe", "WooCommerce");
+
+        #! The address of the webhook, which knows who may deliver
+        const Address = "https://hooks.example.invalid/7f3a9c-random-part";
+
+        #! What stands for a text of a service that is not used
+        const Unusable = "<text left out: it is too long, or it can have the address or the secret of the webhook>";
+
+        HttpServer server(<HttpServerOptionInfo>{});
+        ApiHandler api();
+        string url;
+        #! the number of the webhooks that the infrastructure has
+        int webhooks = 0;
+        #! the number of each of these webhooks
+        list<int> numbers = ();
+        #! the number of the last webhook
+        int last = 0;
+        #! the callback of the last webhook
+        code callback;
+        #! the start of each credential of the clients
+        string login = "invented";
+        #! called once with the next webhook that is made in the infrastructure
+        *code on_create;
+        #! called once with the next webhook that is deleted in the infrastructure
+        *code on_delete;
+    }
+
+    constructor() : Test("WebhookRegistrationId test", "1.0") {
+        server.setDefaultHandler("test", api);
+        url = sprintf("http://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
+            if (*code call = remove on_create) {
+                call();
+            }
+            ++webhooks;
+            numbers += ++last;
+            callback = asked.callback;
+            return {"url": Address, "number": last};
+        }, sub (hash<auto> info) {
+            if (*code call = remove on_delete) {
+                call();
+            }
+            # one that is deleted twice makes the count wrong
+            --webhooks;
+            numbers = select numbers, $1 != info.number;
+        });
+        foreach string service in (Services) {
+            addTestCase(service + ": the ID is a number or a text", \idTest(), (service,));
+            addTestCase(service + ": an answer without an ID that can be used", \noIdTest(), (service,));
+            addTestCase(service + ": an answer that is no object", \otherAnswerTest(), (service,));
+            addTestCase(service + ": a registration that is refused", \refusedTest(), (service,));
+            addTestCase(service + ": a stop while a registration is refused", \refusedTest(), (service, True));
+            addTestCase(service + ": a service that repeats the login", \loginTest(), (service,));
+            addTestCase(service + ": a service that repeats a part of the login", \loginPartTest(), (service,));
+            addTestCase(service + ": a registration that is refused with a plain text", \plainTest(), (service,));
+            addTestCase(service + ": a webhook that the service does not delete", \deletionStatusTest(), (service,));
+            addTestCase(service + ": a stop during the start", \stopTest(), (service,));
+            addTestCase(service + ": a stop before there is a webhook", \earlyStopTest(), (service,));
+            addTestCase(service + ": a trigger that is deleted during its start", \deletedTest(), (service,));
+            addTestCase(service + ": the end of a trigger whose client is deleted", \deletedClientTest(), (service,));
+            addTestCase(service + ": a webhook that cannot be deleted at first", \failedDeletionTest(), (service,));
+            addTestCase(service + ": a refused registration whose webhook cannot be deleted at first",
+                \refusedAndKeptTest(), (service,));
+            addTestCase(service + ": a start whose thread is cancelled", \cancelledStartTest(), (service,));
+            addTestCase(service + ": a stop in a cancelled thread", \cancelledStopTest(), (service,));
+            addTestCase(service + ": a trigger that ends in a cancelled thread", \cancelledEndTest(), (service,));
+            foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
+                addTestCase(service + ": a stop after " + limit, \limitedStopTest(), (service, limit));
+                addTestCase(service + ": the end of a trigger after " + limit, \limitedEndTest(), (service, limit));
+            }
+            addTestCase(service + ": a thread that is cancelled just after the registration", \cancelledLogTest(),
+                (service,));
+            addTestCase(service + ": a stop before there is a webhook, which cannot be deleted at first",
+                \earlyStopKeptTest(), (service,));
+            addTestCase(service + ": a trigger that is deleted while it is stopped", \deletedDuringEndTest(),
+                (service,));
+        }
+        foreach string service in (("Paddle", "Stripe")) {
+            addTestCase(service + ": a registration without a secret", \noSecretTest(), (service,));
+            addTestCase(service + ": a delivery before the secret is known", \earlyDeliveryTest(), (service,));
+        }
+        foreach string service in (("GitHub", "Linear")) {
+            addTestCase(service + ": an ID that is no plain one is not in the log", \shownIdTest(), (service,));
+        }
+        addTestCase("EasyPost: a registration whose answer is lost", \lostAnswerTest());
+        addTestCase("ShipStation: a stop and another start during the start", \restartTest());
+        addTestCase("ShipStation: the infrastructure makes no webhook", \noWebhookTest());
+        addTestCase("ShipStation: a trigger that is deleted during its stop", \deletedDuringStopTest());
+        addTestCase("ShipStation: a deletion and a stop at any time", \deletionAndStopTest());
+        addTestCase("ShipStation: a start while the trigger is deleted", \startInDestructorTest());
+        addTestCase("ShipStation: a sandboxed caller and the logger of the host", \sandboxTest());
+        addTestCase("ShipStation: a client that returns errors as answers", \passthruTest());
+        addTestCase("the state of a trigger", \stateTest());
+        addTestCase("several webhooks that the infrastructure cannot delete", \severalLeftTest());
+        addTestCase("a webhook that the infrastructure does not have any more", \givenUpTest());
+        addTestCase("a webhook that is given up without a line in the log", \givenUpWithoutLineTest());
+        addTestCase("a cancellation after a registration that came too late", \cancelledLateTest());
+        addTestCase("the ID of a webhook in a cancelled thread", \cancelledIdTest());
+        foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
+            addTestCase("a registration that ends after " + limit, \limitedIdTest(), (limit,));
+        }
+        addTestCase("the address of a webhook in the error of its deletion", \deletionErrorTest());
+        addTestCase("an error of the deletion at the service", \unregisterErrorTest());
+        addTestCase("the last stop with webhooks of earlier stops", \lastStopTest());
+        foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT", "THREAD-CANCELLED")) {
+            addTestCase("the last stop with webhooks of the infrastructure after " + limit, \lastWebhookTest(),
+                (limit,));
+        }
+        foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT", "THREAD-CANCELLED")) {
+            foreach bool stop_first in ((False, True)) {
+                addTestCase("the last stop with an ordinary error and " + limit
+                    + (stop_first ? " before it" : " after it"), \lastMixedTest(), (limit, stop_first));
+            }
+        }
+        addTestCase("the last stop in a thread that is cancelled when nothing is left", \lastNoneLeftTest());
+        addTestCase("the last stop with a webhook that the infrastructure cannot delete", \lastRefusedTest());
+        addTestCase("Lemlist: the ID has one of two names", \namesTest());
+        addTestCase("the error of a registration", \errorTest());
+        addTestCase("the reason that the service gives", \reasonTest());
+        addTestCase("the forms of a value that is hidden", \maskTest());
+        addTestCase("the credentials of a client", \credentialsTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private DelayedObservable makeTrigger(string service, *object client) {
+        client = client ?? makeClient(service);
+        switch (service) {
+            case "Customer.io":
+                return new CustomerIoDataProvider::CustomerIoEmailSentEventDataProvider(client);
+            case "EasyPost":
+                return new EasyPostDataProvider::EasyPostWatchTrackerCreatedEventDataProvider(client);
+            case "Paddle":
+                return new PaddleDataProvider::PaddleTransactionCompletedEventDataProvider(client);
+            case "Stripe":
+                return new StripeDataProvider::StripeChargeSucceededEventDataProvider(client);
+            case "GitHub":
+                return new GitHubDataProvider::GitHubNewIssueDataProvider(client, {"owner": "o", "repo": "r"});
+            case "Instantly":
+                return new InstantlyDataProvider::InstantlyReplyReceivedEventDataProvider(client);
+            case "Lemlist":
+                return new LemlistDataProvider::LemlistEmailRepliedEventDataProvider(client);
+            case "Linear":
+                return new LinearDataProvider::LinearCommentEventDataProvider(client);
+            case "ShipStation":
+                return new ShipStationDataProvider::ShipStationOrderNotifyEventDataProvider(client);
+            case "WooCommerce":
+                return new WooCommerceDataProvider::WooCommerceOrderCreatedEventDataProvider(client);
+        }
+        throw "TEST-ERROR", service;
+    }
+
+    private object makeClient(string service) {
+        switch (service) {
+            case "Customer.io":
+                return new CustomerIoRestClient::CustomerIoRestClientIo({"app_api_key": login + "-key", "url": url});
+            case "EasyPost":
+                return new EasyPostRestClient::EasyPostRestClientIo({"apikey": login + "-key", "url": url});
+            case "Paddle":
+                return new PaddleRestClient::PaddleRestClientIo({"token": login + "-key", "url": url});
+            case "Stripe":
+                return new StripeRestClient::StripeRestClientIo({"api_key": login + "-key", "url": url});
+            case "GitHub":
+                return new GitHubRestClient::GitHubRestClientIo({"token": login + "-key", "url": url});
+            case "Instantly":
+                return new InstantlyRestClient::InstantlyRestClientIo({"apikey": login + "-key", "url": url});
+            case "Lemlist":
+                return new LemlistRestClient::LemlistRestClientIo({"apikey": login + "-key", "url": url});
+            case "Linear":
+                return new LinearRestClient::LinearRestClientIo({"token": login + "-key", "url": url + "/graphql"});
+            case "ShipStation":
+                return makeShipStationClient();
+            case "WooCommerce":
+                return new WooCommerceRestClient::WooCommerceRestClientIo({
+                    "store_url": url,
+                    "consumer_key": "ck_" + login,
+                    "consumer_secret": "cs_" + login,
+                });
+        }
+        throw "TEST-ERROR", service;
+    }
+
+    private ShipStationRestClient::ShipStationRestClientIo makeShipStationClient() {
+        return new ShipStationRestClient::ShipStationRestClientIo({
+            "api_key": login + "-key",
+            "api_secret": login + "-secret",
+            "url": url,
+        });
+    }
+
+    idTest(string service) {
+        # an ID is one part of a path, whatever it has
+        foreach hash<auto> row in (
+            {"id": 12, "path": "12"},
+            {"id": 0, "path": "0"},
+            {"id": "0", "path": "0"},
+            {"id": 9007199254740993, "path": "9007199254740993"},
+            {"id": "12", "path": "12"},
+            {"id": "wh_1-a", "path": "wh_1-a"},
+            {"id": "a/../b?c", "path": service == "Linear" ? "a/../b?c" : "a%2F..%2Fb%3Fc"},
+        ) {
+            api.id = row.id;
+            api.deleted = ();
+            DelayedObservable trigger = makeTrigger(service);
+            trigger.observersReady();
+            assertEq(1, webhooks);
+            assertEq((), api.deleted);
+            trigger.stopEvents();
+            assertEq((row.path,), map $1.upr() == row.path.upr() ? row.path : $1, api.deleted);
+            assertEq(0, webhooks);
+        }
+    }
+
+    #! A webhook whose deliveries could not be verified is deleted, if not at once, then by the next stop
+    noSecretTest(string service) {
+        api.no_secret = True;
+        on_exit api.no_secret = False;
+        string err = service.upr() + "-WEBHOOK-ERROR";
+
+        # deleted at once
+        api.id = 81;
+        api.deleted = ();
+        object trigger = makeTrigger(service);
+        assertThrows(err, "no signing secret for the [a-z ]+ 81; deliveries could not be verified$",
+            \trigger.observersReady());
+        assertEq(("81",), api.deleted);
+        assertEq(0, webhooks);
+        # nothing is left
+        delete trigger;
+        assertEq(("81",), api.deleted);
+
+        # refused: the error says it, also without a logger
+        api.deleted = ();
+        api.delete_status = 503;
+        {
+            on_exit remove api.delete_status;
+            trigger = makeTrigger(service);
+            assertThrows(err, " 81; deliveries could not be verified; it may be left at " + service,
+                \trigger.observersReady());
+            assertEq((), api.deleted);
+            assertEq(0, webhooks);
+            delete trigger;
+        }
+
+        # it is gone already
+        api.delete_status = 404;
+        {
+            on_exit remove api.delete_status;
+            trigger = makeTrigger(service);
+            assertThrows(err, " 81; deliveries could not be verified$", \trigger.observersReady());
+            assertEq(0, webhooks);
+            delete trigger;
+        }
+
+        # the thread is cancelled during the deletion
+        foreach bool destroy in ((False, True)) {
+            api.deleted = ();
+            trigger = makeTrigger(service);
+            Queue go();
+            Queue result();
+            Counter done(1);
+            int tid = background sub () {
+                on_exit done.dec();
+                go.get(60s);
+                hash<auto> rv = {};
+                try {
+                    trigger.observersReady();
+                } catch (hash<ExceptionInfo> ex) {
+                    rv.err = ex.err;
+                    rv.desc = ex.desc;
+                }
+                clear_thread_cancel();
+                result.push(rv);
+            }();
+            # the service refuses this deletion, as its client does not wait for the answer
+            api.on_delete = *int sub () {
+                cancel_thread(tid, "test");
+                done.waitForZero(60s);
+                return 503;
+            };
+            go.push(True);
+            hash<auto> rv = result.get(60s);
+            assertEq(0, done.waitForZero(60s));
+            assertEq("THREAD-CANCELLED", rv.err);
+            assertRegex("a webhook may be left at the service", rv.desc);
+            assertEq((), api.deleted);
+            if (!destroy) {
+                trigger.stopEvents();
+                assertEq(("81",), api.deleted);
+                assertEq(0, webhooks);
+            }
+            delete trigger;
+            assertEq(("81",), api.deleted);
+            assertEq(0, webhooks);
+        }
+    }
+
+    #! A delivery that comes before the answer with the secret is refused with an error, so that it is sent again
+    earlyDeliveryTest(string service) {
+        LogAppender appender();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        api.id = 82;
+        object trigger = makeTrigger(service);
+        cast<AbstractDataProvider>(trigger).setLogger(logger);
+        EventObserver observer();
+        cast<Observable>(trigger).registerObserver(observer);
+        hash<auto> request = signDelivery(service);
+        *hash<ExceptionInfo> error;
+        code early = sub () {
+            try {
+                callback(request);
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+        };
+        api.on_register = early;
+        trigger.observersReady();
+        assertNothing(api.on_register);
+        assertEq(service.upr() + "-WEBHOOK-ERROR", error.err);
+        assertRegex("before the answer of " + service + " with the signing secret", error.desc);
+        assertRegex("refusing a delivery that came before the signing secret", appender.text);
+        assertEq(0, observer.count);
+        # the service sends it again
+        callback(request);
+        assertEq(1, observer.count);
+        # a delivery with a wrong signature is dropped, as another try would not make it right
+        appender.text = "";
+        callback({"hdr": {service.lwr() + "-signature": "t=1,v1=00"}, "body": "{}"});
+        assertRegex("dropping a delivery whose", appender.text);
+        assertEq(1, observer.count);
+        trigger.stopEvents();
+        assertEq(0, webhooks);
+
+        # a registration that fails: an error only until the answer is there
+        api.refuse = True;
+        on_exit api.refuse = False;
+        remove error;
+        api.on_register = early;
+        assertThrows("REST-RESPONSE-ERROR", \trigger.observersReady());
+        assertEq(service.upr() + "-WEBHOOK-ERROR", error.err);
+        appender.text = "";
+        callback(request);
+        assertRegex("dropping a delivery: .*its start failed", appender.text);
+        assertEq(1, observer.count);
+        assertEq(0, webhooks);
+    }
+
+    #! Returns a delivery with the event of the trigger as the service signs it
+    private static hash<auto> signDelivery(string service) {
+        int now = get_epoch_seconds(now_us());
+        if (service == "Stripe") {
+            string body = make_json({"id": "evt_1", "type": "charge.succeeded"});
+            return {"body": body, "hdr": {"stripe-signature": sprintf("t=%d,v1=%s", now,
+                WebhookSignature::sign("whsec_invented", sprintf("%d.%s", now, body)))}};
+        }
+        string body = make_json({"event_id": "evt_1", "event_type": "transaction.completed"});
+        return {"body": body, "hdr": {"paddle-signature": sprintf("ts=%d;h1=%s", now,
+            WebhookSignature::sign("pdl_invented", sprintf("%d:%s", now, body)))}};
+    }
+
+    #! EasyPost can have made the webhook, so the request is not made again, and the error says that it may be left
+    lostAnswerTest() {
+        foreach string err in ((keys EasyPostDataProvider::EasyPostDataProviderBase::RetrySet)) {
+            LostAnswerClient client(err, url);
+            object trigger = makeTrigger("EasyPost", client);
+            hash<ExceptionInfo> error;
+            try {
+                trigger.observersReady();
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertEq(err, error.err);
+            assertRegex("a webhook may be left at the service", error.desc, err);
+            assertEq(1, client.posts, err);
+            assertEq(0, webhooks, err);
+            delete trigger;
+        }
+    }
+
+    #! Checks a registration whose answer has no ID that can be used
+    /** The webhook of the infrastructure is deleted, and the error tells the user to look at the service; the same
+        trigger can be started again.
+    */
+    private checkRefused(string service) {
+        api.deleted = ();
+        api.registered = 0;
+        DelayedObservable trigger = makeTrigger(service);
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("WEBHOOK-REGISTRATION-ERROR", ex.err, ex.desc);
+            assertRegex("a webhook may be left at the service", ex.desc);
+            assertEq(-1, ex.desc.find("4711"), ex.desc);
+        }
+        assertEq(1, api.registered);
+        assertEq(0, webhooks);
+        # there is nothing left to stop
+        trigger.stopEvents();
+        assertEq((), api.deleted);
+        assertEq(0, webhooks);
+
+        api.id = 12;
+        remove api.answer;
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        trigger.stopEvents();
+        assertEq(("12",), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    otherAnswerTest(string service) {
+        foreach string answer in (("[]", "[{\"id\": 4711}]", "\"4711\"", "4711", "null", "{}", "")) {
+            api.answer = answer;
+            checkRefused(service);
+        }
+        if (service == "Linear") {
+            foreach string answer in (("{\"data\": [4711]}", "{\"data\": {\"webhookCreate\": [4711]}}",
+                    "{\"data\": {\"webhookCreate\": {\"success\": true, \"webhook\": \"4711\"}}}")) {
+                api.answer = answer;
+                checkRefused(service);
+            }
+        }
+    }
+
+    # the error has the reason of the service, without the address and the secret of the webhook
+    refusedTest(string service, bool stop = False) {
+        api.refuse = True;
+        on_exit api.refuse = False;
+        DelayedObservable trigger = makeTrigger(service);
+        if (stop) {
+            api.on_register = sub () {
+                trigger.stopEvents();
+            };
+        }
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(1, (ex.desc =~ x/(the service says no)/g).size(), ex.desc);
+            # the first text of Linear's request is longer than what is given
+            # and the form-encoded one of Stripe has the address in another form
+            assertRegex({
+                "Linear": "\\.\\.\\.$",
+                "Stripe": "text left out.*<masked>",
+            }{service} ?? "<masked>.*<masked>", ex.desc);
+            string text = sprintf("%s %y", ex.desc, ex.arg);
+            assertEq(-1, text.find("7f3a9c"), text);
+            assertFalse(text =~ /[0-9a-f]{32}/, text);
+        }
+        assertEq(0, webhooks);
+    }
+
+    #! A service, or a proxy before it, does not have to answer with JSON
+    plainTest(string service) {
+        api.refuse = True;
+        on_exit {
+            api.refuse = False;
+            remove api.plain;
+        }
+        foreach string text in (("no webhooks for " + Address, "<html><body>4711</body></html>")) {
+            api.plain = text;
+            DelayedObservable trigger = makeTrigger(service);
+            try {
+                trigger.observersReady();
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq($# ? 0 : 1, (ex.desc =~ x/(no webhooks for <masked>)/g).size(), ex.desc);
+                string all = sprintf("%s %y", ex.desc, ex.arg);
+                assertEq(-1, all.find("7f3a9c"), all);
+            }
+            assertEq(0, webhooks);
+        }
+    }
+
+    #! The error has nothing of the login that the service repeats
+    loginTest(string service) {
+        login = "zq7x4711";
+        api.refuse = api.repeat_login = True;
+        on_exit {
+            login = "invented";
+            api.refuse = api.repeat_login = False;
+        }
+        DelayedObservable trigger = makeTrigger(service);
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("no access with", ex.desc);
+            string text = sprintf("%s %s %y", ex.err, ex.desc, ex.arg);
+            assertEq(-1, text.find("zq7x"), text);
+            # the encoded login: the start of the user name, of an empty one with the password, and of a WooCommerce key
+            foreach string part in (("zq7x:", ":zq7x", "ck_zq7x")) {
+                string encoded = part.toBase64();
+                assertEq(-1, text.find(encoded.substr(0, 5)), text);
+            }
+        }
+        assertEq(0, webhooks);
+    }
+
+    #! A shortened login is known only to the trigger: the client hides the login as it sent it
+    loginPartTest(string service) {
+        login = "zq7x4711";
+        api.refuse = api.repeat_login = api.shorten_login = True;
+        on_exit {
+            login = "invented";
+            api.refuse = api.repeat_login = api.shorten_login = False;
+        }
+        DelayedObservable trigger = makeTrigger(service);
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("left out", ex.desc);
+            string text = sprintf("%s %s %y", ex.err, ex.desc, ex.arg);
+            assertEq(-1, text.find("zq7x"), text);
+        }
+        assertEq(0, webhooks);
+    }
+
+    credentialsTest() {
+        code get = list<string> sub (hash<auto> client_options) {
+            return sort(WebhookDelivery::getClientCredentials(new RestClientIo::RestClientIo(client_options)));
+        };
+        assertEq((), get({"url": url}));
+        hash<auto> options = {"url": url, "username": "a-user", "password": "admin"};
+        # the header has them, too; a short value can be a part of any text
+        string encoded = "a-user:admin".toBase64();
+        assertEq(sort(("a-user", "Basic " + encoded, encoded)), get(options));
+        options = {"url": url, "headers": {
+            "Authorization": "Basic " + "some-user:a:password".toBase64(),
+            "X-Api-Key": "the-key",
+            "X-Shop": "a shop",
+        }};
+        assertEq(sort(("Basic " + "some-user:a:password".toBase64(), "some-user:a:password".toBase64(), "some-user",
+            "a:password", "the-key")), get(options));
+        # a login that is not valid in its encoding is no reason not to start
+        string invalid = binary("a-key").toString("UTF-8") + parse_hex_string("e97a").toString("UTF-8");
+        options.headers = {"X-Api-Key": invalid, "X-Auth-Token": "the-token"};
+        list<string> found = get(options);
+        assertTrue(inlist("the-token", found));
+        assertTrue(inlist(invalid, found));
+        # six bytes are enough, five are not
+        options.headers = {"X-Api-Key": "abcdef", "X-Auth-Token": "abcde", "Cookie": "session=4711"};
+        assertEq(sort(("abcdef", "session=4711")), get(options));
+        # the token is got with these
+        assertEq(sort(("a-user", "a-password", "a-client-secret", "a-refresh-token", "a-token",
+            "Bearer a-token")), get({
+            "url": url,
+            "token": "a-token",
+            "oauth2_grant_type": "password",
+            "username": "a-user",
+            "password": "a-password",
+            "oauth2_client_id": "a-client",
+            "oauth2_client_secret": "a-client-secret",
+            "oauth2_refresh_token": "a-refresh-token",
+            "oauth2_token_url": url + "/token",
+        }));
+        found = get({
+            "url": url,
+            "token": "a-token",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "a-client",
+            "oauth2_client_assertion_type": "urn:invented",
+            "oauth2_client_assertion": "an-assertion",
+            "oauth2_token_args": {"audience": "an-audience", "extra_secret": "a-secret-argument", "Api-Key": "the-key",
+                "number": 4711},
+            "oauth2_token_url": url + "/token",
+        });
+        assertEq(sort(("a-token", "Bearer a-token", "an-assertion", "a-secret-argument", "the-key")), found);
+        # a client that does not hide the login itself
+        BareClient client();
+        try {
+            throw "TEST-ERROR", "HTTP 401", {"status_code": 401, "body": {
+                "message": "no access for " + BareClient::Login,
+                "errors": ("not with Basic " + BareClient::Login.toBase64(), "nor with the-key-4711"),
+            }};
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                WebhookDelivery::rethrowRegistrationError(ex, WebhookDelivery::getClientCredentials(client));
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex0) {
+                assertRegex("^HTTP 401: no access for <masked>:<masked>; not with .*<masked>; nor with <masked>$",
+                    ex0.desc);
+                assertEq({"status_code": 401}, ex0.arg);
+            }
+        }
+        # no login
+        options.headers = {"Authorization": "Basic ???"};
+        assertEq(("Basic ???",), get(options));
+        options.headers = {"Authorization": "Bearer  a-token"};
+        assertEq(sort(("Bearer  a-token", "a-token")), get(options));
+    }
+
+    #! A webhook that the service does not have, or does not show, is a warning; another refusal is an error
+    deletionStatusTest(string service) {
+        # Linear answers a mutation, and GitHub does not say if the token may not see the hooks
+        if (service == "Linear") {
+            testSkip("the service gives no status");
+        }
+        foreach int status in (404, 410, 400, 403) {
+            bool gone = service != "GitHub" && (status == 404 || status == 410);
+            LogAppender appender();
+            # an appender of its own shows what is at least a warning
+            LogAppender warnings();
+            Logger logger("test", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            logger.addAppender(warnings);
+            warnings.addFilter(new LoggerFilterLevel(LoggerLevel::getLevelWarn()));
+            api.id = 63;
+            DelayedObservable trigger = makeTrigger(service);
+            cast<AbstractDataProvider>(trigger).setLogger(logger);
+            trigger.observersReady();
+            appender.text = "";
+            api.delete_status = status;
+            on_exit remove api.delete_status;
+            trigger.stopEvents();
+            assertEq(0, webhooks);
+            assertEq(gone, appender.text =~ /EventDataProvider: the service does not have the webhook 63 any more, or /,
+                appender.text);
+            assertEq(!gone, appender.text =~ /error deleting the webhook 63: |could not delete GitHub webhook 63 /,
+                appender.text);
+            if (gone) {
+                assertRegex("this login may not see it \\(status " + status + "\\)", appender.text);
+                assertRegex("does not have the webhook 63 any more", warnings.text);
+            }
+            assertEq(-1, appender.text.find("deleted " + service), appender.text);
+        }
+    }
+
+    #! An ID that can be an address with a secret is not in the lines of the deletion, whether it works or not
+    shownIdTest(string service) {
+        foreach *int status in ((NOTHING, 403)) {
+            LogAppender appender();
+            Logger logger("test", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            api.id = "x?key=a-secret-4711";
+            DelayedObservable trigger = makeTrigger(service);
+            cast<AbstractDataProvider>(trigger).setLogger(logger);
+            trigger.observersReady();
+            api.deleted = ();
+            appender.text = "";
+            api.delete_status = status;
+            on_exit remove api.delete_status;
+            trigger.stopEvents();
+            assertEq(0, webhooks);
+            # Linear gets the ID as a value, GitHub in the path
+            assertEq(service == "GitHub" && status ? 0 : 1, api.deleted.size());
+            assertEq(-1, appender.text.find("a-secret"), appender.text);
+            assertEq(service == "Linear" || exists status, appender.text.find("<masked: text of 19 bytes>") != -1,
+                appender.text);
+        }
+    }
+
+    #! The stop does not know the webhook that is being registered; the start deletes it
+    stopTest(string service) {
+        api.deleted = ();
+        api.id = 21;
+        DelayedObservable trigger = makeTrigger(service);
+        *int active;
+        api.on_register = sub () {
+            trigger.stopEvents();
+            active = webhooks;
+        };
+        trigger.observersReady();
+        assertEq(0, active);
+        assertEq(("21",), api.deleted);
+        assertEq(0, webhooks);
+        # nothing is left for another stop
+        trigger.stopEvents();
+        assertEq(("21",), api.deleted);
+        # the trigger can be started again
+        api.id = 22;
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        # another start of a trigger that is active does nothing
+        int registered = api.registered;
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        assertEq(registered, api.registered);
+        trigger.stopEvents();
+        assertEq(("21", "22"), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    #! The stop comes while the infrastructure makes the webhook: nothing is registered with the service
+    earlyStopTest(string service) {
+        api.deleted = ();
+        api.id = 21;
+        int registered = api.registered;
+        DelayedObservable trigger = makeTrigger(service);
+        on_create = sub () { trigger.stopEvents(); };
+        trigger.observersReady();
+        assertNothing(on_create);
+        assertEq(0, webhooks);
+        assertEq(registered, api.registered);
+        assertEq((), api.deleted);
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        trigger.stopEvents();
+        assertEq(("21",), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    #! The first start deletes its own webhook only, and the trigger stays started
+    restartTest() {
+        foreach bool refuse in ((False, True)) {
+            api.deleted = ();
+            DelayedObservable trigger = makeTrigger("ShipStation");
+            *int active;
+            code first;
+            api.on_register = sub () {
+                first = callback;
+                trigger.stopEvents();
+                api.id = 32;
+                trigger.observersReady();
+                active = webhooks;
+                api.id = 31;
+                api.refuse = refuse;
+            };
+            on_exit api.refuse = False;
+            try {
+                trigger.observersReady();
+                assertFalse(refuse);
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(refuse, ex.desc);
+                assertEq(-1, ex.desc.find("7f3a9c"), ex.desc);
+            }
+            api.refuse = False;
+            assertEq(1, active);
+            # the webhook of the second start is the one that is left
+            assertEq((last,), numbers);
+            # a delivery to the first one is not read, one to the second one is
+            foreach code call in ((first, callback)) {
+                int requests = api.registered;
+                call({"resource_url": url + "/orders?importBatch=1", "resource_type": "ORDER_NOTIFY"});
+                assertEq($#, api.registered - requests);
+            }
+            assertEq(refuse ? () : ("31",), api.deleted);
+            assertEq(1, webhooks);
+            trigger.stopEvents();
+            assertEq(refuse ? ("32",) : ("31", "32"), api.deleted);
+            assertEq(0, webhooks);
+        }
+    }
+
+    #! Another thread deletes the trigger while it is stopped: each webhook is deleted once, whoever has it
+    deletedDuringStopTest() {
+        # the thread that stops the trigger has the webhooks when the trigger is deleted
+        api.deleted = ();
+        api.id = 71;
+        GatedShipStationTrigger trigger(makeShipStationClient());
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        *hash<auto> taken;
+        trigger.setAfterStop(sub (hash<auto> stopped) {
+            taken = stopped;
+            deleteInThread(trigger);
+        });
+        trigger.stopEvents();
+        assertEq("71", taken.registration.toString());
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { trigger.stopEvents(); });
+        assertEq(("71",), api.deleted);
+        assertEq(0, webhooks);
+
+        # the trigger is deleted before that: its destructor has them, and nothing is left for the stop
+        api.deleted = ();
+        api.id = 72;
+        trigger = new GatedShipStationTrigger(makeShipStationClient());
+        trigger.observersReady();
+        trigger.on_logger = sub () {
+            deleteInThread(trigger);
+            assertEq(("72",), api.deleted);
+            assertEq(0, webhooks);
+        };
+        trigger.stopEvents();
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { trigger.stopEvents(); });
+        assertEq(("72",), api.deleted);
+        assertEq(0, webhooks);
+
+        # what fails at the service does not keep the webhook of the infrastructure
+        api.id = 73;
+        trigger = new GatedShipStationTrigger(makeShipStationClient());
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        trigger.deleteClient();
+        trigger.stopEvents();
+        assertEq(0, webhooks);
+    }
+
+    #! What the infrastructure cannot delete is deleted by the next stop or with the trigger
+    failedDeletionTest(string service) {
+        foreach bool destroy in ((False, True)) {
+            api.id = 75;
+            api.deleted = ();
+            object trigger = makeTrigger(service);
+            trigger.observersReady();
+            on_delete = sub () { throw "TEST-ERROR", "invented"; };
+            assertThrows("TEST-ERROR", "invented", \trigger.stopEvents());
+            assertNothing(on_delete);
+            assertEq(1, webhooks);
+            assertEq(("75",), api.deleted);
+            if (destroy) {
+                delete trigger;
+                assertEq(0, webhooks);
+            } else {
+                # the trigger can be started again before that
+                trigger.observersReady();
+                assertEq(2, webhooks);
+                trigger.stopEvents();
+                assertEq(0, webhooks);
+                assertEq(("75", "75"), api.deleted);
+                delete trigger;
+                assertEq(0, webhooks);
+            }
+        }
+    }
+
+    #! The webhooks of registrations that failed are kept, too, if the infrastructure cannot delete them
+    refusedAndKeptTest(string service) {
+        foreach bool destroy in ((False, True)) {
+            api.id = 78;
+            object trigger = makeTrigger(service);
+            api.refuse = True;
+            on_exit api.refuse = False;
+            # the second start does not touch the webhook of the first one: an error of it could have its address
+            for (int i = 1; i <= 2; ++i) {
+                on_delete = sub () { throw "TEST-ERROR", "invented"; };
+                try {
+                    trigger.observersReady();
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertRegex("the service says no", ex.desc);
+                    assertRegex("the webhook could not be deleted: TEST-ERROR: invented", ex.desc);
+                }
+                assertNothing(on_delete);
+                assertEq(i, webhooks);
+            }
+            if (destroy) {
+                delete trigger;
+            } else {
+                trigger.stopEvents();
+            }
+            assertEq(0, webhooks);
+        }
+    }
+
+    #! A start whose thread is cancelled while it registers the webhook keeps what it cannot delete
+    cancelledStartTest(string service) {
+        api.id = 79;
+        object trigger = makeTrigger(service);
+        Queue go();
+        Counter done(1);
+        string result;
+        string desc;
+        int tid = background sub () {
+            on_exit done.dec();
+            go.get(60s);
+            try {
+                trigger.observersReady();
+                result = "started";
+            } catch (hash<ExceptionInfo> ex) {
+                result = ex.err + (thread_cancelled() ? "" : ": the cancellation is lost");
+                clear_thread_cancel();
+                desc = ex.desc;
+            }
+        }();
+        # the answer comes only after the start has ended
+        api.on_register = sub () {
+            # a cancelled thread cannot wait
+            on_delete = sub () { usleep(1); };
+            cancel_thread(tid, "test");
+            done.waitForZero(60s);
+        };
+        go.push(True);
+        assertEq(0, done.waitForZero(60s));
+        assertEq("THREAD-CANCELLED", result);
+        assertRegex("the webhook could not be deleted: THREAD-CANCELLED", desc);
+        assertRegex("a webhook may be left at the service", desc);
+        assertNothing(on_delete);
+        assertEq(1, webhooks);
+        delete trigger;
+        assertEq(0, webhooks);
+    }
+
+    #! Runs code in a cancelled thread; returns the exception that it raised
+    private *hash<ExceptionInfo> runCancelled(code call) {
+        Queue result();
+        int tid = background sub () {
+            hash<auto> rv = {};
+            try {
+                (new Queue()).get(60s);
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    call();
+                } catch (hash<ExceptionInfo> ex1) {
+                    rv.ex = ex1;
+                }
+            }
+            clear_thread_cancel();
+            result.push(rv);
+        }();
+        cancel_thread(tid, "test");
+        return result.get(60s).ex;
+    }
+
+    #! Nothing can be deleted in a cancelled thread; both webhooks are deleted by the next stop or with the trigger
+    cancelledStopTest(string service) {
+        foreach bool destroy in ((True, False)) {
+            api.id = 77;
+            api.deleted = ();
+            object trigger = makeTrigger(service);
+            trigger.observersReady();
+            # a cancelled thread cannot wait
+            on_delete = sub () { usleep(1); };
+            assertEq("THREAD-CANCELLED", runCancelled(\trigger.stopEvents()).err);
+            assertNothing(on_delete);
+            assertEq(1, webhooks);
+            assertEq((), api.deleted);
+            if (destroy) {
+                delete trigger;
+                assertEq(("77",), api.deleted);
+            } else {
+                api.id = 78;
+                trigger.observersReady();
+                assertEq(2, webhooks);
+                trigger.stopEvents();
+                assertEq(("78", "77"), api.deleted);
+                # nothing is left
+                trigger.stopEvents();
+                delete trigger;
+                assertEq(("78", "77"), api.deleted);
+            }
+            assertEq(0, webhooks);
+        }
+    }
+
+    #! The end of a trigger defers the cancellation, so that it deletes what a stop in the same thread could not
+    cancelledEndTest(string service) {
+        api.id = 77;
+        api.deleted = ();
+        object trigger = makeTrigger(service);
+        trigger.observersReady();
+        # a cancelled thread cannot wait
+        on_delete = sub () { usleep(1); };
+        string err;
+        assertNothing(runCancelled(sub () {
+            try {
+                trigger.stopEvents();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            delete trigger;
+        }));
+        assertEq("THREAD-CANCELLED", err);
+        assertNothing(on_delete);
+        assertEq(("77",), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    #! Runs a function in a sandbox whose limit was reached before; returns the exception that it raised
+    /** @param limit \c "SANDBOX-TIMEOUT" or \c "SANDBOX-MEMORY-LIMIT"
+        @param call the function, which is called by code of the sandbox
+    */
+    private *hash<ExceptionInfo> runLimited(string limit, code call) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("our string held;
+sub hold() { held = strmul('x', 1000000); }
+sub use_up(string limit) {
+    try {
+        while (limit == 'SANDBOX-TIMEOUT') {
+            usleep(1000);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != limit) {
+            rethrow;
+        }
+    }
+}
+sub run(string limit, code call) { use_up(limit); call(); }
+", "sandbox");
+        p.run();
+        if (limit == "SANDBOX-TIMEOUT") {
+            sm.setWallTimeLimit(20);
+        } else {
+            # memory is counted only with a limit
+            sm.setMemoryLimit(100000000);
+            p.callFunction("hold");
+            # less than what the sandbox holds already
+            sm.setMemoryLimit(500000);
+        }
+        on_exit {
+            sm.setWallTimeLimit(0);
+            sm.setMemoryLimit(0);
+        }
+        try {
+            p.callFunction("run", limit, call);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! A stop cannot delete anything when a limit of its sandbox was reached; the next one deletes both webhooks
+    limitedStopTest(string service, string limit) {
+        api.id = 77;
+        api.deleted = ();
+        object trigger = makeTrigger(service);
+        LogAppender appender();
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        cast<AbstractDataProvider>(trigger).setLogger(logger);
+        trigger.observersReady();
+        # code over its limit cannot wait
+        on_delete = sub () { usleep(1); };
+        assertEq(limit, runLimited(limit, \trigger.stopEvents()).err);
+        remove on_delete;
+        assertEq((), api.deleted);
+        trigger.stopEvents();
+        assertEq(("77",), api.deleted);
+        assertEq(0, webhooks);
+        assertEq(-1, appender.text.find("may be left"), appender.text);
+    }
+
+    #! The end of a trigger is the last try: the destructor is trusted code, which has time after a limit of its caller
+    limitedEndTest(string service, string limit) {
+        api.id = 77;
+        api.deleted = ();
+        object trigger = makeTrigger(service);
+        trigger.observersReady();
+        # the destructor can wait: code over its limit cannot
+        on_delete = sub () { usleep(1); };
+        assertNothing(runLimited(limit, sub () { delete trigger; }));
+        assertNothing(on_delete);
+        assertEq(("77",), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    #! A thread that is cancelled just after the answer of the service does not lose the webhook
+    cancelledLogTest(string service) {
+        api.id = 79;
+        api.deleted = ();
+        object trigger = makeTrigger(service);
+        CancellingAppender appender();
+        Logger logger("cancel", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        cast<AbstractDataProvider>(trigger).setLogger(logger);
+        Queue result();
+        background sub () {
+            *string err;
+            try {
+                trigger.observersReady();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            clear_thread_cancel();
+            result.push({"err": err});
+        }();
+        *string err = result.get(60s).err;
+        assertTrue(!err || err == "THREAD-CANCELLED", err ?? "");
+        assertTrue(appender.called);
+        assertEq(1, webhooks);
+        trigger.stopEvents();
+        assertEq(("79",), api.deleted);
+        assertEq(0, webhooks);
+        delete trigger;
+        assertEq(("79",), api.deleted);
+    }
+
+    #! The ID in the answer, or the whole error, is there also after a limit of a sandbox was reached
+    limitedIdTest(string limit) {
+        *string id;
+        assertNothing(runLimited(limit, sub () {
+            id = WebhookDelivery::getRegistrationId({"_id": 5}, ("id", "_id"));
+        }));
+        assertEq("5", id);
+
+        hash<ExceptionInfo> refused;
+        try {
+            throw "TEST-ERROR", "no " + Address, {"status_code": 503, "body": Address};
+        } catch (hash<ExceptionInfo> ex) {
+            refused = ex;
+        }
+        # the webhook of the infrastructure cannot be deleted then
+        on_delete = sub () { usleep(1); };
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+        }
+        WebhookTriggerState state();
+        *hash<ExceptionInfo> ex = runLimited(limit, sub () {
+            WebhookDelivery::rethrowRegistrationError(refused, (Address,), {"url": Address}, True, state);
+        });
+        assertEq("TEST-ERROR", ex.err);
+        assertRegex("^no <masked>; in addition, the webhook could not be deleted: " + limit + ": .*; a webhook may be "
+            "left at the service", ex.desc);
+        assertEq(-1, ex.desc.find("7f3a9c"), ex.desc);
+    }
+
+    #! The ID in the answer is there also in a cancelled thread
+    cancelledIdTest() {
+        *string id;
+        LogAppender appender();
+        Logger logger("log", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        *hash<ExceptionInfo> ex = runCancelled(sub () {
+            id = WebhookDelivery::getRegistrationId({"_id": 5}, ("id", "_id"));
+            WebhookDelivery::logRegistration(logger, "test", "https://example.com/hook/7f3a9c12", id, "event");
+            WebhookDelivery::logRegistration(NOTHING, "test", NOTHING, NOTHING, NOTHING);
+        });
+        assertNothing(ex);
+        assertEq("5", id);
+        appender.text = "";
+        WebhookDelivery::logRegistration(logger, "test", "https://example.com/hook/7f3a9c12", id, "event");
+        WebhookDelivery::logRegistration(logger, "test", "https://example.com/hook/7f3a9c12", NOTHING, ("a", "b"));
+        assertRegex("^test: registered webhook \"https://example.com/<masked>\" \\(ID: 5\\) for event\n",
+            appender.text);
+        assertRegex("\ntest: registered webhook \"https://example.com/<masked>\" for \\[", appender.text);
+        assertEq(-1, appender.text.find("7f3a9c12"));
+        # an answer without an ID is an error there, too
+        ex = runCancelled(sub () { WebhookDelivery::getRegistrationId({}); });
+        assertEq("WEBHOOK-REGISTRATION-ERROR", ex.err);
+    }
+
+    #! The address is not in the error, of whichever webhook it is
+    deletionErrorTest() {
+        WebhookTriggerState state();
+        hash<auto> first = makeWebhook();
+        # the infrastructure finds a webhook by its context
+        hash<auto> second = makeWebhook() + {"url": "https://hooks.example.invalid/44c1d8-other-part"};
+        foreach hash<auto> i in (
+            {"info": first, "url": first.url},
+            # this one is left from the first call
+            {"url": first.url},
+            {"info": second, "url": second.url},
+        ) {
+            string url = i.url;
+            on_delete = sub () { throw "TEST-ERROR", "cannot delete " + url, {"url": url}; };
+            try {
+                state.deleteWebhook(i.info);
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEST-ERROR", ex.err);
+                assertEq("cannot delete <masked>", ex.desc);
+                assertNothing(ex.arg);
+            }
+            assertNothing(on_delete);
+        }
+        # the first one was deleted by the last call
+        assertEq(1, webhooks);
+        state.deleteWebhook();
+        assertEq(0, webhooks);
+        assertEq("no <masked> here", WebhookDelivery::getMaskedText("no a-secret-value here", ("a-secret-value",)));
+    }
+
+    #! The start keeps the webhook that it made too late, if the infrastructure cannot delete it
+    earlyStopKeptTest(string service) {
+        int registered = api.registered;
+        object trigger = makeTrigger(service);
+        on_create = sub () { trigger.stopEvents(); };
+        on_delete = sub () { throw "TEST-ERROR", "invented"; };
+        assertThrows("TEST-ERROR", "^invented$", \trigger.observersReady());
+        assertNothing(on_delete);
+        assertEq(registered, api.registered);
+        assertEq(1, webhooks);
+        delete trigger;
+        assertEq(0, webhooks);
+    }
+
+    #! Another thread deletes the trigger while the service deletes its webhook: each webhook is deleted once
+    deletedDuringEndTest(string service) {
+        api.id = 76;
+        api.deleted = ();
+        object trigger = makeTrigger(service);
+        trigger.observersReady();
+        bool called;
+        api.on_delete = sub () {
+            called = True;
+            delete trigger;
+        };
+        trigger.stopEvents();
+        assertTrue(called);
+        assertEq(("76",), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    #! Without its client, a trigger cannot delete the webhook at the service, but the one of the infrastructure
+    deletedClientTest(string service) {
+        foreach bool destroy in ((False, True)) {
+            api.id = 74;
+            api.deleted = ();
+            object client = makeClient(service);
+            object trigger = makeTrigger(service, client);
+            LogAppender appender();
+            Logger logger("test", LoggerLevel::getLevelAll());
+            logger.addAppender(appender);
+            cast<AbstractDataProvider>(trigger).setLogger(logger);
+            trigger.observersReady();
+            assertEq(1, webhooks);
+            delete client;
+            if (destroy) {
+                delete trigger;
+            } else {
+                trigger.stopEvents();
+            }
+            # the user learns which webhook is left
+            assertRegex("the webhook 74 may be left at the service: ", appender.text);
+            assertEq(0, webhooks, destroy ? "deletion" : "stop");
+            assertEq((), api.deleted);
+            if (!destroy) {
+                # there is nothing left to do
+                trigger.stopEvents();
+                delete trigger;
+                assertEq(0, webhooks);
+            }
+        }
+    }
+
+    #! Deletes the object in another thread and returns when this is done
+    private deleteInThread(object trigger) {
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            delete trigger;
+        }();
+        done.waitForZero();
+    }
+
+    #! In addition to the fixed orders: each webhook is deleted once in each order that happens
+    deletionAndStopTest() {
+        for (int i = 0; i < 100; ++i) {
+            api.deleted = ();
+            api.id = 1000 + i;
+            object trigger = makeTrigger("ShipStation");
+            # the variable of the thread that deletes the object has nothing any more then
+            object deleted = trigger;
+            trigger.observersReady();
+            Counter ready(2);
+            Counter done(2);
+            code run = sub (code call) {
+                on_exit done.dec();
+                ready.dec();
+                ready.waitForZero();
+                call();
+            };
+            background run(sub () {
+                try {
+                    trigger.stopEvents();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the stop came too late
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
+                }
+            });
+            background run(sub () { delete deleted; });
+            done.waitForZero();
+            if (api.deleted != ((1000 + i).toString(),) || webhooks) {
+                fail(sprintf("round %d: %y, %d webhooks", i, api.deleted, webhooks));
+            }
+        }
+        assertEq(0, webhooks);
+    }
+
+    #! The deletion of a trigger stops it, also during its start
+    deletedTest(string service) {
+        api.deleted = ();
+        api.id = 41;
+        DelayedObservable trigger = makeTrigger(service);
+        api.on_register = sub () { delete trigger; };
+        trigger.observersReady();
+        assertEq(("41",), api.deleted);
+        assertEq(0, webhooks);
+
+        # the reason is not lost if the registration is refused then
+        trigger = makeTrigger(service);
+        api.on_register = sub () {
+            delete trigger;
+            api.refuse = True;
+        };
+        on_exit api.refuse = False;
+        assertThrows({
+            "Instantly": "INSTANTLY-API-ERROR",
+            "WooCommerce": "WOOCOMMERCE-API-ERROR",
+        }{service} ?? "REST-RESPONSE-ERROR", "the service says no", \trigger.observersReady());
+        assertEq(("41",), api.deleted);
+        assertEq(0, webhooks);
+
+        # before there is a webhook
+        int registered = api.registered;
+        trigger = makeTrigger(service);
+        on_create = sub () { delete trigger; };
+        trigger.observersReady();
+        assertEq(0, webhooks);
+        assertEq(registered, api.registered);
+    }
+
+    #! A sandboxed caller can start and stop a trigger that has the logger of the host
+    sandboxTest() {
+        foreach *bool tenant in ((NOTHING, False, True)) {
+            Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+            foreach string name in (("DataProvider", "ShipStationDataProvider")) {
+                p.loadModule(name);
+            }
+            if (exists tenant) {
+                SandboxManager sm();
+                if (tenant) {
+                    sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+                    sm.setIsolationDomain("invented");
+                }
+                sm.setNetworkDefaultPolicy(True);
+                sm.setFilesystemDefaultPolicy(True);
+                p.setSandboxManager(sm);
+            }
+            p.parse("sub start(object o) { o.observersReady(); } sub stop(object o) { o.stopEvents(); }", "sandbox");
+            foreach bool host in ((False, True)) {
+                api.deleted = ();
+                api.id = 51;
+                DelayedObservable trigger = makeTrigger("ShipStation");
+                cast<AbstractDataProvider>(trigger).setLogger(new Logger("host", LoggerLevel::getLevelAll()));
+                if (host) {
+                    trigger.observersReady();
+                } else {
+                    p.callFunction("start", trigger);
+                }
+                assertEq(1, webhooks);
+                p.callFunction("stop", trigger);
+                assertEq(("51",), api.deleted);
+                assertEq(0, webhooks);
+            }
+        }
+    }
+
+    #! A client that returns an answer that is an error, instead of an exception
+    passthruTest() {
+        LogAppender appender();
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        ShipStationDataProvider::ShipStationOrderNotifyEventDataProvider trigger(
+            new ShipStationRestClient::ShipStationRestClientIo({
+                "api_key": "invented",
+                "api_secret": "invented",
+                "url": url,
+                "error_passthru": True,
+            }));
+        trigger.setLogger(logger);
+        api.refuse = True;
+        on_exit api.refuse = False;
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHIPSTATION-API-ERROR", ex.err);
+            assertRegex("^the service says no", ex.desc);
+            assertEq(-1, ex.desc.find("7f3a9c"), ex.desc);
+            assertEq(400, ex.arg.status_code);
+        }
+        assertEq(0, webhooks);
+        api.refuse = False;
+        api.id = 62;
+        trigger.observersReady();
+        # a deletion that is refused is an error in the log
+        api.refuse = True;
+        trigger.stopEvents();
+        assertEq(0, webhooks);
+        assertRegex("error deleting the webhook 62: ", appender.text);
+        assertEq(-1, appender.text.find("deleted ShipStation webhook"), appender.text);
+    }
+
+    #! A trigger that is being deleted cannot be started
+    startInDestructorTest() {
+        api.deleted = ();
+        api.id = 61;
+        DelayedObservable trigger = makeTrigger("ShipStation");
+        trigger.observersReady();
+        int registered = api.registered;
+        bool called;
+        # the first variable has no object any more while the destructor runs
+        DelayedObservable other = trigger;
+        api.on_delete = sub () {
+            called = True;
+            other.observersReady();
+        };
+        delete trigger;
+        assertTrue(called);
+        assertEq(registered, api.registered);
+        assertEq(("61",), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    #! A start that fails before there is a webhook can be made again
+    noWebhookTest() {
+        DelayedObservable trigger = makeTrigger("ShipStation");
+        on_create = sub () { throw "TEST-ERROR", "invented"; };
+        assertThrows("TEST-ERROR", \trigger.observersReady());
+        assertEq(0, webhooks);
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        trigger.stopEvents();
+        assertEq(0, webhooks);
+    }
+
+    stateTest() {
+        WebhookTriggerState state();
+        assertFalse(state.isCurrent(0));
+        assertEq({}, state.stop());
+        *int first = state.start();
+        assertEq(True, exists first);
+        assertTrue(state.isCurrent(first));
+        # it is started already
+        assertNothing(state.start());
+        assertTrue(state.setWebhook(first, {"url": "a"}));
+        assertTrue(state.setRegistration(first, "0"));
+        assertEq({"registration": "0", "webhook_info": {"url": "a"}}, state.stop());
+        assertEq({}, state.stop());
+        assertFalse(state.isCurrent(first));
+        # a start that has succeeded cannot fail, so the ID is not lost
+        first = state.start();
+        assertTrue(state.setWebhook(first, {"url": "a"}));
+        assertTrue(state.setRegistration(first, "1"));
+        assertNothing(state.fail(first));
+        assertTrue(state.isCurrent(first));
+        assertEq({"registration": "1", "webhook_info": {"url": "a"}}, state.stop());
+        # a start that was stopped changes nothing in the next one
+        *int second = state.start();
+        assertNeq(first, second);
+        assertFalse(state.setWebhook(first, {"url": "b"}));
+        assertFalse(state.setRegistration(first, "1"));
+        assertNothing(state.fail(first));
+        assertTrue(state.isCurrent(second));
+        assertTrue(state.setWebhook(second, {"url": "c"}));
+        assertEq({"url": "c"}, state.fail(second));
+        assertNothing(state.fail(second));
+        assertEq({}, state.stop());
+        # the last stop
+        second = state.start();
+        assertTrue(state.setWebhook(second, {"url": "d"}));
+        assertEq({"webhook_info": {"url": "d"}}, state.stop(True));
+        assertNothing(state.start());
+    }
+
+    private hash<auto> makeWebhook() {
+        return DataProviderWebhook::createWebhook({"method": "POST", "callback": auto sub (auto x) {}});
+    }
+
+    #! Each webhook is tried once, and the exception has the first error and the number of the webhooks
+    severalLeftTest() {
+        WebhookTriggerState state();
+        int tries = 0;
+        code refuse;
+        refuse = sub () {
+            on_delete = refuse;
+            ++tries;
+            throw "TEST-ERROR-" + tries, "invented " + tries, {"number": tries};
+        };
+        on_delete = refuse;
+        on_exit remove on_delete;
+        for (int i = 1; i <= 3; ++i) {
+            tries = 0;
+            try {
+                state.deleteWebhook(makeWebhook());
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEST-ERROR-1", ex.err);
+                assertEq("invented 1" + (i > 1 ? sprintf("; %d webhooks could not be deleted", i) : ""), ex.desc);
+                # it could have the address
+                assertNothing(ex.arg);
+            }
+            assertEq(i, tries);
+            assertEq(i, webhooks);
+        }
+        remove on_delete;
+        state.deleteWebhook();
+        assertEq(0, webhooks);
+    }
+
+    #! The texts of the infrastructure can have the names of other webhooks
+    givenUpTest() {
+        foreach string err in (("SERVICE-WEBHOOK-ERROR", "SERVICE-REMOVE-RESOURCE-ERROR")) {
+            WebhookTriggerState state();
+            LogAppender appender();
+            Logger logger("test", LoggerLevel::getLevelAll());
+            logger.addAppender(appender);
+            code refuse;
+            refuse = sub () {
+                on_delete = refuse;
+                throw err, "known: webhook-7f3a9c, webhook-other-4711", {"names": "webhook-other-4711"};
+            };
+            on_delete = refuse;
+            on_exit remove on_delete;
+            # the first time, it is kept
+            foreach int i in ((1, 2)) {
+                try {
+                    state.deleteWebhook(makeWebhook(), logger, "trigger");
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(err, ex.err);
+                    assertEq("the infrastructure could not delete the webhook", ex.desc);
+                    assertNothing(ex.arg);
+                }
+                assertEq(i - 1, (appender.text =~ x/(given up)/g).size());
+            }
+            # another error does not end the tries
+            on_delete = sub () { throw "TEST-ERROR", "invented"; };
+            assertThrows("TEST-ERROR", "^invented$", \state.deleteWebhook());
+            assertEq(1, (appender.text =~ x/(given up)/g).size());
+            on_delete = refuse;
+            state.deleteWebhook(NOTHING, logger);
+            assertRegex("^trigger: a webhook that could not be deleted before is given up: " + err, appender.text);
+            assertRegex("webhook: a webhook that could not be deleted before is given up: " + err, appender.text);
+            assertEq(-1, appender.text.find("4711"), appender.text);
+            # there is nothing left
+            state.deleteWebhook();
+            assertEq(2, webhooks);
+            webhooks = 0;
+            numbers = ();
+            remove on_delete;
+
+            # the error of a registration does not have the text, either
+            on_delete = refuse;
+            try {
+                throw "TEST-REFUSED", "text", {"status_code": 400};
+            } catch (hash<ExceptionInfo> ex) {
+                hash<ExceptionInfo> raised = getRaised(ex, makeWebhook());
+                assertEq("text; in addition, the webhook could not be deleted: " + err
+                    + ": the infrastructure could not delete the webhook", raised.desc);
+            }
+            webhooks = 0;
+            numbers = ();
+        }
+    }
+
+    #! A webhook that is given up is kept if the log cannot tell of it, and the first error stays the first
+    givenUpWithoutLineTest() {
+        WebhookTriggerState state();
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+            numbers = ();
+        }
+        on_delete = sub () { throw "TEST-ERROR", "invented"; };
+        assertThrows("TEST-ERROR", "^invented$", \state.deleteWebhook(), makeWebhook());
+        on_delete = sub () { throw "SERVICE-WEBHOOK-ERROR", "known: webhook-7f3a9c"; };
+        assertThrows("TEST-LOG-ERROR", "the line cannot be written", \state.deleteWebhook(),
+            (NOTHING, new RefusingLogger(), "trigger"));
+        assertEq(1, webhooks);
+        # it is still there for the next call
+        state.deleteWebhook();
+        assertEq(0, webhooks);
+
+        # the same at the end of a trigger, after an ordinary error
+        code start = sub () {
+            state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+                return "id-1";
+            }, sub (string id) {});
+        };
+        start();
+        on_delete = sub () { throw "TEST-ERROR", "invented"; };
+        assertThrows("TEST-ERROR", \state.stopWebhook(), sub (string id) {});
+        start();
+        on_delete = sub () {
+            on_delete = sub () { throw "SERVICE-WEBHOOK-ERROR", "known: webhook-7f3a9c"; };
+            throw "TEST-ERROR", "invented";
+        };
+        assertThrows("TEST-ERROR", "^invented; trigger: the trigger has ended, and 2 of its webhooks are left in the "
+            "infrastructure$", \state.stopWebhook(), (sub (string id) {}, True, new RefusingLogger(), "trigger"));
+        assertEq(2, webhooks);
+    }
+
+    #! The registration succeeds after the trigger was stopped, and then the thread is cancelled
+    cancelledLateTest() {
+        foreach bool last in ((False, True)) {
+            WebhookTriggerState state();
+            list<string> deleted = ();
+            *hash<auto> info;
+            code unregister = sub (string id) {
+                # a cancelled thread cannot wait
+                usleep(1);
+                deleted += id;
+            };
+            *hash<ExceptionInfo> ex = runCancelled(sub () {
+                # the cancellation comes with the answer
+                defer_thread_cancel(sub () {
+                    state.start();
+                    state.stop();
+                });
+                state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string address) {
+                    # the stop deletes the webhook of the infrastructure
+                    info = state.stop(last).webhook_info;
+                    return "4712";
+                }, unregister);
+            });
+            assertEq("THREAD-CANCELLED", ex.err);
+            assertEq(last, ex.desc =~ /; webhook: the webhook 4712 may be left at the service: delete it in its /,
+                ex.desc);
+            assertEq((), deleted);
+            state.deleteWebhook(info);
+            state.stopWebhook(unregister, last);
+            assertEq(last ? () : ("4712",), deleted);
+            assertEq(0, webhooks);
+        }
+    }
+
+    #! An error of the service is logged without the address, and the webhook is not tried again
+    unregisterErrorTest() {
+        WebhookTriggerState state();
+        LogAppender appender();
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        int calls = 0;
+        code unregister = sub (string id) {
+            ++calls;
+            throw "TEST-ERROR", "no webhook " + id;
+        };
+        state.unregisterWebhook(unregister, Address, logger, "trigger");
+        assertRegex("^trigger: the webhook https://hooks.example.invalid[^ ]* may be left at the service: ",
+            appender.text);
+        assertRegex("no webhook <masked>", appender.text);
+        assertEq(-1, appender.text.find("7f3a9c"), appender.text);
+        # only an origin without a login is given
+        foreach string url in (("https://u:7f3a9c@example.invalid/x", "https://example.invalid?7f3a9c/x",
+                "https://example.invalid#7f3a9c/x", "https://7f3a9c.example.invalid",
+                "https://u:7f3a9c/b@example.invalid/x", "https://example.invalid 7f3a9c/x",
+                "https://example.invalid\\7f3a9c/x", "https://example.invalid%2F7f3a9c/x",
+                "https://example.invalid;7f3a9c/x", "https://example.invalid&7f3a9c/x",
+                "https://example.invalid:7f3a9c/x", "https://example.invalid:80:7f3a9c/x",
+                "https://example.invalid:1234567/7f3a9c", "https://example.invalid\v7f3a9c/x",
+                "https://u:7f3a9c%40example.invalid/x", "https://example.invalid/7f3a9c%40x",
+                "https://example.invalid\303\2447f3a9c/x", "https://[::1]7f3a9c/x", "https://[::1%7f3a9c]/x",
+                "https://[7f3a9c/x", "https://[]/7f3a9c", "https:///7f3a9c", "https://:80/7f3a9c")) {
+            appender.text = "";
+            state.unregisterWebhook(unregister, url, logger);
+            assertRegex("^webhook: the webhook <masked: URL of " + url.size() + " bytes> may be left at the service: ",
+                appender.text);
+            assertEq(-1, appender.text.find("7f3a9c"), appender.text);
+        }
+        # neither is a text that is no address of HTTP and no ID
+        foreach string text in (("7f3a9c/https://example.invalid/x", "//example.invalid/7f3a9c",
+                "example.invalid/7f3a9c", "ftp://example.invalid/7f3a9c", "https%3A%2F%2Fexample.invalid%2F7f3a9c",
+                "example.invalid\\7f3a9c", "example.invalid?7f3a9c", "user:7f3a9c", "7f3a9c 1")) {
+            appender.text = "";
+            state.unregisterWebhook(unregister, text, logger);
+            assertRegex("^webhook: the webhook <masked: text of " + text.size() + " bytes> may be left at the "
+                "service: ", appender.text);
+            assertEq(-1, appender.text.find("7f3a9c"), appender.text);
+        }
+        # the address in another form in the error of the service
+        foreach string form in ((encode_url(Address, True), replace(Address, "/", "\\/"), Address.upr())) {
+            appender.text = "";
+            state.unregisterWebhook(sub (string id) { throw "TEST-ERROR", "no webhook " + form; }, Address, logger);
+            assertEq(-1, appender.text.lwr().find("7f3a9c"), appender.text);
+        }
+        foreach string origin in (("https://example.invalid", "https://example.invalid:8443", "http://127.0.0.1:80",
+                "https://[2001:db8::1]:443", "https://[::ffff:127.0.0.1]")) {
+            appender.text = "";
+            state.unregisterWebhook(sub (string id) { throw "TEST-ERROR", "none"; }, origin + "/7f3a9c", logger);
+            assertEq(0, appender.text.find("webhook: the webhook " + origin + "/<masked> may be left at the "),
+                appender.text);
+        }
+        foreach string id in (("wh_1-a.b", "Zm9v+w==", "a~1")) {
+            appender.text = "";
+            state.unregisterWebhook(sub (string id) { throw "TEST-ERROR", "none"; }, id, logger);
+            assertEq(0, appender.text.find("webhook: the webhook " + id + " may be left at the "), appender.text);
+        }
+        appender.text = "";
+        calls = 13;
+        state.unregisterWebhook(unregister, "4711", logger);
+        assertRegex("webhook: the webhook 4711 may be left at the service: .*no webhook 4711", appender.text);
+        state.unregisterWebhook(unregister, "4711");
+        assertEq(15, calls);
+        appender.text = "";
+        state.unregisterWebhook(unregister, "HTTP://example.invalid:80/7f3a9c", logger);
+        assertRegex("the webhook HTTP://example.invalid:80/<masked> may be left", appender.text);
+        state.stopWebhook(unregister, True, logger);
+        assertEq(16, calls);
+    }
+
+    #! The last stop names each webhook that earlier stops left at the service
+    lastStopTest() {
+        list<string> ids = map "id-" + $1, xrange(1, 13);
+        ids[1] = "https://example.invalid/7f3a9c";
+        foreach string how in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT", "PROGRAM-INTERRUPTED", "cancelled")) {
+            foreach int count in ((1, 3, 12)) {
+                WebhookTriggerState state();
+                int calls = 0;
+                code refuse = sub (string id) {
+                    ++calls;
+                    throw how == "cancelled" ? "THREAD-CANCELLED" : how, "stopped";
+                };
+                foreach string id in (ids[0..count - 1]) {
+                    state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+                        return id;
+                    }, refuse);
+                    try {
+                        state.stopWebhook(refuse);
+                        fail("no exception");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("stopped", ex.desc);
+                    }
+                }
+                string desc;
+                calls = 0;
+                if (how == "cancelled") {
+                    # the thread is cancelled before the first webhook is tried
+                    desc = runCancelled(sub () { state.stopWebhook(refuse, True, NOTHING, "trigger"); }).desc;
+                } else {
+                    try {
+                        state.stopWebhook(refuse, True, NOTHING, "trigger");
+                        fail("no exception");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq(how, ex.err);
+                        desc = ex.desc;
+                    }
+                }
+                int named = (desc =~ x/(trigger: the webhook [^ ]+ may be left at the service)/g).size();
+                bool more = desc =~ /; and [0-9]+ more$/;
+                # the webhook that was tried is named as well
+                assertEq(calls + min(count - calls, 10), named, desc);
+                assertEq(count > named, more, desc);
+                if (more) {
+                    assertRegex("; and " + (count - named) + " more$", desc);
+                }
+                if (count > 1) {
+                    assertRegex("the webhook https://example.invalid/<masked> may be left", desc);
+                }
+                assertEq(-1, desc.find("7f3a9c"), desc);
+                assertEq(0, webhooks);
+            }
+        }
+    }
+
+    #! Refuses this deletion of a webhook of the infrastructure and the next one
+    private refuseDeletion(string err) {
+        on_delete = sub () { refuseDeletion(err); };
+        throw err, "stopped at " + Address;
+    }
+
+    #! Nothing tries the webhooks of the infrastructure again after the last stop: its error has their number
+    lastWebhookTest(string limit) {
+        # an earlier stop also tries the webhooks of the stops before it, and none of them is deleted
+        code refuse = sub () { refuseDeletion(limit); };
+        code run = *hash<ExceptionInfo> sub (code call) {
+            return limit == "THREAD-CANCELLED" ? runCancelled(call) : runLimited(limit, call);
+        };
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+        }
+        # the number of earlier stops that left a webhook, and whether the last stop has one of its own
+        foreach hash<auto> row in (
+            {"earlier": 0, "own": True, "text": "1 of its webhooks is left"},
+            {"earlier": 2, "own": True, "text": "3 of its webhooks are left"},
+            {"earlier": 2, "own": False, "text": "2 of its webhooks are left"},
+        ) {
+            WebhookTriggerState state();
+            code start = sub () {
+                state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+                    return "id-1";
+                }, sub (string id) {});
+            };
+            for (int i = 0; i < row.earlier; ++i) {
+                start();
+                on_delete = refuse;
+                try {
+                    state.stopWebhook(sub (string id) {});
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(limit, ex.err);
+                    # another stop can follow
+                    assertEq(-1, ex.desc.find("has ended"), ex.desc);
+                }
+            }
+            if (row.own) {
+                start();
+                # refused by the infrastructure as well as by the limit
+                on_delete = refuse;
+            }
+            *hash<ExceptionInfo> ex = run(sub () { state.stopWebhook(sub (string id) {}, True, NOTHING, "trigger"); });
+            assertEq(limit, ex.err);
+            # the error of the webhook at the service, if there is one, comes together with this one
+            list<string> texts = ();
+            while (ex) {
+                texts += ex.desc;
+                ex = ex.next;
+            }
+            string all = foldl $1 + "\n" + $2, texts;
+            assertRegex("trigger: the trigger has ended, and " + row.text + " in the infrastructure", all);
+            assertEq(-1, all.find("7f3a9c"), all);
+            assertEq(row.earlier + (row.own ? 1 : 0), webhooks);
+            remove on_delete;
+            webhooks = 0;
+        }
+    }
+
+    #! A stop goes before an ordinary error that came first, and its argument is kept
+    lastMixedTest(string limit, bool stop_first) {
+        WebhookTriggerState state();
+        code start = sub () {
+            state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+                return "id-1";
+            }, sub (string id) {});
+        };
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+        }
+        start();
+        on_delete = sub () { throw "TEST-ERROR", "invented " + Address; };
+        try {
+            state.stopWebhook(sub (string id) {});
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ERROR", ex.err);
+        }
+        start();
+        int calls = 0;
+        code again = sub () {
+            ++calls;
+            if (stop_first) {
+                throw "TEST-ERROR", "invented " + Address;
+            }
+            throw limit, "stopped at " + Address, {"reason": 77};
+        };
+        on_delete = sub () {
+            on_delete = again;
+            if (stop_first) {
+                throw limit, "stopped at " + Address, {"reason": 77};
+            }
+            throw "TEST-ERROR", "invented " + Address;
+        };
+        try {
+            state.stopWebhook(sub (string id) {}, True, NOTHING, "trigger");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(limit, ex.err);
+            assertEq("the calling code was stopped before all webhooks were deleted; trigger: the trigger has ended, "
+                "and 2 of its webhooks are left in the infrastructure", ex.desc);
+            assertEq({"reason": 77}, ex.arg);
+        }
+        assertEq(1, calls);
+        assertEq(2, webhooks);
+    }
+
+    #! A thread that is cancelled after the last webhook was deleted: the error names none that is left
+    lastNoneLeftTest() {
+        WebhookTriggerState state();
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+        }
+        state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+            return "id-1";
+        }, sub (string id) {});
+        on_delete = sub () { throw "TEST-ERROR", "invented"; };
+        try {
+            state.stopWebhook(sub (string id) {});
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ERROR", ex.err);
+        }
+        # the next loop raises the cancellation
+        on_delete = sub () {
+            int tid = gettid();
+            defer_thread_cancel(sub () {
+                Queue done();
+                background sub () {
+                    cancel_thread(tid, "test");
+                    done.push(True);
+                }();
+                assertTrue(done.get(60s));
+            });
+        };
+        *hash<ExceptionInfo> ex;
+        try {
+            state.stopWebhook(sub (string id) {}, True, NOTHING, "trigger");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        clear_thread_cancel();
+        assertEq(0, webhooks);
+        assertEq("THREAD-CANCELLED", ex.err);
+        assertEq("the calling code was stopped", ex.desc);
+    }
+
+    #! The same for an error of the infrastructure that is not a limit
+    lastRefusedTest() {
+        WebhookTriggerState state();
+        state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+            return "id-1";
+        }, sub (string id) {});
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+        }
+        on_delete = sub () { throw "TEST-ERROR", "invented " + Address; };
+        try {
+            state.stopWebhook(sub (string id) {}, True, NOTHING, "trigger");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ERROR", ex.err);
+            assertRegex("^invented <masked>; trigger: the trigger has ended, and 1 of its webhooks is left in the "
+                "infrastructure$", ex.desc);
+        }
+        assertEq(1, webhooks);
+    }
+
+    namesTest() {
+        foreach hash<auto> row in (
+            {"answer": {"_id": "a", "id": "b"}, "id": "a"},
+            {"answer": {"_id": "", "id": "b"}, "id": "b"},
+            {"answer": {"_id": NOTHING, "id": 7}, "id": "7"},
+        ) {
+            api.answer = make_json(row.answer);
+            on_exit remove api.answer;
+            api.deleted = ();
+            DelayedObservable trigger = makeTrigger("Lemlist");
+            trigger.observersReady();
+            trigger.stopEvents();
+            assertEq((row.id,), api.deleted);
+        }
+        # a hash with a declared type that does not have the name
+        assertThrows("WEBHOOK-REGISTRATION-ERROR", \WebhookDelivery::getRegistrationId(),
+            <HttpResponseInfo>{"code": 1});
+    }
+
+    noIdTest(string service) {
+        foreach auto id in ((NOTHING, "", ".", "..", True, 1.5, ("Note-4711",), {"id": "Note-4711"})) {
+            api.id = id;
+            checkRefused(service);
+        }
+    }
+
+    errorTest() {
+        # the argument of a type error has a declared type without a status
+        hash<ExceptionInfo> error;
+        try {
+            auto value = {"id": 12};
+            string id = value.id;
+            fail(id);
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("RUNTIME-TYPE-ERROR", error.err);
+        assertFalse(error.arg.hasKey("status_code"));
+        hash<ExceptionInfo> raised = getRaised(error);
+        assertEq("RUNTIME-TYPE-ERROR", raised.err);
+        assertEq(error.desc, raised.desc);
+        assertNothing(raised.arg);
+
+        # only the status is taken from an answer
+        foreach auto arg in (
+            {"status_code": 400, "body": Address},
+            {"status": 401, "status_message": "no " + Address, "headers": {"a": 1}},
+            # a service can make the argument
+            {"status": Address, "status_code": Address, "status_message": {"url": Address}},
+            {"other": 1},
+            "text",
+            NOTHING,
+        ) {
+            try {
+                throw "TEST-ERROR", "text", arg;
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            raised = getRaised(error);
+            assertEq(arg.typeCode() != NT_HASH || arg.other || arg.status == Address ? NOTHING
+                : arg.status_code ? {"status_code": 400} : {"status": 401, "status_message": "no <masked>"},
+                raised.arg);
+        }
+
+        # the address in each form that an answer can have
+        foreach string form in ((Address, replace(Address, "/", "\\/"), encode_url(Address, True),
+                make_json({"url": Address}))) {
+            try {
+                throw "TEST-ERROR", "refused: " + form;
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            raised = getRaised(error);
+            assertEq(form == Address ? "refused: <masked>" : form =~ /^{/ ? "refused: {\"url\":\"<masked>\"}"
+                : form =~ /%/ ? Unusable
+                # the host is no secret
+                : "refused: https:\\/\\/hooks.example.invalid\\<masked>", raised.desc, form);
+        }
+
+        # the service can have made the webhook if its answer is missing or an error of its own, not if it refuses it
+        hash<string, auto> lost = {
+            "HTTP-RECEIVE-ERROR": NOTHING,
+            "SOCKET-TIMEOUT": NOTHING,
+            "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE": NOTHING,
+            "DESERIALIZATION-ERROR": NOTHING,
+            "INVALID-ENCODING": NOTHING,
+            "TEST-ERROR": {"status_code": 502},
+            "TEST-TIMEOUT": {"status_code": 408},
+            "TEST-SERVICE": {"status_code": 500},
+            # the thread waited for the answer
+            "THREAD-CANCELLED": NOTHING,
+            "PROGRAM-INTERRUPTED": NOTHING,
+            "TEST-UNUSABLE": {"status_code": 200},
+            "TEST-REFUSED": {"status_code": 400},
+            "TEST-LIMIT-REFUSED": {"status_code": 429},
+            "HTTPCLIENT-CONNECT-ERROR": NOTHING,
+            "HTTP1-CONNECT-TIMEOUT": NOTHING,
+            "QUIC-CONNECT-REFUSED": NOTHING,
+            "QOREADDRINFO-GETINFO-ERROR": NOTHING,
+            "OTHER-ERROR": NOTHING,
+        };
+        foreach hash<auto> i in (lost.pairIterator()) {
+            try {
+                throw i.key, "text", i.value;
+            } catch (hash<ExceptionInfo> ex) {
+                raised = getRaised(ex);
+            }
+            assertEq(i.key, raised.err);
+            assertEq(!(i.key =~ /REFUSED|CONNECT|ADDRINFO|OTHER/),
+                raised.desc =~ /a webhook may be left at the service/, i.key + ": " + raised.desc);
+        }
+        # without a certificate that is accepted, no request is sent
+        foreach hash<auto> i in ((
+            {"arg": {"ssl_verify_error": 18}, "sent": False},
+            {"arg": {"arg": {"arg": {"ssl_verify_error": 18}}}, "sent": False},
+            {"arg": {"arg": {"arg": {"arg": {"ssl_verify_error": 18}}}}, "sent": False},
+            # only four levels are looked at
+            {"arg": {"arg": {"arg": {"arg": {"arg": {"ssl_verify_error": 18}}}}}, "sent": True},
+            {"arg": {"ssl_verify_error": 0}, "sent": True},
+            {"arg": {"ssl_verify_error": "18"}, "sent": True},
+            {"arg": {"arg": ("ssl_verify_error",)}, "sent": True},
+            # the status of an answer goes first
+            {"arg": {"status_code": 503, "ssl_verify_error": 18}, "sent": True},
+            # the connection that was lost is another one than that whose certificate was refused
+            {"arg": {"failed_leg_error": {"err": "SOCKET-SSL-ERROR", "arg": {"ssl_verify_error": 18}}}, "sent": True},
+        )) {
+            try {
+                throw "SOCKET-SSL-ERROR", "text", i.arg;
+            } catch (hash<ExceptionInfo> ex) {
+                raised = getRaised(ex);
+            }
+            assertEq(i.sent, raised.desc =~ /a webhook may be left at the service/, sprintf("%y: %s", i.arg,
+                raised.desc));
+        }
+
+        # the code of the error, which a service can make, too
+        try {
+            throw "BAD-" + Address, "text";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("WEBHOOK-REGISTRATION-ERROR", getRaised(ex).err);
+        }
+
+        # the webhook is deleted whatever the service says
+        foreach string text in ((strmul("y", 40000), parse_hex_string("e97a").toString("UTF-8"), "text")) {
+            hash<auto> info = DataProviderWebhook::createWebhook({"method": "POST", "callback": auto sub (auto x) {}});
+            assertEq(1, webhooks);
+            try {
+                throw "TEST-ERROR", text, {"status_code": 400, "body": {"message": text}};
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    WebhookDelivery::rethrowRegistrationError(ex, (Address,), info);
+                } catch (hash<ExceptionInfo> ex0) {
+                    raised = ex0;
+                }
+            }
+            assertEq("TEST-ERROR", raised.err);
+            assertEq({"status_code": 400}, raised.arg);
+            assertEq(0, webhooks);
+        }
+    }
+
+    # the reason that the service gives is in the description, without the address and the secret
+    reasonTest() {
+        string path = regex_extract(Address, "://[^/]+(/.*)$")[0];
+        # a description that is left out does not take the reason with it, which it has, too
+        try {
+            WebhookDelivery::rethrowRegistrationError(<ExceptionInfo>{
+                "err": "INVENTED",
+                "desc": "400: topic is unknown: " + encode_url(Address, True),
+                "arg": {"body": {"message": "topic is unknown"}},
+            }, (Address,));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(Unusable + ": topic is unknown", ex.desc);
+        }
+        foreach hash<auto> i in ((
+            {"body": {"message": "too many webhooks"}, "text": "too many webhooks"},
+            {"body": {"error": "not allowed", "other": "x"}, "text": "not allowed"},
+            {"body": {"error": {"message": "not allowed", "code": 12}}, "text": "not allowed"},
+            {"body": {"message": "Validation Failed", "errors": ({"resource": "Hook", "message": "exists"}, "b", "b")},
+                "text": "Validation Failed; exists; b"},
+            {"body": {"errors": ({"detail": "bad event", "status": "400"},)}, "text": "bad event"},
+            {"body": {"Message": "two\r\nlines\0\t."}, "text": "two lines ."},
+            {"body": {"errors": map $1.toString(), xrange(1, 9)}, "text": "1; 2; 3; 4; 5"},
+            {"body": {"errors": ((((({"message": "deep"},),),),),)}},
+            {"body": {"message": ""}},
+            {"body": {"message": 12, "code": "x"}},
+            {"body": ("message", "list")},
+            # a text alone, but not a page, or data that could not be read
+            {"body": "\r\n too many webhooks\n", "text": "too many webhooks"},
+            {"body": "bad address " + Address, "text": "bad address <masked>"},
+            {"body": strmul("+", 4001), "text": Unusable},
+            {"body": binary("no ").toString("UTF-8") + parse_hex_string("e97a").toString("UTF-8"), "text": Unusable},
+            {"body": " \n<html><body>Bad Gateway</body></html>"},
+            {"body": "{\"message\": \"text\"}"},
+            {"body": "\t[\"text\"]"},
+            # the same after a byte order mark
+            {"body": "\ufeff<html><body>Bad Gateway</body></html>"},
+            {"body": "\ufeff {\"message\": \"text\"}"},
+            {"body": "\ufeff"},
+            {"body": ""},
+            {"body": " \n"},
+            {"body": binary("text")},
+            {"body": {"message": "bad address " + Address + "."}, "text": "bad address <masked>."},
+            {"body": {"message": "bad path " + path + "."}, "text": "bad path <masked>."},
+            {"body": {"message": strmul("x", 290) + " " + Address + " end"},
+                "text": strmul("x", 290) + " <masked> ..."},
+            {"body": {"message": strmul("x", 301)}, "text": strmul("x", 300) + "..."},
+            {"body": {"message": strmul("x", 300)}, "text": strmul("x", 300)},
+            # an error for each field, with the names of the fields
+            {"body": {"errors": {"url": ("is not public", "is short"), "event": "is unknown", "n": 1, "o": {"a": "b"}}},
+                "text": "url: is not public; url: is short; event: is unknown"},
+            {"body": {"errors": {"message": "bad", "url": "x"}}, "text": "bad; url: x"},
+            {"body": {"error": "invalid_token", "error_description": "it is old"}, "text": "invalid_token; it is old"},
+            {"body": {"title": "Bad Request", "detail": "no url"}, "text": "Bad Request; no url"},
+            # "title" and "detail" are fields, too, if they have only texts
+            {"body": {"errors": {"title": ("is required", "is short"), "Detail": "is long"}},
+                "text": "title: is required; title: is short; Detail: is long"},
+            {"body": {"errors": {"title": {"message": "is required"}, "url": "x"}}, "text": "is required; url: x"},
+            # each text is judged alone
+            {"body": {"message": "bad topic", "errors": (encode_url(Address, True), strmul("y", 5000), "why")},
+                "text": "bad topic; " + Unusable + "; why"},
+            # a key that is not valid in its encoding
+            {"body": {"error": "why", parse_hex_string("e97a").toString("UTF-8"): 1}, "text": "why; " + Unusable},
+            # a text that is not used: it is too long, or not valid in its encoding
+            {"body": {"message": "bad " + Address + " " + strmul("y", 40000)}, "text": Unusable},
+            {"body": {"message": strmul("+", 4001)}, "text": Unusable},
+            {"body": {"message": binary("bad " + Address + " ").toString("UTF-8")
+                + parse_hex_string("e97a").toString("UTF-8")}, "text": Unusable},
+        )) {
+            foreach string key in (("body", "deserialized_body")) {
+                hash<ExceptionInfo> error;
+                try {
+                    throw "REST-RESPONSE-ERROR", "HTTP 400 response received", {"status_code": 400, key: i.body};
+                } catch (hash<ExceptionInfo> ex) {
+                    error = ex;
+                }
+                hash<ExceptionInfo> raised = getRaised(error);
+                assertEq("HTTP 400 response received" + (i.text ? ": " + i.text : ""), raised.desc,
+                    sprintf("%s %y", key, i.body));
+                assertEq({"status_code": 400}, raised.arg);
+            }
+        }
+        # a reason that the description has already is not repeated
+        try {
+            throw "REST-RESPONSE-ERROR", "400: not allowed", {"body": {"message": "not allowed"}};
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("400: not allowed", getRaised(ex).desc);
+        }
+        try {
+            throw "REST-RESPONSE-ERROR", "400: not allowed", {"body": {"message": "not allowed", "errors": ("why",)}};
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("400: not allowed: why", getRaised(ex).desc);
+        }
+    }
+
+    # each form of a value is found, also a mixture; other text stays
+    maskTest() {
+        const string Value = "https://hooks.example.com/a-b/7f3a9c.x/ä?k=1&t=2";
+        string path = regex_extract(Value, "://[^/]+(/.*)$")[0];
+        string encoded = encode_url(Value, True);
+        assertEq("a <masked> b, c <masked> d", getMasked(sprintf("a %s b, c %s d", Value, Value), Value));
+        # the path alone, without the query, and a long part of it
+        assertEq("a <masked> b", getMasked(sprintf("a %s b", path), Value));
+        assertEq("a <masked> b", getMasked(sprintf("a %s b", path.split("?")[0]), Value));
+        assertEq("a <masked>?k=1 b", getMasked(sprintf("a %s?k=1 b", Value.split("?")[0]), Value));
+        assertEq(Unusable, getMasked("a 0123456789abcdef b", "https://hooks.example.com/w/0123456789abcdef?k=1"));
+        # only the end of a part, and one character less of it
+        assertEq(Unusable, getMasked("a wxyz-1234 b", "https://hooks.example.com/w/abcdefghwxyz1234"));
+        assertEq("a xyz-1234 b", getMasked("a xyz-1234 b", "https://hooks.example.com/w/abcdefghwxyz1234"));
+        # a value that is a part of another one, in each order
+        assertEq("a <masked> b", getMasked("a secretTAIL b", ("secret", "secretTAIL")));
+        assertEq("a <masked> b", getMasked("a secretTAIL b", ("secretTAIL", "secret")));
+        # the host is no secret
+        assertEq("a https%3a//hooks.example.com<masked> b",
+            getMasked("a " + replace(Value, "://", "%3a//") + " b", Value));
+        # another form of the value: the text is not used, unless the parts that are secret are replaced in it
+        list<string> forms = (
+            replace(Value, "/", "\\/"),
+            replace(Value, "/", "\\\\/"),
+            encoded,
+            encode_url(encoded, True),
+            encode_url(encode_url(encoded, True), True),
+            encoded.lwr(),
+            replace(replace(Value, "/", "\\u002f"), "&", "\\u0026"),
+            replace(replace(Value, "/", "\\\\u002F"), "ä", "\\u00e4"),
+            replace(Value, "7f3a", "%37f3a"),
+            replace(Value, "&", "&amp;"),
+            replace(Value, "&", "&amp;amp;"),
+            replace(Value, "/", "&#x2F;"),
+            replace(Value, "/", "&#47;"),
+            replace(Value, "/", "&amp;#x2F;"),
+            Value.upr(),
+            path.substr(1),
+            encode_url(path, True),
+            replace(path, "/", "\\/"),
+        );
+        foreach string form in (forms) {
+            # alone and beside the value itself
+            foreach string text in ((form, Value + " " + form)) {
+                string masked = getMasked(sprintf("a %s b", text), Value);
+                assertRegex("<", masked, form);
+                assertFalse(masked =~ /7f3a|f3a9c/i, form + ": " + masked);
+            }
+        }
+        assertEq(Unusable, getMasked("a " + encoded + " b", Value));
+        assertEq(Unusable, getMasked("a " + Value.upr() + " b", Value));
+        assertEq(Unusable, getMasked("a b c", "a+b c"));
+        # encoded more often than any service does
+        string often = "%2F";
+        for (int i = 0; i < 9; ++i) {
+            often = replace(often, "%", "%25");
+        }
+        assertEq(Unusable, getMasked(often, Value));
+        # a value that has no letter and no digit, and one of any length
+        assertEq("a <masked> b", getMasked("a +++ b", "+++"));
+        assertEq("a b", getMasked("a b", strmul("+", 5000)));
+        assertEq(Unusable, getMasked("a " + strmul("z", 3999) + " b", strmul("z", 3999)));
+        # a value that is not valid in its encoding
+        assertEq(Unusable, getMasked("a b", parse_hex_string("e97a").toString("UTF-8")));
+        # only the value itself: its special characters stand for themselves
+        foreach string other in (("https://hooks.example.com/a-b/7f3a9cyx/ä?k=1&t=2", "/a-b/", "a.b*c", "%2F", "/")) {
+            assertEq(other, getMasked(other, Value));
+        }
+        assertEq("x <masked> aXbbc", getMasked("x a.b*c aXbbc", "a.b*c"));
+        # a part of the address that is short, beside a long one, in each form of the address
+        foreach string address in ((
+            "https://hooks.example.com/hooks/7f3a9c12/qorus-order-created-trigger",
+            "https://hooks.example.com/api/orders-created-hook?token=7f3a9c12",
+            "https://hooks.example.com/api/orders-created-hook?token=7f3a9c",
+        )) {
+            foreach string form in ((address, encode_url(address, True), replace(address, "/", "\\/"),
+                    regex_extract(address, "://[^/]+(/.*)$")[0], address.split("/").last(), address.upr(),
+                    replace(address, "/", "&sol;"), replace(address, "/", "\\x2F"),
+                    replace(address, "/", "\\u{2F}"),
+                    replace(address, "/", "=2F"), replace(address, "/", "/<wbr>"), replace(address, "/", " / "))) {
+                string masked = getMasked(sprintf("a %s b", form), address);
+                assertFalse(masked =~ /7f3a9c/i, form + ": " + masked);
+                # and with other text of the service after it
+                masked = getMasked(sprintf("a %s, see order 12", form), address);
+                assertFalse(masked =~ /7f3a9c/i, form + ": " + masked);
+            }
+        }
+        # a value that is cut
+        const string Secret = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+        foreach string part in ((Secret.substr(0, 63), Secret.substr(1), Secret.substr(20, 8), Secret.substr(56),
+                Secret.substr(0, 8) + "...", Secret.substr(0, 30) + "<br>" + Secret.substr(30))) {
+            assertEq(Unusable, getMasked("a " + part + " b", Secret), part);
+        }
+        assertEq("a 0f1e b", getMasked("a 0f1e b", Secret));
+        # the user name and the password of an address, and a part of it that is short
+        foreach hash<auto> i in ({
+            "bad login 7f3a9c12d4e5f607": "https://qorus:7f3a9c12d4e5f607@h.example.com/webhook",
+            "no host qorus:7f3a9c12d4e5f607@h.example.com": "https://qorus:7f3a9c12d4e5f607@h.example.com",
+            "at https://a7f3a9c12:x@h.example.com:443/webhook": "https://a7f3a9c12:x@h.example.com/webhook",
+            "no token%3D7f3a9c": "https://h.example.com/api/orders?token=7f3a9c",
+            "no order-created-trigger": "https://h.example.com/w/qorus-order-created-trigger",
+            "no 7f3a9c1": "https://h.example.com/w/7f3a9c1/x",
+            "no 7f3a9c12": "https://h.example.com/w/7f3a9c12/x",
+            # what can be read as an encoded character
+            "like %7f3a9c12%": "https://h.example.com/w/7f3a9c12",
+            "at w&#x2F7f3a9c12": "https://h.example.com/w/7f3a9c12",
+            "at w&amp;#x2F7f3a9c12": "https://h.example.com/w/7f3a9c12",
+        }.pairIterator()) {
+            assertEq(Unusable, getMasked(i.key, i.value), i.key);
+        }
+        # words of a path that any text can have
+        foreach hash<auto> i in ({
+            "webhook": "https://h.example.com/webhook",
+            "a webhook on api.example.com": "https://h.example.com/webhook",
+            "no callback": "https://h.example.com/callback/",
+            "no created-trigger, order-created-t": "https://h.example.com/w/qorus-order-created-trigger",
+            "the v2 hooks API is off": "https://h.example.com/v2/hooks?token=7f3a9c12",
+            "the api hook": "https://h.example.com/api/hook",
+            "no topic order created": "https://h.example.com/orders/created?token=7f3a9c12",
+        }.pairIterator()) {
+            assertEq(i.key, getMasked(i.key, i.value), i.value);
+        }
+        # a short path is not hidden alone, as it can be any text
+        assertEq("/api: <masked>", getMasked("/api: https://example.com/api", "https://example.com/api"));
+    }
+
+    private string getMasked(string text, softlist<string> values) {
+        try {
+            throw "TEST-ERROR", text;
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                WebhookDelivery::rethrowRegistrationError(ex, (NOTHING, "", 1) + values);
+            } catch (hash<ExceptionInfo> ex0) {
+                return ex0.desc;
+            }
+        }
+        throw "TEST-ERROR", "no exception";
+    }
+
+    private hash<ExceptionInfo> getRaised(hash<ExceptionInfo> error, *hash<auto> info) {
+        try {
+            WebhookDelivery::rethrowRegistrationError(error, (Address,), info);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception";
+    }
+}

@@ -1,0 +1,223 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+
+%requires QUnit
+%requires RestClientIo
+%requires DataProvider
+%requires ProviderRepeatRequestHarness
+
+%requires SquarespaceRestClient
+%requires InsightlyDataProvider
+%requires KatanaDataProvider
+%requires SquarespaceDataProvider
+%requires OllamaDataProvider
+%requires HuggingFaceDataProvider
+
+%exec-class ProviderRepeatRequestTest
+
+class InsightlyProbe inherits InsightlyDataProvider::InsightlyDataProviderBase {
+    constructor(RestClientIo::RestClientIo client) : InsightlyDataProviderBase(client) {}
+    string getName() { return "test-Insightly"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": getName()}; }
+}
+
+class KatanaProbe inherits KatanaDataProvider::KatanaDataProviderBase {
+    constructor(RestClientIo::RestClientIo client) : KatanaDataProviderBase(client) {}
+    string getName() { return "test-Katana"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": getName()}; }
+}
+
+class SquarespaceProbe inherits SquarespaceDataProvider::SquarespaceDataProviderBase {
+    constructor(SquarespaceRestClient::SquarespaceRestClientIo client) : SquarespaceDataProviderBase(client) {}
+    string getName() { return "test-Squarespace"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": getName()}; }
+}
+
+class OllamaProbe inherits OllamaDataProvider::OllamaDataProviderCommon {
+    constructor(RestClientIo::RestClientIo client) : OllamaDataProviderCommon(client) {}
+    string getName() { return "test-Ollama"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": getName()}; }
+    probe(string method) {
+        doRestCommand(method, "/probe", method == "GET" ? NOTHING : {"name": "a"});
+    }
+}
+
+class HuggingFaceProbe inherits HuggingFaceDataProvider::HuggingFaceDataProviderCommon {
+    constructor(RestClientIo::RestClientIo client) : HuggingFaceDataProviderCommon(client) {}
+    string getName() { return "test-HuggingFace"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": getName()}; }
+    probe(string method) {
+        doRestCommand(method, "/probe", method == "GET" ? NOTHING : {"name": "a"});
+    }
+}
+
+# The provider requires a Squarespace client. Fail before sending the first request.
+class RefusedSquarespaceClient inherits SquarespaceRestClient::SquarespaceRestClientIo {
+    public { int calls = 0; }
+
+    constructor(string url) : SquarespaceRestClientIo({"url": url, "token": "test"}) {}
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        if (!calls++) {
+            throw "SOCKET-CONNECT-ERROR", "connection refused", {"request_sent": False};
+        }
+        return RestClientIo::restDoRequest(method, path, body, hdr);
+    }
+}
+
+# A later hop reports a rate limit after the original request reached its destination.
+class SubmittedClient inherits RestClientIo::RestClientIo {
+    public { int calls = 0; }
+
+    constructor(string url) : RestClientIo({"url": url, "data": "json"}) {}
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        if (!calls++) {
+            throw "REST-RESPONSE-ERROR", "rate limited after submission",
+                {"request_sent": True, "status_code": 429, "headers": {"retry-after": "1"}};
+        }
+        return RestClientIo::restDoRequest(method, path, body, hdr);
+    }
+}
+
+class ProviderRepeatRequestTest inherits QUnit::Test {
+    constructor() : Test("ProviderRepeatRequestTest", "1.0", \ARGV) {
+        addTestCase("Insightly", \insightly());
+        addTestCase("Katana", \katana());
+        addTestCase("Squarespace", \squarespace());
+        addTestCase("Ollama", \ollama());
+        addTestCase("Hugging Face", \huggingFace());
+        set_return_value(main());
+    }
+
+    private throttle(code<auto(string)> post) {
+        ScriptedLoopbackServer srv(("429", "ok"));
+        on_exit srv.stop();
+        post(srv.getUrl());
+        assertEq(("POST", "POST"), map $1.method, srv.getRequests());
+    }
+
+    private checkProvider(string name, code<auto(RestClientIo::RestClientIo)> post,
+            code<auto(RestClientIo::RestClientIo)> get, string refused_err = "SOCKET-CONNECT-ERROR",
+            bool rate_limit = True) {
+        code<auto(string)> send = sub (string url) {
+            RestClientIo::RestClientIo c({"url": url, "data": "json", "timeout": 10000});
+            on_exit c.getConnectionManager().closeAll();
+            post(c);
+        };
+        verify_provider_repeat_rules(self, name, send, sub (string url) {
+            RestClientIo::RestClientIo c({"url": url, "data": "json", "timeout": 10000});
+            on_exit c.getConnectionManager().closeAll();
+            get(c);
+        }, post, NOTHING, True, refused_err);
+        if (rate_limit) {
+            throttle(send);
+        }
+    }
+
+    private insightly() {
+        checkProvider("Insightly", sub (RestClientIo::RestClientIo c) {
+            new InsightlyProbe(c).doPost("/contacts", {"name": "a"});
+        }, sub (RestClientIo::RestClientIo c) {
+            new InsightlyProbe(c).doGet("/contacts");
+        });
+    }
+
+    private katana() {
+        checkProvider("Katana", sub (RestClientIo::RestClientIo c) {
+            new KatanaProbe(c).doPost("/items", {"name": "a"});
+        }, sub (RestClientIo::RestClientIo c) {
+            new KatanaProbe(c).doGet("/items");
+        });
+        ScriptedLoopbackServer srv(("close", "ok"));
+        on_exit srv.stop();
+        RestClientIo::RestClientIo c({"url": srv.getUrl(), "data": "json"});
+        on_exit c.getConnectionManager().closeAll();
+        bool failed = False;
+        try {
+            new KatanaProbe(c).doPatch("/items/1", {"name": "b"});
+        } catch () {
+            failed = True;
+        }
+        assertTrue(failed);
+        assertEq(("PATCH",), map $1.method, srv.getRequests());
+    }
+
+    private squarespace() {
+        code<auto(string)> post = sub (string url) {
+            SquarespaceRestClient::SquarespaceRestClientIo c({"url": url, "token": "test"});
+            on_exit c.getConnectionManager().closeAll();
+            new SquarespaceProbe(c).doPost("/products", {"name": "a"});
+        };
+        verify_provider_repeat_rules(self, "Squarespace", post, sub (string url) {
+            SquarespaceRestClient::SquarespaceRestClientIo c({"url": url, "token": "test"});
+            on_exit c.getConnectionManager().closeAll();
+            new SquarespaceProbe(c).doGet("/products");
+        }, NOTHING, sub (string url) {
+            SquarespaceRestClient::SquarespaceRestClientIo c({"url": url, "token": "test"});
+            on_exit c.getConnectionManager().closeAll();
+            new SquarespaceProbe(c).doPostOnce("/orders", {"name": "a"});
+        }, True);
+        throttle(post);
+        ScriptedLoopbackServer srv(("ok",));
+        on_exit srv.stop();
+        RefusedSquarespaceClient c(srv.getUrl());
+        on_exit c.getConnectionManager().closeAll();
+        new SquarespaceProbe(c).doPost("/products", {"name": "a"});
+        assertEq(2, c.calls);
+        assertEq(1, srv.getRequestCount());
+    }
+
+    private ollama() {
+        # Ollama retries transport errors only.
+        checkProvider("Ollama", sub (RestClientIo::RestClientIo c) {
+            new OllamaProbe(c).probe("POST");
+        }, sub (RestClientIo::RestClientIo c) {
+            new OllamaProbe(c).probe("GET");
+        }, "SOCKET-CLOSED", False);
+    }
+
+    private huggingFace() {
+        checkProvider("Hugging Face", sub (RestClientIo::RestClientIo c) {
+            new HuggingFaceProbe(c).probe("POST");
+        }, sub (RestClientIo::RestClientIo c) {
+            new HuggingFaceProbe(c).probe("GET");
+        }, "SOCKET-SSL-ERROR");
+
+        ScriptedLoopbackServer srv(("ok",));
+        on_exit srv.stop();
+        SubmittedClient c(srv.getUrl());
+        on_exit c.getConnectionManager().closeAll();
+        assertThrows("REST-RESPONSE-ERROR", sub () {
+            new HuggingFaceProbe(c).probe("POST");
+        });
+        assertEq(1, c.calls);
+        assertEq(0, srv.getRequestCount());
+    }
+}

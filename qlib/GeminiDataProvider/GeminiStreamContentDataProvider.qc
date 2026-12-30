@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore GeminiDataProvider module definition
 
-/** GeminiStreamContentDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* GeminiStreamContentDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -28,7 +28,8 @@ public namespace GeminiDataProvider {
 public const EVENT_GEMINI_STREAM = "gemini-stream-event";
 
 #! Stream content data provider (SSE streaming via DelayedObservable)
-public class GeminiStreamContentDataProvider inherits GeminiDataProviderBase, DataProvider::DelayedObservable {
+public class GeminiStreamContentDataProvider inherits GeminiDataProviderBase,
+        DataProvider::AbstractRequestStreamObservable {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -52,40 +53,12 @@ public class GeminiStreamContentDataProvider inherits GeminiDataProviderBase, Da
         const ResponseType = GeminiStreamEventDataTypeInst;
     }
 
-    private {
-        #! Stream request
-        *hash<auto> stream_req;
-
-        #! Stream connection
-        *object stream;
-
-        #! Stop flag
-        bool stop_flag;
-
-        #! Start flag
-        bool started;
-
-        #! Observers ready flag
-        bool ready;
-
-        #! Thread WaitGroup
-        WaitGroup cnt();
-
-        #! Thread lock
-        Mutex m();
-    }
-
     #! Creates the object from the REST client
     constructor(RestClientIo::RestClientIo rest) : GeminiDataProviderBase(rest) {
     }
 
     #! Creates the object from constructor options
     constructor(hash<auto> options) : GeminiDataProviderBase(options) {
-    }
-
-    #! Destroys the object
-    destructor() {
-        stop();
     }
 
     #! Returns the data provider name
@@ -147,19 +120,6 @@ public class GeminiStreamContentDataProvider inherits GeminiDataProviderBase, Da
         };
     }
 
-    #! Called when all observers have been added to the object
-    observersReady() {
-        ready = True;
-        if (stream_req && !started) {
-            start();
-        }
-    }
-
-    #! Called to stop generating events
-    stopEvents() {
-        stop();
-    }
-
     #! Returns the description of a successful request message, if any
     private *DataProvider::AbstractDataProviderType getRequestTypeImpl() {
         return RequestType;
@@ -203,89 +163,54 @@ public class GeminiStreamContentDataProvider inherits GeminiDataProviderBase, Da
             }
             req.tools = ({"file_search": {"file_search_store_names": (store,)}},);
         }
-        stream_req = GeminiBodyShape::normalizeGenerationConfig(req.model, req);
-        if (ready && !started) {
-            start();
-        }
+        setStreamRequest(GeminiBodyShape::normalizeGenerationConfig(req.model, req));
         return {
             "status": "streaming",
         };
     }
 
-    #! Starts the SSE thread
-    private start() {
-        if (started) {
+    #! Returns the event ID for errors
+    private string getStreamEventId() {
+        return EVENT_GEMINI_STREAM;
+    }
+
+    #! Raises the events of the stream
+    private streamEvents() {
+        hash<auto> req = stream_req;
+        string model = remove req.model;
+
+        *RestClientIo::RestClientIo rest_io = cast<*RestClientIo::RestClientIo>(getRestClient());
+        if (!rest_io) {
+            throw "SSE-ERROR", "streaming requires a RestClientIo-based REST client";
+        }
+        # Check if the rest client supports openStreamingConnection
+        *GeminiRestClient::GeminiRestClientIo gemini_rest = cast<*GeminiRestClient::GeminiRestClientIo>(rest_io);
+        if (!gemini_rest) {
+            throw "SSE-ERROR", "streaming requires GeminiRestClientIo";
+        }
+        object sse = gemini_rest.openStreamingConnection(model, req);
+        # a stream opened while stopping is not read
+        if (!setStream(sse)) {
             return;
         }
-        started = True;
-        cnt.add();
-        on_error cnt.done();
-        background eventLoop();
-    }
 
-    #! Stops the SSE thread
-    private stop() {
-        bool do_wait;
-        {
-            m.lock();
-            on_exit m.unlock();
-            if (!started || stop_flag) {
-                return;
-            }
-            stop_flag = True;
-            if (stream) {
-                stream.close();
-            }
-            do_wait = True;
-        }
-        if (do_wait) {
-            cnt.wait();
-        }
-    }
-
-    #! SSE event loop
-    private eventLoop() {
-        on_exit {
-            cnt.done();
-        }
-        try {
-            hash<auto> req = stream_req;
-            string model = remove req.model;
-
-            *RestClientIo::RestClientIo rest_io = cast<*RestClientIo::RestClientIo>(getRestClient());
-            if (!rest_io) {
-                throw "SSE-ERROR", "streaming requires a RestClientIo-based REST client";
-            }
-            # Check if the rest client supports openStreamingConnection
-            *GeminiRestClient::GeminiRestClientIo gemini_rest = cast<*GeminiRestClient::GeminiRestClientIo>(rest_io);
-            if (!gemini_rest) {
-                throw "SSE-ERROR", "streaming requires GeminiRestClientIo";
-            }
-            stream = gemini_rest.openStreamingConnection(model, req);
-
-            while (!stop_flag) {
-                *hash<SseMessageInfo> evt = stream.readEvent(1s);
-                if (!evt) {
-                    if (stream.isDone()) {
-                        # Stream ended (no [DONE] sentinel in Gemini API)
+        while (!stop_flag) {
+            *hash<SseMessageInfo> evt = sse.readEvent(1s);
+            if (!evt) {
+                if (sse.isDone()) {
+                    # Stream ended (no [DONE] sentinel in Gemini API); one that was closed as the events were stopped
+                    # has not
+                    if (!stop_flag) {
                         notifyObservers(EVENT_GEMINI_STREAM, {"type": "done"});
-                        break;
                     }
-                    # Timeout — server is still generating, keep polling
-                    continue;
+                    break;
                 }
-                hash<auto> payload = parseEventData(evt);
-                if (payload) {
-                    notifyObservers(EVENT_GEMINI_STREAM, payload);
-                }
+                # Timeout — server is still generating, keep polling
+                continue;
             }
-        } catch (hash<ExceptionInfo> ex) {
-            try {
-                notifyObservers(EVENT_GEMINI_STREAM, {
-                    "type": "error",
-                    "error": ex,
-                });
-            } catch (hash<ExceptionInfo> ex2) {
+            hash<auto> payload = parseEventData(evt);
+            if (payload) {
+                notifyObservers(EVENT_GEMINI_STREAM, payload);
             }
         }
     }

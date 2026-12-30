@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractDataProviderType class definition
 
-/** AbstractDataProviderType.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* AbstractDataProviderType.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -497,6 +497,12 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             constructor and by copy(); see checkChange(), freeze() and DataProviderSandboxState::takeForCallerTenant()
         */
         transient bool tenant_owned = False;
+
+        #! The build that created the type, if only that build changes it
+        /** Set by the constructor and by copy(); see checkChange() and
+            DataProviderSandboxState::runImmutableTypeBuild()
+        */
+        transient *int immutable_build;
     }
 
     private {
@@ -865,7 +871,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         Set \a allow_float_error to True to apply the same bounded rounding allowance for calculated
         floats as the \c multiple_of data type constraint. The default is False.
 
-        @since DataProvider 3.69
+        @since DataProvider 3.71
     */
     static bool isMultipleOf(auto value, auto divisor, bool allow_float_error = False) {
         if (!inlist(value.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))
@@ -1029,12 +1035,20 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         # the examples of all fields in the description have one count
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {
+            # a type described after the examples ran out can lack its example: the next alternative of a union, which
+            # has a count of its own, describes it again
+            if (Priv::exmade >= Priv::MaxDescriptionExampleValues) {
+                remove imap;
+            }
             remove Priv::exmade;
         }
-        # the types described for the description have one count
+        # the types described for the description have one count, and their descriptions are kept until it ends
         bool first_part = Priv::open_type_parts(self);
         on_exit if (first_part) {
             remove Priv::iroot;
+            remove imap;
+            remove itrunc;
+            remove union_results;
         }
         # a hashdecl that refers to itself has a new type object at each reference
         bool first_identity = Priv::open_type_identities();
@@ -1043,12 +1057,6 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         # to catch recursive fields
         string uh = Priv::get_described_identity(self);
-        # the descriptions of the fields' types are kept until the outermost description ends, as in getInfo()
-        bool toplevel = !rimap;
-        on_exit if (toplevel) {
-            remove imap;
-            remove itrunc;
-        }
         # a truncated description has the key of the description that it stands for, so that it is restored as that type
         *string unique_key = rimap{uh};
         bool recursive = exists unique_key;
@@ -1075,7 +1083,11 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         @return a description of the type
 
         @note
-        - A type whose example needs too many values is described without an example; see getExampleValue()
+        - A type whose example needs too many values is described without an example; see getExampleValue().  The
+          examples of each alternative of a union that is described itself have a limit of their own: if the examples of
+          one alternative run out, its types, fields and names are complete, and the next alternative has examples
+        - A type that several alternatives of a union refer to is described once for all of them, and equal types of a
+          @ref hashdecl "hashdecl" have the same \c unique_key in all alternatives
         - A type that refers to itself, directly or through other types, is described with its fields once on each path;
           below that, its description has \c recursive set to @ref True and the \c unique_key of the description that it
           stands for.  The types of the members of @ref hashdecl "hashdecls" are recognized by the hashdecl, so
@@ -1093,17 +1105,26 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         @since DataProvider 3.49 the number of values made for the examples in one description has a limit
         @since DataProvider 3.64 a type of a hashdecl that refers to itself can be described
         @since DataProvider 3.64 the number of type descriptions made for one description has a limit
+        @since DataProvider 3.75 the alternatives of a union share the descriptions of their types
     */
     hash<DataTypeInfo> getInfo(*bool simple) {
         # the examples of all fields in the description have one count
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {
+            # a type described after the examples ran out can lack its example: the next alternative of a union, which
+            # has a count of its own, describes it again
+            if (Priv::exmade >= Priv::MaxDescriptionExampleValues) {
+                remove imap;
+            }
             remove Priv::exmade;
         }
-        # the types described for the description have one count
+        # the types described for the description have one count, and their descriptions are kept until it ends
         bool first_part = Priv::open_type_parts(self);
         on_exit if (first_part) {
             remove Priv::iroot;
+            remove imap;
+            remove itrunc;
+            remove union_results;
         }
         # a hashdecl that refers to itself has a new type object at each reference
         bool first_identity = Priv::open_type_identities();
@@ -1125,14 +1146,10 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         # "rimap" only tracks types on the current path, so a type object reachable by more than one path (i.e. any
         # shared subtype in a type DAG) would be re-expanded at every occurrence, which is exponential in the depth
-        # of the graph.  Memoize each type's info for the duration of the traversal instead; results are shared by
-        # reference, so this bounds both the time and the memory by the number of distinct type objects
+        # of the graph.  Memoize each type's info for the duration of the outermost call instead, so also for all
+        # alternatives of a union; results are shared by reference, so this bounds both the time and the memory by the
+        # number of distinct type objects
         string ck = uh + (simple ? "-s" : "-f");
-        bool toplevel = !rimap;
-        on_exit if (toplevel) {
-            remove imap;
-            remove itrunc;
-        }
         if (*hash<DataTypeInfo> cached = imap{ck}) {
             return cached;
         }
@@ -1870,6 +1887,30 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         return DataProviderSandboxState::runOutsideTenantBuildScope(build);
     }
 
+    #! Runs a type build of a schema that every caller shares, whose types nobody changes afterwards
+    /** For the code of a tenant (see createsTenantTypes()) that asks for a type of a schema that it does not own: the
+        types and fields that the code of the schema modules (see runTenantTypeBuild()) creates in the build are not
+        shared objects, so that the build can complete them, and they belong to no tenant: only the build changes them,
+        and neither the tenant nor any other code changes them once it has ended, also with an exception.  A thread that
+        the build starts is not in it.  For any other caller, the build runs directly
+
+        @param build the build
+
+        @return the value that \a build returns
+
+        @since DataProvider 3.71
+    */
+    static auto runImmutableTypeBuild(code build) {
+        return DataProviderSandboxState::runImmutableTypeBuild(build);
+    }
+
+    #! Returns @ref True if the calling code is not in a build with runImmutableTypeBuild(), but would need one
+    /** @since DataProvider 3.71
+    */
+    static bool needsImmutableTypeBuild() {
+        return SandboxManager::isSandboxed() && DataProviderSandboxState::needsImmutableBuild();
+    }
+
     #! Returns @ref True if a tenant build scope is open on the current thread (see runTenantTypeBuild())
     /** @since DataProvider 3.15
     */
@@ -1890,6 +1931,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     copy() {
         shared_object = SandboxManager::createsSharedObjects();
         tenant_owned = False;
+        remove immutable_build;
         initTenantOwnership();
         frozen = False;
     }
@@ -1900,9 +1942,14 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     */
     private:internal initTenantOwnership() {
         # no call where no tenant build scope is open on the current thread (the cost of the common path)
-        if (Priv::_tenant_build_scope && DataProviderSandboxState::takeForCallerTenant(self)) {
-            tenant_owned = True;
-            shared_object = False;
+        if (Priv::_tenant_build_scope) {
+            if (DataProviderSandboxState::takeForCallerTenant(self)) {
+                tenant_owned = True;
+                shared_object = False;
+            } else if (*int id = DataProviderSandboxState::getImmutableBuildId()) {
+                immutable_build = id;
+                shared_object = False;
+            }
         }
     }
 
@@ -2031,17 +2078,23 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         to that tenant and is not shared: only the tenant and code that no sandbox governs can change it (qore#8966;
         see DataProviderSandboxState::takeForCallerTenant())
 
+        A type that a schema module creates in a build with runImmutableTypeBuild() is changed only by that build, and
+        by nobody once the build has ended.
+
         @param what what is changed, for the error message
 
         @throw SANDBOX-REGISTRATION-ERROR the type is shared, and the caller is restricted or acts for restricted
         code, or a sandbox with an isolation domain (or a mixed or unresolvable one) governs it and did not create the
-        type
+        type; or only the build that created the type changes it
         @throw SANDBOX-OBJECT-ACCESS-ERROR the tenant of an isolation domain owns the type, and the caller's sandbox
         does not own it
 
         @since DataProvider 3.12
     */
     checkChange(string what) {
+        if (immutable_build && !DataProviderSandboxState::isInImmutableBuild(immutable_build)) {
+            DataProviderSandboxState::refuseImmutableChange(sprintf("change the %s of data type %y", what, getName()));
+        }
         if (shared_object || SandboxManager::isSharedObject(self)) {
             if (!DataProviderSandboxState::mayChangeShared(self)) {
                 DataProviderSandboxState::refuseSharedChange(sprintf("change the %s of data type %y", what,
@@ -2052,6 +2105,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             DataProviderSandboxState::checkTenantChange(self, sprintf("change the %s of data type %y", what,
                 getName()));
         }
+    }
+
+    #! Returns @ref True if only the type build that created the type can change it (see checkChange())
+    private final bool isChangedByBuildOnly() {
+        return exists immutable_build;
     }
 
     #! Returns a "soft" type equivalent to the current type
@@ -3297,8 +3355,33 @@ thread_local hash<string, string> rimap;
 #! Memoizes type info for the duration of a single getInfo() traversal, keyed by type object identity
 /** Without this, a type object shared by multiple parents in a type DAG is re-expanded once per path, which is
     exponential in the depth of the graph
+
+    It is removed by the outermost call, with \c iroot, so that it is kept for all alternatives of a union.  A union
+    has two entries: the description that the base method makes, and the finished one (see get_finished_key())
 */
 thread_local hash<string, hash<DataTypeInfo>> imap;
+
+#! What the unions that are alternatives of other unions returned, by the identity of the union
+hashdecl UnionResults {
+    #! The names returned by getBaseTypeName()
+    hash<string, string> names = {};
+    #! The flags returned by isOrNothingType()
+    hash<string, bool> flags = {};
+    #! The hashes returned by the methods that return type names or type codes, by the method and the identity
+    hash<string, *hash<string, bool>> types = {};
+}
+
+#! The results of such unions in this thread
+/** A union asks its alternatives for its names, codes and flags; without this, a union that several unions refer to is
+    asked once on each path.  It is removed by the outermost call: a description, with \c iroot, or else the method that
+    was called for the outermost union
+*/
+thread_local *hash<UnionResults> union_results;
+
+#! The element types of such unions; removed by the outermost getElementType()
+/** Not kept for a description, as an element type can be a new object at each call, which has its own description
+*/
+thread_local *hash<string, *AbstractDataProviderType> union_elements;
 
 #! Counts cycle truncations during a getInfo() traversal, so that path-dependent results are not memoized
 thread_local int itrunc;
@@ -3345,8 +3428,8 @@ sub count_type_part() {
 #! Starts the count of the type descriptions if there is none in this thread
 /** @param type the type that is described
 
-    @return @ref True if the caller must remove \c iroot when it ends, without a call, as a call can fail at the
-    stack limit
+    @return @ref True if the caller must remove \c iroot, \c imap, \c itrunc and \c union_results when it ends, without
+    a call, as a call can fail at the stack limit
 */
 bool sub open_type_parts(AbstractDataProviderType type) {
     if (iroot) {
@@ -3355,6 +3438,101 @@ bool sub open_type_parts(AbstractDataProviderType type) {
     iwork = 0;
     iroot = type;
     return True;
+}
+
+#! Keeps the results of unions from now on if they are not kept yet in this thread
+/** @return @ref True if the caller must remove \c union_results when it ends, without a call, as a call can fail at the
+    stack limit; the outermost description removes them itself
+*/
+bool sub open_union_results() {
+    if (exists union_results) {
+        return False;
+    }
+    union_results = <UnionResults>{};
+    return !iroot;
+}
+
+#! Returns the base type name of a union that is an alternative of another union, which is asked only once
+string sub ask_union_name(AbstractDataProviderType type) {
+    # the identity is never used again for another object, also after the object has been released
+    string key = get_object_unique_hash(type);
+    if (union_results && union_results.names.hasKey(key)) {
+        return union_results.names{key};
+    }
+    string rv = type.getBaseTypeName();
+    keep_union_results();
+    union_results.names{key} = rv;
+    return rv;
+}
+
+#! Returns if a union that is an alternative of another union accepts no value; the union is asked only once
+bool sub ask_union_flag(AbstractDataProviderType type) {
+    string key = get_object_unique_hash(type);
+    if (union_results && union_results.flags.hasKey(key)) {
+        return union_results.flags{key};
+    }
+    bool rv = type.isOrNothingType();
+    keep_union_results();
+    union_results.flags{key} = rv;
+    return rv;
+}
+
+#! Returns the type names or type codes of a union that is an alternative of another union, which is asked only once
+/** @param type the alternative
+    @param method the name of the method; with \c "-simple" for the simple names of types
+
+    @return the result of the method
+*/
+*hash<string, bool> sub ask_union_types(AbstractDataProviderType type, string method) {
+    string key = method + ":" + get_object_unique_hash(type);
+    if (union_results && union_results.types.hasKey(key)) {
+        return union_results.types{key};
+    }
+    *hash<string, bool> rv;
+    switch (method) {
+        case "getDirectTypeHash": rv = type.getDirectTypeHash(); break;
+        case "getValueTypeCodes": rv = type.getValueTypeCodes(); break;
+        case "getAcceptTypeHash": rv = type.getAcceptTypeHash(); break;
+        case "getAcceptTypeHash-simple": rv = type.getAcceptTypeHash(True); break;
+        case "getReturnTypeHash": rv = type.getReturnTypeHash(); break;
+        case "getReturnTypeHash-simple": rv = type.getReturnTypeHash(True); break;
+        default: throw "TYPE-ERROR", sprintf("unknown method %y", method);
+    }
+    keep_union_results();
+    union_results.types{key} = rv;
+    return rv;
+}
+
+#! Makes the store for the results of unions again if a description that was made during a call has removed it
+sub keep_union_results() {
+    if (!exists union_results) {
+        union_results = <UnionResults>{};
+    }
+}
+
+#! Returns the element type of a union that is an alternative of another union, which is asked only once
+*AbstractDataProviderType sub ask_union_element_type(AbstractDataProviderType type) {
+    string key = get_object_unique_hash(type);
+    if (union_elements && union_elements.hasKey(key)) {
+        return union_elements{key};
+    }
+    *AbstractDataProviderType rv = type.getElementType();
+    union_elements{key} = rv;
+    return rv;
+}
+
+#! Returns the key of the finished description of a type that has more parts than the base method describes
+/** The identities of types must be open; see open_type_identities()
+
+    @param type the type that is described
+    @param simple as given to getInfo()
+
+    @return the key, or @ref nothing in a type graph description, in which such a type can be a reference
+*/
+*string sub get_finished_key(AbstractDataProviderType type, *bool simple) {
+    if (!tgraph) {
+        return get_described_identity(type) + (simple ? "-sf" : "-ff");
+    }
 }
 
 #! The base type names of the base type codes, for a type whose name is not a Qore type name

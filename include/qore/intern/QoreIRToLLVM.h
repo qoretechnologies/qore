@@ -59,6 +59,8 @@ class FunctionEntry;
 #include <llvm/TargetParser/Triple.h>
 
 class QoreIRFunction;
+class QoreListNode;
+class QoreParseListNode;
 struct QoreJITObjectLayout;
 struct QoreValueLayout;
 class QoreCallTargetCheckCache;
@@ -97,6 +99,13 @@ DLLLOCAL void qore_dbg_force_finalize_cancel(int loop, int64_t index);
 //! Returns true if the fast entry of \a variant cannot be called by a call that gives the callee a temporary argument
 //! (\a call_gives_args), which a parameter of the callee takes over (see QoreIRToLLVM.cpp)
 DLLLOCAL bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const AbstractQoreFunctionVariant* variant);
+
+//! Returns true if argument \a idx of a call must be bound, as the type of its value is not proven
+/** \a parse_args or \a args are the arguments of the call.  Every test of whether a call can pass its arguments to the
+    native code of the callee without binding them uses this rule, in the LLVM lowering and in the AOT compiler (whose
+    fusions of calls the lowering must be able to emit); see QoreIRToLLVM.cpp
+*/
+DLLLOCAL bool qore_ir_fast_entry_arg_must_bind(const QoreParseListNode* parse_args, const QoreListNode* args, int idx);
 
 //! Returns true if the standard entry of \a func, which has a fast entry, can be a call of its fast entry (qore#8304)
 /** The function's own facts: no parameter takes its argument over, which only the standard entry's body binds so
@@ -474,6 +483,17 @@ public:
         //! the functions whose exits release temporaries with calls that the size reference mode releases inline
         //! (getExitCleanupPhiInputBudget())
         size_t table_exits = 0;
+        //! The reference mode inlines catch bookkeeping and checks handlers at every try scope (#6392).
+        size_t catch_saved_max = 0;
+
+        static size_t addBound(size_t a, size_t b) {
+            return a > std::numeric_limits<size_t>::max() - b ? std::numeric_limits<size_t>::max() : a + b;
+        }
+
+        size_t savedMax() const {
+            return addBound(catch_saved_max, addBound(step_saved_max, exact_scalar_saved_max));
+        }
+
         //! the step events of a debugger made with the step-event helper
         size_t step_events = 0;
         //! the stores of a value that the local's type stores unchanged, made without the assignment coercion that
@@ -498,20 +518,18 @@ public:
 
         //! true if a reduction was made
         bool any() const {
-            return table_exits || step_events || exact_scalar_stores || !slot_saved.empty();
+            return table_exits || catch_saved_max || step_events || exact_scalar_stores || !slot_saved.empty();
         }
 
         //! adds the reductions of another lowering
         void add(const SizeReductions& r) {
             table_exits += r.table_exits;
+            catch_saved_max = addBound(catch_saved_max, r.catch_saved_max);
             step_events += r.step_events;
             exact_scalar_stores += r.exact_scalar_stores;
-            exact_scalar_saved_max = r.exact_scalar_saved_max
-                > std::numeric_limits<size_t>::max() - exact_scalar_saved_max
-                ? std::numeric_limits<size_t>::max()
-                : exact_scalar_saved_max + r.exact_scalar_saved_max;
+            exact_scalar_saved_max = addBound(exact_scalar_saved_max, r.exact_scalar_saved_max);
             step_saved_min += r.step_saved_min;
-            step_saved_max += r.step_saved_max;
+            step_saved_max = addBound(step_saved_max, r.step_saved_max);
             body_changes += r.body_changes;
             for (const auto& [name, count] : r.slot_saved) {
                 slot_saved[name] += count;
@@ -853,7 +871,12 @@ private:
     std::unordered_set<uint32_t> reserve_typed_list_outputs;
     std::unordered_map<uint32_t, BatchCalleeReturnKind> native_call_result_kinds;
     std::unordered_set<uint32_t> direct_typed_list_read_sources;
+    //! the lists of typed foreach statements that a local variable keeps for the whole loop: the statement takes no
+    //! reference of its own, and a copy that it takes of a list that weak references designate stays in its cleanup
+    //! slot
     std::unordered_set<uint32_t> elided_typed_foreach_refself_values;
+    //! the boxed values that a store need not check if their facts say so; see qore_ir_find_checked_values()
+    std::unordered_set<uint32_t> store_checked_values;
     std::unordered_set<uint32_t> reusable_hashdecl_literal_values;
     // Single-use declaration initializers that can construct the target
     // container representation directly.
@@ -1650,8 +1673,8 @@ private:
     size_t exit_phi_inputs = 0;
     //! exact scalar stores skipped in the function currently being lowered (qore#8143)
     size_t fn_exact_scalar_stores = 0;
-    //! in size_reference_mode: the conditional branches of the exception checks of the coercions of exact scalar
-    //! stores that the lowered code leaves out (qore#8143), whose successor 0 is the exception edge and successor 1
+    //! in size_reference_mode: the branches of the omitted exact scalar coercion checks (qore#8143) and pending
+    //! handler checks (#6392), whose successor 0 is the exception or handler edge and successor 1
     //! the code after the check (see getBigFunctionBlockCount())
     std::vector<llvm::WeakVH> ref_only_exception_checks;
     //! true while the exception check of a coercion that only the size reference mode makes is emitted (qore#8143)
@@ -1919,13 +1942,13 @@ private:
     //! read and the call, so only an exception edge or an exit releases them, not the end of the statement
     std::unordered_set<llvm::Value*> call_return_cleanup_allocas;
     //! The slots of the reads through references, and of the lists and hashes of weak references, of the variables of
-    //! foreach loops (see loadLocalCacheValue()) and of borrowed list elements (ListGetValueNoRef), which hold a value
-    //! only if element_read_held_flag is set: the end of a statement releases them behind one test of the flag
-    //! (emitDiscardTemps())
+    //! foreach loops (see loadLocalCacheValue()), of borrowed list elements (ListGetValueNoRef) and of the copies of
+    //! the lists of loops (see captureHeldLoopList()), which hold a value only if element_read_held_flag is set: the
+    //! end of a statement releases them behind one test of the flag (emitDiscardTemps())
     std::unordered_set<llvm::Value*> rarely_held_cleanup_allocas;
-    //! The flag of the frame that qore_rt_read_element_local_held() and qore_rt_list_get_value_noref_held() set when
-    //! they give one of rarely_held_cleanup_allocas a value; it is never cleared, or nullptr if the function has no
-    //! such read
+    //! The flag of the frame that qore_rt_read_element_local_held() and qore_rt_list_get_value_noref_held(), and
+    //! the copy of the list of a loop, set when they give one of rarely_held_cleanup_allocas a value; it is never
+    //! cleared, or nullptr if the function has no such read
     llvm::AllocaInst* element_read_held_flag = nullptr;
     //! Creates a slot of rarely_held_cleanup_allocas in the function's entry block, and element_read_held_flag if there
     //! is none yet
@@ -2827,7 +2850,35 @@ private:
             const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args);
     //! true if no argument of a call needs the NOTHING check of fastEntryArgumentNeedsNothingGuard() and one needs
     //! the live-value check of fastEntryArgumentNeedsLiveGuard(), which emitFastEntryLiveGuards() emits
-    bool fastEntryArgsNeedOnlyLiveGuards(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids) const;
+    /** \a checks: the checks of the call's arguments, if any; an argument whose type is checked needs no other check */
+    bool fastEntryArgsNeedOnlyLiveGuards(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids,
+            const std::vector<uint8_t>* checks = nullptr) const;
+    //! returns an i1 that is true if the NaN-boxed \a value is a string, held in the value or in a node; false in code
+    //! that does not know the layout of nodes
+    llvm::Value* emitIsStringTest(llvm::Module& module, llvm::Value* value);
+    //! returns an i1 that is true if the NaN-boxed argument \a boxed has the type of \a check
+    //! (QoreValueTypeCheckFlags in QoreIRToLLVM.cpp), so that its parameter takes it as it is
+    llvm::Value* emitFastEntryValueTypeCheck(llvm::Module& module, llvm::Value* boxed, uint8_t check);
+    //! Emits a call of a fast entry whose arguments have the checks of \a method_call_checks
+    /** Without a check, it is the call of \a emit_fast alone; else \a emit_bound emits the call that binds the
+        arguments, for a value that does not pass, and its result is converted to the return kind of the fast entry;
+        returns nullptr if \a emit_fast does
+    */
+    llvm::Value* emitTypeCheckedCall(const BatchCalleeInfo& callee_info, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
+            llvm::Module& module, const std::function<llvm::Value*()>& emit_fast,
+            const std::function<llvm::Value*()>& emit_bound);
+    //! Returns the facts of the arguments of the call \a inst from \a arg_start that are native values
+    //! (getLoweredNativeOperandFacts()); valid until the next call
+    const std::vector<QoreIRValueFacts>* callOperandFacts(const QoreIRInstruction* inst, int arg_start) const;
+    //! The vector of callOperandFacts(): a member, so that the frames of the lowering functions do not grow
+    mutable std::vector<QoreIRValueFacts> call_operand_facts;
+    //! The checks of the types of the arguments of the method call being lowered
+    /** Set by the last rule that decides whether the call takes a fast entry
+        (qore_ir_fast_entry_operands_need_no_binding(), jitMethodFastEntry(), jitStaticMethodFastEntry()) and read by
+        the emission of the same call (emitFastEntryDateKindGuards()); empty if the call needs none
+    */
+    mutable std::vector<uint8_t> method_call_checks;
     llvm::Value* emitFastEntryDateKindGuards(llvm::Module& module, llvm::Value* can_use_fast_entry,
             const std::vector<uint8_t>& date_kind_guards, const std::vector<llvm::Value*>& raw_args,
             const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args);
@@ -2897,6 +2948,14 @@ private:
             const std::vector<llvm::Value*>& native_args, llvm::Module& module,
             const QoreIRStringConsumerCallInstruction* fused_call = nullptr,
             llvm::Function* fallback_fn = nullptr);
+
+    //! Returns false with \a error set if a native parameter of the string producer \a info would get a boxed value
+    /** A call that is fused with the use of its result has no bound path and no checks of its arguments, and the
+        producer's body summary uses an operand of a native parameter as it is.  The calls are fused only if these
+        operands are native values, so a boxed one is an internal error.
+    */
+    bool checkFusedStringOperands(const BatchCalleeInfo& info, const std::vector<uint32_t>& raw_arg_ids, int nargs,
+            std::string& error) const;
 
     //! Emit an imported string producer directly into a supported consumer.
     llvm::Value* emitAOTStringProducerConsumer(const BatchCalleeInfo& info,
@@ -2997,6 +3056,19 @@ private:
     //! true if an argument of a call, given as IR operands, needs the check of fastEntryArgumentNeedsLiveGuard()
     bool fastEntryOperandsNeedLiveGuard(const BatchCalleeInfo& info, const std::vector<QoreIRValue>& operands,
             int arg_start, int nargs) const;
+    //! true if a call can be replaced by code that uses its arguments as they are and checks none of them
+    /** For every shortcut that takes the place of a call and emits no check of its own (the summary of a method's body,
+        a member that is set and returned, the native code of a closure): the arguments need no binding
+        (qore_ir_fast_entry_operands_need_no_binding(), which proves the type of an argument, not that it has a value),
+        and none needs the check for NOTHING or for a value that is not live.  Otherwise the ordinary call is made,
+        which binds the arguments.  Only a call that emits the checks uses the rule for the binding alone.
+
+        @param info the facts of the callee's parameters; if nullptr or without them, they are taken from its signature
+        @param lowered_facts see qore_ir_fast_entry_operands_need_no_binding()
+    */
+    bool shortcutTakesArguments(const BatchCalleeInfo* info, const AbstractQoreFunctionVariant* variant,
+            const QoreValue& expr, const std::vector<QoreIRValue>& operands, int arg_start, int nargs,
+            bool call_gives_args, const std::vector<QoreIRValueFacts>* lowered_facts = nullptr) const;
     BatchCalleeParamKind getFastEntryArgKind(const void* key) const;
     llvm::Value* getFastEntryCallArgument(const BatchCalleeInfo& info,
             unsigned index, const std::vector<llvm::Value*>& raw_args,
@@ -3065,8 +3137,9 @@ private:
     llvm::Value* emitFastEntryNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index,
         llvm::Value* boxed);
 
+    //! \a checks: the checks of the call's arguments, if any; an argument whose type is checked needs no other check
     bool fastEntryNativeArgsNeedNothingGuard(const BatchCalleeInfo& info,
-            const std::vector<uint32_t>& raw_arg_ids) const;
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<uint8_t>* checks = nullptr) const;
     llvm::Constant* getNothingReturnValue() const;
     //! Emits the declared return type's conversion of a returned value, or of a missing return value when
     //! @p boxed is null, and returns the converted NaN-boxed value; the result is released by invoke cleanup
@@ -3350,12 +3423,29 @@ private:
     //! returns \a owned, or a copy of its own if it is a weakly shared list or hash (qore#7342): the tag, the node type
     //! and the flags of the container are tested inline, and the copy is made out of line; \a current is the storage
     //! of the local that a store gives \a owned, if any: the container that it holds already gets no new holder (a +=
-    //! changed it in place, qore#7421)
+    //! changed it in place, qore#7421); with \a view, a container that was ever pinned is copied, too (see
+    //! emitWeakSharedTest(), qore#9670)
     llvm::Value* emitWeakShareCheck(llvm::Module& module, llvm::Function* func, llvm::Value* owned,
-            llvm::Value* xsink, llvm::Value* current = nullptr);
+            llvm::Value* xsink, llvm::Value* current = nullptr, bool view = false);
+    //! returns true if something holds the list \a id, the source of an indexed loop, until the loop has ended, so that
+    //! the loop needs no reference of its own to it (see QoreIROpcode::CopyCallArg, qore#9670)
+    bool loopSourceStaysHeld(uint32_t id) const;
+    //! gives the value \a result_id the list that an indexed loop over \a source walks: \a source itself, which
+    //! something holds until the loop has ended (loopSourceStaysHeld()), or a copy in a cleanup slot of its own if weak
+    //! references designate it
+    void captureHeldLoopList(llvm::Value* source, uint32_t result_id, llvm::Module& module, llvm::Function* func,
+            llvm::Value* xsink);
+    //! returns the list whose storage a loop made of one instruction reads inline: \a source itself, which something
+    //! holds until the instruction has ended, or a copy if weak references designate it (qore#9670)
+    /** @param slot set to the cleanup slot of the copy, which releases it when the statement or the frame ends
+    */
+    llvm::Value* captureListForRead(llvm::Value* source, llvm::Module& module, llvm::Function* func,
+            llvm::Value* xsink, llvm::AllocaInst*& slot);
     //! returns an i1 that is true if \a value is a weakly shared list or hash (the test of emitWeakShareCheck(), without
-    //! the reference count), which a store may have copied (qore#7342)
-    llvm::Value* emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value);
+    //! the reference count), which a store may have copied (qore#7342); with \a view, if it is a list or hash that weak
+    //! references designate or that was ever pinned, which a reader that needs a container that does not change copies
+    //! (qore_stable_view_needs_copy(), qore#9670)
+    llvm::Value* emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value, bool view = false);
     //! returns an i1 that is false if \a value is a deleted object or a list or hash freed under a weak reference (the
     //! test of qore_rt_value_is_live(), qore#7760), made inline with the layout of the libqore that runs the code
     //! (qore#7850; see emitWithValueLayout())
@@ -3625,6 +3715,7 @@ private:
     //! Branches to a new block that runs only when handlers were registered after \a saved_count, and continues there
     /** @return the block where the code continues after the handlers; endPendingHandlerRun() branches to it */
     llvm::BasicBlock* beginPendingHandlerRun(llvm::Module& module, llvm::Value* saved_count);
+    void accountForOmittedHandlerCheck();
 
     //! Ends the block started by beginPendingHandlerRun() and continues in \a done_bb
     void endPendingHandlerRun(llvm::BasicBlock* done_bb);
@@ -3655,6 +3746,9 @@ private:
     // Update specialized runtime catch-scope state around CatchException,
     // CatchCleanup, and Rethrow lowering.
     void emitCatchScopeEnter(llvm::Module& module);
+
+    //! Leaves the catch scopes above depth, inline only in the size reference mode
+    void emitCatchUnwindTo(llvm::Module& module, llvm::Value* depth);
     //! Closes the catch blocks of the frame that are still open on an exception exit of the frame (#5968)
     void emitExceptionExitCatchUnwind(llvm::Module& module);
     void emitCatchScopeExit(unsigned count);
@@ -4774,6 +4868,18 @@ private:
     */
     DLLLOCAL void getLoweredNativeOperandFacts(const QoreIRInstruction* inst, int arg_start,
             std::vector<QoreIRValueFacts>& facts) const;
+
+    //! Returns the facts of a value if its type is known, or nullptr
+    /** A store or return leaves out its check or conversion only because of these facts.  The type is known if the
+        generated code made or checked the value (store_checked_values), or if the value is held in its native
+        representation: as a double, a bool, or an \c i64 that is not recorded as NaN-boxed (nanboxed_values), which
+        boxValue() and the stores box as an int.  A native value that was read from a list (native_boxed_sources) is not
+        known: boxValue() gives the element itself, whose type is not checked.
+
+        @param value the value
+        @param native_facts set to the facts of a native value whose facts in the IR do not describe it as one
+    */
+    DLLLOCAL const QoreIRValueFacts* getKnownValueFacts(QoreIRValue value, QoreIRValueFacts& native_facts) const;
 
     //! Emits the call of \a inst through a call-reference entry with no argument or one native argument, if it has
     //! that shape (qore#5578)

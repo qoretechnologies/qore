@@ -18,6 +18,8 @@ const Methods = (
     ("FtpPoller::FtpPoller", "isFatal()", "bool", "int isFatal()"),
     ("DataProvider::Observable", "hasObservers()", "bool", "int hasObservers()"),
     ("DataProvider::Observable", "getObserverCount()", "int", "string getObserverCount()"),
+    ("DataProvider::Observable", "hasListeners(*DataProvider::Observer except)", "bool",
+        "int hasListeners(*DataProvider::Observer except)"),
     ("HttpServer::AbstractStreamRequest", "getContext()", "hash<auto>", "string getContext()"),
     ("HttpServer::AbstractStreamRequest", "getHeaders()", "hash<auto>", "string getHeaders()"),
     ("HttpServer::AbstractStreamRequest", "getBody()", "auto", "string getBody()"),

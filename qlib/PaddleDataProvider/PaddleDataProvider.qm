@@ -30,7 +30,7 @@
 
 %requires Logger >= 1.12
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.74
 %requires(reexport) RestSchemaActions >= 1.12
 %requires PaddleRestClient
 %requires RestClientIo
@@ -40,7 +40,7 @@
 module PaddleDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.9";
     desc = "user module providing a data provider API for Paddle";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -173,6 +173,30 @@ module PaddleDataProvider {
 /** @page paddledataproviderrelnotes Release Notes
 
 
+    @section paddledataproviderv1_9 PaddleDataProvider v1.9
+    - a trigger that is stopped or deleted during its start deletes its notification destination at Paddle
+    - a delivery that comes while the trigger is stopped has no event, and starting a trigger that is active does
+      nothing
+    - a trigger does not start if the answer to the registration has no ID that can be used; the error has the reason
+      that Paddle gives, without the address of the webhook and the login, and does not name the event any more
+    - a delivery that comes before Paddle's answer with the signing secret is refused with an error, so that Paddle
+      sends it again; before, it was dropped, and its event was lost
+    - for classes that inherit @ref PaddleDataProvider::PaddleBaseEventDataProvider "PaddleBaseEventDataProvider":
+      \c handleWebhookEvent() and \c verifyAndParse() have the signing secret as their second argument, the members
+      \c webhook_info, \c notification_setting_id and \c webhook_secret are replaced by \c state, and
+      \c registerNotificationSetting(), \c getRawBody() and \c getSignatureHeader() are gone;
+      \c stopEventsIntern() has the argument \c last, with which the destructor calls it
+    - a delivery with two signature headers has no event: it is dropped with a line in the log
+
+    @section paddledataproviderv1_8 PaddleDataProvider v1.8
+    - the record table \c transactions can be searched: it asks for at most 30 records in a page, the maximum of Paddle's
+      transaction listing; before, it asked for 200, as the other tables do, and each search was refused before a request
+      was sent
+
+    @section paddledataproviderv1_7 PaddleDataProvider v1.7
+    - a delivery whose signed time is not a number of seconds is refused with a line in the log; before, a number that
+      was too long raised an exception
+
     @section paddledataproviderv1_6 PaddleDataProvider v1.6
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
       (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
@@ -183,8 +207,8 @@ module PaddleDataProvider {
     - an automation with one of these triggers that is already deployed starts to run when the server supports this; it
       does not get the events of the time before
     - the signature of a refused delivery is no longer in the log
-    - the log tells when a delivery was signed whose signature did not verify, as one whose time is more than five minutes
-      from that of the server is refused too
+    - the log tells when a delivery was signed whose signature did not verify, as one whose time is more than five
+      minutes from that of the server is refused too
 
     @section paddledataproviderv1_4 PaddleDataProvider v1.4
     - an update or a delete in a record table compares each record found with the whole condition before anything is
@@ -263,9 +287,10 @@ module PaddleDataProvider {
 
     @section paddledataprovider_pagination Paging Through a Listing
 
-    A listing returns at most 200 records.  <tt>meta.pagination.has_more</tt> says whether another page
-    exists, and <tt>meta.pagination.next</tt> is the URL of that page, with its \c after cursor already set -
-    pass that cursor to the same action's \c after option to continue.
+    A listing returns at most 200 records, and that of transactions at most 30.
+    <tt>meta.pagination.has_more</tt> says whether another page exists, and <tt>meta.pagination.next</tt> is the
+    URL of that page, with its \c after cursor already set - pass that cursor to the same action's \c after
+    option to continue.
 
     \c next is returned even on the last page, so paging on its presence never terminates; page on
     \c has_more.

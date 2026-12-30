@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore SalesforceRestDataProvider module definition
 
-/** SalesforceRestDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* SalesforceRestDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -252,7 +252,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
                         return api.restDoRequest(method, path, body, hdr);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(method, ex, \retries)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex, path), ex.arg;
@@ -305,9 +305,10 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
     }
 
     #! Returns True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retry(string method, hash<ExceptionInfo> ex, reference<int> retries) {
         # nothing is retried while retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
-        if (DataProviderRetryUtil::retriesSuppressed()) {
+        if (DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         # retry on I/O errors

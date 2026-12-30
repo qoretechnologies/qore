@@ -203,6 +203,38 @@ class ClosingCaptureClient inherits WebSocketClient {
     }
 }
 
+#! Subclass that cannot read the close code again after the close handshake; it keeps the warnings that it logs
+class FailingCaptureClient inherits ClosingCaptureClient {
+    public {
+        #! what the client logs with a level of WARN
+        Queue warnings();
+        #! if set, the logger fails too
+        bool failing_logger = False;
+    }
+
+    private {
+        int captures = 0;
+    }
+
+    constructor(code cb, hash<auto> opts) : ClosingCaptureClient(cb, opts) {
+    }
+
+    private captureCloseInfoUnlocked(reference<hash<WscAsyncIoResources>> res, bool update_client) {
+        # the first time when the connection is taken, before the close handshake
+        if (captures++) {
+            throw "CAPTURE-ERROR", "not in the log";
+        }
+        ClosingCaptureClient::captureCloseInfoUnlocked(\res, update_client);
+    }
+
+    private logWarn(string fmt) {
+        warnings.push(vsprintf(fmt, argv));
+        if (failing_logger) {
+            throw "LOGGER-ERROR", "the logger fails";
+        }
+    }
+}
+
 #! Observer capturing EVENT_WS_CLOSED events from WebSocketClientWithSerialization
 class CloseEventObserver inherits Observer {
     public {
@@ -233,6 +265,8 @@ public class WebSocketClientDisconnectCloseCodeTest inherits QUnit::Test {
                 \testDisconnectTimeoutCloseCode(), ver);
             addTestCase(sprintf("HTTP/%s: EVENT_WS_CLOSED carries close_code after disconnect()", ver),
                 \testObserverCloseCodeOnDisconnect(), ver);
+            addTestCase(sprintf("HTTP/%s: a close code that cannot be read is logged", ver),
+                \testFailingCapture(), ver);
         }
         set_return_value(main());
     }
@@ -338,6 +372,30 @@ public class WebSocketClientDisconnectCloseCodeTest inherits QUnit::Test {
 
         assertEq(WSCC_GoingAway, wsc.getCloseCode(), "post-disconnect getCloseCode() is 1001 on HTTP/" + ver);
         assertEq(ServerCloseReason, wsc.getCloseReason(), "post-disconnect getCloseReason() matches on HTTP/" + ver);
+    }
+
+    #! The error of a subclass that reads the close code is logged once, and the end of the connection is reported
+    testFailingCapture(string ver) {
+        foreach bool failing_logger in ((False, True)) {
+            string label = sprintf("HTTP/%s, failing logger: %y", ver, failing_logger);
+            string url = sprintf("wss://127.0.0.1:%d", port);
+            Queue ended();
+            FailingCaptureClient wsc(sub (*data msg) {
+                if (!exists msg) {
+                    ended.push(True);
+                }
+            }, makeClientOpts(ver, url));
+            wsc.failing_logger = failing_logger;
+            wsc.connect();
+            handler.registered_queue.get(HangGuard);
+            wsc.disconnect(WSCC_NormalClosure);
+            assertTrue(ended.get(HangGuard), label + ": the end is reported");
+            assertFalse(wsc.isOpen(), label);
+            string text = wsc.warnings.get(HangGuard);
+            assertRegex("could not be read after the close handshake \\(CAPTURE-ERROR\\)", text, label);
+            assertFalse(text.find("not in the log") >= 0, label + ": without the description");
+            assertTrue(wsc.warnings.empty(), label + ": logged once");
+        }
     }
 
     #! Client initiates disconnect(WSCC_GoingAway): server echoes 1001; closing callback and post-disconnect

@@ -88,6 +88,31 @@ public class KeapCompaniesDataProvider inherits KeapDataProviderBase {
             },
         };
 
+        #! How the list is asked for and read
+        /** @since KeapDataProvider 1.7
+        */
+        const ListInfo = <KeapListInfo>{
+            "name": "companies",
+            "id_option": "company_id",
+            "filters": {
+                "company_name": <KeapFilterInfo>{"name": "company_name", "fields": ("company_name",)},
+            },
+            "orders": {
+                "company_name": "name",
+                "email_address": "email",
+                "date_created": "create_time",
+            },
+            "default_order": "create_time",
+            # the fields that Keap leaves out otherwise
+            "fields": (
+                "id", "company_name", "website", "email_address", "phone_number", "fax_number", "address", "notes",
+                "custom_fields", "create_time", "update_time",
+            ),
+            "record_fields": (
+                "website", "email_address", "phone_number", "fax_number", "address", "notes", "custom_fields",
+            ),
+        };
+
         #! Child provider map
         const ChildMap = {
             "create": Class::forName("KeapCreateCompanyDataProvider"),
@@ -132,32 +157,7 @@ public class KeapCompaniesDataProvider inherits KeapDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        if (exists search_options.limit && search_options.limit == 0) {
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
-        }
-        # If company_id provided, get single record
-        if (search_options.company_id) {
-            hash<auto> result = doGet("companies/" + search_options.company_id);
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
-                where_cond, search_options);
-        }
-
-        # Build query params
-        hash<auto> params;
-        if (search_options.company_name) {
-            params.company_name = search_options.company_name;
-        }
-        if (search_options.order_by) {
-            params.order_by = search_options.order_by;
-        }
-        if (search_options.order_direction) {
-            params.order_direction = search_options.order_direction;
-        }
-
-        list<hash<auto>> all_records = fetchAllPages("companies", "companies", params,
-            AbstractDataProvider::getFetchLimit(where_cond, search_options), NOTHING, where_cond, search_options);
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
-            search_options);
+        return searchList(ListInfo, ListInfo.name, where_cond, search_options);
     }
 
     #! Returns static provider info

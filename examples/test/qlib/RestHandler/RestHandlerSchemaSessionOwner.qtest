@@ -1,0 +1,216 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  The thread of a persistent session is that of the code that opened it (see RestHandlerPersistentSessionOwner.qtest).
+    Here the handler has a schema validator with a base path: a Swagger 2.0 and an OpenAPI 3 schema.  A request that the
+    schema accepts runs on the session's thread if the class of its path is of the session's owner, and on a thread of its
+    own if not; a request that the schema refuses gets an error, and the session continues.
+*/
+
+%modern
+%allow-weak-references
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestSchemaValidator
+%requires RestHandler
+%requires Swagger
+%requires OpenApi3
+%requires json
+
+%exec-class RestHandlerSchemaSessionOwnerTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the limit of the first requests, which take the code into use before the test cases
+const FirstUseLimit = 300s;
+
+#! The operation of each path; the query argument "count" must be an integer
+const SwaggerOperation = '{"get": {"produces": ["application/json"], "parameters": [
+    {"name": "action", "in": "query", "type": "string"},
+    {"name": "count", "in": "query", "type": "integer"}],
+    "responses": {"200": {"description": "the answer", "schema": {"type": "string"}}}}}';
+
+const SwaggerDoc = '{"swagger": "2.0", "info": {"title": "sessions", "version": "1"}, "basePath": "/v1",
+    "paths": {"/a": ' + SwaggerOperation + ', "/a2": ' + SwaggerOperation + ', "/b": ' + SwaggerOperation + '}}';
+
+const OpenApiOperation = '{"get": {"parameters": [
+    {"name": "action", "in": "query", "schema": {"type": "string"}},
+    {"name": "count", "in": "query", "schema": {"type": "integer"}}],
+    "responses": {"200": {"description": "the answer",
+        "content": {"application/json": {"schema": {"type": "string"}}}}}}}';
+
+const OpenApiDoc = '{"openapi": "3.0.0", "info": {"title": "sessions", "version": "1"},
+    "servers": [{"url": "http://127.0.0.1/v1"}],
+    "paths": {"/a": ' + OpenApiOperation + ', "/a2": ' + OpenApiOperation + ', "/b": ' + OpenApiOperation + '}}';
+
+#! The host's REST handler
+class SchemaRestHandler inherits RestHandler {
+    public {
+        #! the thread of each close notification
+        Queue closed();
+    }
+
+    constructor(AbstractRestSchemaValidator validator) : RestHandler(NOTHING, validator) {
+        # the handler hands its requests to code that is not trusted
+        setHandlerSocketView();
+    }
+
+    removeRootPath(reference<string> path) {
+        path =~ s/^\/?rest\///;
+    }
+}
+
+#! The calls that the test gives to the REST classes, for the handler that serves them
+/** The handler is held weakly, as it holds the classes with these calls
+*/
+class Api {
+    private {
+        SchemaRestHandler handler;
+    }
+
+    constructor(SchemaRestHandler handler) {
+        self.handler := handler;
+    }
+
+    hash<string, code> get() {
+        return {
+            "persist": sub () { persist(); },
+            "stop": sub () { handler.setPersistent(False); },
+            "persistent": bool sub () { return handler.isPersistent(); },
+        };
+    }
+
+    private persist() {
+        Queue q = handler.closed;
+        handler.notifyClosed(sub () { q.push(gettid()); });
+        handler.setPersistent(True);
+    }
+}
+
+class RestHandlerSchemaSessionOwnerTest inherits QUnit::Test {
+    private {
+        #! the Programs of the owners, which are never deleted
+        Program pa;
+        Program pb;
+    }
+
+    constructor() : Test("RestHandlerSchemaSessionOwner", "1.0", \ARGV) {
+        string source = ReadOnlyFile::readTextFile(get_script_dir() + "RestHandlerPersistentSessionOwner.q");
+        pa = owner(source, "owner-a");
+        pb = owner(source, "owner-b");
+
+        addTestCase("a Swagger schema", \swaggerTest());
+        addTestCase("an OpenAPI 3 schema", \openApiTest());
+
+        # the threads of a server can still release objects of the owners' classes when its test case has ended, and no
+        # Program may be deleted before them: exit() ends the process without deleting the Programs
+        int rc = 1;
+        try {
+            rc = main();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+        }
+        flush();
+        exit(rc);
+    }
+
+    #! returns the Program of an owner, which a sandbox governs
+    private Program owner(string source, string name) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.parse(source, name);
+        p.setSandboxManager(new SandboxManager());
+        return p;
+    }
+
+    swaggerTest() {
+        SwaggerSchema schema = SwaggerLoader::fromString(SwaggerDoc, True);
+        sessionTest(schema);
+    }
+
+    openApiTest() {
+        OpenApi3Schema schema = OpenApi3Loader::fromString(OpenApiDoc, True);
+        sessionTest(schema);
+    }
+
+    private sessionTest(AbstractRestSchemaValidator schema) {
+        assertEq("/v1", schema.getBasePath(), "the base path of the schema");
+        SchemaRestHandler handler(schema);
+        Api api(handler);
+        hash<string, code> calls = api.get();
+        handler.addClass(pa.callFunction("make_class", "a", calls));
+        handler.addClass(pa.callFunction("make_class", "a2", calls));
+        handler.addClass(pb.callFunction("make_class", "b", calls));
+
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("rest", "/rest", NOTHING, handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        # not checked: takes the code of the server, the client and the schema into use
+        {
+            HTTPClient first = client(port, FirstUseLimit);
+            on_exit first.disconnect();
+            first.send(NOTHING, "GET", "/rest/v1/b");
+        }
+
+        HTTPClient c = client(port);
+        on_exit c.disconnect();
+        auto r = get(c, "a?action=begin");
+        int tid = r[1];
+        assertEq(("a", True), (r[0], r[2]), "the class makes the connection persistent");
+
+        # accepted
+        r = get(c, "a2?count=1");
+        assertEq(("a2", tid, True), (r[0], r[1], r[2]), "accepted: a class of the owner runs in the session");
+        r = get(c, "b?count=1");
+        assertEq("b", r[0], "accepted: the class of another owner answers");
+        assertNeq(tid, r[1], "accepted: it runs on a thread of its own");
+        assertFalse(r[2], "accepted: and has no persistence there");
+
+        # refused
+        refused(c, "a2?count=text", "a class of the owner");
+        refused(c, "b?count=text", "the class of another owner");
+        refused(c, "none", "a path that the schema does not have");
+
+        r = get(c, "a");
+        assertEq(("a", tid, True), (r[0], r[1], r[2]), "the session continues on its thread");
+        assertEq(0, handler.closed.size(), "the session has not ended");
+        c.disconnect();
+        assertEq(tid, handler.closed.get(HangGuard), "the session ends with its connection, on its thread");
+    }
+
+    private HTTPClient client(int port, date limit = HangGuard) {
+        hash<auto> opts = {};
+        opts.url = "http://127.0.0.1:" + port;
+        opts.timeout = limit;
+        opts.headers.Accept = "application/json";
+        return new HTTPClient(opts);
+    }
+
+    #! returns the name, the thread and the persistence of the class that answered the request
+    private list<auto> get(HTTPClient c, string path) {
+        hash<auto> r = c.send(NOTHING, "GET", "/rest/v1/" + path);
+        assertEq(200, r.status_code, path + ": the request is answered");
+        *list<*string> l = (r.body =~ x/([a-z0-9]+) ([0-9]+) (True|False)/);
+        return l ? (l[0], l[1].toInt(), l[2] == "True") : (r.body,);
+    }
+
+    #! no class answers a request that the schema refuses
+    private refused(HTTPClient c, string path, string label) {
+        hash<auto> info = {};
+        try {
+            c.send(NOTHING, "GET", "/rest/v1/" + path, NOTHING, False, \info);
+            fail("refused: " + label);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, "refused: " + label);
+            assertEq(4, ex.arg.status_code / 100, "refused, the status: " + label);
+        }
+    }
+}

@@ -2,7 +2,7 @@
 #! Qore ValueCheckBudget class definition
 
 
-/** ValueCheckBudget.qc Copyright 2026 Qore Technologies, s.r.o.
+/* ValueCheckBudget.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -193,7 +193,10 @@ public final class ValueCheckAccess {
     }
 
     #! Returns @ref True if an error of an alternative means that the check was ended, and must be raised again
-    /** @param err the code of the error
+    /** Other errors mean that the check of an alternative itself failed, and must be raised again as well; see
+        @ref AbstractDataProviderType::isAlternativeCheckFailure()
+
+        @param err the code of the error
     */
     bool isEnded(string err) {
         return Priv::check_budget.isEnded(err);

@@ -1889,15 +1889,10 @@ const multibyte_family* get_decode_only_family(const std::string& code, F& decod
             continue;
         }
         std::string out;
-        // the printable ASCII characters and the white space of text
-        for (int c = 0x20; c < 0x7f; ++c) {
+        // Check the entire ASCII range, including null, for conversions to this encoding.
+        for (int c = 0; c < 0x80; ++c) {
             std::string in(1, static_cast<char>(c));
             if (!decode(in, out) || out != in) {
-                return nullptr;
-            }
-        }
-        for (const char* ws : {"\t", "\n", "\r"}) {
-            if (!decode(std::string(ws), out) || out != ws) {
                 return nullptr;
             }
         }
@@ -2156,6 +2151,7 @@ void qore_encoding_private::probe() {
             };
             const multibyte_family* f = get_decode_only_family(code, decode);
             if (f) {
+                ascii_identical = 1;
                 fcharlen = f->charlen;
                 flength = f->length;
                 fend = f->end;
@@ -2222,8 +2218,7 @@ bool qore_encoding_private::probeAsciiIdentical() const {
         if (to.valid() && from.valid()) {
             identical = true;
             std::string in, out, back;
-            // every character that a string without a null byte can have
-            for (int c = 1; c < 0x80 && identical; ++c) {
+            for (int c = 0; c < 0x80 && identical; ++c) {
                 in.assign(1, static_cast<char>(c));
                 identical = to.convert(in, out) && out == in && from.convert(out, back) && back == in;
             }

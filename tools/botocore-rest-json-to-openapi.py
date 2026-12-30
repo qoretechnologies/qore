@@ -480,7 +480,7 @@ def render_manifest(namespace: str, class_name: str, entries: list[dict[str, Any
         "# -*- mode: qore; indent-tabs-mode: nil -*-",
         "#! Generated AWS Bedrock action manifest; regenerate with tools/botocore-rest-json-to-openapi.py",
         "",
-        "/** Copyright 2026 Qore Technologies, s.r.o.",
+        "/* Copyright 2026 Qore Technologies, s.r.o.",
         "    SPDX-License-Identifier: MIT",
         "*/",
         "",

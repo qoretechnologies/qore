@@ -1063,6 +1063,10 @@ public:
 
 class BuiltinMethodVariant : public MethodVariant, public BuiltinFunctionVariantBase {
 public:
+    //! true for a method that must be given the caller's own lists and hashes: see QoreBuiltinArgs and
+    //! qore_set_method_args_by_identity() (qore#9670)
+    bool args_by_identity = false;
+
    DLLLOCAL BuiltinMethodVariant(ClassAccess n_access, bool n_final, int64 n_flags, int64 n_functionality,
         const QoreTypeInfo* n_returnTypeInfo, const type_vec_t &n_typeList = type_vec_t(),
         const arg_vec_t &n_defaultArgList = arg_vec_t(), const name_vec_t& n_names = name_vec_t(),
@@ -1073,6 +1077,12 @@ public:
    // the following defines the pure virtual functions that are common to all builtin variants
    COMMON_BUILTIN_VARIANT_FUNCTIONS
 };
+
+//! Has each variant of a builtin method given the caller's own lists and hashes, not copies of those that weak
+//! references designate (see QoreBuiltinArgs); called once when the class is made (qore#9670)
+/** Only for a method that does not read their contents, or that reads them as QoreWeakReadGuard describes
+*/
+DLLLOCAL void qore_set_method_args_by_identity(const QoreMethod* m);
 
 class BuiltinAbstractMethodVariant : public BuiltinMethodVariant {
 public:
@@ -1174,7 +1184,11 @@ public:
         CodeContextHelper cch(xsink, CT_BUILTIN, qmethod->getName(), 0, getClassPriv());
 
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-            return static_method(ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+            QoreBuiltinArgs args(ceh.getArgs(), xsink, args_by_identity);
+            if (*xsink) {
+                return QoreValue();
+            }
+            return static_method(*args, ceh.getRuntimeConfig(), xsink);
         });
     }
 };
@@ -1196,7 +1210,11 @@ public:
         CodeContextHelper cch(xsink, CT_BUILTIN, qmethod->getName(), 0, getClassPriv());
 
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-            return static_method(*qmethod, ptr, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+            QoreBuiltinArgs args(ceh.getArgs(), xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            return static_method(*qmethod, ptr, *args, ceh.getRuntimeConfig(), xsink);
         });
     }
 };
@@ -5157,9 +5175,9 @@ public:
     //! the resolved defaults of the type parameters (nullptr for a parameter without one), resolved with the bounds
     //! in the class's own Program, so that a copy imported into another Program keeps them (qore#6285)
     type_vec_t type_param_default_types;
-    //! the defaults resolved at run time for a class loaded from compiled code (runtimeResolveTypeParamDefault())
+    //! the defaults resolved at run time for a class loaded from compiled code (runtimeResolveTypeParamDefault());
+    //! protected by qore_cache_stripe_lock()
     mutable type_vec_t runtime_default_types;
-    mutable std::mutex runtime_default_lock;
     std::vector<const QoreTypeInfo*> parameterized_vparents;
 
     int64 domain;                    // capabilities of builtin class to use in the context of parse restrictions
@@ -7817,7 +7835,7 @@ public:
         its time once; the destructors of classes of other Programs (host classes, also as base classes of a class of
         the sandbox) are not, and the native part of a builtin class and the release of the members always run
     */
-    DLLLOCAL QORE_INTERN_NOINLINE bool deletionTimeOver() const;
+    DLLLOCAL QORE_INTERN_NOINLINE bool deletionTimeOver(ExceptionSink* xsink = nullptr) const;
 
     //! Returns true if a sandbox governs the Program of the class (qore#9751)
     /** A class whose Program cannot be referenced (it is being deleted, or released by its last reference) counts as
@@ -7843,6 +7861,15 @@ public:
     DLLLOCAL bool destructorIsQoreCode() const {
         return destructor && destructor->isUser();
     }
+
+    //! Returns true if any class in this class's hierarchy has a destructor part and at least one class in the
+    //! hierarchy is governed by a sandbox (qore#9788)
+    DLLLOCAL QORE_INTERN_NOINLINE bool hasGovernedHierarchyDestructor() const;
+
+    //! Checks whether constructing/copying/deserializing an instance of this class is refused after a sandbox's
+    //! cleanup budget expired; raises SANDBOX-TIMEOUT and returns true if refused (qore#9788)
+    DLLLOCAL QORE_INTERN_NOINLINE bool checkPostExpiryConstruction(ExceptionSink* xsink,
+            const char* operation) const;
 
     //! Returns true if sandboxed code declared the class (qore#6843)
     /** For a committed class, the state of its Program when it was committed (sandbox_ctx); for a class being parsed,

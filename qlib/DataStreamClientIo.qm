@@ -26,11 +26,11 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires DataStreamUtil >= 1.13
-%requires HttpUtil
-%requires RestClientIo >= 1.29
+%requires DataStreamUtil >= 1.14
+%requires HttpUtil >= 1.7
+%requires RestClientIo >= 1.41
 %requires HttpClientIo >= 1.22
-%requires RestClient >= 2.46
+%requires RestClient >= 2.56
 %requires ConnectionProvider >= 3.10
 %requires yaml
 %requires json
@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.20";
+    version = "1.22";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -160,6 +160,19 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_22 DataStreamClientIo v1.22
+    - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
+      the caller (see @ref restclient_caller_authentication)
+    - the error of a write that the server answered, with a redirect or before it was sent again with another login,
+      says so in its argument (\c request_sent or \c redirects), as with @ref RestClientIo::RestClientIo "RestClientIo"
+      (qore#10441)
+
+    @subsection datastreamclientio_v1_21 DataStreamClientIo v1.21
+    - an error that the server reports with a text that has not the form of an error code raises
+      \c DATASTREAM-CLIENT-RECEIVE-ERROR or \c CONNECT-HTTP-ERROR with that text in the description; see
+      @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10238">issue 10238</a>)
 
     @subsection datastreamclientiov1_20 DataStreamClientIo v1.20
     - Connect streams require HTTP 200. The client reports errors from refusal bodies and DataStream error end records.
@@ -580,6 +593,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         hash<auto> raw = getConnectionManager().request(getUrl(), method, path, hdr,
             prepared.serialized_body, req_to, True, req_opts);
 
+        # the server got the request: a later error, such as that of a repetition with another login, says so
+        on_error {
+            rethrow $1.err, $1.desc, RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+        }
+
         # Handle DS v1 responses: map DataStream-Content-Type to content-type for deserialization
         if (raw.headers) {
             *string dsct = raw.headers{DataStreamContentType.lwr()};
@@ -592,7 +610,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         add_note = refused && isRefusedResponse(raw);
 
         # the token was rejected: retry for OAuth2
-        if ((!refused || refused.same_origin) && canRenewToken(raw, hdr)) {
+        if (!prepared.request_context.authentication_given && (!refused || refused.same_origin)
+                && canRenewToken(raw, hdr)) {
             try {
                 refreshTokenForRequest(hdr);
             } catch () {
@@ -631,9 +650,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         through @ref DataStreamClientIo on H2/H3 paths can catch the same
         typed exception they have always caught on H1.
 
-        Server-produced typed errors (\c {err, desc, arg} bodies) are still
-        propagated unchanged by RestClientIo::buildResponse — only the generic
-        error-passthru path is rewrapped.
+        Server-produced typed errors (\c {err, desc, arg} bodies whose \c err
+        has the form of an error code, see
+        @ref HttpUtil::http_get_remote_error() "http_get_remote_error()") are
+        propagated unchanged by RestClientIo::buildResponse — any other error
+        is rewrapped.
     */
     private hash<RestClient::RestResponseInfo> buildAndWrapResponse(hash<auto> raw,
             hash<auto> prepared, string method, string path, *hash<auto> hdr) {
@@ -683,10 +704,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 "request_headers": RestClient::RestDiagnostics::headers(hdr, getRequestHeaderSet()),
                 "request_body": prepared.serialized_body,
                 "protocol": raw.protocol,
+                "redirects": RestClient::RestDiagnostics::redact(raw.redirects, hdr, sens, val_hdrs),
             };
-            throw "DATASTREAM-CLIENT-RECEIVE-ERROR",
-                sprintf("HTTP status code %d received: message: %y", raw.status_code,
-                    status_message),
+            string desc = sprintf("HTTP status code %d received: message: %y", raw.status_code, status_message);
+            if (body.typeCode() == NT_HASH && body.err) {
+                # the text of the server is not the code of an exception (qore#10238)
+                hash<RemoteErrorInfo> error = http_get_remote_error(body.err, body.desc);
+                desc += sprintf(": server-side error: %s", error.code ? error.code + ": " + error.desc : error.desc);
+            }
+            throw "DATASTREAM-CLIENT-RECEIVE-ERROR", desc,
                 rv;
         }
     }
@@ -749,6 +775,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         } catch (hash<ExceptionInfo> ex) {
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
                     && isConnectRejectionEx(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 if (shouldCacheDataStreamFallback(ex, answer)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
                 }
@@ -842,6 +873,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         } catch (hash<ExceptionInfo> ex) {
             if (!source_failed && use_connect && protocol_mode == DataStreamProtocol::Auto
                     && isConnectRejectionEx(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 # a request that cannot be made again is refused in the same way the next time
                 if (source_used || shouldCacheDataStreamFallback(ex, answer)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
@@ -944,6 +980,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         } catch (hash<ExceptionInfo> ex) {
             if (!source_failed && use_connect && protocol_mode == DataStreamProtocol::Auto
                     && isConnectRejectionEx(ex, answer)) {
+                # the server got the request: an error of the repetition says so
+                on_error {
+                    rethrow $1.err, $1.desc,
+                        RestClient::RedirectedRequest::getSentErrorArg(method, $1.err, $1.arg);
+                }
                 # a request that cannot be made again is refused in the same way the next time
                 if (source_used || shouldCacheDataStreamFallback(ex, answer)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
@@ -1753,7 +1794,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         # rethrow exceptions returned from the sender
         if (rhdr.status_code >= 300 && rmd.err && rmd.desc) {
             RestClient::RestDiagnostics::noteRemoteError(rmd.arg);
-            throw rmd.err, rmd.desc, rmd.arg;
+            # any text that the server gives is not the code of an exception (qore#10238)
+            hash<RemoteErrorInfo> error = http_get_remote_error(rmd.err, rmd.desc);
+            throw error.code ?? "DATASTREAM-CLIENT-RECEIVE-ERROR", error.desc, rmd.arg;
         }
 
         return rhdr + {"body": rmd};
@@ -2239,9 +2282,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
     #! Throws a typed exception from an HTTP error response body
     /** Attempts to deserialize the body as YAML, then JSON. If the
-        deserialized body contains \c err and \c desc keys, throws the
-        server's exception directly; otherwise throws
-        \c DATASTREAM-CLIENT-RECEIVE-ERROR with the status code and body.
+        deserialized body contains \c err and \c desc keys, and \c err has the form of
+        an error code (see @ref HttpUtil::http_get_remote_error()
+        "http_get_remote_error()"), throws the server's exception directly; otherwise
+        throws \c DATASTREAM-CLIENT-RECEIVE-ERROR with the status code and body.
 
         @param status_code the HTTP status code
         @param status_message the HTTP status message
@@ -2259,11 +2303,18 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             }
         }
         if (parsed.typeCode() == NT_HASH && parsed.err && parsed.desc) {
-            RestClient::RestDiagnostics::noteRemoteError(parsed.arg);
+            # any text that the server gives is not the code of an exception (qore#10238)
+            hash<RemoteErrorInfo> error = http_get_remote_error(parsed.err, parsed.desc);
             # the server gives the location of the exception only with debugging enabled (qore#6780)
-            throw parsed.err, parsed.file
-                ? sprintf("server-side error: %s: %s", get_ex_pos(parsed), parsed.desc)
-                : sprintf("server-side error: %s", parsed.desc), parsed.arg;
+            string desc = parsed.file
+                ? sprintf("server-side error: %s: %s", get_ex_pos(parsed), error.desc)
+                : sprintf("server-side error: %s", error.desc);
+            if (error.code) {
+                RestClient::RestDiagnostics::noteRemoteError(parsed.arg);
+                throw error.code, desc, parsed.arg;
+            }
+            throw "DATASTREAM-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: %s", status_code, desc),
+                {"status_code": status_code, "body": body_str};
         }
         throw "DATASTREAM-CLIENT-RECEIVE-ERROR",
             sprintf("HTTP status code %d received: message: %y",

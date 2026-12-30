@@ -351,7 +351,8 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
                 checkResponse(response);
                 return response.body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                bool read_only = method == "POST" && path == "contacts/search";
+                if (retryRequest(ex, \retries, method, read_only)) {
                     continue;
                 }
                 rethrow;
@@ -364,8 +365,10 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
         @param retries reference to retry counter
         @return True if the request should be retried
     */
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
+    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method,
+            bool read_only = False) {
+        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex, read_only)) {
             return False;
         }
         # Retry on certain socket errors
@@ -575,6 +578,11 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
     #! Formats a date for GoHighLevel API parameters (ISO 8601)
     static string formatDateTimeGHL(date dt) {
         return format_date("YYYY-MM-DDTHH:mm:SS", gmtime(dt)) + "Z";
+    }
+
+    #! Returns a date as the number of milliseconds since 1970-01-01Z, as the GoHighLevel API takes it in filters
+    static int getEpochMilliseconds(date dt) {
+        return get_epoch_seconds(dt) * 1000 + get_milliseconds(dt);
     }
 }
 

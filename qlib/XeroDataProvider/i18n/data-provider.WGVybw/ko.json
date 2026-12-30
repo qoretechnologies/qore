@@ -50955,6 +50955,30 @@
           "source": "Fires for each contact created or changed in the organisation.\n\nXero positions a contact by `UpdatedDateUTC` and offers no \"created since\" filter, so a contact edited later fires this again. The event carries the contact record Xero returns.",
           "message": "조직에서 연락처가 생성되거나 변경될 때마다 트리거됩니다.\n\nXero는 연락처를 `UpdatedDateUTC` 기준으로 배치하며 \"이후 생성됨\" 필터를 제공하지 않으므로 나중에 수정된 연락처도 이를 다시 트리거합니다. 이벤트에는 Xero가 반환하는 연락처 레코드가 포함됩니다."
         },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero를 폴링하는 주기(초, 최소 60).\n\nXero는 조직당 분당 60회, 하루 5000회의 호출을 허용하며, 최솟값은 이 한도를 지키기 위한 것입니다."
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다.\n\n지정하지 않으면 이벤트가 시작된 후에 변경된 레코드만 전달됩니다."
+        },
         "app.WGVybw.action.bmV3X2JpbGw.display_name": {
           "source": "New bill",
           "message": "새 청구서"
@@ -50966,6 +50990,30 @@
         "app.WGVybw.action.bmV3X2JpbGw.desc": {
           "source": "Fires for each bill created or changed.\n\nA bill is an invoice of type `ACCPAY`, which is the filter this event applies; a sales invoice (`ACCREC`) does not fire it. The event carries the invoice record Xero returns.",
           "message": "청구서가 생성되거나 변경될 때마다 트리거됩니다.\n\n청구서는 `ACCPAY` 유형의 인보이스이며, 이는 이 이벤트가 적용하는 필터입니다. 매출 인보이스(`ACCREC`)는 이를 트리거하지 않습니다. 이벤트에는 Xero가 반환하는 인보이스 레코드가 포함됩니다."
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero를 폴링하는 주기(초, 최소 60).\n\nXero는 조직당 분당 60회, 하루 5000회의 호출을 허용하며, 최솟값은 이 한도를 지키기 위한 것입니다."
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다.\n\n지정하지 않으면 이벤트가 시작된 후에 변경된 레코드만 전달됩니다."
         },
         "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.display_name": {
           "source": "New credit note",
@@ -50979,6 +51027,30 @@
           "source": "Fires for each credit note created or changed.\n\nThe event carries the credit note record Xero returns. The application this module replaces polled credit notes without exporting any way to list or read one; **Find Credit Notes** exists so that this event has a counterpart.",
           "message": "크레딧 노트가 생성되거나 변경될 때마다 트리거됩니다.\n\n이벤트에는 Xero가 반환하는 크레딧 노트 레코드가 포함됩니다. 이 모듈이 대체하는 애플리케이션은 크레딧 노트를 나열하거나 읽는 방법을 내보내지 않고 폴링했습니다. 이 이벤트에 대응할 수 있도록 **크레딧 노트 찾기**가 존재합니다."
         },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero를 폴링하는 주기(초, 최소 60).\n\nXero는 조직당 분당 60회, 하루 5000회의 호출을 허용하며, 최솟값은 이 한도를 지키기 위한 것입니다."
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다.\n\n지정하지 않으면 이벤트가 시작된 후에 변경된 레코드만 전달됩니다."
+        },
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.display_name": {
           "source": "New bank transaction",
           "message": "새 은행 거래"
@@ -50990,6 +51062,30 @@
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.desc": {
           "source": "Fires for each bank transaction created or changed - money spent or received against a bank account.\n\nThe event carries the bank transaction record Xero returns.",
           "message": "은행 거래가 생성되거나 변경될 때마다(은행 계좌에 대해 지출되거나 수취된 금액) 트리거됩니다.\n\n이벤트에는 Xero가 반환하는 은행 거래 레코드가 포함됩니다."
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero를 폴링하는 주기(초, 최소 60).\n\nXero는 조직당 분당 60회, 하루 5000회의 호출을 허용하며, 최솟값은 이 한도를 지키기 위한 것입니다."
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다.\n\n지정하지 않으면 이벤트가 시작된 후에 변경된 레코드만 전달됩니다."
         },
         "app.WGVybw.action.bmV3X3BheW1lbnQ.display_name": {
           "source": "New payment",
@@ -51003,6 +51099,30 @@
           "source": "Fires for each payment created or changed against an invoice or a credit note.\n\nThe event carries the payment record Xero returns.",
           "message": "인보이스 또는 크레딧 노트에 대해 지급이 생성되거나 변경될 때마다 트리거됩니다.\n\n이벤트에는 Xero가 반환하는 지급 레코드가 포함됩니다."
         },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero를 폴링하는 주기(초, 최소 60).\n\nXero는 조직당 분당 60회, 하루 5000회의 호출을 허용하며, 최솟값은 이 한도를 지키기 위한 것입니다."
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다.\n\n지정하지 않으면 이벤트가 시작된 후에 변경된 레코드만 전달됩니다."
+        },
         "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.display_name": {
           "source": "New purchase order",
           "message": "새 구매 주문"
@@ -51015,6 +51135,30 @@
           "source": "Fires for each purchase order created or changed.\n\nThe event carries the purchase order record Xero returns.",
           "message": "구매 주문이 생성되거나 변경될 때마다 트리거됩니다.\n\n이벤트에는 Xero가 반환하는 구매 주문 레코드가 포함됩니다."
         },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero를 폴링하는 주기(초, 최소 60).\n\nXero는 조직당 분당 60회, 하루 5000회의 호출을 허용하며, 최솟값은 이 한도를 지키기 위한 것입니다."
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다.\n\n지정하지 않으면 이벤트가 시작된 후에 변경된 레코드만 전달됩니다."
+        },
         "app.WGVybw.action.bmV3X2VtcGxveWVl.display_name": {
           "source": "New employee",
           "message": "새 직원"
@@ -51026,6 +51170,30 @@
         "app.WGVybw.action.bmV3X2VtcGxveWVl.desc": {
           "source": "Fires for each employee added to the organisation's payroll or changed.\n\n**Which payroll API is polled comes from the connection's `payroll_region`**: Australia is served at `payroll.xro/1.0` and New Zealand and the United Kingdom at `payroll.xro/2.0`. A connection with no region set reports that rather than guessing one.\n\nThe application this module replaces polled employees through the **accounting** API, where they do not exist, so this event never fired at all.",
           "message": "조직의 급여 명부에 직원이 추가되거나 변경될 때마다 트리거됩니다.\n\n**폴링할 급여 API는 연결의 `payroll_region`에서 가져옵니다**. 호주는 `payroll.xro/1.0`에서 제공되고 뉴질랜드 및 영국은 `payroll.xro/2.0`에서 제공됩니다. 지역이 설정되지 않은 연결은 지역을 추측하지 않고 해당 사실을 보고합니다.\n\n이 모듈이 대체하는 애플리케이션은 직원이 존재하지 않는 **accounting** API를 통해 직원을 폴링했으므로 이 이벤트가 전혀 트리거되지 않았습니다."
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Xero를 폴링하는 주기(초, 최소 60).\n\nXero는 조직당 분당 60회, 하루 5000회의 호출을 허용하며, 최솟값은 이 한도를 지키기 위한 것입니다."
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "이 시각 이후에 변경된 레코드를 전달합니다.\n\n지정하지 않으면 이벤트가 시작된 후에 변경된 레코드만 전달됩니다."
         }
       }
     }

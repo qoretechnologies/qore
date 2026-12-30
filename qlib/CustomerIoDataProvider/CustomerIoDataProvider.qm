@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.74
 %requires(reexport) CustomerIoRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -40,7 +40,7 @@
 module CustomerIoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.6";
     desc = "User module providing a data provider API for Customer.io marketing automation services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1002,7 +1002,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch email sent",
             "short_desc": "Watch for email sent events",
-            "desc": "Receive a notification when an email is sent via Customer.io.",
+            "desc": "Receive a notification when an email is sent via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_EMAIL_SENT,
             "data_provider_info": CustomerIoEmailSentEventDataProvider::ProviderInfo,
@@ -1017,7 +1018,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch email delivered",
             "short_desc": "Watch for email delivered events",
-            "desc": "Receive a notification when an email is delivered via Customer.io.",
+            "desc": "Receive a notification when an email is delivered via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_EMAIL_DELIVERED,
             "data_provider_info": CustomerIoEmailDeliveredEventDataProvider::ProviderInfo,
@@ -1032,7 +1034,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch email opened",
             "short_desc": "Watch for email opened events",
-            "desc": "Receive a notification when an email is opened via Customer.io.",
+            "desc": "Receive a notification when an email is opened via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_EMAIL_OPENED,
             "data_provider_info": CustomerIoEmailOpenedEventDataProvider::ProviderInfo,
@@ -1047,7 +1050,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch email clicked",
             "short_desc": "Watch for email clicked events",
-            "desc": "Receive a notification when a link in an email is clicked via Customer.io.",
+            "desc": "Receive a notification when a link in an email is clicked via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_EMAIL_CLICKED,
             "data_provider_info": CustomerIoEmailClickedEventDataProvider::ProviderInfo,
@@ -1062,7 +1066,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch email bounced",
             "short_desc": "Watch for email bounced events",
-            "desc": "Receive a notification when an email bounces via Customer.io.",
+            "desc": "Receive a notification when an email bounces via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_EMAIL_BOUNCED,
             "data_provider_info": CustomerIoEmailBouncedEventDataProvider::ProviderInfo,
@@ -1077,7 +1082,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch email dropped",
             "short_desc": "Watch for email dropped events",
-            "desc": "Receive a notification when an email is dropped by Customer.io.",
+            "desc": "Receive a notification when an email is dropped by Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_EMAIL_DROPPED,
             "data_provider_info": CustomerIoEmailDroppedEventDataProvider::ProviderInfo,
@@ -1092,7 +1098,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch email spammed",
             "short_desc": "Watch for email marked as spam events",
-            "desc": "Receive a notification when an email is marked as spam via Customer.io.",
+            "desc": "Receive a notification when an email is marked as spam via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_EMAIL_SPAMMED,
             "data_provider_info": CustomerIoEmailSpammedEventDataProvider::ProviderInfo,
@@ -1107,7 +1114,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch email unsubscribed",
             "short_desc": "Watch for email unsubscribed events",
-            "desc": "Receive a notification when a recipient unsubscribes via an email from Customer.io.",
+            "desc": "Receive a notification when a recipient unsubscribes via an email from Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_EMAIL_UNSUBSCRIBED,
             "data_provider_info": CustomerIoEmailUnsubscribedEventDataProvider::ProviderInfo,
@@ -1122,7 +1130,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch SMS sent",
             "short_desc": "Watch for SMS sent events",
-            "desc": "Receive a notification when an SMS message is sent via Customer.io.",
+            "desc": "Receive a notification when an SMS message is sent via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SMS_SENT,
             "data_provider_info": CustomerIoSmsSentEventDataProvider::ProviderInfo,
@@ -1137,7 +1146,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch SMS delivered",
             "short_desc": "Watch for SMS delivered events",
-            "desc": "Receive a notification when an SMS message is delivered via Customer.io.",
+            "desc": "Receive a notification when an SMS message is delivered via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SMS_DELIVERED,
             "data_provider_info": CustomerIoSmsDeliveredEventDataProvider::ProviderInfo,
@@ -1152,7 +1162,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch SMS failed",
             "short_desc": "Watch for SMS failed events",
-            "desc": "Receive a notification when an SMS message fails to send via Customer.io.",
+            "desc": "Receive a notification when an SMS message fails to send via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SMS_FAILED,
             "data_provider_info": CustomerIoSmsFailedEventDataProvider::ProviderInfo,
@@ -1167,7 +1178,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch SMS clicked",
             "short_desc": "Watch for SMS clicked events",
-            "desc": "Receive a notification when a link in an SMS message is clicked via Customer.io.",
+            "desc": "Receive a notification when a link in an SMS message is clicked via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SMS_CLICKED,
             "data_provider_info": CustomerIoSmsClickedEventDataProvider::ProviderInfo,
@@ -1182,7 +1194,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch push sent",
             "short_desc": "Watch for push sent events",
-            "desc": "Receive a notification when a push notification is sent via Customer.io.",
+            "desc": "Receive a notification when a push notification is sent via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PUSH_SENT,
             "data_provider_info": CustomerIoPushSentEventDataProvider::ProviderInfo,
@@ -1197,7 +1210,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch push delivered",
             "short_desc": "Watch for push delivered events",
-            "desc": "Receive a notification when a push notification is delivered via Customer.io.",
+            "desc": "Receive a notification when a push notification is delivered via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PUSH_DELIVERED,
             "data_provider_info": CustomerIoPushDeliveredEventDataProvider::ProviderInfo,
@@ -1212,7 +1226,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch push opened",
             "short_desc": "Watch for push opened events",
-            "desc": "Receive a notification when a push notification is opened via Customer.io.",
+            "desc": "Receive a notification when a push notification is opened via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PUSH_OPENED,
             "data_provider_info": CustomerIoPushOpenedEventDataProvider::ProviderInfo,
@@ -1227,7 +1242,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch push failed",
             "short_desc": "Watch for push failed events",
-            "desc": "Receive a notification when a push notification fails to send via Customer.io.",
+            "desc": "Receive a notification when a push notification fails to send via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PUSH_FAILED,
             "data_provider_info": CustomerIoPushFailedEventDataProvider::ProviderInfo,
@@ -1242,7 +1258,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch Slack sent",
             "short_desc": "Watch for Slack sent events",
-            "desc": "Receive a notification when a Slack message is sent via Customer.io.",
+            "desc": "Receive a notification when a Slack message is sent via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SLACK_SENT,
             "data_provider_info": CustomerIoSlackSentEventDataProvider::ProviderInfo,
@@ -1257,7 +1274,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch Slack clicked",
             "short_desc": "Watch for Slack clicked events",
-            "desc": "Receive a notification when a link in a Slack message is clicked via Customer.io.",
+            "desc": "Receive a notification when a link in a Slack message is clicked via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SLACK_CLICKED,
             "data_provider_info": CustomerIoSlackClickedEventDataProvider::ProviderInfo,
@@ -1272,7 +1290,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch Slack failed",
             "short_desc": "Watch for Slack failed events",
-            "desc": "Receive a notification when a Slack message fails to send via Customer.io.",
+            "desc": "Receive a notification when a Slack message fails to send via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SLACK_FAILED,
             "data_provider_info": CustomerIoSlackFailedEventDataProvider::ProviderInfo,
@@ -1287,7 +1306,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch subscribed",
             "short_desc": "Watch for customer subscribed events",
-            "desc": "Receive a notification when a customer subscribes via Customer.io.",
+            "desc": "Receive a notification when a customer subscribes via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBED,
             "data_provider_info": CustomerIoSubscribedEventDataProvider::ProviderInfo,
@@ -1302,7 +1322,8 @@ module CustomerIoDataProvider {
             "groups": "Triggers",
             "display_name": "Watch unsubscribed",
             "short_desc": "Watch for customer unsubscribed events",
-            "desc": "Receive a notification when a customer unsubscribes via Customer.io.",
+            "desc": "Receive a notification when a customer unsubscribes via Customer.io."
+                + TriggerSecurityDesc,
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UNSUBSCRIBED,
             "data_provider_info": CustomerIoUnsubscribedEventDataProvider::ProviderInfo,
@@ -1382,6 +1403,21 @@ cio.getChildProvider("track-event").doRequest({
     process-wide TLS verification mode.
 
     @section customeriodataproviderrelnotes Release Notes
+
+    @subsection customeriodataproviderv1_6 CustomerIoDataProvider v1.6
+    - a webhook that Customer.io does not have any more is no error when a trigger stops
+
+    @subsection customeriodataproviderv1_5 CustomerIoDataProvider v1.5
+    - a trigger that is stopped or deleted during its start deletes its webhook at Customer.io, a delivery that comes
+      while the trigger is stopped has no event, and starting a trigger that is active does nothing
+    - the descriptions of the triggers say that the signature of a delivery is not checked, because Customer.io shows
+      the key for it only on its own pages
+    - the values that a request sends, which can have the address of a webhook, are not logged
+    - fixed the triggers: the webhook is registered as the API expects it, and the deliveries of Customer.io are
+      recognized, also when a person subscribes or unsubscribes through a message; an event has all fields on one
+      level, as its type declares
+    - the ID of a new webhook can be a number or a text; a trigger does not start if the answer to the registration has
+      no ID that can be used, and the error says that a webhook may be left at the service
 
     @subsection customeriodataproviderv1_4 CustomerIoDataProvider v1.4
     - calling \c setLogger() on a data provider now updates its primary and lazily-created REST clients

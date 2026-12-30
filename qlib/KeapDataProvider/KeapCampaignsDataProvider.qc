@@ -74,6 +74,21 @@ public class KeapCampaignsDataProvider inherits KeapDataProviderBase {
                 "desc": "Maximum number of results to return",
             },
         };
+
+        #! How the list is asked for and read
+        /** @since KeapDataProvider 1.7
+        */
+        const ListInfo = <KeapListInfo>{
+            "name": "campaigns",
+            "orders": {
+                "date_created": "datecreated",
+                "last_updated": "lastupdated",
+                "published_date": "publisheddate",
+                "active_contact_count": "activeContacts",
+                "completed_contact_count": "completedContactCount",
+            },
+            "default_order": "datecreated",
+        };
     }
 
     #! Creates the object with a REST client
@@ -99,22 +114,7 @@ public class KeapCampaignsDataProvider inherits KeapDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        if (exists search_options.limit && search_options.limit == 0) {
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
-        }
-        # Build query params
-        hash<auto> params;
-        if (search_options.order_by) {
-            params.order_by = search_options.order_by;
-        }
-        if (search_options.order_direction) {
-            params.order_direction = search_options.order_direction;
-        }
-
-        list<hash<auto>> all_records = fetchAllPages("campaigns", "campaigns", params,
-            AbstractDataProvider::getFetchLimit(where_cond, search_options), NOTHING, where_cond, search_options);
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
-            search_options);
+        return searchList(ListInfo, ListInfo.name, where_cond, search_options);
     }
 
     #! Returns static provider info

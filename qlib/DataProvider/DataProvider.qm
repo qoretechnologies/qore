@@ -58,10 +58,10 @@ module DataProvider {
     # records a failure or the end of a call: the end of a catalog change listener call, a retained options failure,
     # an initialization failure, the failures of a round of output-type callbacks, the start and end of a job of a
     # catalog worker and the end of a worker, a delivery of catalog changes that a stop ended, the restore and the end
-    # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
-    # removal of a thread's frame of a lazy value or an app
+    # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
+    # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.70";
+    version = "3.75";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1309,7 +1309,8 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - In a list or a hash, a key or a value with a space is written in quotes
       (<tt>(&quot;New York&quot;, Paris)</tt>), but for a date with a time after a space; two values without a
       <tt>,</tt> between them (<tt>(1 2)</tt>) are refused with \c DPQL-E001, and an entry between braces without
-      <tt>=</tt> (<tt>{a, b=1}</tt>) with \c DPQL-E013
+      <tt>=</tt> (<tt>{a, b=1}</tt>), a quoted value that is joined to other text (<tt>(&quot;a&quot;b)</tt>) and a
+      bracket that is not closed (<tt>(a, {b=1)</tt>) with \c DPQL-E013
     - Unquoted identifiers are treated as strings: \c \@domain \c == \c example
     - Numbers: \c 123, <tt>45.67</tt>, \c -10
     - Booleans: \c true, \c false
@@ -1323,18 +1324,26 @@ pipeline.append(new QoreFilterRecordsProcessor({
     \c between, \c inRange, \c in, <tt>not in</tt>, \c nullif) or \c toNumber() combines a float with a
     number (an arbitrary-precision field, such as a money amount), the float is converted with
     @ref DataProvider::DataProvider::floatToNumber() "DataProvider::floatToNumber()": to the number that its
-    decimal representation with 15 significant digits gives.  So <tt>\@price * 1.19</tt> for a number field
-    \c price of \c 2125 gives the same number as <tt>2125n * 1.19n</tt> in %Qore (<tt>2528.75</tt>), and
-    <tt>\@rate == 1.19</tt> is \c true for a number field \c rate of <tt>1.19n</tt>.  Without this conversion, the
-    float's binary value would show: <tt>2125n * number(1.19)</tt> is <tt>2528.7499999999997875</tt>.
-    - a float's digits after the 15th significant digit are lost; a double cannot hold them exactly anyway
-    - numbers are binary floating-point values with a larger precision, not decimal values: a number literal such
-      as <tt>1.19n</tt> is itself the binary value nearest to the decimal value, so <tt>2125n * 1.19n</tt> prints as
-      <tt>2528.75</tt> but is not equal to <tt>2528.75n</tt>
+    decimal representation with 15 significant digits gives. For example, <tt>\@rate == 1.19</tt> is
+    \c true for a number field \c rate of <tt>1.19n</tt>.
+    - arithmetic on a number and a number, integer or float uses the
+      @ref Qore::decimal_add() "decimal functions". For a number field \c price of \c 2125,
+      <tt>\@price * 1.19 == 2528.75</tt> is true. Division rounds recurring quotients to 38 significant digits.
+      The remainder is decimal too, so <tt>toNumber(5.5) % 2</tt> gives <tt>1.5</tt>
+    - \c sum(), \c avg(), \c median() and \c percentile() use decimal arithmetic for number values
+    - use <tt>toNumber("0.99999999999999999999")</tt> for a value with more than 15 significant digits.
+      A DataFrame constructed from a hash may convert a number column to floats before filtering
     - in a comparison, a number with a fraction and the digits of the float written with 16 or 17 digits is equal to the
       float too, such as <tt>number(0.1)</tt>, which is \c 0.10000000000000001n; a whole float from \c 1e15 is compared
       with its exact value, also with an integer, and a string with an exponent or more than 15 characters as a number
-    - operations on two floats, on two integers, and on an integer and a number are not affected; NaN and infinity
+    - for a float with a float or integer, <tt>+</tt>, <tt>-</tt>, <tt>*</tt>, <tt>/</tt> and <tt>%</tt>
+      calculate with the shortest decimal values that reproduce the inputs and round once to a float.
+      Thus <tt>0.1 + 0.2 == 0.3</tt> and <tt>0.3 % 0.1 == 0.0</tt>. If either input needs more than
+      15 significant digits the operation uses binary arithmetic, as it does for zero, infinity and NaN.
+      A database that calculates a double precision column in binary can give a different last digit
+      from the client, while exact numeric columns agree.
+      The float aggregates \c sum() and \c avg() still add in binary, including in grouped records.
+    - operations on two integers keep their usual semantics. NaN and infinity
       are converted as with @ref Qore::number() "number()"
 
     @par Function Calls
@@ -1746,12 +1755,51 @@ AbstractDataProviderRecordIterator i2 = provider.searchRecords(
     @ref DataProvider::DpqlParser::checkLevels() "DpqlParser::checkLevels()".
 
     An expression in a list argument counts as well, one level below the expression that has the list. A list argument
-    has no level of its own; each list inside another list has one.  Lists that hold only values can have more levels
-    than expressions: at most @ref DataProvider::DpqlMaxValueLevels "DpqlMaxValueLevels" (224) lists and expressions
-    can be inside each other.  In a text, a literal can have at most 100 levels of brackets, so that a list with more
+    has no level of its own; each list inside another list has one, and so has a hash that is no expression and each
+    list in such a hash.  Lists and hashes that hold only values can have more levels than expressions: at most
+    @ref DataProvider::DpqlMaxValueLevels "DpqlMaxValueLevels" (224) lists, hashes and expressions can be inside each
+    other.  In a text, a literal can have at most 100 levels of brackets, so that a list with more
     levels can be written as text, but not be read again from it.  The parser counts the levels of an expression and
     the brackets of a literal separately and this check adds them, so that a text near both limits can be read and then
     be refused.
+
+    @section dpql_places Size of an Expression or a Condition
+
+    An expression can have at most @ref DataProvider::DpqlMaxPlaces "DpqlMaxPlaces" (1,000,000) places, and so can a
+    condition given as a hash.  Each value, list, hash and expression has one place where it stands:
+    - an expression and a value have one place each, and so does a typed field reference that is an argument of an
+      expression; a field reference in the JSON / YAML format or in a list counts as a hash with one value: two places
+    - a list has one place and those of its elements; a hash that is no expression has one and those of its values
+    - what stands in several places counts once for each of them, with everything in it: a list of 1,000 values that is
+      an argument in ten places has 10,010 places
+    - the hash that only marks a value in the JSON / YAML format (<tt>{"value": ...}</tt>) has none
+
+    For example, <tt>\@id in (1, 2, 3)</tt> has six places: the expression, the field, the list and three values.
+
+    There is one count for the whole expression or condition.  The values of the template references of a condition
+    count as well, once they are known.  An expression or condition with more places is refused by the methods named in
+    @ref dpql_levels, with the same errors, and by @ref DataProvider::DataProviderCondition::prepare()
+    "DataProviderCondition::prepare()" with \c WHERE-ERROR.  The limit can't be raised; to compare a field with more
+    values, use several searches or put the values into a table.
+
+    A hash condition of a search is checked before the first record is read.  If the data provider compares each record
+    with the condition itself, the values of the template references in such a condition are read for each record; they
+    are not counted then.
+
+    @subsection dpql_places_lower Lower Limit for a Condition from Outside
+
+    Code that takes an expression or a condition from another program, such as a server, can accept fewer places.  It
+    gives the number to @ref DataProvider::DataProvider::deserializeExpressionFromJson()
+    "deserializeExpressionFromJson()", or to @ref DataProvider::DpqlParser::checkLevels() "DpqlParser::checkLevels()"
+    before it does anything else with a condition of any form:
+    @code{.py}
+# at most 50,000 values, lists, hashes and expressions in the whole condition
+DpqlParser::checkLevels("INVALID-CONDITION", where_cond, 50000);
+AbstractDataProviderRecordIterator i = provider.searchRecords(where_cond);
+    @endcode
+
+    The error names the limit and the number of places that were counted until it was passed.  The values of template
+    references are not known at this time and are not counted.  Without such a number, only the general limit applies.
 
     @section dpql_round_trip Round-Trip Conversion
 
@@ -2563,6 +2611,188 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_75 DataProvider v3.75
+    - fixed @ref DataProvider::DataProviderPipeline "DataProviderPipeline": its destructor releases the processors, the
+      data that was not processed and the callbacks before it returns; a queue thread could release them later, when the
+      %Program of a processor's class had been deleted
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - fixed the watch data providers (@ref DataProvider::AbstractWatchDataProviderBase "AbstractWatchDataProviderBase"):
+      the polling thread gives up the provider before it reports its end, so that a provider that is released after its
+      events have been stopped does not end in that thread; an observer can also stop the events in the polling thread
+      now, which waited for its own end before; stopping the events also waits for a polling thread that could not start
+      to poll and still logs the error
+    - fixed the asynchronous methods of @ref DataProvider::AbstractDataProvider "AbstractDataProvider", such as
+      @ref DataProvider::AbstractDataProvider::createRecordAsync() "createRecordAsync()": the thread gives up the data
+      provider before the result is available
+    - added @ref DataProvider::BackgroundCall "BackgroundCall", which runs a call of an object in a background thread
+      and reports its end when the thread does not hold the object any more
+    - added @ref DataProvider::AbstractRequestStreamObservable "AbstractRequestStreamObservable", the base class of the
+      data providers whose response is a stream of events
+    - @ref DataProvider::WebhookDelivery::logDeletionError() "WebhookDelivery::logDeletionError()" logs a warning with
+      the status if the service does not have the webhook any more or does not show it to the login
+    - the error of @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()" at the end
+      of a trigger has the number of the webhooks that are left in the infrastructure
+    - a publisher that
+      @ref DataProvider::DataProviderActionCatalog::publishQualifiedDiscovery()
+      "DataProviderActionCatalog::publishQualifiedDiscovery()" runs with the lock of the catalog (trusted code) does
+      not wait for the static initializers of modules while another thread runs them, nor for code of a sandboxed
+      %Program that needs them: a data provider created there then is made without them
+    - static initializers of modules that have not begun when
+      @ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()" ends early, also because its
+      thread is cancelled, run at the next check, in their order and before those registered in the meantime
+    - @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()" describes a type that
+      several alternatives of a union refer to once for all of them, not again for each alternative; behaviour change:
+      equal types of a hashdecl in several alternatives have the same \c unique_key now, so they are restored as one
+      type
+    - fixed a type graph that is made while a type is described: it could refer to a type that its table does not
+      describe
+
+    @section dataprovider_v3_74 DataProvider v3.74
+    - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than
+      @ref DataProvider::SensitiveOptionEntries::MaximumParts "MaximumParts" parts for sensitive as a whole; a list or
+      hash counts in each place where it is used
+    - added @ref DataProvider::WebhookDelivery::logDeletionError() "WebhookDelivery::logDeletionError()", which logs
+      that a service did not delete a webhook; one that the service does not have any more is no error
+    - the errors and log lines of @ref DataProvider::WebhookTriggerState "WebhookTriggerState" show an ID or an address
+      only if it is a plain ID or the plain address of a server;
+      @ref DataProvider::WebhookTriggerState::getShownRegistration() "WebhookTriggerState::getShownRegistration()"
+      gives this text for others
+    - @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction()
+      "DataProviderActionCatalog::registerPendingAppAction()" does not wait for, or fail because of, a registration of
+      the app or of one of its actions in another thread when it defers the initialization; if a module that is loading
+      reads a list then, actions whose initialization has to wait are missing in it and are there after the load,
+      while a read of one application or action raises \c SANDBOX-REGISTRATION-BUSY
+    - actions that a module registered for later are removed when the load of the module fails, also if their app is not
+      registered, is dynamic, or was registered in another thread during the load; they stayed until the next read of
+      the app
+    - added @ref DataProvider::DataProviderActionCatalog::hasOpenRegistrations()
+      "DataProviderActionCatalog::hasOpenRegistrations()", which tells whether a deferred registration of an
+      application is pending or running, without running it
+    - the list of applications and actions that could not be initialized is kept by the code of the host and of
+      modules: the code of a sandboxed %Program that calls
+      @ref DataProvider::DataProviderActionCatalog::reportInitializationFailure() "reportInitializationFailure()" gets
+      \c PERMISSION-DENIED
+    - code that a sandbox governs gets general errors, without the original texts, arguments and module paths, from
+      @ref DataProvider::DataProviderActionCatalog::getInitializationFailures() "getInitializationFailures()" for the
+      applications that it may use, in an \c ACTION-OUTPUT-TYPE-ERROR exception, and in the report of a discovery that
+      it seals, which names every failure in its scope
+    - code that a sandbox governs gets the error of a failed call for an action's options only for its own call (see
+      @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
+    - only the code of the host and of modules changes the catalog's revision:
+      @ref DataProvider::DataProviderActionCatalog::commitDiscoveryCatalogMutation() "commitDiscoveryCatalogMutation()"
+      raises \c PERMISSION-DENIED for the code of a sandboxed %Program
+    - the catalog's lock is not held while code of a restricted or sandboxed caller publishes or changes state; no
+      qualified discovery is published while such a change is made, and
+      @ref DataProvider::DataProviderActionCatalog::publishQualifiedDiscovery() "publishQualifiedDiscovery()" can run
+      such a publisher and then raise \c DATA-PROVIDER-DISCOVERY-STALE, so it must be safe to run again
+    - a thread that is stopped while it registers a REST application gets its error, and the <tt>make-api-call</tt>
+      action of the application is registered when the application is registered again
+    - the limit of @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" also counts the data that the data
+      providers for JSON, YAML, CSV, EDIFACT and fixed-length files keep in memory
+
+    @section dataprovider_v3_73 DataProvider v3.73
+    - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and
+      @ref DataProvider::AbstractDataProcessor::setKeepLimit() "AbstractDataProcessor::setKeepLimit()": trusted code can
+      count and limit the values that the processors without a bound of their own keep until a flush
+    - DPQL arithmetic on floats with floats or integers rounds the decimal result once for inputs of up to
+      15 significant digits in rows and columns (see @ref dpql_number_float "Numbers and Floats"); the remainder of
+      a division with a float is a float (ex: <tt>7.5 % 2</tt> is \c 1.5), and
+      @ref DataProvider::ExpressionTypes::getType() "ExpressionTypes::getType()" gives this type
+    - a filter for columns can have a column of integers as the divisor of a remainder (ex: <tt>\@id % \@size == 1</tt>)
+    - column filters use @ref Qore::try_decimal_buffer_op() "try_decimal_buffer_op()" for exact decimal
+      addition, subtraction and multiplication when the result fits in decimal128
+    - added @ref DataProvider::HashDataType::syncBuiltDataTo() "HashDataType::syncBuiltDataTo()" for the types that
+      @ref DataProvider::HashDataType::finishBuildingFields() "HashDataType::finishBuildingFields()" returns; for these
+      types an override of \c syncBuiltFieldsTo() is not called
+    - fixed the \c group-by processor: records given with
+      @ref DataProvider::AbstractDataProcessor::processRecordsBulk() "processRecordsBulk()" after a single DataFrame
+      block were lost without an error
+
+    @section dataprovider_v3_72 DataProvider v3.72
+    - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" starts at the current
+      time truncated to the whole second when no start date is given, instead of with microseconds, so that a record
+      created in the start second on a service with whole-second timestamps is not dropped
+    - added the key \c delivery_queue to the configuration of
+      @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()", for an
+      infrastructure that stores a delivery, answers the service at once, and processes the delivery later, with
+      @ref DataProvider::WebhookReadLimit "WebhookReadLimit",
+      @ref DataProvider::WebhookDelivery::throwReadError() "WebhookDelivery::throwReadError()" and
+      @ref DataProvider::WebhookDelivery::getCheckedJson() "WebhookDelivery::getCheckedJson()"
+    - a bracket that is not closed in a DPQL text is named with its place
+    - the time to build a block from a list of records grows with the number of records and no longer with its square
+      (see @ref DataProvider::AbstractDataProcessor::alignedRecordsToHashList() "alignedRecordsToHashList()")
+
+    @section dataprovider_v3_71 DataProvider v3.71
+    - generic expressions use decimal arithmetic with a number operand, including sum, average, median and
+      percentile of numbers (see @ref dpql_number_float "Numbers and Floats")
+    - an expression or a condition of a search, an update or a delete can have at most
+      @ref DataProvider::DpqlMaxPlaces "DpqlMaxPlaces" (1,000,000) values, lists, hashes and expressions; what stands in
+      several places counts once for each of them (see @ref dpql_places)
+    - code that takes a condition from outside can set a lower limit for it (see @ref dpql_places_lower)
+    - hashes that are no expressions count as levels of an expression, as lists do, and
+      @ref DataProvider::DataProviderCondition "DataProviderCondition" has the limits for levels as well (see
+      @ref dpql_levels)
+    - an error of the end of a stream that raises \c NO-DATA or \c MAX-RECORDS-EXCEEDED follows it in the \c next key of
+      the exception hash; it was not reported
+      (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
+    - added
+      @ref DataProvider::AbstractDataProviderType::runImmutableTypeBuild() "AbstractDataProviderType::runImmutableTypeBuild()"
+      and
+      @ref DataProvider::AbstractDataProviderType::needsImmutableTypeBuild() "AbstractDataProviderType::needsImmutableTypeBuild()"
+      for modules that build types from a schema that every %Program shares
+    - added @ref DataProvider::WebhookTriggerState::startWebhook() "WebhookTriggerState::startWebhook()" and
+      @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()", which do all the
+      steps of the start and of the stop of a trigger, so that a trigger that is stopped or deleted during its start
+      leaves no webhook; what could not be deleted in a cancelled thread, or because a limit of a sandbox was reached,
+      is tried again by the next stop or by the end of the trigger, whose error names it if this fails, too
+    - added @ref DataProvider::WebhookTriggerState::deleteWebhook() "WebhookTriggerState::deleteWebhook()" and
+      @ref DataProvider::WebhookTriggerState::deleteOrKeepWebhook() "WebhookTriggerState::deleteOrKeepWebhook()",
+      which keep a webhook that the infrastructure could not delete for another try, and
+      @ref DataProvider::WebhookTriggerState::unregisterWebhook() "WebhookTriggerState::unregisterWebhook()", which
+      does the same for the webhook at the service if the calling code was stopped; a callback that deletes webhooks can
+      therefore be called twice for the same webhook
+    - added @ref DataProvider::WebhookDelivery::isStop() "WebhookDelivery::isStop()", which tells if an exception stops
+      the calling code, so that it says nothing about the service
+    - added @ref DataProvider::WebhookDelivery::getJsonWithSecret() "WebhookDelivery::getJsonWithSecret()" and
+      @ref DataProvider::WebhookDelivery::isSecret() "WebhookDelivery::isSecret()" for services that do not sign their
+      webhook deliveries but send a shared secret with them, and
+      @ref DataProvider::WebhookDelivery::rethrowRegistrationError() "WebhookDelivery::rethrowRegistrationError()",
+      which leaves the address and the secret of the webhook out of the error of a registration that failed and gives
+      the reason that the service has in its answer; with
+      @ref DataProvider::WebhookDelivery::getClientCredentials() "WebhookDelivery::getClientCredentials()", also the
+      login that the service can repeat; with the argument \a state, a webhook that cannot be deleted then is kept by
+      the trigger
+    - added @ref DataProvider::WebhookDelivery::getRegistrationId() "WebhookDelivery::getRegistrationId()", which takes
+      the ID of a new webhook from the answer of the service whether it is a number or text, and
+      @ref DataProvider::WebhookDelivery::logRegistration() "WebhookDelivery::logRegistration()", which logs it; neither
+      loses the ID if the thread is cancelled meanwhile
+    - added @ref DataProvider::WebhookDelivery::getMaskedText() "WebhookDelivery::getMaskedText()", which leaves values
+      such as the address of a webhook out of a text
+    - added @ref DataProvider::WebhookDelivery::isTemporaryError() "WebhookDelivery::isTemporaryError()", which tells if
+      the callback of a webhook should raise an error when it cannot read the data of a delivery
+    - added the class @ref DataProvider::WebhookTriggerState "WebhookTriggerState" for triggers that can be stopped or
+      started again while their start still registers the webhook
+    - added the class @ref DataProvider::WebhookDelivery "WebhookDelivery", which checks the signature of a webhook
+      delivery over its bytes and then parses it
+    - added @ref DataProvider::Observable::handoverObserversOf() "Observable::handoverObserversOf()", with which trusted
+      code hands over the observers of an object that was created for sandboxed code
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+
+    @section dataprovider_v3_70_2 DataProvider v3.70.2
+    - the error for a start date of a trigger that is no absolute date names the kind of the value instead of the value
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+
+    @section dataprovider_v3_70_1 DataProvider v3.70.1
+    - a bulk stream ends with the block that reaches its \c limit, also if it is a full block, and when it raises
+      \c NO-DATA or \c MAX-RECORDS-EXCEEDED, and releases then what it holds; it stayed valid until the next read (see
+      @ref DataProvider::AbstractDataProviderBulkRecordInterface::getShapedValue()
+      "AbstractDataProviderBulkRecordInterface::getShapedValue()";
+      <a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
+    - added @ref DataProvider::AbstractDataProviderRecordIterator::lastRecordImpl()
+      "AbstractDataProviderRecordIterator::lastRecordImpl()" for subclasses that release a resource with the last record
+    - a bulk interface made from a record iterator does not raise \c NO-DATA if the iterator has already returned a
+      record
+
     @section dataprovider_v3_70 DataProvider v3.70
     - @ref DataProvider::DataProviderPresentation::buildSourceCatalogs() "DataProviderPresentation::buildSourceCatalogs()"
       gives the messages of all types that the options of an action reach, in whatever order the options are: if types
@@ -2574,6 +2804,50 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::HashDataType::getConfigInfo() "HashDataType::getConfigInfo()" now stop recursion cleanly when
       a hash type without declared fields refers back to itself through \c default_other_field_type
       (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+    - added methods for subclasses of @ref DataProvider::Observable "Observable" that remove the observers of the
+      calling code or note that it stopped the events (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - added @ref DataProvider::Observable::hasListeners() "Observable::hasListeners()" and
+      @ref DataProvider::ForwardingObserver "ForwardingObserver"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - @ref DataProvider::Observable::handoverObservers() "Observable::handoverObservers()" refuses sandboxed code that
+      did not create both objects
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" reports a record once
+      if the list of one poll has it twice, as a list that is read in pages can
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - @ref DataProvider::AbstractWatchDataProviderBase "AbstractWatchDataProviderBase",
+      @ref DataProvider::AbstractOrderedWatchDataProvider "AbstractOrderedWatchDataProvider", and
+      @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" have a constructor
+      that takes the options of the provider with the default and the shortest polling interval.  It uses the values of
+      the action that the provider is made for if the options have no polling interval or start date
+    - a trigger keeps its stored position when it uses the values of its form.  The start date and the choice of the
+      form are stored in the checkpoint of
+      @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider": the trigger goes on
+      there unless the form has another choice or an earlier start date.  As long as it waits for a start date that is
+      still to come, it takes another date, also a later one, and starts from now without a date.  A provider names
+      its choice in @ref DataProvider::AbstractTimestampWatchDataProvider::getWatchChoiceImpl() "getWatchChoiceImpl()".
+      This applies to a start date that is given to the constructor as well, if it is the \c start_date or \c since of
+      the form
+    - a text that is no date is refused as the start date of a trigger instead of counting as 1970
+    - added
+      @ref DataProvider::DataProviderDataContextHelper::getOptions() "DataProviderDataContextHelper::getOptions()",
+      which returns the options of a provider with the values of the action that it is made for
+    - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider":
+      - a trigger whose records can have no date reports each of them once, by its ID; see
+        @ref DataProvider::AbstractTimestampWatchDataProvider::getUndatedRecords() "getUndatedRecords()".  The first
+        look only learns the IDs that are there.  IDs that have left the list are remembered up to a number of 10,000
+      - a provider that leaves out records of its list sets the date from which the next look asks for records with
+        @ref DataProvider::AbstractTimestampWatchDataProvider::setScanDate() "setScanDate()"
+      - a provider that needs several requests for its list leaves the records of the last minute to the next look with
+        @ref DataProvider::AbstractTimestampWatchDataProvider::isOlderThanLook() "isOlderThanLook()", so that a record
+        that comes while the list is read is not lost
+      - an error is logged once if none of the records of a look has a usable ID or date
+    - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" raises an error if a
+      complete list of records without a date has more than 10,000 records; a provider whose IDs have a state of the
+      record can leave out new records with
+      @ref DataProvider::AbstractTimestampWatchDataProvider::isNewUndatedRecord() "isNewUndatedRecord()".  A record is
+      new again if it was missing in two looks in a row; a look without most of the known records, such as one with an
+      empty answer, does not count
 
     @section dataprovider_v3_69 DataProvider v3.69
     - a list argument of an expression that holds only values can have up to 224 lists inside each other

@@ -42,7 +42,7 @@ public class CustomerIoWebhookEventDataType inherits HashDataType {
                 "type": StringOrNothingType,
                 "display_name": "Metric",
                 "short_desc": "Event metric type",
-                "desc": "The type of event (e.g., `email_sent`, `email_opened`)",
+                "desc": "The type of event (e.g., `email_sent`, `email_opened`, `customer_subscribed`)",
             },
             "object_type": {
                 "type": StringOrNothingType,
@@ -73,6 +73,12 @@ public class CustomerIoWebhookEventDataType inherits HashDataType {
                 "display_name": "Customer ID",
                 "short_desc": "Customer identifier",
                 "desc": "The ID of the customer associated with this event",
+            },
+            "identifiers": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Identifiers",
+                "short_desc": "Customer identifiers",
+                "desc": "The identifiers of the customer associated with this event (e.g., `id`, `email`, `cio_id`)",
             },
             "email_address": {
                 "type": StringOrNothingType,
@@ -140,6 +146,8 @@ public class CustomerIoWebhookEventDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        # Customer.io has further fields for some events, and adds new ones
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

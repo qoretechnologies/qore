@@ -1268,24 +1268,39 @@ void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
         return;
     }
 
+    // a governed object popped from the loop starts a per-owner release scope that stays active until every object
+    // deferred from its subtree is drained, without spanning sibling host objects (qore#9788)
+    QoreObjectReleaseBudgetGuard release_budget;
+    size_t release_budget_depth = 0;
     ObjectDeleteLoopHelper lh(&loop);
     while (!stack.empty()) {
         if (stack.back().empty()) {
             stack.pop_back();
+            if (release_budget.isActive() && stack.size() < release_budget_depth) {
+                release_budget.reset();
+            }
             continue;
         }
         DeferredObjectDelete d = std::move(stack.back().front());
         stack.back().pop_front();
         // the objects and variables deferred while deleting this one are deleted next; an empty last queue is
         // reused, so that a chain takes one queue however long it is
-        if (!stack.back().empty()) {
+        bool isolated_subtree = stack.back().empty();
+        if (!isolated_subtree) {
             try {
 #ifdef DEBUG
                 qore_dbg_dgc_alloc_fail_point();
 #endif
                 stack.emplace_back();
+                isolated_subtree = true;
             } catch (const std::bad_alloc&) {
                 // reuse stack.back() on OOM rather than letting std::bad_alloc escape (qore#9057)
+            }
+        }
+        if (isolated_subtree && !release_budget.isActive()) {
+            d.obj->activateReleaseBudget(release_budget);
+            if (release_budget.isActive()) {
+                release_budget_depth = stack.size();
             }
         }
         // stack checks account for the frames of the recursion that the deferral replaced, so that a destructor
@@ -3203,6 +3218,24 @@ int RSetHelper::getNode(void* ptr, NodeKind kind, bool& lock_error) {
     return id;
 }
 
+//! While it exists, no other thread changes the list or hash that the scan reads through a weak reference, and the scan
+//! holds the values that its edges lead to; it does nothing for a container that no weak reference designates
+/** RSetHelper::checkNode() runs no code and takes no lock that a thread holds while it waits for this one
+*/
+class RSetHelper::WeakContainerEdges {
+public:
+    DLLLOCAL WeakContainerEdges(RSetHelper& rsh, const AbstractQoreNode* n)
+            : guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst) && qore_weak_designated_container(n)) {
+        if (guard.isLocked()) {
+            held.emplace(rsh);
+        }
+    }
+
+private:
+    QoreWeakReadGuard guard;
+    std::optional<RSetHeldEdgeHelper> held;
+};
+
 void RSetHelper::startNode(int id) {
     {
         ScanNode& n = nodes[id];
@@ -3227,7 +3260,10 @@ void RSetHelper::startNode(int id) {
             break;
 
         case NodeKind::List: {
-            // the list cannot be changed: it is shared, or its only holder is locked or cannot be changed itself
+            // the list cannot be changed: it is shared, or its only holder is locked or cannot be changed itself; one
+            // that weak references designate is not changed while its edges are read, and the scan holds what they lead
+            // to, as another thread can remove it from the list afterwards (qore#9670)
+            WeakContainerEdges weak(*this, static_cast<AbstractQoreNode*>(n.ptr));
             ListIterator li(static_cast<QoreListNode*>(n.ptr));
             while (li.next()) {
                 QoreValue v = li.getValue();
@@ -3240,6 +3276,8 @@ void RSetHelper::startNode(int id) {
         }
 
         case NodeKind::Hash: {
+            // as for a list
+            WeakContainerEdges weak(*this, static_cast<AbstractQoreNode*>(n.ptr));
             HashIterator hi(static_cast<QoreHashNode*>(n.ptr));
             while (hi.next()) {
                 QoreValue v = hi.get();
@@ -4539,6 +4577,9 @@ void qore_dgc_value_stored(RObject& holder, const QoreValue& v) {
     if (!needs_scan(v)) {
         return;
     }
+    // no other thread changes a list or hash of the value through a weak reference during the walk, which borrows the
+    // values that they hold, runs no code and takes no lock (qore#9670)
+    QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
     // the objects, closure-bound variables and references the value reaches without passing through an object;
     // an explicit stack, as a value can be nested deeper than the thread's stack allows
     std::vector<const AbstractQoreNode*> todo;

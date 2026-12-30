@@ -23,10 +23,14 @@ When an argument takes a copy of a weakly designated hash or list returned by a 
 until the end of its statement (#7426). Each argument captures its value before evaluation of the next argument.
 For example, in `f(x = make(), x.n = 2)` the first argument has the value before the write, and a weak reference to
 the container moved into `x` observes the write. This also applies inside a `try` block.  The compiled modes capture
-such an argument with `CopyCallArg` and release or keep its source with `ReleaseCallArgSource`; when an exception
-leaves the statement, the captured argument is released with its argument list and a kept original with the
-receivers, as the AST interpreter's statement scope holds it (`qore_ir_build_exception_release_groups()`, which does
-not count the release as a use).  The AOT aggregate-return projections remove the capture of the value of a call to a
+such an argument with `CopyCallArg` and release or keep its source with `ReleaseCallArgSource`.  A loop that walks a
+list by index captures the list with the two-operand form of `CopyCallArg`, whose source the statement keeps until the
+loop has ended: the interpreter takes a reference, and native code walks the source itself where something holds it for
+the whole loop (`QoreIRToLLVM::loopSourceStaysHeld()`) and copies it only if a weak reference designates
+it.  When an exception leaves the statement, the captured argument is released with its argument list and a kept
+original with the receivers, as the AST interpreter's statement scope holds it
+(`qore_ir_build_exception_release_groups()`, which does not count the release as a use).  The AOT aggregate-return
+projections remove the capture of the value of a call to a
 producer of a fresh list or hash literal, which no weak reference can designate, so that the call stays the operand of
 its consumer (`qore_ir_fuse_aggregate_return_projections()`).  A cancellation leaves the function valid: the removal
 completes for the captures already chosen, a projection whose rewrite is being prepared restores the facts that the

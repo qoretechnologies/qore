@@ -466,8 +466,36 @@ public class SquarespaceLineItemDataType inherits HashDataType {
                 "type": StringType,
                 "display_name": "Line item type",
                 "short_desc": "The type of line item",
-                "desc": "The type of line item (e.g., `PHYSICAL`, `DIGITAL`, `SERVICE`, `GIFT_CARD`)",
+                "desc": "The type of line item: `PHYSICAL_PRODUCT` for a variant of a physical product of the "
+                    "shop, or `CUSTOM` for any other item",
                 "required": True,
+                "allowed_values": (
+                    <AllowedValueInfo>{
+                        "value": "PHYSICAL_PRODUCT",
+                        "display_name": "Physical product",
+                        "desc": "A variant of a physical product of the shop; `variantId` is required",
+                    },
+                    <AllowedValueInfo>{
+                        "value": "CUSTOM",
+                        "display_name": "Custom item",
+                        "desc": "An item that is not a product of the shop; `title` is its name",
+                    },
+                ),
+                # saved orders can have other values
+                "allowed_values_creatable": True,
+            },
+            "variantId": {
+                "type": StringOrNothingType,
+                "display_name": "Variant ID",
+                "short_desc": "The product variant ordered",
+                "desc": "The ID of the product variant; Squarespace requires it for the line item type "
+                    "`PHYSICAL_PRODUCT`",
+            },
+            "title": {
+                "type": StringOrNothingType,
+                "display_name": "Title",
+                "short_desc": "The title of a custom line item",
+                "desc": "The title of a line item of the type `CUSTOM`",
             },
             "quantity": {
                 "type": SoftIntType,
@@ -483,6 +511,12 @@ public class SquarespaceLineItemDataType inherits HashDataType {
                 "short_desc": "The unit price paid",
                 "desc": "The unit price paid for this line item",
                 "required": True,
+            },
+            "nonSaleUnitPrice": {
+                "type": new SquarespaceMoneyDataType(AutoHashOrNothingType),
+                "display_name": "Non-sale unit price",
+                "short_desc": "The regular unit price",
+                "desc": "The unit price of this line item without a sale",
             },
         };
     }
@@ -507,19 +541,19 @@ public class SquarespaceShipmentDataType inherits HashDataType {
                 "type": StringOrNothingType,
                 "display_name": "Carrier name",
                 "short_desc": "The shipping carrier name",
-                "desc": "The name of the shipping carrier",
+                "desc": "The name of the shipping carrier (max 100 chars); Squarespace requires it",
             },
             "service": {
                 "type": StringOrNothingType,
                 "display_name": "Service",
                 "short_desc": "The shipping service",
-                "desc": "The shipping service used",
+                "desc": "The shipping service used (max 100 chars); Squarespace requires it",
             },
             "trackingNumber": {
                 "type": StringOrNothingType,
                 "display_name": "Tracking number",
                 "short_desc": "The tracking number",
-                "desc": "The shipment tracking number",
+                "desc": "The shipment tracking number (max 100 chars); Squarespace requires it",
             },
             "trackingUrl": {
                 "type": StringOrNothingType,
@@ -531,6 +565,85 @@ public class SquarespaceShipmentDataType inherits HashDataType {
     }
 
     constructor() : HashDataType("Shipment") {
+        addQoreFields(Fields);
+    }
+}
+
+#! Shipment type for the fulfillments of a new order
+/** @since SquarespaceDataProvider 1.7
+*/
+public class SquarespaceOrderFulfillmentDataType inherits HashDataType {
+    public {
+        const RequiredField = {"type": StringType, "required": True};
+
+        const Fields = SquarespaceShipmentDataType::Fields + {
+            "carrierName": SquarespaceShipmentDataType::Fields.carrierName + RequiredField,
+            "service": SquarespaceShipmentDataType::Fields.service + RequiredField,
+            "trackingNumber": SquarespaceShipmentDataType::Fields.trackingNumber + RequiredField,
+        };
+    }
+
+    constructor() : HashDataType("OrderFulfillment") {
+        addQoreFields(Fields);
+    }
+}
+
+#! Shipping line type for orders
+/** @since SquarespaceDataProvider 1.7
+*/
+public class SquarespaceShippingLineDataType inherits HashDataType {
+    public {
+        const Fields = {
+            "method": {
+                "type": StringType,
+                "display_name": "Shipping method",
+                "short_desc": "The name of the shipping method",
+                "desc": "The name of the shipping method chosen at checkout (max 100 chars)",
+                "required": True,
+            },
+            "amount": {
+                "type": new SquarespaceMoneyDataType(),
+                "display_name": "Shipping price",
+                "short_desc": "The price of the shipping method",
+                "desc": "The price of the shipping method with `currency` and `value`",
+                "required": True,
+            },
+        };
+    }
+
+    constructor() : HashDataType("ShippingLine") {
+        addQoreFields(Fields);
+    }
+}
+
+#! Discount line type for orders
+/** @since SquarespaceDataProvider 1.7
+*/
+public class SquarespaceDiscountLineDataType inherits HashDataType {
+    public {
+        const Fields = {
+            "name": {
+                "type": StringOrNothingType,
+                "display_name": "Discount name",
+                "short_desc": "The name of the discount",
+                "desc": "The name of the discount applied at checkout",
+            },
+            "promoCode": {
+                "type": StringOrNothingType,
+                "display_name": "Promo code",
+                "short_desc": "The promo code of the discount",
+                "desc": "The promo code entered at checkout",
+            },
+            "amount": {
+                "type": new SquarespaceMoneyDataType(AutoHashOrNothingType),
+                "display_name": "Discount amount",
+                "short_desc": "The amount of the discount",
+                "desc": "The amount of the discount with `currency` and `value`",
+            },
+        };
+    }
+
+    constructor() : HashDataType("DiscountLine") {
         addQoreFields(Fields);
     }
 }

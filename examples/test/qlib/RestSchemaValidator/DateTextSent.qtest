@@ -1,0 +1,367 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+
+%requires json
+%requires yaml
+
+%exec-class DateTextSentTest
+
+#! A schema with a check of its own for texts
+class OwnTextSchema inherits OpenApi3::SchemaObject {
+    public {
+        #! The texts that were checked
+        list<string> texts = ();
+    }
+
+    constructor(hash<auto> desc, OpenApi3Schema doc)
+            : OpenApi3::SchemaObject("own", desc, doc, NOTHING, NOTHING, NOTHING, NOTHING, map {$1: True}, keys desc) {
+    }
+
+    private checkStringIntern(string path, string method, string name, string value) {
+        push texts, value;
+        OpenApi3::SchemaObject::checkStringIntern(path, method, name, value);
+    }
+}
+
+#! A date that is given as text is sent as text in the form that its format requires (qore#10257)
+class DateTextSentTest inherits QUnit::Test {
+    private {
+        #! The format, the text that is given, and the text that is sent
+        const Rows = (
+            ("date", "2026-01-02", "2026-01-02"),
+            ("date", "2026-07-02", "2026-07-02"),
+            ("date", "20260102", "2026-01-02"),
+            ("date", "2026-01-02T10:11:12Z", "2026-01-02"),
+            ("date-time", "2026-01-02T10:11:12Z", "2026-01-02T10:11:12Z"),
+            ("date-time", "2026-01-02T10:11:12+05:30", "2026-01-02T10:11:12+05:30"),
+            ("date-time", "2026-01-02T10:11:12.123456Z", "2026-01-02T10:11:12.123456Z"),
+            ("date-time", "2026-07-02T10:11:12-08:00", "2026-07-02T10:11:12-08:00"),
+            ("date-time", "2026-01-02 10:11:12Z", "2026-01-02T10:11:12+00:00"),
+        );
+
+        #! The format, a date in a schema, and the day or the time in UTC that it is
+        const SchemaDates = (
+            ("date", "2026-01-02", "2026-01-02"),
+            ("date-time", "2026-01-02T10:11:12Z", "2026-01-02T10:11:12Z"),
+            ("date-time", "2026-01-02T10:11:12+00:00", "2026-01-02T10:11:12Z"),
+            ("date-time", "2026-01-02T15:41:12+05:30", "2026-01-02T10:11:12Z"),
+            ("date-time", "2026-01-02T10:11:12.123456Z", "2026-01-02T10:11:12.123456Z"),
+        );
+
+        #! Values for each format, with the text that is sent, and the day or the time in UTC that it is
+        const SentTexts = {
+            "date": (
+                ("2026-01-02", "2026-01-02", "2026-01-02"),
+                ("20260102", "2026-01-02", "2026-01-02"),
+                (2026-01-02Z, "2026-01-02", "2026-01-02"),
+                ("2026-01-01", "2026-01-01", "2026-01-01"),
+                ("2026-01-03", "2026-01-03", "2026-01-03"),
+                (2026-01-03Z, "2026-01-03", "2026-01-03"),
+            ),
+            "date-time": (
+                ("2026-01-02T10:11:12Z", "2026-01-02T10:11:12Z", "2026-01-02T10:11:12Z"),
+                ("2026-01-02T10:11:12+00:00", "2026-01-02T10:11:12+00:00", "2026-01-02T10:11:12Z"),
+                ("2026-01-02 10:11:12Z", "2026-01-02T10:11:12+00:00", "2026-01-02T10:11:12Z"),
+                (2026-01-02T10:11:12Z, "2026-01-02T10:11:12+00:00", "2026-01-02T10:11:12Z"),
+                ("2026-01-02T15:41:12+05:30", "2026-01-02T15:41:12+05:30", "2026-01-02T10:11:12Z"),
+                ("2026-01-02T10:11:12.123456Z", "2026-01-02T10:11:12.123456Z", "2026-01-02T10:11:12.123456Z"),
+                ("2026-01-02T15:41:12.123456+05:30", "2026-01-02T15:41:12.123456+05:30",
+                    "2026-01-02T10:11:12.123456Z"),
+                (2026-01-02T10:11:12.123456Z, "2026-01-02T10:11:12.123456+00:00", "2026-01-02T10:11:12.123456Z"),
+                # other times: the next second, the same clock time in another zone, and other fractions of a second
+                ("2026-01-02T10:11:13Z", "2026-01-02T10:11:13Z", "2026-01-02T10:11:13Z"),
+                (2026-01-02T10:11:13Z, "2026-01-02T10:11:13+00:00", "2026-01-02T10:11:13Z"),
+                ("2026-01-02T10:11:12+05:30", "2026-01-02T10:11:12+05:30", "2026-01-02T04:41:12Z"),
+                ("2026-01-02T15:41:12Z", "2026-01-02T15:41:12Z", "2026-01-02T15:41:12Z"),
+                (2026-01-02T15:41:12Z, "2026-01-02T15:41:12+00:00", "2026-01-02T15:41:12Z"),
+                ("2026-01-02T10:11:12.000001Z", "2026-01-02T10:11:12.000001Z", "2026-01-02T10:11:12.000001Z"),
+                ("2026-01-02T10:11:12.123Z", "2026-01-02T10:11:12.123Z", "2026-01-02T10:11:12.123Z"),
+                ("2026-01-02T10:11:12.123457Z", "2026-01-02T10:11:12.123457Z", "2026-01-02T10:11:12.123457Z"),
+            ),
+        };
+    }
+
+    constructor() : Test("DateTextSent", "1.0", \ARGV) {
+        addTestCase("texts that are sent", \sentTest());
+        addTestCase("texts that are no dates", \refusedTest());
+        addTestCase("keywords for the text", \keywordTest());
+        addTestCase("dates in an enumeration", \enumTest());
+        addTestCase("a date as a constant", \constTest());
+        addTestCase("compositions", \compositionTest());
+        addTestCase("alternatives for objects", \objectAlternativeTest());
+        addTestCase("documents in use", \documentTest());
+        addTestCase("received texts", \receivedTest());
+        addTestCase("class with its own check", \ownCheckTest());
+        set_return_value(main());
+    }
+
+    private static hash<auto> load(string api, hash<auto> schemas) {
+        if (api == "Swagger") {
+            return SwaggerLoader::fromString(make_json({"swagger": "2.0", "info": {"title": "t", "version": "1"},
+                "paths": {}, "definitions": schemas}), True).definitions;
+        }
+        return OpenApi3Loader::fromString(make_json({"openapi": "3.1.0", "info": {"title": "t", "version": "1"},
+            "paths": {}, "components": {"schemas": schemas}}), True).components.schemas;
+    }
+
+    private sentTest() {
+        TimeZone zone = TimeZone::get();
+        on_exit TimeZone::set(zone);
+        foreach string name in ("UTC", "Europe/Prague", "America/New_York") {
+            TimeZone::set(new TimeZone(name));
+            foreach string api in ("OpenApi3", "Swagger") {
+                foreach list<auto> row in (Rows) {
+                    hash<string, string> text = {"type": "string", "format": row[0]};
+                    hash<auto> schemas = load(api, {
+                        "direct": text,
+                        "list": {"type": "array", "items": text},
+                        "object": {"type": "object", "properties": {"d": text}},
+                    });
+                    hash<auto> values = {"direct": row[1], "list": (row[1],), "object": {"d": row[1]}};
+                    hash<auto> expected = {"direct": row[2], "list": (row[2],), "object": {"d": row[2]}};
+                    foreach string key in (keys values) {
+                        auto value = values{key};
+                        schemas{key}.check(True, True, "/", "POST", "value", \value);
+                        assertEq(expected{key}, value, sprintf("%s, %s, %s, %y", name, api, key, row));
+                    }
+                }
+            }
+        }
+    }
+
+    private refusedTest() {
+        foreach string api in ("OpenApi3", "Swagger") {
+            foreach string format in ("date", "date-time") {
+                hash<auto> schemas = load(api, {"a": {"type": "string", "format": format}});
+                foreach string text in ("tomorrow", "2026-xx-02", "") {
+                    auto value = text;
+                    assertThrows("INVALID-DATE", sub () {
+                        schemas.a.check(True, True, "/", "POST", "value", \value);
+                    }, NOTHING, sprintf("%s, %s, %y", api, format, text));
+                }
+            }
+        }
+    }
+
+    #! The other keywords for a text are checked as for a date that is not given as text
+    private keywordTest() {
+        foreach string api in ("OpenApi3", "Swagger") {
+            hash<auto> schemas = load(api, {
+                "enum": {"type": "string", "format": "date", "enum": ("2026-01-02",)},
+                "pattern": {"type": "string", "format": "date", "pattern": "^2026-01"},
+            });
+            foreach string key in (keys schemas) {
+                foreach auto given in ("2026-01-02", 2026-01-02Z) {
+                    auto value = given;
+                    schemas{key}.check(True, True, "/", "POST", "value", \value);
+                    assertEq("2026-01-02", value, api + ", " + key);
+                }
+                foreach auto given in ("2026-02-03", 2026-02-03Z) {
+                    auto value = given;
+                    assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                        schemas{key}.check(True, True, "/", "POST", "value", \value);
+                    }, NOTHING, api + ", " + key);
+                }
+            }
+        }
+    }
+
+    #! Reads a schema from YAML text, where a date is a date value if it has no quotes
+    private static object loadYaml(string api, string schema) {
+        string info = "info: {title: t, version: '1'}, paths: {}";
+        if (api == "Swagger") {
+            return SwaggerLoader::fromString(sprintf("{swagger: '2.0', %s, definitions: {a: %s}}", info, schema),
+                False).definitions.a;
+        }
+        return OpenApi3Loader::fromString(sprintf("{openapi: '3.1.0', %s, components: {schemas: {a: %s}}}", info,
+            schema), False).components.schemas.a;
+    }
+
+    private static string check(object schema, bool send, auto value) {
+        try {
+            schema.check(send, send, "/", "POST", "value", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "accepted";
+    }
+
+    #! Checks that a date is accepted if the text that is sent is the text in the schema, or, if the schema has a date
+    #! value and no text, if it is the same day or time
+    /** A value for a constant that is text has to be this text itself
+    */
+    private checkSchemaDates(string api, string keyword, string label) {
+        foreach list<auto> row in (SchemaDates) {
+            foreach string quote in ("", "'") {
+                object schema = loadYaml(api, sprintf(keyword == "enum"
+                    ? "{type: string, format: %s, enum: [%s%s%s]}" : "{type: string, format: %s, const: %s%s%s}",
+                    row[0], quote, row[1], quote));
+                foreach list<auto> value in (SentTexts{row[0]}) {
+                    bool same = quote ? value[1] == row[1] && (keyword == "enum" || value[0] === row[1])
+                        : value[2] == row[2];
+                    assertEq(same ? "accepted" : "SCHEMA-VALIDATION-ERROR", check(schema, True, value[0]),
+                        sprintf("%s, %s, %s: %s%s, %y", label, api, keyword, quote, row[1], value));
+                }
+            }
+        }
+    }
+
+    #! A date that is sent is in an enumeration if its text is there; the same time in another form is another text
+    private enumTest() {
+        TimeZone zone = TimeZone::get();
+        on_exit TimeZone::set(zone);
+        assertEq(NT_DATE, parse_yaml("2026-01-02").typeCode());
+        foreach string name in ("UTC", "Europe/Prague", "America/New_York") {
+            TimeZone::set(new TimeZone(name));
+            checkSchemaDates("OpenApi3", "enum", name);
+            checkSchemaDates("Swagger", "enum", name);
+        }
+        # other values of the enumeration are compared as text
+        foreach string api in ("OpenApi3", "Swagger") {
+            object schema = loadYaml(api, "{type: string, format: date, enum: [none, 2026-01-02]}");
+            assertEq("accepted", check(schema, True, "2026-01-02"), api);
+            assertEq("SCHEMA-VALIDATION-ERROR", check(schema, True, "2026-01-03"), api);
+        }
+    }
+
+    #! The text that is sent is compared with a constant, too
+    private constTest() {
+        TimeZone zone = TimeZone::get();
+        on_exit TimeZone::set(zone);
+        foreach string name in ("UTC", "Europe/Prague", "America/New_York") {
+            TimeZone::set(new TimeZone(name));
+            checkSchemaDates("OpenApi3", "const", name);
+        }
+        # a received text is compared as it is
+        object schema = loadYaml("OpenApi3", "{type: string, format: date-time, const: '2026-01-02T10:11:12Z'}");
+        assertEq("accepted", check(schema, False, "2026-01-02T10:11:12Z"));
+        assertEq("SCHEMA-VALIDATION-ERROR", check(schema, False, "2026-01-02T10:11:12+00:00"));
+        # a constant without quotes is a date value in YAML, which no received text is, not even the same date
+        schema = loadYaml("OpenApi3", "{type: string, format: date-time, const: 2026-01-02T10:11:12Z}");
+        foreach string text in ("2026-01-02T10:11:12Z", "2026-01-02T15:41:12+05:30", "2026-01-02T10:11:13Z") {
+            assertEq("SCHEMA-VALIDATION-ERROR", check(schema, False, text), text);
+        }
+    }
+
+    #! A text for a date is accepted and sent by the members and alternatives of a schema
+    private compositionTest() {
+        foreach list<auto> row in (Rows) {
+            hash<string, string> text = {"type": "string", "format": row[0]};
+            hash<auto> schemas = load("OpenApi3", {
+                "one alternative": {"oneOf": (text,)},
+                "two alternatives": {"oneOf": (text, {"type": "integer"})},
+                "member": {"allOf": (text,)},
+                "two members": {"allOf": (text, text)},
+                "schema and member": text + {"allOf": (text,)},
+            });
+            foreach string key in (keys schemas) {
+                auto value = row[1];
+                schemas{key}.check(True, True, "/", "POST", "value", \value);
+                assertEq(row[2], value, sprintf("%s: %y", key, row));
+            }
+        }
+        foreach string keyword in ("allOf", "oneOf") {
+            object schema = loadYaml("OpenApi3",
+                sprintf("{%s: [{type: string, format: date, enum: [2026-01-02]}]}", keyword));
+            assertEq("accepted", check(schema, True, "2026-01-02"), keyword);
+            assertEq("SCHEMA-VALIDATION-ERROR", check(schema, True, "2026-01-03"), keyword);
+        }
+    }
+
+    #! The values that an alternative for an object converts are sent, so a date is compared there as the text that is
+    #! sent
+    /** The dates in the schema have no quotes, so they are date values in YAML
+    */
+    private objectAlternativeTest() {
+        foreach string keyword in ("oneOf", "anyOf") {
+            foreach string rule in ("enum: [2026-01-02]", "const: 2026-01-02") {
+                object schema = loadYaml("OpenApi3", sprintf("{%s: [{type: object, required: [d], properties: "
+                    "{d: {type: string, format: date, %s}}}, {type: integer}]}", keyword, rule));
+                string label = keyword + ", " + rule;
+                auto value = {"d": 2026-01-02Z};
+                schema.check(True, True, "/", "POST", "value", \value);
+                assertEq({"d": "2026-01-02"}, value, label);
+                assertEq("SCHEMA-VALIDATION-ERROR", check(schema, True, {"d": 2026-01-03Z}), label);
+            }
+            # the property beside the alternatives is converted
+            object schema = loadYaml("OpenApi3", sprintf("{type: object, properties: {d: {type: string, format: date, "
+                "enum: [2026-01-02]}}, %s: [{required: [d]}]}", keyword));
+            assertEq("accepted", check(schema, True, {"d": 2026-01-02Z}), keyword);
+            assertEq("SCHEMA-VALIDATION-ERROR", check(schema, True, {"d": "2026-01-03"}), keyword);
+        }
+    }
+
+    #! The schemas are checked while their document exists; the other test cases check schemas without their document
+    private documentTest() {
+        hash<auto> day = {"type": "string", "format": "date", "enum": ("2026-01-02",)};
+        foreach string api in ("OpenApi3", "Swagger") {
+            hash<auto> link = {"$ref": api == "Swagger" ? "#/definitions/day" : "#/components/schemas/day"};
+            hash<auto> declared = {
+                "day": day,
+                "list": {"type": "array", "items": link},
+            };
+            # an "allOf" describes only objects in Swagger
+            if (api == "OpenApi3") {
+                declared.member = {"allOf": (link,)};
+            }
+            hash<auto> info = {"info": {"title": "t", "version": "1"}, "paths": {}};
+            object doc = api == "Swagger"
+                ? SwaggerLoader::fromString(make_json(info + {"swagger": "2.0", "definitions": declared}), True)
+                : OpenApi3Loader::fromString(make_json(info + {"openapi": "3.1.0",
+                    "components": {"schemas": declared}}), True);
+            hash<auto> schemas = api == "Swagger" ? doc.definitions : doc.components.schemas;
+            foreach string key in (keys schemas) {
+                foreach auto given in ("2026-01-02", "20260102", 2026-01-02Z) {
+                    auto value = key == "list" ? (given,) : given;
+                    schemas{key}.check(True, True, "/", "POST", "value", \value);
+                    assertEq("2026-01-02", key == "list" ? value[0] : value, sprintf("%s, %s: %y", api, key, given));
+                }
+                assertEq("SCHEMA-VALIDATION-ERROR",
+                    check(schemas{key}, True, key == "list" ? ("2026-01-03",) : "2026-01-03"), api + ", " + key);
+            }
+        }
+    }
+
+    private receivedTest() {
+        foreach string api in ("OpenApi3", "Swagger") {
+            hash<auto> schemas = load(api, {
+                "date": {"type": "string", "format": "date"},
+                "date-time": {"type": "string", "format": "date-time"},
+            });
+            foreach hash<auto> i in ({"date": "2026-01-02", "date-time": "2026-01-02T10:11:12Z"}.pairIterator()) {
+                auto value = i.value;
+                schemas{i.key}.check(False, True, "/", "POST", "value", \value);
+                assertEq(date(i.value), value, api + ", " + i.key);
+            }
+        }
+    }
+
+    #! The check of a class that derives from a schema is called for every text
+    private ownCheckTest() {
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({"openapi": "3.1.0",
+            "info": {"title": "t", "version": "1"}, "paths": {}, "components": {"schemas": {}}}), True);
+        foreach list<auto> row in (
+            ({}, "a", "a"),
+            ({"enum": ("a",)}, "a", "a"),
+            ({"format": "email"}, "a@example.com", "a@example.com"),
+            ({"format": "date"}, "20260102", "2026-01-02"),
+            ({"format": "date", "enum": ("2026-01-02",)}, "2026-01-02", "2026-01-02"),
+            ({"format": "date"}, 2026-01-02Z, "2026-01-02"),
+            ({"format": "date-time"}, 2026-01-02T10:11:12Z, "2026-01-02T10:11:12+00:00"),
+        ) {
+            OwnTextSchema schema({"type": "string"} + row[0], doc);
+            auto value = row[1];
+            schema.check(True, True, "/", "POST", "value", \value);
+            assertEq((row[2],), schema.texts, sprintf("%y", row));
+        }
+    }
+}

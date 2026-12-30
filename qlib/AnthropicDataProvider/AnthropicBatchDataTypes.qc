@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AnthropicDataProvider module definition
 
-/** AnthropicBatchDataTypes.qc Copyright 2026 Qore Technologies, s.r.o.
+/* AnthropicBatchDataTypes.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -65,6 +65,20 @@ public class AnthropicBatchRequestCountsDataType inherits HashDataType {
     constructor(Type base_type) : HashDataType(base_type) { addQoreFields(Fields); }
 }
 
+#! Message request in a batch
+/** The conversation of a conversation key cannot be continued in a batch, as its responses are only there when the
+    batch has ended
+
+    @since AnthropicDataProvider 1.5.3
+*/
+public class AnthropicBatchMessageRequestDataType inherits HashDataType {
+    public {
+        const Fields = AnthropicMessageRequestDataType::Fields - "conversation_key";
+    }
+
+    constructor() { addQoreFields(Fields); }
+}
+
 #! Batch request item data type
 public class AnthropicBatchRequestItemDataType inherits HashDataType {
     public {
@@ -82,7 +96,7 @@ public class AnthropicBatchRequestItemDataType inherits HashDataType {
                 "display_name": "Parameters",
                 "short_desc": "Message creation parameters",
                 "desc": "The parameters for the message creation request. Same structure as POST `/v1/messages`",
-                "type": new AnthropicMessageRequestDataType(),
+                "type": new AnthropicBatchMessageRequestDataType(),
                 "required": True,
             },
         };

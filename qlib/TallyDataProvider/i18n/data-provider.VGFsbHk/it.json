@@ -2596,8 +2596,8 @@
           "message": "Intervallo di polling in secondi"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "Polling interval in seconds (minimum `30`, default `60`)",
-          "message": "Intervallo di polling in secondi (minimo `30`, predefinito `60`)"
+          "source": "Polling interval in seconds (minimum `30`, default `60`).\n\nIf Tally saves the partial submissions of the form, each poll reads the submissions since the oldest open one again, for up to a week. Use a longer interval for a form with thousands of submissions a week.",
+          "message": "Intervallo di polling in secondi (minimo `30`, predefinito `60`).\n\nSe Tally salva gli invii parziali del modulo, ogni polling rilegge gli invii a partire dal più vecchio non completato, fino a una settimana indietro. Usare un intervallo più lungo per un modulo con migliaia di invii alla settimana."
         }
       }
     }

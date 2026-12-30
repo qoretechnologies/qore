@@ -1451,6 +1451,30 @@
           "source": "Fires when a sheet is updated in the Smartsheet account",
           "message": "Smartsheet 계정에서 시트가 업데이트될 때 실행됩니다"
         },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "이벤트를 폴링하는 간격(초)"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "폴링 간격(초, 최소 60초)입니다. Smartsheet의 요청 한도는 분당 300회입니다"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "시트 ID"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "이벤트를 감시할 시트"
+        },
+        "app.U21hcnRzaGVldA.action.c2hlZXQtdXBkYXRlZA.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "이벤트를 감시할 시트의 ID입니다. 설정하지 않으면 모든 시트의 이벤트가 보고됩니다"
+        },
         "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.display_name": {
           "source": "Row created",
           "message": "행 생성됨"
@@ -1462,6 +1486,30 @@
         "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.desc": {
           "source": "Fires when a new row is created in a Smartsheet sheet",
           "message": "Smartsheet 시트에 새 행이 생성될 때 실행됩니다"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "이벤트를 폴링하는 간격(초)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "폴링 간격(초, 최소 60초)입니다. Smartsheet의 요청 한도는 분당 300회입니다"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "시트 ID"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "이벤트를 감시할 시트"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWNyZWF0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "이벤트를 감시할 시트의 ID입니다. 설정하지 않으면 모든 시트의 이벤트가 보고됩니다"
         },
         "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.display_name": {
           "source": "Row updated",
@@ -1475,6 +1523,30 @@
           "source": "Fires when a row is updated in a Smartsheet sheet",
           "message": "Smartsheet 시트에서 행이 업데이트될 때 실행됩니다"
         },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "이벤트를 폴링하는 간격(초)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "폴링 간격(초, 최소 60초)입니다. Smartsheet의 요청 한도는 분당 300회입니다"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "시트 ID"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "이벤트를 감시할 시트"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LXVwZGF0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "이벤트를 감시할 시트의 ID입니다. 설정하지 않으면 모든 시트의 이벤트가 보고됩니다"
+        },
         "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.display_name": {
           "source": "Row deleted",
           "message": "행 삭제됨"
@@ -1486,6 +1558,30 @@
         "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.desc": {
           "source": "Fires when a row is deleted from a Smartsheet sheet",
           "message": "Smartsheet 시트에서 행이 삭제될 때 실행됩니다"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for events (seconds)",
+          "message": "이벤트를 폴링하는 간격(초)"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60s). Smartsheet rate limit is 300 requests per minute",
+          "message": "폴링 간격(초, 최소 60초)입니다. Smartsheet의 요청 한도는 분당 300회입니다"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.display_name": {
+          "source": "Sheet ID",
+          "message": "시트 ID"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.short_desc": {
+          "source": "Sheet to watch for events",
+          "message": "이벤트를 감시할 시트"
+        },
+        "app.U21hcnRzaGVldA.action.cm93LWRlbGV0ZWQ.option.c2hlZXRJZA.desc": {
+          "source": "The ID of the sheet to watch for events; the events of all sheets are reported if it is not set",
+          "message": "이벤트를 감시할 시트의 ID입니다. 설정하지 않으면 모든 시트의 이벤트가 보고됩니다"
         }
       }
     }

@@ -18446,6 +18446,210 @@
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOloyVnVaWEpoZEdVdGRtbGtaVzg6KlZpZGVvUmVmIzQwNDA1NWIxNDY1MzlhYmE2ZDU3NDdkNGMzNzJkOWYwYTM5MDM0MTlmOTVhMzA3NjYyN2M3MmE0YjZlNjRmY2Q.field.dmlkZW8.desc": {
           "source": "URL of the video.",
           "message": "URL del video."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.ZGF0YQ.display_name": {
+          "source": "Data",
+          "message": "Datos"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.ZGF0YQ.short_desc": {
+          "source": "Flattened one-dimensional values encoded as JSON numbers",
+          "message": "Valores aplanados en una dimensión y codificados como números JSON"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.ZGF0YQ.desc": {
+          "source": "Flattened one-dimensional values encoded as JSON numbers.",
+          "message": "Valores aplanados en una dimensión y codificados como números JSON."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.ZHR5cGU.display_name": {
+          "source": "Dtype",
+          "message": "Tipo de datos"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.ZHR5cGU.short_desc": {
+          "source": "Tensor element type, either 'int64' or 'float32'",
+          "message": "Tipo de los elementos del tensor, 'int64' o 'float32'"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.ZHR5cGU.desc": {
+          "source": "Tensor element type, either `int64` or `float32`.",
+          "message": "Tipo de los elementos del tensor, `int64` o `float32`."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.ZHR5cGU.allowed-value.c3RyaW5nOmludDY0.display_name": {
+          "source": "int64",
+          "message": "int64"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.ZHR5cGU.allowed-value.c3RyaW5nOmZsb2F0MzI.display_name": {
+          "source": "float32",
+          "message": "float32"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.c2hhcGU.display_name": {
+          "source": "Shape",
+          "message": "Forma"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.c2hhcGU.short_desc": {
+          "source": "Optional tensor shape",
+          "message": "Forma opcional del tensor"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.c2hhcGU.desc": {
+          "source": "Optional tensor shape; training operations accept one-dimensional tensors only, and the dimension must match the data length.",
+          "message": "Forma opcional del tensor. Las operaciones de entrenamiento solo admiten tensores unidimensionales y la dimensión debe coincidir con la longitud de los datos."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.c3BhcnNlX2NvbF9pbmRpY2Vz.display_name": {
+          "source": "Sparse col indices",
+          "message": "Índices de columna de la matriz dispersa"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.c3BhcnNlX2NvbF9pbmRpY2Vz.short_desc": {
+          "source": "Unsupported for training operations",
+          "message": "No se admite en operaciones de entrenamiento"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.c3BhcnNlX2NvbF9pbmRpY2Vz.desc": {
+          "source": "Unsupported for training operations. Omit this field.",
+          "message": "No se admite en operaciones de entrenamiento. Omita este campo."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.c3BhcnNlX2Nyb3dfaW5kaWNlcw.display_name": {
+          "source": "Sparse crow indices",
+          "message": "Índices de fila comprimidos de la matriz dispersa"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.c3BhcnNlX2Nyb3dfaW5kaWNlcw.short_desc": {
+          "source": "Unsupported for training operations",
+          "message": "No se admite en operaciones de entrenamiento"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YSNjMjk3NGEyZmUwZGRkNWIzMDcwMTJlYzE5MWNmMTdkNGY3OGY2NTk4NjU2MzVkZTMyYWEzY2JjNzRjZGRhYzVm.field.c3BhcnNlX2Nyb3dfaW5kaWNlcw.desc": {
+          "source": "Unsupported for training operations. Omit this field.",
+          "message": "No se admite en operaciones de entrenamiento. Omita este campo."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.ZGF0YQ.display_name": {
+          "source": "Data",
+          "message": "Datos"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.ZGF0YQ.short_desc": {
+          "source": "Flattened one-dimensional values encoded as JSON numbers",
+          "message": "Valores aplanados en una dimensión y codificados como números JSON"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.ZGF0YQ.desc": {
+          "source": "Flattened one-dimensional values encoded as JSON numbers.",
+          "message": "Valores aplanados en una dimensión y codificados como números JSON."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.ZHR5cGU.display_name": {
+          "source": "Dtype",
+          "message": "Tipo de datos"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.ZHR5cGU.short_desc": {
+          "source": "Tensor element type, either 'int64' or 'float32'",
+          "message": "Tipo de los elementos del tensor, 'int64' o 'float32'"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.ZHR5cGU.desc": {
+          "source": "Tensor element type, either `int64` or `float32`.",
+          "message": "Tipo de los elementos del tensor, `int64` o `float32`."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.ZHR5cGU.allowed-value.c3RyaW5nOmludDY0.display_name": {
+          "source": "int64",
+          "message": "int64"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.ZHR5cGU.allowed-value.c3RyaW5nOmZsb2F0MzI.display_name": {
+          "source": "float32",
+          "message": "float32"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.c2hhcGU.display_name": {
+          "source": "Shape",
+          "message": "Forma"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.c2hhcGU.short_desc": {
+          "source": "Optional tensor shape",
+          "message": "Forma opcional del tensor"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.c2hhcGU.desc": {
+          "source": "Optional tensor shape; training operations accept one-dimensional tensors only, and the dimension must match the data length.",
+          "message": "Forma opcional del tensor. Las operaciones de entrenamiento solo admiten tensores unidimensionales y la dimensión debe coincidir con la longitud de los datos."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.c3BhcnNlX2NvbF9pbmRpY2Vz.display_name": {
+          "source": "Sparse col indices",
+          "message": "Índices de columna de la matriz dispersa"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.c3BhcnNlX2NvbF9pbmRpY2Vz.short_desc": {
+          "source": "Unsupported for training operations",
+          "message": "No se admite en operaciones de entrenamiento"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.c3BhcnNlX2NvbF9pbmRpY2Vz.desc": {
+          "source": "Unsupported for training operations. Omit this field.",
+          "message": "No se admite en operaciones de entrenamiento. Omita este campo."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.c3BhcnNlX2Nyb3dfaW5kaWNlcw.display_name": {
+          "source": "Sparse crow indices",
+          "message": "Índices de fila comprimidos de la matriz dispersa"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.c3BhcnNlX2Nyb3dfaW5kaWNlcw.short_desc": {
+          "source": "Unsupported for training operations",
+          "message": "No se admite en operaciones de entrenamiento"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzVnpkRzl0TFdadmNuZGhjbVF0WW1GamEzZGhjbVF0Y0dGemN3OlJMLlRlbnNvckRhdGEjYzI5NzRhMmZlMGRkZDViMzA3MDEyZWMxOTFjZjE3ZDRmNzhmNjU5ODY1NjM1ZGUzMmFhM2NiYzc0Y2RkYWM1Zg.field.c3BhcnNlX2Nyb3dfaW5kaWNlcw.desc": {
+          "source": "Unsupported for training operations. Omit this field.",
+          "message": "No se admite en operaciones de entrenamiento. Omita este campo."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.ZGF0YQ.display_name": {
+          "source": "Data",
+          "message": "Datos"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.ZGF0YQ.short_desc": {
+          "source": "Flattened one-dimensional values encoded as JSON numbers",
+          "message": "Valores aplanados en una dimensión y codificados como números JSON"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.ZGF0YQ.desc": {
+          "source": "Flattened one-dimensional values encoded as JSON numbers.",
+          "message": "Valores aplanados en una dimensión y codificados como números JSON."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.ZHR5cGU.display_name": {
+          "source": "Dtype",
+          "message": "Tipo de datos"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.ZHR5cGU.short_desc": {
+          "source": "Tensor element type, either 'int64' or 'float32'",
+          "message": "Tipo de los elementos del tensor, 'int64' o 'float32'"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.ZHR5cGU.desc": {
+          "source": "Tensor element type, either `int64` or `float32`.",
+          "message": "Tipo de los elementos del tensor, `int64` o `float32`."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.ZHR5cGU.allowed-value.c3RyaW5nOmludDY0.display_name": {
+          "source": "int64",
+          "message": "int64"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.ZHR5cGU.allowed-value.c3RyaW5nOmZsb2F0MzI.display_name": {
+          "source": "float32",
+          "message": "float32"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.c2hhcGU.display_name": {
+          "source": "Shape",
+          "message": "Forma"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.c2hhcGU.short_desc": {
+          "source": "Optional tensor shape",
+          "message": "Forma opcional del tensor"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.c2hhcGU.desc": {
+          "source": "Optional tensor shape; training operations accept one-dimensional tensors only, and the dimension must match the data length.",
+          "message": "Forma opcional del tensor. Las operaciones de entrenamiento solo admiten tensores unidimensionales y la dimensión debe coincidir con la longitud de los datos."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.c3BhcnNlX2NvbF9pbmRpY2Vz.display_name": {
+          "source": "Sparse col indices",
+          "message": "Índices de columna de la matriz dispersa"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.c3BhcnNlX2NvbF9pbmRpY2Vz.short_desc": {
+          "source": "Reserved for Tinker schema compatibility",
+          "message": "Reservado para la compatibilidad con el esquema de Tinker"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.c3BhcnNlX2NvbF9pbmRpY2Vz.desc": {
+          "source": "Reserved for Tinker schema compatibility; current training operations reject sparse tensors.",
+          "message": "Reservado para la compatibilidad con el esquema de Tinker. Las operaciones de entrenamiento actuales rechazan los tensores dispersos."
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.c3BhcnNlX2Nyb3dfaW5kaWNlcw.display_name": {
+          "source": "Sparse crow indices",
+          "message": "Índices de fila comprimidos de la matriz dispersa"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.c3BhcnNlX2Nyb3dfaW5kaWNlcw.short_desc": {
+          "source": "Reserved for Tinker schema compatibility",
+          "message": "Reservado para la compatibilidad con el esquema de Tinker"
+        },
+        "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxd1lYTno6UkwuVGVuc29yRGF0YVJldGFpbmVkIzMxOTY4MTgyNzQzNjNjN2E1YTNlZDIzMDFjZWE4ZGQ3OTQ2Y2Q2NzI5YjIwYmM1YjNmZDY4ODk0ODU4NjVlMTk.field.c3BhcnNlX2Nyb3dfaW5kaWNlcw.desc": {
+          "source": "Reserved for Tinker schema compatibility; current training operations reject sparse tensors.",
+          "message": "Reservado para la compatibilidad con el esquema de Tinker. Las operaciones de entrenamiento actuales rechazan los tensores dispersos."
         }
       }
     }

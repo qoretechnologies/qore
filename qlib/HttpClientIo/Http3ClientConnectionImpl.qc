@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file Http3ClientConnectionImpl.qc HTTP/3 client connection implementation over QUIC
 
-/** Http3ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
+/* Http3ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -226,12 +226,14 @@ public class Http3ClientConnection inherits HttpClientConnection {
                 && poll_op.isQuicSessionOpen())) {
             return;
         }
-        log(LoggerLevel::DEBUG, "closing the connection: its QUIC session ended before a request could be submitted");
-        # recorded with the manager like the close of a connection whose session ended before its first stream was
-        # reserved, as the completion of the I/O operation that the close cancels records nothing
-        recordCloseWithManager("its QUIC session ended before a request could be submitted");
-        # the close waits for the I/O thread, which records the session's error before it marks the connection closed
-        try { close(); } catch () {}
+        {
+            # recorded with the manager like the close of a connection whose session ended before its first stream was
+            # reserved, as the completion of the I/O operation that the close cancels records nothing; the close waits
+            # for the I/O thread, which records the session's error before it marks the connection closed
+            on_exit closeRecordedWithManager("its QUIC session ended before a request could be submitted");
+            log(LoggerLevel::DEBUG,
+                "closing the connection: its QUIC session ended before a request could be submitted");
+        }
         *hash<auto> err = getPollOperation().getError();
         if (!err.err) {
             return;
@@ -365,6 +367,15 @@ public class Http3ClientConnection inherits HttpClientConnection {
     */
     registerStreamNotifyAndListener(int stream_id, object listener) {
         poll_op.registerStreamNotifyAndListener(stream_id, listener);
+    }
+
+    #! Removes the listener of a stream; see @ref HttpClientConnectionView::removeStreamListener()
+    /** @param stream_id the QUIC stream ID
+
+        @since HttpClientIo 1.47
+    */
+    removeStreamListener(int stream_id) {
+        poll_op.removeStreamListener(stream_id);
     }
 
     #! Records on the stream's frame state that the application sends its WebSocket close frame itself

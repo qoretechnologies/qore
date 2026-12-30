@@ -88,6 +88,13 @@ public namespace RestSchemaActions {
     is not known.  A sandbox or security policy denial is raised unchanged, so it does not say how many records were
     changed before it.
 
+    If the answer to the request that creates a record is lost, for example with a timeout, if the answer cannot be
+    read, or if the service answers with an internal error, the description of the error says that it is not known if
+    the request had an effect: a caller that creates the record again without looking for it first can create it twice.
+    The description does not say so if the request was not sent, or if the service refused it.  It does not say so
+    either if the service answered with a redirect and there was no connection to the target of the redirect, although
+    the record can exist then.
+
     An update or delete changes every record that matches: the \c limit and \c offset options are for searches only,
     and a write with a \c limit, or with an \c offset other than 0, is refused; use \c max_records to refuse a write to
     too many records.
@@ -118,6 +125,21 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
     }
 
     private:internal {
+        # the errors of a REST client that has no connection, so that nothing was sent
+        const ConnectErrors = {
+            "HTTP-CLIENT-CONNECT-ERROR": True,
+            "HTTPCLIENT-CONNECT-ERROR": True,
+            "QOREADDRINFO-GETINFO-ERROR": True,
+            "SOCKET-CONNECT-ERROR": True,
+        };
+
+        # the redirects that can be the answer to a POST request; their target is asked with GET
+        const RecordRedirects = {
+            "301": True,
+            "302": True,
+            "303": True,
+        };
+
         # the options of TableSearchOptions that an update or a delete accepts; every other one is refused, also one
         # that is added later: "columns" has no influence on the records that are changed; updateRecords() and
         # deleteRecords() carry out the others
@@ -757,9 +779,57 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             throw "REST-SCHEMA-RECORD-ERROR", sprintf("table %y cannot create records; the application "
                 "exports no create action for it", table.name);
         }
-        auto resp = getLister(table.create_action).doRequest(getScope(create_options, "create", table.create_action)
-            + getWriteBody(table.create_action, rec));
-        return table.write_returns_record ? readWriteResponse(resp) : rec;
+        RestSchemaCreateActionDataProvider action(action_set, action_set.getOperationEx(table.create_action), rest,
+            router);
+        if (*LoggerInterface l = logger) {
+            Logger::LoggerWrapper::setLoggerOf(action, l, self);
+        }
+        bool accepted = False;
+        try {
+            auto resp = action.doRequest(getScope(create_options, "create", table.create_action)
+                + getWriteBody(table.create_action, rec));
+            accepted = True;
+            return table.write_returns_record ? readWriteResponse(resp) : rec;
+        } catch (hash<ExceptionInfo> ex) {
+            if (!accepted && (!action.isSent() || RestSchemaTableDataProvider::isWithoutEffect(ex))) {
+                rethrow;
+            }
+            rethrow ex.err, sprintf("%s (it is not known if the request had an effect; look for the record before it "
+                "is created again)", ex.desc), ex.arg;
+        }
+    }
+
+    # returns True if the request that the REST client failed to make had no effect: it was not sent, or the service
+    # refused it.  Any other error can come after the service carried out the request
+    private:internal static bool isWithoutEffect(hash<ExceptionInfo> ex) {
+        if (ConnectErrors{ex.err} || RestSchemaRecordWriteCondition::isDenial(ex.err)) {
+            return True;
+        }
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        # the client says that nothing was sent
+        if (arg.hasKey("request_sent") && !arg.request_sent) {
+            return True;
+        }
+        # the client refused the certificate of the server; the argument can be the error of the connection
+        if (ex.err == "SOCKET-SSL-ERROR"
+                && (arg.ssl_verify_error || get_exception_arg_hash(arg.arg).ssl_verify_error)) {
+            return True;
+        }
+        if (arg.status_code.typeCode() != NT_INT || arg.status_code < 400 || arg.status_code >= 500) {
+            return False;
+        }
+        # with these, a server or a gateway gave up waiting; the service can still be working on the request
+        if (arg.status_code == 408 || arg.status_code == 499) {
+            return False;
+        }
+        # with these redirects, the service can have created the record, and the target, which gave the status, was
+        # asked with GET; with 307 and 308, the whole request goes to the target
+        foreach auto redirect in (arg.redirects) {
+            if (RecordRedirects{redirect.status_code}) {
+                return False;
+            }
+        }
+        return True;
     }
 
     #! Refuses each search option that an update or a delete does not carry out, before any request is made
@@ -1296,11 +1366,12 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         hash<auto!> rv = {};
         *softlist<string> names = what == "create"
             ? (table.create_scope_options ?? table.scope_options) : table.scope_options;
-        hash<string, AbstractDataField> fields = action_set.getOperationEx(action).getRequestFields();
+        # an action without parameters has no request fields at all
+        *hash<string, AbstractDataField> fields = action_set.getOperationEx(action).getRequestFields();
         hash<string, hash<DataProviderOptionInfo>> declared = getListingOptions(names, True,
             what == "create" ? table.create_action : NOTHING);
         foreach string name in (names) {
-            if (!fields.hasKey(name)) {
+            if (!fields{name}) {
                 continue;
             }
             bool required = declared{name}.required || fields{name}.getType().isMandatory()
@@ -1401,14 +1472,19 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
     }
 
     #! Returns the search options the table accepts
-    private hash<string, hash<DataProviderOptionInfo>> getSearchOptions() {
+    /** @return the options that identify the collection to work in, the further options of the listing that a search
+        passes through, and the options of every table, such as \c limit
+    */
+    hash<string, hash<DataProviderOptionInfo>> getSearchOptions() {
         hash<string, hash<DataProviderOptionInfo>> rv = getListingOptions(table.scope_options, True);
         rv += getListingOptions(table.search_options, False);
         return rv + TableSearchOptions;
     }
 
     #! Returns the create options the table accepts
-    private *hash<string, hash<DataProviderOptionInfo>> getCreateOptions() {
+    /** @return the options that identify the collection to create a record in, or @ref nothing if the table needs none
+    */
+    *hash<string, hash<DataProviderOptionInfo>> getCreateOptions() {
         return getListingOptions(table.create_scope_options ?? table.scope_options, True,
             table.create_action) ?: NOTHING;
     }
@@ -1538,6 +1614,40 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             "search_options": getSearchOptions(),
             "create_options": getCreateOptions(),
         };
+    }
+}
+
+# makes the request of an action, and tells if it was sent
+class RestSchemaCreateRequestDataProvider inherits RestSchemaRequestDataProvider {
+    private:internal {
+        bool sent = False;
+    }
+
+    constructor(AbstractRestSchemaValidator schema, *AbstractRestClient rest, string uri_path,
+            RestSchemaValidator::AbstractPathItemObject pio, RestSchemaValidator::AbstractOperationObject op)
+            : RestSchemaRequestDataProvider(schema, rest, uri_path, pio, op) {
+    }
+
+    bool isSent() {
+        return sent;
+    }
+
+    private onSend() {
+        sent = True;
+    }
+}
+
+# creates one record; an object for one request, as it keeps if the request was sent
+class RestSchemaCreateActionDataProvider inherits RestSchemaActionDataProvider {
+    constructor(RestSchemaActionSet action_set, RestSchemaActionOperation op, *AbstractRestClient rest,
+            *RestSchemaHostRouter router) : RestSchemaActionDataProvider(action_set, op, rest, router) {
+        req_dp = new RestSchemaCreateRequestDataProvider(action_set.getSchema(), rest, op.getPath(),
+            op.getPathItem(), op.getOperation());
+    }
+
+    # returns True if the request was handed to the REST client; not for the request that reads the host
+    bool isSent() {
+        return cast<RestSchemaCreateRequestDataProvider>(req_dp).isSent();
     }
 }
 }

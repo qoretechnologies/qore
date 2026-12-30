@@ -7,6 +7,8 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
+%requires json
 %requires OpenAiRestClient
 %requires Swagger
 
@@ -70,6 +72,17 @@ class OpenAiRestClientUseSchemaTest inherits QUnit::Test {
         });
         assertFalse(opts.hasKey("swagger"));
         assertFalse(opts.hasKey("swagger_lax_parsing"));
+
+        # a schema given with the "openapi3" option is used by both clients
+        TmpDir dir();
+        string path = dir.path + "/api.json";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(make_json({"openapi": "3.0.3", "info": {"title": "own", "version": "1"}, "paths": {}}));
+        f.close();
+        hash<auto> given = Options + {"use_schema": True, "openapi3": "file://" + path};
+        assertEq("OpenApi3Schema", new OpenAiRestClient(given, True).getValidator().className());
+        assertEq("OpenApi3Schema", new OpenAiRestClientIo(given).getValidator().className());
     }
 
     withoutOption() {

@@ -1700,16 +1700,16 @@
           "message": "Wenn `True`, wird die Gesamtzahl übereinstimmender Datensätze in einem `X-Total-Count`-Antwort-Header zurückgegeben"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Aktualisiert nach (UTC)"
+          "source": "Updated after",
+          "message": "Aktualisiert nach"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Nur Datensätze zurückgeben, die nach diesem UTC-Zeitstempel aktualisiert wurden"
+          "source": "Only return records updated after this timestamp",
+          "message": "Nur Datensätze zurückgeben, die nach diesem Zeitstempel aktualisiert wurden"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen UTC-Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`. Eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -2900,16 +2900,16 @@
           "message": "Wenn `True`, wird die Gesamtzahl übereinstimmender Datensätze in einem `X-Total-Count`-Antwort-Header zurückgegeben"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Aktualisiert nach (UTC)"
+          "source": "Updated after",
+          "message": "Aktualisiert nach"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Nur Datensätze zurückgeben, die nach diesem UTC-Zeitstempel aktualisiert wurden"
+          "source": "Only return records updated after this timestamp",
+          "message": "Nur Datensätze zurückgeben, die nach diesem Zeitstempel aktualisiert wurden"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen UTC-Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`. Eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -4044,16 +4044,16 @@
           "message": "Wenn `True`, wird die Gesamtzahl übereinstimmender Datensätze in einem `X-Total-Count`-Antwort-Header zurückgegeben"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Aktualisiert nach (UTC)"
+          "source": "Updated after",
+          "message": "Aktualisiert nach"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Nur Datensätze zurückgeben, die nach diesem UTC-Zeitstempel aktualisiert wurden"
+          "source": "Only return records updated after this timestamp",
+          "message": "Nur Datensätze zurückgeben, die nach diesem Zeitstempel aktualisiert wurden"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen UTC-Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`. Eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -5076,16 +5076,16 @@
           "message": "Wenn `True`, wird die Gesamtzahl übereinstimmender Datensätze in einem `X-Total-Count`-Antwort-Header zurückgegeben"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Aktualisiert nach (UTC)"
+          "source": "Updated after",
+          "message": "Aktualisiert nach"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Nur Datensätze zurückgeben, die nach diesem UTC-Zeitstempel aktualisiert wurden"
+          "source": "Only return records updated after this timestamp",
+          "message": "Nur Datensätze zurückgeben, die nach diesem Zeitstempel aktualisiert wurden"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen UTC-Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`. Eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -5988,16 +5988,16 @@
           "message": "Wenn `True`, wird die Gesamtzahl übereinstimmender Datensätze in einem `X-Total-Count`-Antwort-Header zurückgegeben"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Aktualisiert nach (UTC)"
+          "source": "Updated after",
+          "message": "Aktualisiert nach"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Nur Datensätze zurückgeben, die nach diesem UTC-Zeitstempel aktualisiert wurden"
+          "source": "Only return records updated after this timestamp",
+          "message": "Nur Datensätze zurückgeben, die nach diesem Zeitstempel aktualisiert wurden"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen UTC-Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`. Eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -6288,12 +6288,12 @@
           "message": "Erinnerungsdatum"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Erinnerungszeitstempel (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Erinnerungszeitstempel"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "Der UTC-Zeitstempel für die Aufgabenerinnerung"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "Der Zeitstempel für die Aufgabenerinnerung; eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -6660,12 +6660,12 @@
           "message": "Erinnerungsdatum"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Erinnerungszeitstempel (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Erinnerungszeitstempel"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "Der UTC-Zeitstempel für die Aufgabenerinnerung"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "Der Zeitstempel für die Aufgabenerinnerung; eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -6868,16 +6868,16 @@
           "message": "Wenn `True`, wird die Gesamtzahl übereinstimmender Datensätze in einem `X-Total-Count`-Antwort-Header zurückgegeben"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Aktualisiert nach (UTC)"
+          "source": "Updated after",
+          "message": "Aktualisiert nach"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Nur Datensätze zurückgeben, die nach diesem UTC-Zeitstempel aktualisiert wurden"
+          "source": "Only return records updated after this timestamp",
+          "message": "Nur Datensätze zurückgeben, die nach diesem Zeitstempel aktualisiert wurden"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen UTC-Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`. Eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -7284,16 +7284,16 @@
           "message": "Wenn `True`, wird die Gesamtzahl übereinstimmender Datensätze in einem `X-Total-Count`-Antwort-Header zurückgegeben"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Aktualisiert nach (UTC)"
+          "source": "Updated after",
+          "message": "Aktualisiert nach"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Nur Datensätze zurückgeben, die nach diesem UTC-Zeitstempel aktualisiert wurden"
+          "source": "Only return records updated after this timestamp",
+          "message": "Nur Datensätze zurückgeben, die nach diesem Zeitstempel aktualisiert wurden"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen UTC-Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`. Eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -7392,24 +7392,24 @@
           "message": "Startdatum"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "Ereignis-Startdatum/-uhrzeit (UTC)"
+          "source": "Event start date/time",
+          "message": "Ereignis-Startdatum/-uhrzeit"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "Das UTC-Startdatum und die UTC-Startuhrzeit des Ereignisses (erforderlich)"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Das Startdatum und die Startuhrzeit des Ereignisses (erforderlich); eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "Enddatum"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "Ereignis-Enddatum/-uhrzeit (UTC)"
+          "source": "Event end date/time",
+          "message": "Ereignis-Enddatum/-uhrzeit"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "Das UTC-Enddatum und die UTC-Enduhrzeit des Ereignisses (erforderlich)"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Das Enddatum und die Enduhrzeit des Ereignisses (erforderlich); eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7440,12 +7440,12 @@
           "message": "Erinnerungsdatum"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Erinnerungszeitstempel (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Erinnerungszeitstempel"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "Der UTC-Zeitstempel für die Ereigniserinnerung"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "Der Zeitstempel für die Ereigniserinnerung; eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",
@@ -7524,24 +7524,24 @@
           "message": "Startdatum"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "Ereignis-Startdatum/-uhrzeit (UTC)"
+          "source": "Event start date/time",
+          "message": "Ereignis-Startdatum/-uhrzeit"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "Das UTC-Startdatum und die UTC-Startuhrzeit des Ereignisses (erforderlich)"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Das Startdatum und die Startuhrzeit des Ereignisses (erforderlich); eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "Enddatum"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "Ereignis-Enddatum/-uhrzeit (UTC)"
+          "source": "Event end date/time",
+          "message": "Ereignis-Enddatum/-uhrzeit"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "Das UTC-Enddatum und die UTC-Enduhrzeit des Ereignisses (erforderlich)"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Das Enddatum und die Enduhrzeit des Ereignisses (erforderlich); eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7572,12 +7572,12 @@
           "message": "Erinnerungsdatum"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Erinnerungszeitstempel (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Erinnerungszeitstempel"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "Der UTC-Zeitstempel für die Ereigniserinnerung"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "Der Zeitstempel für die Ereigniserinnerung; eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",
@@ -7684,16 +7684,16 @@
           "message": "Wenn `True`, wird die Gesamtzahl übereinstimmender Datensätze in einem `X-Total-Count`-Antwort-Header zurückgegeben"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Aktualisiert nach (UTC)"
+          "source": "Updated after",
+          "message": "Aktualisiert nach"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Nur Datensätze zurückgeben, die nach diesem UTC-Zeitstempel aktualisiert wurden"
+          "source": "Only return records updated after this timestamp",
+          "message": "Nur Datensätze zurückgeben, die nach diesem Zeitstempel aktualisiert wurden"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen UTC-Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`. Eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -8252,16 +8252,16 @@
           "message": "Wenn `True`, wird die Gesamtzahl übereinstimmender Datensätze in einem `X-Total-Count`-Antwort-Header zurückgegeben"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Aktualisiert nach (UTC)"
+          "source": "Updated after",
+          "message": "Aktualisiert nach"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Nur Datensätze zurückgeben, die nach diesem UTC-Zeitstempel aktualisiert wurden"
+          "source": "Only return records updated after this timestamp",
+          "message": "Nur Datensätze zurückgeben, die nach diesem Zeitstempel aktualisiert wurden"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen UTC-Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`. Eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -8400,16 +8400,16 @@
           "message": "Wenn `True`, wird die Gesamtzahl übereinstimmender Datensätze in einem `X-Total-Count`-Antwort-Header zurückgegeben"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Aktualisiert nach (UTC)"
+          "source": "Updated after",
+          "message": "Aktualisiert nach"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Nur Datensätze zurückgeben, die nach diesem UTC-Zeitstempel aktualisiert wurden"
+          "source": "Only return records updated after this timestamp",
+          "message": "Nur Datensätze zurückgeben, die nach diesem Zeitstempel aktualisiert wurden"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen UTC-Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Nur Datensätze zurückgeben, die nach dem angegebenen Zeitstempel aktualisiert wurden. Leitet die Anfrage über Insightlys Endpunkt `/Search` weiter. Format: ISO 8601, z. B. `2026-04-09T16:58:14Z`. Eine Zeit ohne Zeitzone gilt in der Zeitzone des Servers"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -8467,6 +8467,30 @@
           "source": "Fires when a new contact is created in Insightly",
           "message": "Wird ausgelöst, wenn ein neuer Kontakt in Insightly erstellt wird"
         },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Abfrageintervall in Sekunden (mindestens 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
+        },
         "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.display_name": {
           "source": "New organisation",
           "message": "Neue Organisation"
@@ -8478,6 +8502,30 @@
         "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.desc": {
           "source": "Fires when a new organisation is created in Insightly",
           "message": "Wird ausgelöst, wenn eine neue Organisation in Insightly erstellt wird"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Abfrageintervall in Sekunden (mindestens 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         },
         "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.display_name": {
           "source": "New lead",
@@ -8491,6 +8539,30 @@
           "source": "Fires when a new lead is created in Insightly",
           "message": "Wird ausgelöst, wenn ein neuer Lead in Insightly erstellt wird"
         },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Abfrageintervall in Sekunden (mindestens 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
+        },
         "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.display_name": {
           "source": "New opportunity",
           "message": "Neue Opportunity"
@@ -8503,6 +8575,30 @@
           "source": "Fires when a new opportunity is created in Insightly",
           "message": "Wird ausgelöst, wenn eine neue Verkaufschance in Insightly erstellt wird"
         },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Abfrageintervall in Sekunden (mindestens 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
+        },
         "app.SW5zaWdodGx5.action.bmV3LXRhc2s.display_name": {
           "source": "New task",
           "message": "Neue Aufgabe"
@@ -8514,6 +8610,30 @@
         "app.SW5zaWdodGx5.action.bmV3LXRhc2s.desc": {
           "source": "Fires when a new task is created in Insightly",
           "message": "Wird ausgelöst, wenn eine neue Aufgabe in Insightly erstellt wird"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "Abfrageintervall in Sekunden (mindestens 60)"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         }
       }
     }

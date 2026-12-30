@@ -7,6 +7,8 @@
 
     @section bug_fixes_3_0_language Language and Parsing
 
+    - The parser accepts line breaks and comments inside the angle brackets of
+      @ref data_type_declarations "built-in complex types" without including them in the type name.
     - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
       (\c PARSE-STACK-LIMIT-EXCEEDED); their nesting had no limit.
     - Code with a refused variable declaration always gives its parse error.
@@ -362,6 +364,8 @@
       @ref member_initialization; issue #6411)
     - a module blacklisted with @ref Qore::qore_add_module_to_blacklist() "qore_add_module_to_blacklist()" is also
       refused when it is a @ref separated_modules "separated module", however it is loaded (issue #6450)
+    - @ref exec-class "%exec-class" accepts the name of a class with its namespace path, which raised
+      \c CLASS-NOT-FOUND (issue #10439)
     - a line that starts with an unknown parse directive, such as <tt>%%require mymod</tt>, gives an error that names it
       and suggests the closest parse directive, instead of "syntax error, unexpected identifier", and a directive name
       with more after it (<tt>%%requires-x</tt>) is an unknown directive, not a directive with an argument (see
@@ -573,6 +577,9 @@
     - extending a list to an index at or above the maximum list size (\c PTRDIFF_MAX / \c sizeof(QoreValue)) no
       longer overflows the allocation size calculation and now raises \c MEMORY-ALLOCATION-ERROR without modifying
       the list in all execution modes (<a href="https://github.com/qoretechnologies/qore/issues/9538">issue 9538</a>)
+    - a string that is converted to @ref softbinary_type "softbinary" as a return value raises
+      \c MEMORY-ALLOCATION-ERROR if memory is missing (@ref exception_memory "allocation failures";
+      <a href="https://github.com/qoretechnologies/qore/issues/10028">issue 10028</a>)
     - @ref Qore::sort() "sort()" and @ref Qore::sort_descending() "sort_descending()" now use a stable merge sort
       with O(n log n) comparisons for any input; the quicksort used for lists of up to 1000 elements took about
       500,000 comparisons for a sorted, reverse-sorted or all-equal list of 1000; equal elements now keep their order
@@ -664,6 +671,9 @@
       splice or extract), through a @ref weak_assignment_operator "weak reference" to the list or hash, no longer lets
       an object that is still referenced be collected
       (<a href="https://github.com/qoretechnologies/qore/issues/7373">issue 7373</a>)
+    - reading a hash or a list that a @ref weak_assignment_operator "weak reference" designates, also in a loop, while
+      another thread changes it through the weak reference is safe; it could crash the process
+      (<a href="https://github.com/qoretechnologies/qore/issues/9670">issue 9670</a>)
     - <tt>-=</tt> on a variable that holds a @ref weak_assignment_operator "weak reference" to an object removes the
       members from the object and keeps the weak reference, instead of replacing it with an integer
       (<a href="https://github.com/qoretechnologies/qore/issues/7368">issue 7368</a>)
@@ -940,10 +950,13 @@
       second stream raises an exception
     - a stream reader, a transform stream or an encoding conversion stream raises \c STREAM-IN-USE-ERROR if another
       thread, or a method of the stream that it uses, calls it in the middle of a call
+    - a stream in memory or of a file raises \c STREAM-IN-USE-ERROR if it is called while another call of it runs, for
+      example by two transform streams that use it in two threads
     - the line iterators give their current line only in the thread that created them, as documented
     - an output stream that has been closed is refused with \c OUTPUT-STREAM-CLOSED-ERROR by each method that writes the
       data that it receives to a stream, such as those of @ref Qore::HTTPClient "HTTPClient",
-      @ref Qore::Socket "Socket" and @ref Qore::FtpClient "FtpClient"
+      @ref Qore::Socket "Socket" and @ref Qore::FtpClient "FtpClient"; a transform stream that has been closed also
+      refuses a write of no data
     - the \c write() method of the stream of a transfer of an @ref Qore::FtpClient "FtpClient" object can use the methods
       of that object that do not need its connection; the others raise \c FTP-IN-USE-ERROR
     - the @ref yamlintro "yaml" module's @ref Qore::YAML::parse_yaml() "parse_yaml()" parsed a string in another
@@ -1128,6 +1141,10 @@
       "thread resources" saved; use a global variable for a value that handlers share
     - a thread that a @ref signal_handling "signal handler" starts leaves signals to their handlers like every other
       thread, where a signal whose handler was set later could end the process
+    - a @ref signal_handling "signal handler" that is set in a child process that native code created with \c fork(),
+      or in a child of that process, is called, where the signal could end the child
+      (@ref signal_handler_native_fork "handlers in such a child"; <a
+      href="https://github.com/qoretechnologies/qore/issues/10415">issue 10415</a>)
     - an object that a signal handler deletes is marked as being destroyed, so that a second deletion while its
       destructor runs is refused with \c DOUBLE-DELETE-EXCEPTION instead of running the destructor again
       (@ref signal_handler_object_deletion "deleting objects in signal handlers"; <a
@@ -1166,8 +1183,13 @@
       process of @ref Qore::fork() "fork()", and its destructor returns at once; both could hang (see
       @ref threadpool_fork "Child Processes")
     - fixed child processes of @ref Qore::fork() "fork()" hanging when other threads ran in the parent; binary modules
-      register fork handlers for their own locks with \c qore_register_fork_handler(), and can make a child end with
-      \c _exit() with \c qore_fork_child_exit_quickly()
+      register fork handlers for their own locks with \c qore_register_fork_handler()
+    - a child process of @ref Qore::fork() "fork()" that deleted a lock which another thread of its parent held at the
+      time of the fork got a \c LOCK-ERROR exception, although this thread does not exist in the child
+    - a child process of @ref Qore::fork() "fork()" that took a @ref Qore::Thread::Mutex "Mutex",
+      @ref Qore::Thread::RWLock "RWLock" or @ref Qore::Thread::Gate "Gate" that another thread of its parent held waited
+      for ever, and wake-ups there could be lost to waiting threads of the parent; taking such a lock now raises
+      \c LOCK-ERROR at once (see @ref Qore::fork() "fork()")
     - waits on named pipes on macOS did not see the end of the pipe, and waited for their whole timeout
     - the ends of a pipe from @ref Qore::File::getPipe() "File::getPipe()" were never closed
     - reads and writes of a @ref Qore::File "File" or the standard output on a nonblocking descriptor failed, returned
@@ -1676,6 +1698,8 @@
 
     @section bug_fixes_3_0_http HTTP, Sockets and Network Clients
 
+    - @ref Qore::Socket::shutdown() "Socket::shutdown()" works while another thread uses the socket, whose call it ends,
+      instead of waiting for that call
     - @ref restclientintro "RestClient" can log in at the server of \c oauth2_alt_token_url with
       \c oauth2_token_use_basic_auth or \c oauth2_token_auth_secret_only, which raised a \c RUNTIME-TYPE-ERROR
       exception (@ref restclientv2_41 "RestClient 2.41"; #10235).
@@ -1808,9 +1832,9 @@
       reused connection, and raises \c HTTP1-CONNECTION-CLOSED for a request that is not idempotent; a \c 408 on a
       reused connection is not returned as the answer to the request
     - a TLS @ref Qore::Socket "Socket" stays open when a write fails because the peer closed the connection, so the
-      data the peer sent before can still be read (see @ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE "Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE"), and
-      \c SOCKET-SSL-ERROR for a network failure has the error number as its argument; such a connection is closed
-      without a TLS \c close_notify alert
+      data the peer sent before can still be read (see @ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE
+      "Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE"), \c SOCKET-SSL-ERROR for a network failure has the error number as
+      its argument, and such a connection is closed without a TLS \c close_notify alert
     - fixed @ref Qore::Socket::readServerSentEvent() "Socket::readServerSentEvent()" with a content encoding
       returning only the first event of a compressed stream and rejecting the \c deflate, \c x-deflate, \c x-gzip and
       \c x-bzip2 HTTP content codings
@@ -2020,6 +2044,18 @@
       <a href="https://github.com/qoretechnologies/qore/issues/10079">10079</a>)
     - @ref Qore::parse_datasource() "parse_datasource()" now parses a datasource string with a user name but no
       password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
+    - opening an Oracle table by a name such as \c Orders now raises \c TABLE-ERROR if there is a table whose quoted
+      name is <tt>"Orders"</tt>; before, the table \c ORDERS was opened silently if there was one too (see
+      @ref oracle117 "OracleSqlUtilBase v1.17",
+      <a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+    - PostgreSQL tables and other objects whose names have capital letters are now found and used by these names;
+      before, the description could be that of <tt>"Orders"</tt> while the SQL used \c orders (see
+      @ref pgsqlsqlutilbasev1_35 "PgsqlSqlUtilBase v1.35",
+      <a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+    - PostgreSQL columns whose catalog names have capital letters are now quoted in generated SQL and preserve their
+      case in @ref PgsqlSqlUtilBase::PgsqlTable::getRecordType() "getRecordType()" while all-lowercase tables and
+      aliases emit unchanged SQL (see @ref pgsqlsqlutilbasev1_35 "PgsqlSqlUtilBase v1.35",
+      <a href="https://github.com/qoretechnologies/qore/issues/10444">issue 10444</a>)
     - PostgreSQL bulk inserts, upserts and updates now raise an error for a value that is too long for the column,
       as in a single-row operation (see @ref pgsqlsqlutilbasev1_25 "PgsqlSqlUtilBase v1.25",
       <a href="https://github.com/qoretechnologies/qore/issues/9820">issue 9820</a>)
@@ -2266,6 +2302,9 @@
 
     @section bug_fixes_3_0_data_providers Data Providers, Connections and File Locations
 
+    - REST data providers no longer repeat a POST or PATCH after a lost response when the server could
+      already have made the change. Repeating the request could create a second record or charge
+      (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
     - a data provider search with the option \c limit set to 0 returns no records with every provider; providers that
       take 0 as no limit returned all records (see @ref dataproviderintro "DataProvider" 3.65;
       <a href="https://github.com/qoretechnologies/qore/issues/10203">issue 10203</a>)
@@ -2413,6 +2452,10 @@
       names the restricted functional domains (see @ref FileLocationHandler::FileLocationHandler::checkOptions() "FileLocationHandler::FileLocationHandler::checkOptions()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - conditions of updates and deletes with many nested parts are checked faster
+    - fixed updates that were lost although they reported success when they followed a search on the same datasource
+      that was still open or whose object was kept: the end of the search commits them; see
+      @ref dbdataprovider_search_transactions "Searches and Transactions"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
 
     @section bug_fixes_3_0_modules Standard Modules
 
@@ -2463,6 +2506,12 @@
       previously crashed (issue #9232)
     - the \c %%E field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" without a variable name
       (\c %%E instead of \c %%E{NAME}) formats as an empty string instead of crashing the process.
+    - the \c %%x field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" formats an exception without
+      the @ref utilintro "Util" module as well, calls no function of the program that logs, and shows objects with
+      their public members only
+    - a @ref Qore::Logger::LoggerPattern "LoggerPattern" can have non-ASCII text before a field, counts the minimum
+      width of a field in characters, and raises \c LOGGER-ERROR for a larger minimum width than
+      @ref Qore::sprintf() "sprintf()" accepts
     - if @ref exception_memory "allocation fails" while the declarations of a user module are merged into a %Program,
       the %Program gets none of them and can load that module again; it got a part of them and took the module for
       loaded (<a href="https://github.com/qoretechnologies/qore/issues/9292">issue 9292</a>)
@@ -2488,6 +2537,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/4998">issue 4998</a>)
       - fixed @ref Qore::Reflection::Class::getStaticVariants() "Class::getStaticVariants()" and
         @ref Qore::Reflection::AbstractClass::getVariants() "AbstractClass::getVariants()" omitting static methods
+    - @ref RestSchemaValidator::AbstractRestSchemaObject::getDataType() "getDataType()" now preserves the fields
+      and constraints of Swagger map values declared with \c additionalProperties, so data providers can reject
+      input values that violate those constraints
     - @ref restschemavalidatorintro "RestSchemaValidator", @ref openapi3intro "OpenApi3", and
       @ref swaggerintro "Swagger" modules
       - fixed validating a value holding @ref NULL "NULL" raising \c RUNTIME-OVERLOAD-ERROR
@@ -2516,6 +2568,9 @@
       deletions from code with any functional-domain restriction on shared objects that this %Program did not create;
       writes and update scopes inside an unsandboxed user module's own methods stay allowed, as a module decides what
       its callers may change (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>)
+    - when an object of a sandbox is released, its destructors share one time limit instead of having one each (see
+      @ref sandbox_program_deletion_limit;
+      <a href="https://github.com/qoretechnologies/qore/issues/9788">issue 9788</a>)
     - security fix: @ref function_param_no_argument "a call without arguments" of a builtin with an untyped first
       parameter and others that accept no value (@ref Qore::Serializable::serialize() "Serializable::serialize()") or
       with only variable arguments (@ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()") no longer crashes the
@@ -2790,6 +2845,10 @@
     - the C++ API's \c QoreProgramContextHelper switches the thread-local data of the Program with the current
       Program; it never creates the data or runs the Program's thread initialization code
       (<a href="https://github.com/qoretechnologies/qore/issues/6537">issue 6537</a>)
+    - @ref Qore::Socket::verifyPeerCertificate() "Socket::verifyPeerCertificate()" and the method of
+      @ref Qore::FtpClient "FtpClient" return a code for every failed verification; some, such as a weak key, gave no
+      value, as if the connection did not use TLS
+      (<a href="https://github.com/qoretechnologies/qore/issues/9702">issue 9702</a>)
     - the C++ API \c QoreURL::parse() and the \c QoreURL constructor with an \c ExceptionSink and a \c std::string
       argument read memory that had been freed
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)

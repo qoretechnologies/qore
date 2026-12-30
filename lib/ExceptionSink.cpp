@@ -1065,14 +1065,102 @@ void qore_append_escaped_report_text(QoreString& out, const QoreString* text) {
     qore_append_escaped_utf8(out, utf8->c_str(), utf8->size());
 }
 
+//! The limits of the report of an exception and its chain
+/** The host writes the report of an exception that any code raised: without a limit, a small value that holds the same
+    list or hash in many places gives a text whose size doubles with each level, for which no limit of a sandbox is
+    looked at.  A list or hash is written in each place where it is used, as in any other text, until the text of all
+    values of the report has the size of the limit; the place where the text ends says so
+*/
+class ReportLimits {
+public:
+    //! the most bytes of the text of all values in one report
+    static constexpr size_t MaxValueBytes = 1024 * 1024;
+
+    //! the least bytes that a value can have, so that each exception of the chain still shows its error and description
+    static constexpr size_t MinValueBytes = 1024;
+
+    //! the most bytes of a name of a function, a file or a source in the report of sandboxed code
+    static constexpr size_t MaxNameBytes = 4096;
+
+    //! the most levels of lists, hashes and objects that are written; without them the text ends with a note
+    static constexpr unsigned MaxDepth = 250;
+
+    //! the most entries of the call stack of an exception in the report of sandboxed code
+    static constexpr size_t MaxStackEntries = 1000;
+
+    //! what is written where a text is cut, as in QoreFormatBoundsContext
+    static constexpr const char* CutNote = "...<truncated>";
+
+    //! returns the bytes that the next value can have
+    DLLLOCAL size_t next() const {
+        return left > MinValueBytes ? left : MinValueBytes;
+    }
+
+    //! counts the text of a value
+    DLLLOCAL void count(size_t size) {
+        left = size < left ? left - size : 0;
+    }
+
+private:
+    size_t left = MaxValueBytes;
+};
+
+//! returns the size of the beginning of a text that has at most \a max bytes and does not end inside of a character
+static size_t report_text_size(const QoreString& str, size_t max) {
+    size_t size = str.size();
+    if (size <= max) {
+        return size;
+    }
+    size = max;
+    if (str.getEncoding() == QCS_UTF8) {
+        // the byte after the end begins a character; a character has at most 4 bytes
+        for (int i = 0; i < 3 && size && (static_cast<unsigned char>(str.c_str()[size]) & 0xc0) == 0x80; ++i) {
+            --size;
+        }
+    } else {
+        // no encoding has code units of more than 4 bytes
+        size &= ~static_cast<size_t>(3);
+    }
+    return size;
+}
+
+//! appends a text of the code's choosing, escaped, to the report of sandboxed code; at most \a max bytes of it
+static void append_escaped_report_text(QoreString& out, const QoreString& text, size_t max) {
+    size_t size = report_text_size(text, max);
+    if (size == text.size()) {
+        qore_append_escaped_report_text(out, &text);
+        return;
+    }
+    if (text.getEncoding() != QCS_UTF8) {
+        // the cut can be inside of a character, which has at most 4 bytes: the text cannot be converted then
+        for (size_t less = 0; less < 4 && less < size; ++less) {
+            ExceptionSink xsink;
+            QoreString part(text.c_str(), size - less, text.getEncoding());
+            TempEncodingHelper utf8(part, QCS_UTF8, &xsink);
+            if (!xsink && utf8) {
+                qore_append_escaped_utf8(out, utf8->c_str(), utf8->size());
+                out.concat(ReportLimits::CutNote);
+                return;
+            }
+            xsink.clear();
+        }
+    }
+    QoreString cut(text.c_str(), size, text.getEncoding());
+    qore_append_escaped_report_text(out, &cut);
+    out.concat(ReportLimits::CutNote);
+}
+
 //! The text of a value in the report of an exception
 /** The conversion of a value fails, for example, if the value is nested too deeply for the stack of the thread, and
-    gives no text then: a note with the type of the value and the error of the conversion takes its place
+    gives no text then: a note with the type of the value and the error of the conversion takes its place.  The size of
+    the text is limited, see ReportLimits
 */
 class ReportValueText {
 public:
-    DLLLOCAL explicit ReportValueText(const QoreValue v) : text(v, FMT_NORMAL, &xsink) {
-        if (!*text) {
+    DLLLOCAL ReportValueText(const QoreValue v, ReportLimits& limits) : text(convert(v, limits, xsink)) {
+        if (text) {
+            limits.count(text->size());
+        } else {
             note.sprintf("<%s: no text available", v.getTypeName());
             if (xsink) {
                 QoreStringValueHelper err(xsink.getExceptionErr());
@@ -1087,7 +1175,7 @@ public:
     }
 
     DLLLOCAL const QoreString* operator*() {
-        return *text ? *text : &note;
+        return text ? *text : &note;
     }
 
     DLLLOCAL const char* c_str() {
@@ -1097,8 +1185,18 @@ public:
 private:
     // captures any exception raised while converting the value to text; the constructor consumes it
     ExceptionSink xsink;
-    QoreNodeAsStringHelper text;
+    SimpleRefHolder<QoreStringNode> text;
     QoreString note;
+
+    DLLLOCAL static QoreStringNode* convert(const QoreValue v, const ReportLimits& limits, ExceptionSink& xsink) {
+        QoreFormatBounds bounds;
+        bounds.max_bytes = limits.next();
+        bounds.max_depth = ReportLimits::MaxDepth;
+        bounds.max_elements = 0;
+        // the text of a value within the limits is that of any other conversion
+        bounds.expand_shared = true;
+        return q_format_bounded(v, FMT_NORMAL, bounds, &xsink);
+    }
 };
 
 //! writes the report of an exception chain that code that is sandboxed or acts for sandboxed code raised (qore#7139)
@@ -1108,26 +1206,34 @@ private:
 */
 static void qore_write_sandboxed_report(const QoreException* e, const QoreString& mark, const QoreString& now) {
     QoreString out;
+    ReportLimits limits;
     auto value = [&] (QoreString& line, const QoreValue v) {
         if (v.getType() == NT_STRING) {
             // also a short string, which has no node
             QoreStringValueHelper str(v);
-            qore_append_escaped_report_text(line, *str);
+            size_t max = limits.next();
+            append_escaped_report_text(line, **str, max);
+            limits.count(str->size() < max ? str->size() : max);
         } else {
-            ReportValueText str(v);
+            ReportValueText str(v, limits);
             qore_append_escaped_report_text(line, *str);
         }
+    };
+    auto name = [] (QoreString& line, const char* text) {
+        // the names of sources and functions are in the default encoding of the process
+        QoreString str(text, QCS_DEFAULT);
+        append_escaped_report_text(line, str, ReportLimits::MaxNameBytes);
     };
     auto location = [&] (QoreString& line, const char* func, const char* file, int64 start_line, int64 end_line,
             const char* source, int64 offset) {
         if (func) {
             line.concat(" in ");
-            qore_append_escaped_report_text(line, func);
+            name(line, func);
             line.concat("()");
         }
         line.concat(" at ");
         if (file && *file) {
-            qore_append_escaped_report_text(line, file);
+            name(line, file);
             line.concat(':');
         } else {
             line.concat("line ");
@@ -1138,7 +1244,7 @@ static void qore_write_sandboxed_report(const QoreException* e, const QoreString
         }
         if (source && *source) {
             line.concat(" (source ");
-            qore_append_escaped_report_text(line, source);
+            name(line, source);
             line.sprintf(":" QLLD ")", start_line + offset);
         }
     };
@@ -1174,6 +1280,11 @@ static void qore_write_sandboxed_report(const QoreException* e, const QoreString
             out.concat(mark.c_str(), mark.size());
             out.concat("call stack:\n");
             for (size_t i = 0; i < cs->size(); ++i) {
+                if (i == ReportLimits::MaxStackEntries) {
+                    out.concat(mark.c_str(), mark.size());
+                    out.sprintf("*** %zu call stack entries omitted\n", cs->size() - i);
+                    break;
+                }
                 const QoreHashNode* h = cs->retrieveEntry(i).get<const QoreHashNode>();
                 line = mark;
                 line.sprintf(" %2d: ", (int)(cs->size() - i));
@@ -1231,6 +1342,7 @@ void qore_exception_sink_ops::defaultExceptionHandler(QoreException* e) {
     }
 
     const unsigned limit = exception_report_limit();
+    ReportLimits limits;
     unsigned ecnt = 0;
 
     while (e) {
@@ -1298,7 +1410,7 @@ void qore_exception_sink_ops::defaultExceptionHandler(QoreException* e) {
                     QoreStringValueHelper err(e->err);
                     out.sprintf("%s", err->c_str());
                 } else {
-                    ReportValueText str(e->err);
+                    ReportValueText str(e->err, limits);
                     out.sprintf("EXCEPTION: %s", str.c_str());
                     hdr = true;
                 }
@@ -1311,7 +1423,7 @@ void qore_exception_sink_ops::defaultExceptionHandler(QoreException* e) {
                     QoreStringValueHelper desc(e->desc);
                     out.sprintf("%s%s", hdr ? ", desc: " : ": ", desc->c_str());
                 } else {
-                    ReportValueText str(e->desc);
+                    ReportValueText str(e->desc, limits);
                     out.sprintf(", desc: %s", str.c_str());
                     if (!hdr) {
                         hdr = true;
@@ -1342,7 +1454,7 @@ void qore_exception_sink_ops::defaultExceptionHandler(QoreException* e) {
                 QoreStringValueHelper arg(e->arg);
                 out.sprintf("%s%s", hdr ? ", arg: " : ": ", arg->c_str());
             } else {
-                ReportValueText str(e->arg);
+                ReportValueText str(e->arg, limits);
                 out.sprintf(", arg: %s", str.c_str());
             }
         }
@@ -1723,6 +1835,71 @@ bool qore_es_private::isDeletedObjectExceptionOnly(const ExceptionSink* xsink, c
         }
     }
     return true;
+}
+
+void qore_es_private::markSandboxTimeoutException(ExceptionSink* xsink, uint64_t budget_id,
+        const QoreException* prev_tail) {
+    if (!xsink || !budget_id || !xsink->priv->tail || xsink->priv->tail == prev_tail) {
+        return;
+    }
+    xsink->priv->tail->sandbox_budget_id = budget_id;
+}
+
+bool qore_es_private::hasSandboxBudgetId(const ExceptionSink* xsink, uint64_t budget_id) {
+    if (!xsink || !budget_id) {
+        return false;
+    }
+    for (const QoreException* e = xsink->priv->head; e; e = e->next) {
+        if (e->sandbox_budget_id == budget_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void qore_es_private::removeDuplicateSandboxTimeouts(ExceptionSink* de, const ExceptionSink* xsink) {
+    if (!de || !de->priv->head) {
+        return;
+    }
+    QoreException* prev = nullptr;
+    QoreException* cur = de->priv->head;
+    while (cur) {
+        QoreException* next = cur->next;
+        bool drop = false;
+        if (uint64_t bid = cur->sandbox_budget_id) {
+            if (hasSandboxBudgetId(xsink, bid)) {
+                drop = true;
+            } else {
+                for (const QoreException* e = de->priv->head; e != cur; e = e->next) {
+                    if (e->sandbox_budget_id == bid) {
+                        drop = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (drop) {
+            if (prev) {
+                prev->next = next;
+            } else {
+                de->priv->head = next;
+            }
+            if (de->priv->tail == cur) {
+                de->priv->tail = prev;
+            }
+            if (!de->priv->externally_managed) {
+                assert(de->priv->count > 0);
+                --de->priv->count;
+                inc_active_exceptions(-1);
+            }
+            cur->next = nullptr;
+            cur->del(nullptr);
+        } else {
+            prev = cur;
+        }
+        cur = next;
+    }
+    de->priv->syncPending();
 }
 
 static void qore_raise_deleted_object_v(ExceptionSink* xsink, const QoreObject* obj, const char* fmt, va_list args) {

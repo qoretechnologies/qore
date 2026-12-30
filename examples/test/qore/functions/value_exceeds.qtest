@@ -1,0 +1,165 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ValueExceedsTest
+
+enum Letter : string {
+    A = "a",
+}
+
+class Holder {
+    public {
+        list<auto> l = (1, 2, 3, 4, 5);
+    }
+}
+
+public class ValueExceedsTest inherits QUnit::Test {
+    constructor() : Test("value_exceeds()", "1.0") {
+        addTestCase("the number of parts", \parts());
+        addTestCase("a value used in several places", \shared());
+        addTestCase("the depth", \depth());
+        addTestCase("weak references", \weak());
+        addTestCase("copies of what a weak reference designates", \weakCopies());
+        addTestCase("numbers", \numbers());
+        addTestCase("too many levels", \levels());
+        addTestCase("errors", \wrongArguments());
+
+        set_return_value(main());
+    }
+
+    #! asserts that a value has exactly the given number of parts
+    private assertParts(int expected, auto value, string label, int max_depth = 32) {
+        assertFalse(value_exceeds(value, expected, max_depth), label + ": limit");
+        assertTrue(value_exceeds(value, expected - 1, max_depth), label + ": limit - 1");
+    }
+
+    parts() {
+        assertParts(1, NOTHING, "nothing");
+        assertParts(1, 1, "int");
+        assertParts(1, "", "empty string");
+        assertParts(1, "x", "short string");
+        assertParts(1, Letter::A, "enum value");
+        assertParts(1, strmul("x", 255), "255 bytes");
+        assertParts(2, strmul("x", 256), "256 bytes");
+        assertParts(5, strmul("x", 1024), "1024 bytes");
+        assertParts(1, (), "empty list");
+        assertParts(1, {}, "empty hash");
+        assertParts(4, (1, 2, 3), "list");
+        # each key and each value
+        assertParts(5, {"a": 1, "b": 2}, "hash");
+        hash<auto!> h = {};
+        h{strmul("k", 600)} = 1;
+        assertParts(5, h, "long key");
+        assertParts(9, {"a": (1, {"b": "c"}), "d": 1}, "nested");
+        # an object is not entered
+        assertParts(1, new Holder(), "object");
+        assertParts(1, <00ff>, "binary");
+        assertParts(5, binary(strmul("x", 1024)), "binary of 1024 bytes");
+    }
+
+    #! a list or hash counts in each place
+    shared() {
+        list<auto!> l = (1, 2, 3);
+        assertParts(4, l, "once");
+        assertParts(9, (l, l), "twice");
+        hash<auto!> h = {"a": l, "b": l};
+        assertParts(11, h, "hash");
+        assertParts(23, (h, h), "both");
+    }
+
+    depth() {
+        list<auto!> l = (1, (2, (3, (4,))));
+        assertParts(8, l, "whole");
+        assertParts(1, l, "0", 0);
+        assertParts(3, l, "1", 1);
+        assertParts(5, l, "2", 2);
+        assertParts(8, l, "4", 4);
+
+        # one of 2000 levels is entered up to the given depth only, at most 250
+        l = (1,);
+        for (int i = 1; i < 2000; ++i) {
+            l = (l,);
+        }
+        assertParts(33, l, "deep, default depth");
+        assertParts(251, l, "deep, greatest depth", 250);
+        assertParts(2001, l, "deep, no limit of the depth", -1);
+
+        # also where the stack of the thread is nearly used
+        assertThrows("STACK-LIMIT-EXCEEDED", \recurse(), (l,));
+    }
+
+    #! counts the parts at each depth of the stack, until it is used
+    private int recurse(auto l) {
+        value_exceeds(l, 1000, 250);
+        return recurse(l) + 1;
+    }
+
+    #! what a weak reference designates is counted; one that is freed is one part
+    weak() {
+        hash<auto!> target = {"a": 1, "b": (1, 2)};
+        hash<auto!> h = {"n": 1};
+        h.w := target;
+        assertParts(11, h, "designated");
+        assertParts(7, target, "the target");
+        # it leads back to itself: only the depth and the limit end it
+        target.back := target;
+        assertTrue(value_exceeds(target, 20));
+        remove target;
+        assertParts(5, h, "freed");
+    }
+
+    #! a value with too many levels for the stack ends with an error
+    levels() {
+        auto v = 1;
+        for (int i = 0; i < 500000; ++i) {
+            v = (v,);
+        }
+        assertThrows("STACK-LIMIT-EXCEEDED", \value_exceeds(), (v, 1000000, -1));
+        assertTrue(value_exceeds(v, 100, -1));
+        assertFalse(value_exceeds(v, 100, 50));
+    }
+
+    #! a list that leads to itself is copied at each visit: the count ends before the copies have more than the limit
+    weakCopies() {
+        list<auto!> l = (0,) + map $1, xrange(999);
+        assertParts(1001, l, "without the reference");
+        l[0] := l;
+        # each visit of the list counts 1 for it and needs 1000 more parts for its elements
+        assertTrue(value_exceeds(l, 1000, -1));
+        assertTrue(value_exceeds(l, 5000, -1));
+        hash<auto!> h = {"a": 1, "b": l};
+        assertTrue(value_exceeds(h, 5000, -1));
+    }
+
+    #! the text of a number counts
+    numbers() {
+        assertParts(1, 0n, "0");
+        assertParts(1, 1.5n, "1.5");
+        assertParts(1, -1e100n, "-1e100");
+        # 25,600 digits are 100 parts more; the estimate is never less, and more by at most the digits of the precision
+        foreach number n in (1e25600n, 1e-25600n) {
+            assertTrue(value_exceeds(n, 100), string(n.prec()));
+            assertFalse(value_exceeds(n, 103 + n.prec() / 256), string(n.prec()));
+        }
+        assertTrue(value_exceeds(1e100000000n, 100000));
+        assertTrue(value_exceeds(({"a": -1e-100000000n},), 100000));
+        assertParts(1, @inf@n, "infinity");
+        assertParts(1, @nan@n, "not a number");
+    }
+
+    wrongArguments() {
+        assertThrows("VALUE-EXCEEDS-ERROR", \value_exceeds(), (1, -1));
+        assertThrows("VALUE-EXCEEDS-ERROR", \value_exceeds(), (1, 1, -2));
+        assertThrows("VALUE-EXCEEDS-ERROR", \value_exceeds(), (1, 1, 251));
+        assertFalse(value_exceeds(1, 1, 250));
+        assertTrue(value_exceeds(1, 0));
+    }
+}

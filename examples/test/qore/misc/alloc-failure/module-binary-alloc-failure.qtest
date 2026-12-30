@@ -1,0 +1,68 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires i18n
+%requires json
+
+%exec-class ModuleBinaryAllocFailureTest
+
+#! Tests functions of the i18n and json modules that cannot allocate the data of a binary value that they return
+/** The value was not released then, which only a memory checker such as valgrind shows (qore#10028); the test is
+    deterministic and checks the errors, and that the functions work again afterwards, in any case.
+*/
+public class ModuleBinaryAllocFailureTest inherits QUnit::Test {
+    private {
+        #! The number of calls that fail, so that a leak has a size that is easy to recognize
+        const Calls = 100;
+        #! The size of the data that cannot be allocated, more than either function needs otherwise
+        const Size = 100000;
+    }
+
+    constructor() : Test("ModuleBinaryAllocFailureTest", "1.0", \ARGV) {
+        addTestCase("a sort key that cannot be allocated", \sortKeyTest());
+        addTestCase("a CBOR byte string that cannot be allocated", \cborTest());
+        set_return_value(main());
+    }
+
+    private sortKeyTest() {
+        string text = strmul("a", Size);
+        binary key = I18n::get_sort_key(text, "en-US");
+        assertGe(Size, key.size(), "the key is as long as the text");
+        assertEq({"MEMORY-ALLOCATION-ERROR": Calls}, getErrors(auto sub () {
+            return I18n::get_sort_key(text, "en-US");
+        }));
+        assertEq(key, I18n::get_sort_key(text, "en-US"), "the same key afterwards");
+    }
+
+    private cborTest() {
+        binary data = binary(strmul("a", Size));
+        binary doc = make_cbor(data);
+        # the parser reports every C++ exception as an error of the document
+        assertEq({"CBOR-PARSE-ERROR": Calls}, getErrors(auto sub () {
+            return parse_cbor(doc);
+        }));
+        assertEq(data, parse_cbor(doc), "the same data afterwards");
+    }
+
+    #! Returns the number of calls that raised each error
+    private hash<string, int> getErrors(code call) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        hash<string, int> rv();
+        call_function("dbg_fail_binary_reserve_over", Size / 2);
+        on_exit call_function("dbg_fail_binary_reserve_over", 0);
+        for (int i = 0; i < Calls; ++i) {
+            try {
+                call();
+            } catch (hash<ExceptionInfo> ex) {
+                ++rv{ex.err};
+            }
+        }
+        return rv;
+    }
+}

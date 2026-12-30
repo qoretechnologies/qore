@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DbSelectBulkRecordInterface class definition
 
-/** DbSelectBulkRecordInterface.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* DbSelectBulkRecordInterface.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -33,8 +33,19 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         # SQLite table fields to convert on read, also when the iterator hands off its statement
         *hash<string, int> sqlite_fields;
 
-        #! release the transaction with a rollback in the destructor?
-        bool release_transaction;
+        # the transaction of the search
+        DbSearchTransaction tx;
+
+        #! the description of the columns, saved when the transaction was released
+        *hash<auto> record_desc;
+    }
+
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
     }
 
     #! creates the iterator
@@ -50,6 +61,7 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
     constructor(int block_size, AbstractDatasource ds, *hash<auto> where_cond, hash<auto> select_options)
             : AbstractDataProviderBulkRecordInterface(block_size, select_options.requires_result,
                 select_options.max_records, select_options.limit) {
+        holder_id = get_object_unique_hash(self);
         # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
         SqlUtil::sqlutil_check_sql_object_class(self);
         if (where_cond) {
@@ -58,7 +70,7 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         }
         # release the transaction with a rollback in the destructor by default if we do not already have a transaction
         # lock
-        release_transaction = !ds.currentThreadInTransaction();
+        bool release_transaction = !ds.currentThreadInTransaction();
         DbDataProviderBase::checkRawSqlAllowed("the \"sql\" search option", ds);
         stmt = ds.getSQLStatement();
         # the destructor does not run if the constructor fails, so an implicit transaction acquired by a failed
@@ -72,6 +84,7 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
             DbTableReadHelper::releaseImplicitTransaction(ds, !release_transaction);
             rethrow;
         }
+        tx = new DbSearchTransaction(ds, stmt, release_transaction);
     }
 
     #! Creates the iterator
@@ -82,27 +95,49 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         @param max_records optional maximum number of records to return
         @param limit optional record limit
         @param sqlite_fields declared SQLite date and boolean fields from the table iterator
+        @param ds the datasource of the statement; without it, the changes that data providers make in the transaction
+        of the search are not committed with its end
     */
     constructor(int block_size, bool release_transaction, AbstractSQLStatement stmt, *bool requires_result,
-            *int max_records, *int limit, *hash<string, int> sqlite_fields)
+            *int max_records, *int limit, *hash<string, int> sqlite_fields, *AbstractDatasource ds)
             : AbstractDataProviderBulkRecordInterface(block_size, requires_result, max_records, limit) {
+        holder_id = get_object_unique_hash(self);
         # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
         SqlUtil::sqlutil_check_sql_object_class(self);
-        self.release_transaction = release_transaction;
         self.stmt = stmt;
+        tx = new DbSearchTransaction(ds, stmt, release_transaction);
         self.sqlite_fields = sqlite_fields;
     }
 
-    #! rolls back the transaction if a transaction lock was acquired in the constructor and keepTransactionLock() was not called
+    #! Objects of this class cannot be copied
+    /** A copy would share the statement and the transaction of the search with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
+    #! Ends the transaction automatically if applicable
+    /** Ends the transaction if this search began it, it is still open, and keepTransactionLock() was not called; see
+        @ref dbdataprovider_search_transactions
+
+        @throw SEARCH-CHANGES-LOST changes that data providers made in the transaction were not stored
+    */
     destructor() {
-        if (release_transaction) {
-            stmt.rollback();
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
         }
+        tx.end();
     }
 
     #! Ensures that no rollback is performed when the object is destroyed
+    /** Call this method before the last record is read: the search then keeps its transaction, which is otherwise
+        released with the last record that it returns.  The transaction is then the caller's, who commits it or rolls
+        it back, also with the changes that data providers made in it while the search was open
+    */
     keepTransactionLock() {
-        release_transaction = False;
+        tx.giveUp();
     }
 
     #! Returns a native columnar block according to the block size
@@ -112,7 +147,7 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         return different results as long as data is available
     */
     private *auto getShapedValueImpl() {
-        return sqlite_fields ? getValueImpl() : stmt.fetchColumnar(block_size);
+        return sqlite_fields ? getValueImpl() : readBlock(True);
     }
 
     #! Returns the native pipeline shape produced by getShapedValueImpl()
@@ -127,7 +162,7 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         return different results as long as data is available
     */
     private *hash<string, list<auto>> getValueImpl() {
-        hash<string, list<auto>> block = stmt.fetchColumns(block_size);
+        hash<string, list<auto>> block = readBlock(False);
         return sqlite_fields ? DbTableReadHelper::sqliteColumns(block, sqlite_fields) : block;
     }
 
@@ -135,15 +170,34 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
     /** @return the record type of the query results
     */
     *hash<string, AbstractDataField> getRecordType() {
-        return DbDataProvider::getRecordTypeFromDescribeHash(describeRecordColumns(stmt));
+        if (!record_desc) {
+            tx.check();
+            on_exit tx.claim();
+            return DbDataProvider::getRecordTypeFromDescribeHash(describeRecordColumns(stmt));
+        }
+        return DbDataProvider::getRecordTypeFromDescribeHash(record_desc);
+    }
+
+    #! Reads a block; an error of the database ends the stream and its implicit transaction
+    private:internal *auto readBlock(bool columnar) {
+        tx.check();
+        on_exit tx.claim();
+        on_error {
+            if (tx.failed()) {
+                AbstractDataProviderBulkRecordInterface::markInvalid();
+                tx.end();
+            }
+        }
+        return columnar ? stmt.fetchColumnar(block_size) : stmt.fetchColumns(block_size);
     }
 
     #! Releases an implicit transaction as soon as iteration reaches the end
     private markInvalid() {
         AbstractDataProviderBulkRecordInterface::markInvalid();
-        if (release_transaction) {
-            stmt.rollback();
-            release_transaction = False;
+        if (tx.releases()) {
+            # a description after the rollback would prepare the statement again, which starts a new transaction
+            record_desc = DbTableReadHelper::getDescription(stmt);
+            tx.end();
         }
     }
 }

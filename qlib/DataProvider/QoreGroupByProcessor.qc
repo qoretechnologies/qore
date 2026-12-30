@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreGroupByProcessor class definition
 
-/** QoreGroupByProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QoreGroupByProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -63,6 +63,11 @@ public hashdecl GroupByAggSpec {
     must be given by one group-by field or one aggregate: two paths written the same way (\c order.id and
     <tt>order\\.id</tt>), a group-by field and an aggregate with its name, or two aggregates with the same name are
     refused when the processor is created.
+
+    Number keys use their round-trip decimal digits, so that values that print alike can form separate
+    groups. The sum and average of number values use decimal arithmetic. Minimum and maximum retain the
+    selected number. For mixed float and number inputs see @ref DataProvider::DataProvider::floatToNumber()
+    "numeric conversion".
 
     @par Example
     @code{.qore}
@@ -149,8 +154,20 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         #! Native DataFrame aggregate input for simple single-block DataFrameBlock inputs
         *auto pending_dataframe_native_input;
 
+        # the size of that block for the limit of the processor
+        transient int pending_native_size = 0;
+
+        # False if no limit was asked for that block: it was kept before the limit was set
+        transient bool pending_native_counted = False;
+
+        # counts what a limit has accepted: records, and groups of blocks that are aggregated as a whole
+        transient int accepted_records = 0;
+
         #! Flag indicating if the processor has been configured
         bool configured = False;
+
+        #! A native partial must not coerce a previous number sum or extremum to a float
+        bool decimal_state = False;
     }
 
     #! Creates the object with no options (for data provider navigation)
@@ -206,8 +223,46 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         }
     }
 
+    #! Keeps decimal keys distinct even when their display strings are identical
+    private static string groupKey(hash<auto> gv) {
+        hash<string, string> numbers;
+        foreach string field in (keys gv) {
+            auto value = gv{field};
+            if (value.typeCode() == NT_NUMBER) {
+                numbers{field} = value == 0 ? "0" : value.toStringRoundTrip(True);
+            }
+        }
+        if (!numbers) {
+            return sprintf("%y", gv);
+        }
+        # The separate map distinguishes a number from the string with the same digits.
+        return sprintf("n%y%y", gv - (keys numbers), numbers);
+    }
+
+    #! Accumulates one numeric input, retaining number values across subsequent blocks
+    private hash<auto!> accumulateNumeric(hash<auto!> acc, string op, auto value) {
+        auto v = coerceNumeric(value);
+        if (!exists v) {
+            return acc;
+        }
+        if (v.typeCode() == NT_NUMBER) {
+            decimal_state = True;
+        }
+        if (op == "sum" || op == "avg") {
+            # Match the native block accumulator for floats. Rounding each partial sum as a DPQL
+            # expression would make the result depend on the block boundaries.
+            acc.sum = acc.sum.typeCode() == NT_NUMBER || v.typeCode() == NT_NUMBER
+                ? dp_add(acc.sum, v) : acc.sum + v;
+            acc.count = acc.count.toInt() + 1;
+        } else if (!acc.initialized || (op == "min" ? dp_lt(v, acc.val) : dp_gt(v, acc.val))) {
+            acc.val = v;
+            acc.initialized = True;
+        }
+        return acc;
+    }
+
     #! Accumulates one logical record into the appropriate group
-    private accumulateRecord(auto record) {
+    private accumulateRecord(auto record, bool limited = hasKeepLimit()) {
         if (!configured) {
             throw "PROCESSOR-ERROR", "QoreGroupByProcessor: not configured; provide constructor options";
         }
@@ -221,18 +276,10 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
             }
             gv{group_by_output_names[$#]} = val;
         }
-        string key = group_by_fields ? sprintf("%y", gv) : "";
+        string key = group_by_fields ? groupKey(gv) : "";
 
-        # create group if new
-        if (!groups.hasKey(key)) {
-            groups{key} = {
-                "group_values": gv,
-                "record_count": 0,
-                "agg": initAccumulators(),
-            };
-        }
-
-        hash<auto!> grp = groups{key};
+        # a limit can refuse each value to be kept: the group is stored only when the whole record is accepted
+        hash<auto!> grp = groups{key} ?? newGroup(gv, limited);
         grp.record_count++;
         hash<auto!> agg = grp.agg;
 
@@ -246,35 +293,24 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
             if (spec.op == "first") {
                 auto fv = AbstractDataProvider::getFieldValue(record, spec.field);
                 if (!acc.set && exists fv) {
+                    if (limited) {
+                        acc = keepAccumulatorValue(acc, fv);
+                    }
                     acc.value = fv;
                     acc.set = True;
                 }
             } else if (spec.op == "last") {
                 auto fv = AbstractDataProvider::getFieldValue(record, spec.field);
                 if (exists fv) {
+                    if (limited) {
+                        acc = keepAccumulatorValue(acc, fv);
+                    }
                     acc.value = fv;
                     acc.set = True;
                 }
             } else {
                 # numeric operations: sum, avg, min, max
-                *float fval = coerceNumeric(AbstractDataProvider::getFieldValue(record, spec.field));
-                if (!exists fval) {
-                    continue;
-                }
-                if (spec.op == "sum" || spec.op == "avg") {
-                    acc.sum = acc.sum.toFloat() + fval;
-                    acc.count = acc.count.toInt() + 1;
-                } else if (spec.op == "min") {
-                    if (!acc.initialized || fval < acc.val.toFloat()) {
-                        acc.val = fval;
-                        acc.initialized = True;
-                    }
-                } else if (spec.op == "max") {
-                    if (!acc.initialized || fval > acc.val.toFloat()) {
-                        acc.val = fval;
-                        acc.initialized = True;
-                    }
-                }
+                acc = accumulateNumeric(acc, spec.op, AbstractDataProvider::getFieldValue(record, spec.field));
             }
             agg{agg_key} = acc;
         }
@@ -283,20 +319,52 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         groups{key} = grp;
     }
 
+    # returns a new group, which is not stored yet; a limit is asked for its values
+    private hash<auto!> newGroup(*hash<auto> gv, bool limited) {
+        if (limited) {
+            # there are no group values without group-by fields
+            keepValue("group-by", gv ?? {});
+        }
+        return {
+            "group_values": gv,
+            "record_count": 0,
+            "agg": initAccumulators(),
+        };
+    }
+
+    # asks the limit for a value to be kept by a "first" or "last" accumulator; the value replaced goes back with it
+    private hash<auto!> keepAccumulatorValue(hash<auto!> acc, auto value) {
+        int size = keepValue("group-by", value);
+        if (exists acc.keep_size) {
+            replaceKept(acc.keep_size);
+        }
+        acc.keep_size = size;
+        return acc;
+    }
+
     #! Accumulates a record into the appropriate group
     private *auto processRecordImpl(auto record) {
+        if (hasKeepLimit()) {
+            addLimitedRecord(record);
+            return;
+        }
         updatePendingOutputShape(DataProviderShape::RowRecords);
         materializePendingNativeInput();
-        accumulateRecord(record);
+        accumulateRecord(record, False);
         # accumulation only — never emit during processRecord
         return;
     }
 
     #! Accumulates hash-of-lists records without converting the whole block to a row list first
     private accumulateHashOfLists(hash<auto> records) {
+        bool limited = hasKeepLimit();
         HashListIterator it(records);
         while (it.next()) {
-            accumulateRecord(it.getValue());
+            if (limited) {
+                accumulateLimitedRecord(it.getValue());
+            } else {
+                accumulateRecord(it.getValue(), False);
+            }
         }
     }
 
@@ -328,6 +396,10 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         }
 
         int row_count = AbstractDataProcessor::shapeRecordCount(columns);
+        bool limited = hasKeepLimit();
+        on_error if (limited) {
+            cancelKeptRecord();
+        }
         for (int i = 0; i < row_count; ++i) {
             hash<auto> gv;
             bool skip_row = False;
@@ -345,16 +417,8 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                 continue;
             }
 
-            string key = group_by_fields ? sprintf("%y", gv) : "";
-            if (!groups.hasKey(key)) {
-                groups{key} = {
-                    "group_values": gv,
-                    "record_count": 0,
-                    "agg": initAccumulators(),
-                };
-            }
-
-            hash<auto!> grp = groups{key};
+            string key = group_by_fields ? groupKey(gv) : "";
+            hash<auto!> grp = groups{key} ?? newGroup(gv, limited);
             grp.record_count++;
             hash<auto!> agg = grp.agg;
 
@@ -372,39 +436,32 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                 # as accumulateRecord(): first and last are the first and the last value the group's rows have
                 if (spec.op == "first") {
                     if (!acc.set && exists value) {
+                        if (limited) {
+                            acc = keepAccumulatorValue(acc, value);
+                        }
                         acc.value = value;
                         acc.set = True;
                     }
                 } else if (spec.op == "last") {
                     if (exists value) {
+                        if (limited) {
+                            acc = keepAccumulatorValue(acc, value);
+                        }
                         acc.value = value;
                         acc.set = True;
                     }
                 } else {
-                    *float fval = coerceNumeric(value);
-                    if (!exists fval) {
-                        continue;
-                    }
-                    if (spec.op == "sum" || spec.op == "avg") {
-                        acc.sum = acc.sum.toFloat() + fval;
-                        acc.count = acc.count.toInt() + 1;
-                    } else if (spec.op == "min") {
-                        if (!acc.initialized || fval < acc.val.toFloat()) {
-                            acc.val = fval;
-                            acc.initialized = True;
-                        }
-                    } else if (spec.op == "max") {
-                        if (!acc.initialized || fval > acc.val.toFloat()) {
-                            acc.val = fval;
-                            acc.initialized = True;
-                        }
-                    }
+                    acc = accumulateNumeric(acc, spec.op, value);
                 }
                 agg{agg_key} = acc;
             }
 
             grp.agg = agg;
             groups{key} = grp;
+            if (limited) {
+                acceptKeptRecord();
+                ++accepted_records;
+            }
         }
 
         return True;
@@ -434,8 +491,9 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                     result{agg_key} = agg{agg_key}.sum;
                 } else if (spec.op == "avg") {
                     int cnt = agg{agg_key}.count.toInt();
+                    auto total = agg{agg_key}.sum;
                     result{agg_key} = cnt > 0
-                        ? agg{agg_key}.sum.toFloat() / cnt
+                        ? (total.typeCode() == NT_NUMBER ? dp_div(total, cnt) : total / cnt)
                         : 0.0;
                 } else if (spec.op == "min" || spec.op == "max") {
                     result{agg_key} = agg{agg_key}.initialized
@@ -456,9 +514,24 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
     #! Clears accumulated group and shape state after a flush
     private clearAccumulatedState() {
         remove groups;
+        decimal_state = False;
         pending_output_shape = cast<enum<DataProviderShape>>(DataProviderShape::RowRecords);
         pending_output_shape_set = False;
         remove pending_dataframe_native_input;
+        pending_native_size = 0;
+        releaseAllKept();
+    }
+
+    #! Keeps a block for a native aggregation at the flush, if a limit accepts it
+    private keepNativeInput(auto df) {
+        if (hasKeepLimit()) {
+            pending_native_size = keepValue("group-by", df);
+            acceptKeptRecord();
+            pending_native_counted = True;
+        } else {
+            pending_native_counted = False;
+        }
+        pending_dataframe_native_input = df;
     }
 
     #! Converts deferred native DataFrame input into the regular accumulator before mixed input is processed
@@ -467,8 +540,30 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
             return;
         }
         auto input = pending_dataframe_native_input;
+        if (!hasKeepLimit()) {
+            remove pending_dataframe_native_input;
+            accumulateDataFrameBlock(input);
+            return;
+        }
+        # the block stays kept, and counted if it was, until all its groups are accepted
+        bool old_decimal_state = decimal_state;
+        int old_accepted = accepted_records;
+        # the block was accepted before
+        on_exit accepted_records = old_accepted;
+        {
+            on_error {
+                remove groups;
+                decimal_state = old_decimal_state;
+                releaseAllKept(pending_native_counted ? 1 : 0, pending_native_size);
+            }
+            accumulateDataFrameBlock(input);
+        }
         remove pending_dataframe_native_input;
-        accumulateDataFrameBlock(input);
+        if (pending_native_counted) {
+            replaceKept(pending_native_size);
+            pending_native_size = 0;
+        }
+        acceptKeptRecord();
     }
 
     #! Builds a native DataFrame aggregate result from deferred single-block input
@@ -558,7 +653,13 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
 
     #! Processes records in hash-of-lists form by accumulating each logical row
     private *hash<auto> processRecordsBulkImpl(hash<auto> records) {
+        if (hasKeepLimit()) {
+            # with the same effect on the output if a record is refused
+            processRecordsShapeImpl(records, DataProviderShape::HashOfLists);
+            return;
+        }
         updatePendingOutputShape(DataProviderShape::HashOfLists);
+        materializePendingNativeInput();
         accumulateHashOfLists(records);
         return;
     }
@@ -572,11 +673,47 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         @since DataProvider 3.5
     */
     private *auto processRecordsShapeImpl(auto records, DataProviderShape shape) {
+        if (hasKeepLimit()) {
+            DataProviderShape old_shape = pending_output_shape;
+            bool old_shape_set = pending_output_shape_set;
+            int old_accepted = accepted_records;
+            # a block of which nothing is accepted has no effect on the output
+            on_error if (accepted_records == old_accepted) {
+                pending_output_shape = cast<enum<DataProviderShape>>(old_shape);
+                pending_output_shape_set = old_shape_set;
+            }
+            addBlock(records, shape);
+            return;
+        }
+        addBlock(records, shape);
+    }
+
+    # adds a record if the limit accepts it; a record that is refused has no effect on the output
+    private addLimitedRecord(auto record) {
+        DataProviderShape old_shape = pending_output_shape;
+        bool old_shape_set = pending_output_shape_set;
+        on_error {
+            pending_output_shape = cast<enum<DataProviderShape>>(old_shape);
+            pending_output_shape_set = old_shape_set;
+        }
+        updatePendingOutputShape(DataProviderShape::RowRecords);
+        materializePendingNativeInput();
+        accumulateLimitedRecord(record);
+    }
+
+    private accumulateLimitedRecord(auto record) {
+        on_error cancelKeptRecord();
+        accumulateRecord(record, True);
+        acceptKeptRecord();
+        ++accepted_records;
+    }
+
+    private addBlock(auto records, DataProviderShape shape) {
         switch (shape) {
             case DataProviderShape::DataFrameBlock:
                 updatePendingOutputShape(DataProviderShape::DataFrameBlock);
                 if (!groups.size() && !exists pending_dataframe_native_input && canUseNativeDataFrameAggregate()) {
-                    pending_dataframe_native_input = records;
+                    keepNativeInput(records);
                     return;
                 }
                 materializePendingNativeInput();
@@ -593,14 +730,13 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                 updatePendingOutputShape(DataProviderShape::BufferColumns);
                 if (AbstractDataProcessor::isColumnarResult(records)) {
                     if (!groups.size() && !exists pending_dataframe_native_input && canUseNativeDataFrameAggregate()) {
-                        auto df = AbstractDataProcessor::getDataFrameClass().newObject(records.toColumnHash());
-                        pending_dataframe_native_input = df;
+                        auto df = AbstractDataProcessor::columnarResultToDataFrame(records);
+                        keepNativeInput(df);
                         return;
                     }
                     materializePendingNativeInput();
                     if (canUseNativePartialAggregate()) {
-                        accumulateDataFrameBlock(AbstractDataProcessor::getDataFrameClass().newObject(
-                            records.toColumnHash()));
+                        accumulateDataFrameBlock(AbstractDataProcessor::columnarResultToDataFrame(records));
                     } else if (!accumulateColumnarResult(records)) {
                         accumulateHashOfLists(AbstractDataProcessor::recordsToHashList(records.toRows()));
                     }
@@ -612,7 +748,8 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                 }
                 return;
             case DataProviderShape::RowRecords:
-                return processRecordImpl(records);
+                processRecordImpl(records);
+                return;
         }
         throw "PROCESSOR-SHAPE-ERROR", sprintf("%s cannot process unsupported data shape %s",
             self.className(), AbstractDataProcessor::shapeName(shape));
@@ -715,7 +852,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
 
     #! Attempts a native DataFrame group-by aggregate for simple aggregate specs
     private *auto tryNativeDataFrameAggregate(auto records) {
-        if (!canUseNativeDataFrameAggregate()) {
+        if (!canUseNativeDataFrameAggregate() || inlist("auto", records.dtypes())) {
             return;
         }
 
@@ -787,7 +924,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         raises one of @ref NativeFallbackErrors; nothing is merged before the whole block has been aggregated
     */
     private *list<hash<auto>> tryNativePartialAggregate(auto df) {
-        if (!canUseNativePartialAggregate()) {
+        if (decimal_state || !canUseNativePartialAggregate()) {
             return;
         }
         # the type of each column of the block
@@ -1038,16 +1175,13 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
 
     #! Merges the partial aggregates of a block into the accumulated groups, as accumulateRecord() does row by row
     private mergePartials(list<hash<auto>> partials) {
+        bool limited = hasKeepLimit();
+        on_error if (limited) {
+            cancelKeptRecord();
+        }
         foreach hash<auto> part in (partials) {
             string key = group_by_fields ? sprintf("%y", part.group_values) : "";
-            if (!groups.hasKey(key)) {
-                groups{key} = {
-                    "group_values": part.group_values,
-                    "record_count": 0,
-                    "agg": initAccumulators(),
-                };
-            }
-            hash<auto!> grp = groups{key};
+            hash<auto!> grp = groups{key} ?? newGroup(part.group_values, limited);
             grp.record_count += part.record_count;
             hash<auto!> agg = grp.agg;
             foreach hash<GroupByAggSpec> spec in (agg_specs) {
@@ -1079,12 +1213,18 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                         break;
                     case "first":
                         if (p.set && !acc.set) {
+                            if (limited) {
+                                acc = keepAccumulatorValue(acc, p.value);
+                            }
                             acc.value = p.value;
                             acc.set = True;
                         }
                         break;
                     case "last":
                         if (p.set) {
+                            if (limited) {
+                                acc = keepAccumulatorValue(acc, p.value);
+                            }
                             acc.value = p.value;
                             acc.set = True;
                         }
@@ -1094,6 +1234,10 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
             }
             grp.agg = agg;
             groups{key} = grp;
+            if (limited) {
+                acceptKeptRecord();
+                ++accepted_records;
+            }
         }
     }
 
@@ -1129,10 +1273,13 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         return agg;
     }
 
-    #! Coerces a value to float if numeric, returns NOTHING otherwise
-    static *float coerceNumeric(auto value) {
+    #! Keeps numbers, converts other numeric inputs to floats and skips nonnumeric inputs
+    static auto coerceNumeric(auto value) {
         int tc = value.typeCode();
-        if (tc == NT_INT || tc == NT_FLOAT || tc == NT_NUMBER) {
+        if (tc == NT_NUMBER) {
+            return value;
+        }
+        if (tc == NT_INT || tc == NT_FLOAT) {
             return value.toFloat();
         }
         if (tc == NT_STRING && regex(value, "^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?$")) {

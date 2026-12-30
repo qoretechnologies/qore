@@ -24,6 +24,10 @@
 
     @section porting_3_0_language Language and Parsing
 
+    @par Comparisons After Built-in Type Names
+    In a call such as <tt>f(list &lt; b, c &gt; d)</tt>, leave a space before <tt>&lt;</tt> so that the parser
+    reads two comparisons even across lines (see @ref data_type_declarations "complex types").
+
     @par \%modern Is Now the Default for Non-.q Files
     Source files with any extension other than <tt>.q</tt>, or with none, are parsed in @ref modern "%modern" mode
     with all non-strict warnings, so legacy code in such files must be renamed to <tt>.q</tt>, get explicit parse
@@ -388,10 +392,10 @@
     operators use its codepoint, and a codepoint sum takes \c int(); see @ref char.
 
     @par Parse-Time Type Narrowing
-    The element and value types of variables declared as @ref list_type "list<auto>" or
-    @ref hash_type "hash<auto>" are narrowed at parse time, so a later assignment of an incompatible type raises a
-    \c PARSE-TYPE-ERROR; use @ref auto_no_narrow "auto!" or the
-    @ref broken-narrowed-types "%broken-narrowed-types" parse directive to keep the old behavior.
+    Uncaptured, unreferenced function- and method-local @ref list_type "list<auto>" and
+    @ref hash_type "hash<auto>" variables narrow at parse time (global, \c thread_local, top-level,
+    captured, and referenced variables check container types at run time); use @ref auto_no_narrow "auto!" or
+    @ref broken-narrowed-types "%broken-narrowed-types" to keep the old behavior.
 
     @par A Typed List Whose Value Type Does Not Accept NOTHING Cannot Hold NOTHING
     Assigning past the end of such a list (ex: <tt>list&lt;int&gt;</tt>, also held by \c auto) so that a gap would be
@@ -480,6 +484,16 @@
     another holder holds it), so that a change through the weak reference no longer reaches it
     (<a href="https://github.com/qoretechnologies/qore/issues/7342">issue 7342</a>).
 
+    @par A Loop Over a Weakly Referenced Hash or List Walks the Contents of Its Start
+    A loop over a hash or a list that a @ref weak_assignment_operator "weak reference" designates, and an iterator of
+    it, no longer skip or visit elements removed or added through the weak reference meanwhile (see
+    @ref weak_assignment_loops "loops"; <a href="https://github.com/qoretechnologies/qore/issues/9670">issue 9670</a>).
+
+    @par Builtin Code Is Given Copies of Weakly Referenced Hashes and Lists
+    A hash or a list in an argument of a builtin function or method that a @ref weak_assignment_operator "weak reference"
+    designates is given as a copy, so that a value that the call keeps or returns (ex: one pushed on a queue) no longer
+    changes with it (<a href="https://github.com/qoretechnologies/qore/issues/9670">issue 9670</a>).
+
     @par A Weak Reference Made From an Expression Designates a Copy of Its Own
     A @ref weak_assignment_operator "weak assignment" from a call or another expression that gives a hash or a list
     designates a copy of it, which lives until the end of the statement, so that a change through the weak reference no
@@ -560,6 +574,12 @@
     A store that makes a list of an iterator, such as an assignment to a <tt>list&lt;int&gt;</tt>, reads it with no lock
     held and then finds its target again, so it sees what the iterator changed; an operation that adds to an object, or
     to a list or hash that threads can share, reads it before it checks the other values (issue #9672).
+
+    @par Serialized Typed Lists with Missing Elements Widen to Nullable Element Types
+    A typed list (<tt>list&lt;int&gt;</tt>) serialized by %Qore 2.2 with missing elements deserializes as
+    <tt>list&lt;*int&gt;</tt>, so an enclosing hashdecl, class, or typed hash member declared <tt>list&lt;int&gt;</tt>
+    raises \c RUNTIME-TYPE-ERROR naming it (issue #10043).  Declare the member <tt>list&lt;*int&gt;</tt>, or populate
+    the missing elements before upgrading.
 
     @section porting_3_0_strings Strings, Encodings and Formatting
 
@@ -932,6 +952,12 @@
     functions do for an argument outside their domain (see @ref undefined_arithmetic "Undefined Arithmetic"); 2.2.1
     raised \c INVALID-POW-ARGUMENTS (issue #1034).
 
+    @par A Local Time Skipped by a Time Zone Is Moved Forward
+    A local time that does not exist as the clock is set forward is moved forward by the length of the gap in every time
+    zone, and no longer back in most of them: a date without a time stays on its day where midnight is skipped
+    (see @ref date_local_time_conversion "Converting Local Times to Dates";
+    <a href="https://github.com/qoretechnologies/qore/issues/10348">issue 10348</a>).
+
     @section porting_3_0_files Files, Processes and Signals
 
     @par Programs Started by the Process Inherit No File, Socket or Pipe
@@ -997,6 +1023,11 @@
     With the \c "local_dir" option, an @ref ftppollerentries "FtpPoller" skips a file whose name is not a plain file
     name as an error of the entry, and transfers a file that the server gives a size of 0 for instead of making an
     empty local file; see @ref ftppollerv2_10 "FtpPoller 2.10".
+
+    @par Child Processes Do Not End the Connections of Their Parent
+    In a child process created with @ref Qore::fork() "fork()", closing or deleting an inherited socket closes the
+    child's descriptor only; use @ref Qore::Socket::shutdown() "Socket::shutdown()" to end a connection for every
+    process (<a href="https://github.com/qoretechnologies/qore/issues/10143">issue 10143</a>).
 
     @section porting_3_0_threads Threads, Programs and Runtime
 
@@ -1082,6 +1113,12 @@
     are reported on their own, no longer as one chained exception; see @ref thread_resources
     (<a href="https://github.com/qoretechnologies/qore/issues/9699">issue 9699</a>).
 
+    @par The String of an Exception Has a Limited Size
+    @ref Util::get_exception_string() "get_exception_string()" gave everything; now an argument with a text of more than
+    1 MiB is given with each list and hash once, or only by its type and size if that is still too long.  At most 100
+    exceptions and 1000 call stack entries of each are given, and none of either after the string has more than 4 MiB.
+    The string says what is left out.
+
     @par Destructors on a Cancelled or Interrupted Thread
     The destructor of a trusted class runs with cancellation and @ref sandbox_interrupt "program interrupts" deferred,
     so it completes, the destructor of a sandboxed class is skipped while a cancellation, an interrupt or a sandbox
@@ -1093,6 +1130,11 @@
     method (<tt>cannot call U::m() ...</tt>) instead of <tt>cannot call a method ...</tt>, in every execution mode (see
     @ref call_reference_deleted_object "call references to deleted objects"; <a
     href="https://github.com/qoretechnologies/qore/issues/6083">issue 6083</a>).
+
+    @par Child Processes End Without the Exit-Time Code of Native Libraries
+    A child process of @ref Qore::fork() "fork()" ends with \c _exit() after %Qore's own cleanup, so the \c atexit()
+    handlers and static destructors of native libraries and modules, such as the reports of coverage tools, no longer
+    run there (<a href="https://github.com/qoretechnologies/qore/issues/9941">issue 9941</a>).
 
     @par A Function with an Exit Block Needs 32 KB of Free Stack
     An \c on_exit, \c on_success or \c on_error statement raises \c STACK-LIMIT-EXCEEDED if less than 32 KB of stack are
@@ -1155,6 +1197,16 @@
     \c HEAD, \c 1xx, \c 204, \c 304, and \c 2xx to \c CONNECT (see @ref httpclient_response_body;
     <a href="https://github.com/qoretechnologies/qore/issues/10081">issue 10081</a>).
 
+    @par Proxy Credentials of the Caller Are Sent Only to a Proxy
+    A \c Proxy-Authorization header field given by the caller of an HTTP client is now left out, without an error, of
+    every request that does not go to a proxy named with the \c proxy option, also a \c CONNECT request sent directly
+    to a proxy as the client's URL (see @ref httpclient_proxy_authorization "HTTPClient proxy credentials").
+
+    @par A WebSocketClient Subclass Gives the Credentials for Another Server to connect()
+    A @ref websocketclientintro "WebSocketClient" subclass that changes the URL to another origin together with
+    credentials in the \c headers option must now give them to
+    @ref WebSocketClient::WebSocketClient::connect() "connect()" or return them from the \c handshake_hook.
+
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
     without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);
@@ -1166,6 +1218,12 @@
     closed, requests raise \c PERSISTENCE-ERROR until @ref Qore::HTTPClient::connect() "connect()" is called or
     persistence is ended; before, the flag was reset and the next request reconnected
     (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>).
+
+    @par HTTPClient Describes a Connection Only If It Is Bound to One
+    @ref Qore::HTTPClient::getRemoteCertificate() "HTTPClient::getRemoteCertificate()", \c getPeerInfo() and the like
+    raise \c SOCKET-NOT-OPEN if the client is not @ref Qore::HTTPClient::setPersistent() "persistent" and its own socket
+    is not open; %Qore 2 described the client's only connection
+    (<a href="https://github.com/qoretechnologies/qore/issues/9702">issue 9702</a>).
 
     @par HTTP Requests Refuse Invalid Methods and Targets and a Plain HTTP/2 or HTTP/3 CONNECT
     Low-level HTTP requests refuse a method that is not a token and a target with whitespace (on HTTP/2 with
@@ -1208,6 +1266,12 @@
     \c http_fields_at_top_level set to @ref False, as they read the fields of a response at its top level (see
     @ref restclientv2_7 "RestClient v2.7"; issue #6869).
 
+    @par REST Clients Raise a Server's Error Code Only if It Has the Form of One
+    @ref restclientintro "RestClient", @ref restclientiointro "RestClientIo" and the clients based on them raise the
+    code in an answer's body only if it is one according to @ref HttpUtil::RemoteErrorCodeForm "RemoteErrorCodeForm"
+    (ex: \c SOME-ERROR, \c ValueError, but not \c THREAD-CANCELLED, which tells that the calling code was stopped);
+    otherwise they raise their own code, such as \c REST-RESPONSE-ERROR, and the description contains the text.
+
     @par Concurrent Steps of a Socket Poll Operation
     On a native socket or accept operation, @ref Qore::SocketPollOperation::continuePoll() "continuePoll()" raises
     \c SOCKET-POLL-OPERATION-ERROR if another step is running and \c SOCKET-POLL-OPERATION-ENDED after a failure or
@@ -1227,6 +1291,12 @@
     An exception that the \c raw_callback of @ref websocketclientintro "WebSocketClient" raises is logged and its
     data frame is skipped; the connection stays open, where WebSocketClient 2.3 closed it with code 1011
     (@ref wsc_v2_5 "WebSocketClient 2.5"; issue #8735).
+
+    @par Sandboxed Code Disconnects Only WebSocket Clients of Its Own
+    @ref WebSocketClient::WebSocketClient::disconnect() "WebSocketClient::disconnect()" raises \c PERMISSION-DENIED for
+    sandboxed code that was lent the client, as do sending a close frame and getting its poll operation; a client that
+    the code makes or gets from a connection for itself is its own (@ref wsc_v2_25 "WebSocketClient 2.25"; issue
+    #10065).
 
     @par The WebSocketClient Raw Callback's Return Value Is Ignored for a Ping, a Pong or a Close Frame
     The return value of the \c raw_callback of @ref websocketclientintro "WebSocketClient" for a ping, a pong or a
@@ -1797,6 +1867,12 @@
     option and select the rows with their condition; see @ref dbdataprovider_v2_18 "DbDataProvider 2.18"
     (<a href="https://github.com/qoretechnologies/qore/issues/10202">issue 10202</a>).
 
+    @par A Commit or Rollback Ends the Open Searches of DbDataProvider
+    The next read raises \c SEARCH-TRANSACTION-ENDED after a commit or rollback; it gave the records again from the
+    first one.  Commit after the end of the search, which now commits the changes that data providers made, or use another
+    datasource for them; see @ref dbdataprovider_search_transactions "Searches and Transactions"
+    (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>).
+
     @par SqlUtil Updates and Deletes Check Their Options
     @ref SqlUtil::AbstractTable::update() "AbstractTable::update()", @ref SqlUtil::AbstractTable::del() "del()" and
     their variants raise \c OPTION-ERROR for an unknown option and for \c "returning", which only an insert supports;
@@ -1950,6 +2026,10 @@
     case-sensitive by default; globs accept POSIX bracket classes (<tt>[[:digit:]]</tt>), treat backslash and
     <tt>[^a]</tt> caret literally (negate with <tt>[!a]</tt>), and match dotfiles with <tt>*</tt>
     (@ref Util::filename_glob_to_regex() "Util::filename_glob_to_regex()"; <a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>).
+
+    @par Conditions of Data Providers Have a Largest Size
+    An expression or a condition of a search, an update or a delete of a data provider can have at most 1,000,000
+    values, lists, hashes and expressions; a larger one is refused (see @ref dataprovider_v3_71 "DataProvider v3.71").
 
     @par DataProvider Factory Strings Hold Literal Options Only
     The options of a factory string (\c "db{a=$<file>}") holding \c %EVAL= or a file or URL placeholder raise
@@ -2116,9 +2196,6 @@
 
     @section porting_3_0_modules Standard Modules and Tools
 
-    @par Literal Dollar Signs in Paths and Other Strings
-    @ref Util::substitute_env_vars() "substitute_env_vars()" now reads <tt>$$</tt> as one literal dollar sign. Use <tt>$$$$</tt> for two.
-
     @anchor porting_3_0_csv_rfc4180
     @par CsvUtil Writes and Reads RFC 4180 CSV Data by Default
     The @ref csvutilintro "CsvUtil" writers escape quotes by doubling them and the readers read a backslash as an
@@ -2195,6 +2272,21 @@
     @ref Qore::Logger::Logger::setParent() "Logger::setParent()" now refuses a parent that would make a cycle of
     loggers (the logger itself or any logger below it) and accepts a parent that is already in the logger's chain,
     which it refused before.
+
+    @par Request Parameter Conversion
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" now write boolean query and header values as
+    \c true and \c false and still read \c 1 and \c 0. An operation header overrides a path header even when its
+    case differs. OpenApi3 converts scalar alternatives in declaration order and reads object properties from the
+    query. A generator comment declaring a \c P parameter must name a placeholder in that path.
+
+    @par Converted Values of Schema Alternatives
+    @ref asyncapiintro "AsyncApi" and @ref openapi3intro "OpenApi3" keep the value converted by the matching
+    oneOf or first matching anyOf alternative. A received date or byte string can now be a date or binary value.
+    Remove any second conversion in application code.
+
+    @par OpenAPI 3.1 Lists of Types
+    @ref openapi3intro "OpenApi3" tries the listed types in order for parameter text. With integer before string,
+    \c 007 and \c abc now stay strings. With boolean before integer, \c 1 now gives the integer 1.
 
     @par References in API Documents Are Taken as Written
     The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" modules replace no environment variables in the
@@ -2297,6 +2389,10 @@
     callback must return completed words; see @ref line_completion "Line Completion" and the
     @ref linenoisereleasehistory "linenoise release notes" for the changes since the separate module's version 1.0.1.
 
+    @par LoggerLayoutPattern Shows Public Members and Pads by Characters
+    The \c %%x field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" shows objects with their public
+    members only, and the minimum width of a field is a number of characters, not of bytes.
+
     @par LoggerAppenderQueue Default Memory Limit
     A \c LoggerAppenderQueue created without arguments has a 10 MiB memory limit and blocks producers when it is full;
     pass \c -1 to the constructor for an unlimited queue; see
@@ -2330,19 +2426,41 @@
     room in its field, such as <tt>1.0 / 3</tt> in 12 bytes, raises \c FIELD-INPUT-ERROR unless a number format is
     given; see @ref fixedlengthnumericvalues "Numeric Field Values" (issue #10419).
 
+    @par Numeric OpenAPI Cookies
+    The @ref openapi3intro "OpenApi3" client and server raise \c SCHEMA-VALIDATION-ERROR for cookie integers outside
+    the signed 64-bit range and numbers that overflow a floating-point value (issue #10355).
+
+    @par Query Array Separators
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" keep \c %2C in string items. Use literal commas
+    between CSV items. Numeric, boolean and date items still accept escaped commas as CSV separators.
+    An integer array with \c pipeDelimited rejects \c 1,2. Use \c 1%7C2. For Swagger \c collectionFormat
+    \c multi, use <tt>?m=1&amp;m=2</tt> for integers. The form <tt>?m=1,2</tt> is refused (issue #10355).
+
+    @par Data Provider Path Parameters
+    OpenApi3DataProvider now sends object values and \c label and \c matrix parameters in the \c path field where it
+    previously raised \c INVALID-REQUEST. Object properties must be non-null scalars. Empty arrays and objects in
+    simple style raise \c INVALID-REQUEST. SwaggerDataProvider uses the declared \c collectionFormat for path arrays
+    (issue #10355).
+
     @par Swagger Path and Query Parameters Must Be Values of Their Type
     A client or server with a @ref swaggerintro "Swagger" document refuses a path parameter that is not a value of its
     type, such as \c "abc" for an integer, and a query parameter that is no number or boolean, with
     \c SCHEMA-VALIDATION-ERROR; they were taken as \c 0 or @ref False (see @ref swagger_2_24 "Swagger v2.24";
     <a href="https://github.com/qoretechnologies/qore/issues/10342">issue 10342</a>).
 
+    @par Swagger Header Parameters Have Their Declared Type and Are Found in Any Case
+    A server with a @ref swaggerintro "Swagger" document gives a handler a header parameter that is a number, boolean or
+    array in that type under \c "headers", where it had the text.  Clients and servers now find a name such as
+    \c X-Limit in any case, and refuse a value that does not fit its declaration with \c SCHEMA-VALIDATION-ERROR, also
+    where it was not checked because of the case of the name (see @ref swagger_2_28 "Swagger v2.28").
+
     @section porting_3_0_sandboxing Sandboxing and Restricted Code
 
     @par Shared Objects Cannot Be Mutated by Functional-Domain-Restricted Code
-    Code with any functional-domain restriction can no longer mutate or delete
-    @ref Qore::SandboxManager::shareObject() "shared objects" it did not create, nor call \c shareObject() or
-    \c updateSharedObject() outside a module; patterns like \c CaptureAppender
-    (@ref logger_registered_appenders "registered appenders") need unrestricted or module code (issue #9015).
+    Code with a functional-domain restriction can no longer change a @ref sandbox_shared_objects "shared object" that it
+    did not create, also with @ref sandbox_shared_builtin_methods "builtin methods" of loggers, \c ThreadPool,
+    \c DataFrame and \c ml (not \c Queue, \c Channel or \c TreeMap), nor share or update objects outside a module, as a
+    \c CaptureAppender (@ref logger_registered_appenders "registered appenders") does (issue #9015).
 
     @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
     Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows
@@ -2509,6 +2627,12 @@
     event connection (\c PERMISSION-DENIED), and the HTTP clients that it gets connect only to the target of the code
     that created the connection (see @ref sandbox_lent_connections;
     <a href="https://github.com/qoretechnologies/qore/issues/7262">issue 7262</a>).
+
+    @par Database Search Results and File Pollers Cannot Be Copied
+    \c copy() raises \c COPY-ERROR for \c AbstractDbRecordIterator, \c DbSelectRecordIterator,
+    \c DbTableRecordIterator, \c DbSelectBulkRecordInterface, \c DbTableBulkRecordInterface and the data providers of
+    the FilePoller and FtpPoller modules, also for their subclasses; create a second object instead.  Code with sandbox
+    restrictions cannot copy a \c WebSocketClientWaitForMessageDataProvider.
 
     @par Library Code Does Not Use the Terminal for Code That Is Restricted From It
     The builtins that use the terminal refuse a caller restricted with @ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO"

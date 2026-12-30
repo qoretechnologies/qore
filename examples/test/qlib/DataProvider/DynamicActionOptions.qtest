@@ -612,8 +612,9 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
     }
 
     #! Checks that the catalog worker calls a failing callback once for callers that may not publish what they build
-    /** They get the retained failure, so that they cannot keep the shared worker busy with the callback; a caller that
-        may publish calls it again, and so does a caller of the action registered again (qore#8804)
+    /** The caller for which the worker called it gets the callback's error; the others get the general error, as the
+        failure is the one of another call, so that they cannot keep the shared worker busy with the callback; a caller
+        that may publish calls it again, and so does a caller of the action registered again (qore#8804)
     */
     private failureTest(Program reader) {
         string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
@@ -627,8 +628,8 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
 
         for (int i = 0; i < 5; ++i) {
             hash<auto> rv = reader.callFunction("get_error", app);
-            assertEq("FIXTURE-ERROR", rv.err, "the caller gets the callback's failure");
-            assertEq("call 1", rv.desc, "the caller gets the failure of the first call");
+            assertEq(i ? "DATA-PROVIDER-INITIALIZATION-FAILED" : "FIXTURE-ERROR", rv.err, sprintf("call %d", i));
+            assertEq(i ? generalText(app) : "call 1", rv.desc, sprintf("call %d", i));
         }
         assertEq(1, Calls::count{key}, "the callback was called once");
         assertTrue(Calls::tids{key}[0] != gettid(), "the catalog worker ran the callback");
@@ -637,7 +638,15 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         assertThrows("FIXTURE-ERROR", "call 2", \DataProviderActionCatalog::checkAppActionOptions(), (app, "act"));
         assertEq(2, Calls::count{key});
         hash<auto> rv = reader.callFunction("get_error", app);
-        assertEq("call 2", rv.desc, "the caller gets the failure retained last");
+        assertEq(generalText(app), rv.desc, "the failure of the host's call");
+        # another Program that a sandbox governs, which has made no call before
+        rv = getSandboxedReader().callFunction("get_error", app);
+        assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", rv.err, "another reader");
+        assertEq(generalText(app), rv.desc, "another reader");
+        # a reader that no sandbox governs gets the failure retained last
+        rv = getReader(PO_NO_DATABASE).callFunction("get_error", app);
+        assertEq("FIXTURE-ERROR", rv.err);
+        assertEq("call 2", rv.desc, "the failure retained last");
         assertEq(2, Calls::count{key});
 
         # the action registered again has its callback called again, also for such a caller
@@ -648,6 +657,11 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         assertEq("options built for trusted code", rv.desc);
         assertEq(3, Calls::count{key});
         assertPublished(app, "options built for trusted code");
+    }
+
+    #! Returns the description of a failure of the options that a sandboxed reader gets for the call of another one
+    private string generalText(string app) {
+        return sprintf("action \"act\" of application %y could not be initialized", app);
     }
 
     #! Checks that the failure retained for an action is dropped when the action is registered again, also when
@@ -662,7 +676,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         hash<auto> rv = reader.callFunction("get_error", app);
         assertEq("call 1", rv.desc);
         rv = reader.callFunction("get_error", app);
-        assertEq("call 1", rv.desc, "the failure is retained");
+        assertEq(generalText(app), rv.desc, "the failure is retained");
         assertEq(1, FailingOptions::count{app});
 
         # the same registration again: the callback is called again
@@ -675,7 +689,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         assertEq("call 2", rv.desc, "the callback of the new registration is called");
         assertEq(2, FailingOptions::count{app});
         rv = reader.callFunction("get_error", app);
-        assertEq("call 2", rv.desc, "its failure is retained");
+        assertEq(generalText(app), rv.desc, "its failure is retained");
         assertEq(2, FailingOptions::count{app});
     }
 
@@ -698,7 +712,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         assertEq("call 2", rv.desc, "the callback of the new registration is called");
         assertEq(2, FailingOptions::count{app});
         rv = reader.callFunction("get_error", app);
-        assertEq("call 2", rv.desc, "its failure is retained");
+        assertEq(generalText(app), rv.desc, "its failure is retained");
         assertEq(2, FailingOptions::count{app});
     }
 

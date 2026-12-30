@@ -1,0 +1,306 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires DataProvider
+%requires SqlUtil
+%requires OracleSqlUtilBase
+%requires OracleSqlUtil
+
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ./OracleTestIsolation.qm
+
+%try-module oracle
+%define NoOracle
+%endtry
+
+%exec-class OracleForeignConstraintDescriptionTest
+
+#! Live Oracle tests for AbstractTable::describeForeignConstraints()
+public class OracleForeignConstraintDescriptionTest inherits QUnit::Test {
+    private {
+        *string m_connstr;
+        *string m_owner;
+        *string m_other_user;
+        *string m_other_pass;
+    }
+
+    constructor() : Test("OracleForeignConstraintDescriptionTest", "1.0", \ARGV) {
+        addTestCase("composite, self-ref, duplicate targets, actions, deferrable, native_case", \basicAndNativeCase());
+        addTestCase("ENABLE/DISABLE and VALIDATE/NOVALIDATE states", \enforcementAndValidationStates());
+        addTestCase("cross-schema targets and same key name in two schemas", \crossSchemaCollision());
+        addTestCase("getForeignConstraints() and alignment remain unchanged", \legacyAlignmentUnchanged());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        if (m_other_user && ENV.QORE_DB_CONNSTR_ORACLE_SYS) {
+            try {
+                Datasource sys_ds(ENV.QORE_DB_CONNSTR_ORACLE_SYS);
+                on_exit sys_ds.close();
+                sys_ds.exec(sprintf("drop user %s cascade", m_other_user));
+                sys_ds.commit();
+            } catch (hash<ExceptionInfo> ex) {
+                # best-effort cleanup
+            }
+        }
+        if (m_connstr) {
+            OracleRunSchema::teardown();
+        }
+    }
+
+    private Datasource connectOrSkip() {
+%ifdef NoOracle
+        testSkip("oracle module unavailable");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_ORACLE) {
+            testSkip("live disposable Oracle database required (QORE_DB_CONNSTR_ORACLE)");
+        }
+        if (!m_connstr) {
+            m_connstr = OracleRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_ORACLE,
+                "OracleForeignConstraintDescription");
+        }
+        Datasource ds(m_connstr);
+        if (!m_owner) {
+            m_owner = string(ds.getUserName()).upr();
+        }
+        return ds;
+    }
+
+    private dropIfExists(Datasource ds, string tbl) {
+        try {
+            ds.exec(sprintf("drop table %s cascade constraints", tbl));
+            ds.commit();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.desc !~ /ORA-00942/) {
+                rethrow;
+            }
+        }
+    }
+
+    private basicAndNativeCase() {
+        Datasource ds = connectOrSkip();
+        on_exit ds.close();
+
+        dropIfExists(ds, "fkdesc_child");
+        dropIfExists(ds, "fkdesc_parent");
+        ds.exec("create table fkdesc_parent (b_col number(10) not null, a_col number(10) not null, "
+            "constraint pk_fkdesc_parent primary key (b_col, a_col))");
+        ds.exec("create table fkdesc_child ("
+            "id number(10) primary key, "
+            "z_ref number(10), "
+            "a_ref number(10), "
+            "p2_b number(10), "
+            "p2_a number(10), "
+            "self_id number(10), "
+            "constraint fk_composite foreign key (z_ref, a_ref) references fkdesc_parent (b_col, a_col) "
+                "on delete cascade deferrable initially deferred, "
+            "constraint \"Fk_Mixed_Second\" foreign key (p2_b, p2_a) references fkdesc_parent (b_col, a_col) "
+                "on delete set null deferrable initially immediate, "
+            "constraint fk_self foreign key (self_id) references fkdesc_child (id)"
+            ")");
+        ds.commit();
+        on_exit {
+            dropIfExists(ds, "fkdesc_child");
+            dropIfExists(ds, "fkdesc_parent");
+        }
+
+        # Table with no FKs returns {}
+        Table parent_t(ds, "fkdesc_parent");
+        assertEq({}, parent_t.describeForeignConstraints());
+
+        # native_case = False (default): all identifiers lower-cased symmetrically
+        OracleTable child_lwr(ds, "fkdesc_child", {"native_case": False});
+        Table child_wrapper(ds, "fkdesc_child");
+        hash<string, hash<ForeignConstraintInfo>> fks = child_lwr.describeForeignConstraints();
+        assertEq(fks, child_wrapper.describeForeignConstraints());
+        assertEq(3, fks.size());
+
+        hash<ForeignConstraintInfo> comp = fks.fk_composite;
+        assertEq("fk_composite", comp.name);
+        assertEq(m_owner.lwr(), comp.source_owner);
+        assertEq("fkdesc_child", comp.source_table);
+        assertEq(m_owner.lwr(), comp.target_owner);
+        assertEq("fkdesc_parent", comp.target_table);
+        assertEq(m_owner.lwr(), comp.referenced_key_owner);
+        assertEq("pk_fkdesc_parent", comp.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "z_ref", "target_column": "b_col"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "a_ref", "target_column": "a_col"},
+        ), comp.columns);
+        assertEq(True, comp.enforced);
+        assertEq(True, comp.validated);
+        assertEq(True, comp.deferrable);
+        assertEq(True, comp.initially_deferred);
+        assertEq(FK_CASCADE, comp.on_delete);
+        assertEq(NOTHING, comp.on_update);
+
+        # Second FK to same target with mixed-case quoted constraint name lowercased under native_case = False
+        hash<ForeignConstraintInfo> fk2 = fks.fk_mixed_second;
+        assertEq("fk_mixed_second", fk2.name);
+        assertEq("fkdesc_parent", fk2.target_table);
+        assertEq(True, fk2.deferrable);
+        assertEq(False, fk2.initially_deferred);
+        assertEq(FK_SET_NULL, fk2.on_delete);
+        assertEq(NOTHING, fk2.on_update);
+
+        # Self-reference
+        hash<ForeignConstraintInfo> fks_self = fks.fk_self;
+        assertEq(m_owner.lwr(), fks_self.target_owner);
+        assertEq("fkdesc_child", fks_self.target_table);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "self_id", "target_column": "id"},
+        ), fks_self.columns);
+        assertEq(False, fks_self.deferrable);
+        assertEq(False, fks_self.initially_deferred);
+        assertEq(NOTHING, fks_self.on_delete);
+        assertEq(NOTHING, fks_self.on_update);
+
+        # native_case = True: exact catalog case preserved across ALL fields symmetrically (including "Fk_Mixed_Second")
+        OracleTable child_nat(ds, "FKDESC_CHILD", {"native_case": True});
+        hash<string, hash<ForeignConstraintInfo>> nat = child_nat.describeForeignConstraints();
+        assertEq(3, nat.size());
+        assertEq("FK_COMPOSITE", nat.FK_COMPOSITE.name);
+        assertEq(m_owner, nat.FK_COMPOSITE.source_owner);
+        assertEq("FKDESC_CHILD", nat.FK_COMPOSITE.source_table);
+        assertEq(m_owner, nat.FK_COMPOSITE.target_owner);
+        assertEq("FKDESC_PARENT", nat.FK_COMPOSITE.target_table);
+        assertEq(m_owner, nat.FK_COMPOSITE.referenced_key_owner);
+        assertEq("PK_FKDESC_PARENT", nat.FK_COMPOSITE.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "Z_REF", "target_column": "B_COL"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "A_REF", "target_column": "A_COL"},
+        ), nat.FK_COMPOSITE.columns);
+        assertEq("Fk_Mixed_Second", nat."Fk_Mixed_Second".name);
+        assertEq(m_owner, nat."Fk_Mixed_Second".target_owner);
+    }
+
+    private enforcementAndValidationStates() {
+        Datasource ds = connectOrSkip();
+        on_exit ds.close();
+
+        dropIfExists(ds, "fkdesc_st_child");
+        dropIfExists(ds, "fkdesc_st_parent");
+        ds.exec("create table fkdesc_st_parent (id number(10) primary key)");
+        ds.exec("create table fkdesc_st_child ("
+            "id number(10) primary key, "
+            "c_ev number(10), "
+            "c_env number(10), "
+            "c_dv number(10), "
+            "c_dnv number(10), "
+            "constraint fk_en_val foreign key (c_ev) references fkdesc_st_parent (id) enable validate, "
+            "constraint fk_en_noval foreign key (c_env) references fkdesc_st_parent (id) enable novalidate, "
+            "constraint fk_dis_val foreign key (c_dv) references fkdesc_st_parent (id) disable validate, "
+            "constraint fk_dis_noval foreign key (c_dnv) references fkdesc_st_parent (id) disable novalidate"
+            ")");
+        ds.commit();
+        on_exit {
+            dropIfExists(ds, "fkdesc_st_child");
+            dropIfExists(ds, "fkdesc_st_parent");
+        }
+
+        OracleTable t(ds, "fkdesc_st_child");
+        hash<string, hash<ForeignConstraintInfo>> fks = t.describeForeignConstraints();
+
+        assertEq(True, fks.fk_en_val.enforced);
+        assertEq(True, fks.fk_en_val.validated);
+
+        assertEq(True, fks.fk_en_noval.enforced);
+        assertEq(False, fks.fk_en_noval.validated);
+
+        assertEq(False, fks.fk_dis_val.enforced);
+        assertEq(True, fks.fk_dis_val.validated);
+
+        assertEq(False, fks.fk_dis_noval.enforced);
+        assertEq(False, fks.fk_dis_noval.validated);
+    }
+
+    private crossSchemaCollision() {
+        Datasource ds = connectOrSkip();
+        on_exit ds.close();
+        if (!ENV.QORE_DB_CONNSTR_ORACLE_SYS) {
+            testSkip("QORE_DB_CONNSTR_ORACLE_SYS required for cross-schema Oracle test");
+        }
+
+        Datasource sys_ds(ENV.QORE_DB_CONNSTR_ORACLE_SYS);
+        on_exit sys_ds.close();
+
+        string suffix = sprintf("%d_%d", getpid(), clock_getmicros() % 100000);
+        m_other_user = sprintf("FKD2_%s", suffix).upr();
+        m_other_pass = "FkDesc_Test_Pw1";
+        sys_ds.exec(sprintf("create user %s identified by \"%s\" quota unlimited on users", m_other_user, m_other_pass));
+        sys_ds.exec(sprintf("grant create session, create table to %s", m_other_user));
+        sys_ds.commit();
+
+        # Create a parent table in m_other_user with the SAME PK name (PK_SHARED_KEY) as in m_owner
+        sys_ds.exec(sprintf("create table %s.fkdesc_xparent (k2 number(10) not null, k1 number(10) not null, "
+            "constraint pk_shared_key primary key (k2, k1))", m_other_user));
+        sys_ds.exec(sprintf("grant references, select on %s.fkdesc_xparent to %s", m_other_user, m_owner));
+        sys_ds.commit();
+
+        dropIfExists(ds, "fkdesc_xchild");
+        dropIfExists(ds, "fkdesc_xparent");
+        ds.exec("create table fkdesc_xparent (id number(10) not null, constraint pk_shared_key primary key (id))");
+        ds.exec(sprintf("create table fkdesc_xchild ("
+            "id number(10) primary key, "
+            "local_id number(10), "
+            "ext_2 number(10), "
+            "ext_1 number(10), "
+            "constraint fk_to_local foreign key (local_id) references fkdesc_xparent (id), "
+            "constraint fk_to_other foreign key (ext_2, ext_1) references %s.fkdesc_xparent (k2, k1)"
+            ")", m_other_user));
+        ds.commit();
+        on_exit {
+            dropIfExists(ds, "fkdesc_xchild");
+            dropIfExists(ds, "fkdesc_xparent");
+        }
+
+        OracleTable t(ds, "fkdesc_xchild");
+        hash<string, hash<ForeignConstraintInfo>> fks = t.describeForeignConstraints();
+        assertEq(2, fks.size());
+
+        assertEq(m_owner.lwr(), fks.fk_to_local.source_owner);
+        assertEq(m_owner.lwr(), fks.fk_to_local.target_owner);
+        assertEq(m_owner.lwr(), fks.fk_to_local.referenced_key_owner);
+        assertEq("pk_shared_key", fks.fk_to_local.referenced_key);
+
+        assertEq(m_owner.lwr(), fks.fk_to_other.source_owner);
+        assertEq(m_other_user.lwr(), fks.fk_to_other.target_owner);
+        assertEq("fkdesc_xparent", fks.fk_to_other.target_table);
+        assertEq(m_other_user.lwr(), fks.fk_to_other.referenced_key_owner);
+        assertEq("pk_shared_key", fks.fk_to_other.referenced_key);
+        assertEq((
+            <ForeignConstraintColumnPairInfo>{"source_column": "ext_2", "target_column": "k2"},
+            <ForeignConstraintColumnPairInfo>{"source_column": "ext_1", "target_column": "k1"},
+        ), fks.fk_to_other.columns);
+    }
+
+    private legacyAlignmentUnchanged() {
+        Datasource ds = connectOrSkip();
+        on_exit ds.close();
+
+        dropIfExists(ds, "fkdesc_al_child");
+        dropIfExists(ds, "fkdesc_al_parent");
+        ds.exec("create table fkdesc_al_parent (id number(10) primary key)");
+        ds.exec("create table fkdesc_al_child (id number(10) primary key, pid number(10), "
+            "constraint fk_align foreign key (pid) references fkdesc_al_parent (id) on delete cascade)");
+        ds.commit();
+        on_exit {
+            dropIfExists(ds, "fkdesc_al_child");
+            dropIfExists(ds, "fkdesc_al_parent");
+        }
+
+        OracleTable db_child(ds, "fkdesc_al_child");
+        hash<string, hash<ForeignConstraintInfo>> desc = db_child.describeForeignConstraints();
+        assertEq(("fk_align",), keys desc);
+
+        ForeignConstraints fcs = db_child.getForeignConstraints();
+        assertEq(("fk_align",), fcs.keys());
+        assertEq(FK_CASCADE, fcs.fk_align.on_delete);
+    }
+}

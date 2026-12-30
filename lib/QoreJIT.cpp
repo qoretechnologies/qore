@@ -1558,7 +1558,10 @@ void QoreJIT::init() {
 
 QoreJIT& QoreJIT::instance() {
     assert(qore_jit_singleton);
-    if (!qore_jit_atexit_registered.load(std::memory_order_acquire)
+    // a child process created with fork() ends without running atexit() handlers, and the registration would wait
+    // forever for the lock of the C library that it takes if another thread of the parent held it when the process was
+    // copied (qore#9941)
+    if (!qore_jit_atexit_registered.load(std::memory_order_acquire) && !qore_fork_get_generation()
             && !qore_jit_atexit_registered.exchange(true, std::memory_order_acq_rel)) {
         if (atexit(qore_jit_shutdown_at_exit)) {
             printd(0, "QoreJIT::instance(): failed to register the atexit JIT shutdown handler; "
@@ -2331,11 +2334,11 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
       records exactly for each function (QoreIRToLLVM::SizeReductions::slot_saved), from bodies that were not copied
       or removed after the lowering: the lowered \a module is checked with those instructions added to its functions
       (\a added; qore#8317), which gives their sizes in the size reference mode;
-    - only step events of a debugger and/or exact scalar stores (qore#8143), which bound the instructions (and exit
+    - only step events, catch sites (#6392) and/or exact scalar stores (qore#8143), which bound the instructions (and exit
       PHI inputs) that they save, in a function that is not split and whose bodies were not copied or removed after
       the lowering, with those of the slots or not: the lowered \a module (with \a added) is checked if its size is
-      already over the budget or if its size plus the most instructions that the reductions save is within the budget
-      (the code of the size reference mode is within it as well). Over the budget, the code of the size reference mode
+      already over the budget without shared catch helpers or if its size plus the most instructions that the
+      reductions save is within the budget (the code of the size reference mode is within it as well). Over the budget, the code of the size reference mode
       is over it as well: the step events are made there with all their instructions, and the coercions of the exact
       scalar stores only add theirs, with their exception checks; their cleanup slots are not registered there, and the
       blocks and exit edges of their checks are not counted for the big-fn threshold
@@ -2344,7 +2347,8 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
       both modes and the forms of their releases and exits are the same. The size check below (in debug builds, and
       with QORE_JIT_CHECK_SIZE_REFERENCE) verifies, for every function of a module lowered again, that the code of the
       size reference mode is at least the lowered code;
-    - otherwise (the release of locals or iterators with the cleanup table, whose saving has no bound, a split
+    - otherwise (the release of locals or iterators with the cleanup table, whose saving has no bound,
+      a split
       function, a batch whose owning fast entries copy reduced bodies or whose templates are removed
       (QoreIRToLLVM::SizeReductions::body_changes), or a size in the bounds of the step events / exact scalar stores
       around the budget), the code is lowered again with
@@ -2378,7 +2382,8 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     const std::map<std::string, size_t>* slot_saved = reductions.slot_saved.empty() ? nullptr
         : &reductions.slot_saved;
     const bool check_reference = QORE_ENV_IS_SET("QORE_JIT_CHECK_SIZE_REFERENCE");
-    if (exact && !reductions.step_events && !reductions.exact_scalar_stores && !check_reference) {
+    const bool bounded_sites = reductions.exact_scalar_stores || reductions.catch_saved_max;
+    if (exact && !reductions.step_events && !bounded_sites && !check_reference) {
         added = slot_saved;
         return &module;
     }
@@ -2389,11 +2394,10 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     if (bounded && !check_reference) {
         const uint64_t k = qore_jit_cost_k(opt_level);
         const qore_jit_cost_t limit = qore_jit_function_cost(budget, k);
-        const uint64_t saved_max = reductions.exact_scalar_saved_max
-            > std::numeric_limits<uint64_t>::max() - reductions.step_saved_max
-            ? std::numeric_limits<uint64_t>::max()
-            : reductions.step_saved_max + reductions.exact_scalar_saved_max;
-        if (qore_jit_module_cost(module, k, 0, slot_saved) > limit
+        const uint64_t saved_max = reductions.savedMax();
+        // Shared catch helpers exist only in the lowered module. Its cost is an upper bound with the
+        // savings added, but without them it can exceed the reference cost for a single catch.
+        if ((!reductions.catch_saved_max && qore_jit_module_cost(module, k, 0, slot_saved) > limit)
                 || qore_jit_module_cost(module, k, saved_max, slot_saved) <= limit) {
             added = slot_saved;
             return &module;
@@ -2425,17 +2429,14 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     }
 #ifdef DEBUG
     // the step events save a number of instructions in the bounds that they record
-    if (bounded && !slot_saved && !reductions.exact_scalar_stores) {
+    if (bounded && !slot_saved && !bounded_sites) {
         const size_t size = qore_jit_budget_size(module, split_helpers);
         const size_t ref_size = qore_jit_budget_size(*ref.module, split_helpers);
         assert(ref_size >= size + reductions.step_saved_min && ref_size <= size + reductions.step_saved_max);
     }
-    if (bounded && reductions.exact_scalar_stores) {
+    if (bounded && bounded_sites) {
         const uint64_t k = qore_jit_cost_k(opt_level);
-        const uint64_t saved_max = reductions.exact_scalar_saved_max
-            > std::numeric_limits<uint64_t>::max() - reductions.step_saved_max
-            ? std::numeric_limits<uint64_t>::max()
-            : reductions.step_saved_max + reductions.exact_scalar_saved_max;
+        const uint64_t saved_max = reductions.savedMax();
         assert(qore_jit_module_cost(*ref.module, k) <= qore_jit_module_cost(module, k, saved_max, slot_saved));
     }
 #endif
@@ -2467,7 +2468,7 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                 }
             }
             const size_t ref_size = static_cast<size_t>(f.getInstructionCount());
-            if (ref_size < size || (!reductions.step_events && !reductions.exact_scalar_stores && ref_size != size)) {
+            if (ref_size < size || (!reductions.step_events && !bounded_sites && ref_size != size)) {
                 ++mismatches;
                 if (timing) {
                     qore_stderr_printf("[JIT] size reference mismatch in '%s': function '%s' has %zu LLVM instructions "
@@ -2479,10 +2480,7 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
             }
         }
         const size_t min_saved = reductions.step_saved_min;
-        const size_t max_saved = reductions.exact_scalar_saved_max
-            > std::numeric_limits<size_t>::max() - reductions.step_saved_max
-            ? std::numeric_limits<size_t>::max()
-            : reductions.step_saved_max + reductions.exact_scalar_saved_max;
+        const size_t max_saved = reductions.savedMax();
         if (saved_total < min_saved || saved_total > max_saved) {
             ++mismatches;
             if (timing) {

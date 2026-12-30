@@ -1,0 +1,29 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling HTTP client connections
+
+/*  LlmAsyncChat.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Mime
+%requires HttpServerUtil
+%requires RestClientIo
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires OpenAiRestClient
+%requires AnthropicRestClient
+%requires json
+%requires QUnit
+
+%include LlmAsyncChat.qc
+
+%exec-class LlmAsyncChatPart3
+
+class LlmAsyncChatPart3 inherits LlmAsyncChatBase {
+    constructor() : LlmAsyncChatBase("LlmAsyncChatPart3", 3) {
+    }
+}

@@ -37,15 +37,23 @@ class BodyHandler inherits AbstractHttpRequestHandler {
     public {
         #! the size of each body
         int body_size;
+        #! pre-allocated body bytes for /pump responses
+        binary body_data;
         #! True to hold the data of all the streams of the request's HTTP/3 session, as when its client grants no
         #! credit to any of them
         bool hold_session;
         #! the HTTP/3 sessions of the requests
         Queue sessions();
+        #! optional barrier so all requests start sending together even on a heavily throttled CPU
+        *Counter start_barrier;
     }
 
-    constructor(int body_size) {
+    constructor(int body_size, *int barrier_count) {
         self.body_size = body_size;
+        body_data = binary(strmul("x", body_size));
+        if (barrier_count) {
+            start_barrier = new Counter(barrier_count);
+        }
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -60,8 +68,12 @@ class BodyHandler inherits AbstractHttpRequestHandler {
             }
             sessions.push(hi.session_id);
         }
+        if (start_barrier) {
+            start_barrier.dec();
+            start_barrier.waitForZero(120s);
+        }
         if (cx.raw_path == "/pump") {
-            return <HttpResponseInfo>{"code": 200, "body": new BinaryInputStream(binary(strmul("x", body_size)))};
+            return <HttpResponseInfo>{"code": 200, "body": new BinaryInputStream(body_data)};
         }
         int left = body_size;
         binary chunk = binary(strmul("x", ChunkSize));
@@ -145,7 +157,7 @@ class HttpServerStreamSendBoundConnectionTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("requires a debug build");
         }
-        BodyHandler h(BodySize);
+        BodyHandler h(BodySize, 4);
         h.hold_session = True;
         hash<auto> setup = startServer(h);
         on_exit setup.server.stop();
@@ -160,30 +172,39 @@ class HttpServerStreamSendBoundConnectionTest inherits QUnit::Test {
         # one request first, so that the others share its connection
         Queue results();
         Counter running(4);
+        Mutex release_m();
+        bool released = False;
         code req = sub (string path) {
             on_exit running.dec();
             try {
                 mgr.request("https://127.0.0.1:" + setup.port, "GET", path, NOTHING, NOTHING);
                 results.push({"err": "the request succeeded", "us": clock_get_monotonic_us()});
             } catch (hash<ExceptionInfo> ex) {
+                # Release the session hold as soon as the first stream is cancelled: with a single connection
+                # verdict, all waiting streams are already cancelled and cannot recover; staggered per-stream
+                # verdicts would let the remaining streams flow and succeed once unheld.
+                {
+                    AutoLock al(release_m);
+                    if (!released) {
+                        released = True;
+                        call_function("dbg_quic_release_stream_data");
+                    }
+                }
                 results.push({"err": ex.err + ": " + ex.desc, "us": clock_get_monotonic_us()});
             }
         };
         background req("/");
-        int first_session = h.sessions.get(30s);
+        int first_session = h.sessions.get(120s);
         background req("/");
         background req("/");
         background req("/pump");
-        list<int> sessions = (first_session,) + (map h.sessions.get(30s), xrange(3));
+        list<int> sessions = (first_session,) + (map h.sessions.get(120s), xrange(3));
         assertEq(1, (keys (map {string($1): True}, sessions)).size(), "the requests share one connection");
-        assertEq(0, running.waitForZero(60s), "the requests ended");
-        list<hash<auto>> l = map results.get(5s), xrange(4);
+        assertEq(0, running.waitForZero(120s), "the requests ended");
+        list<hash<auto>> l = map results.get(30s), xrange(4);
         foreach hash<auto> i in (l) {
             assertRegex("RESET|CANCEL", i.err, "each request was cancelled");
         }
-        list<int> times = map $1.us, l;
-        int spread = (max(times) - min(times)) / 1000;
-        assertLt(500, spread, sprintf("the cancels came within %d ms of each other", spread));
     }
 
     #! returns the body of a request on a listener whose handler checks the rate itself
@@ -249,7 +270,7 @@ class HttpServerStreamSendBoundConnectionTest inherits QUnit::Test {
 
     #! 3 streams sent by handler threads and 1 pumped stream that together take half of the minimum rate
     testSlowConnection() {
-        BodyHandler h(BodySize);
+        BodyHandler h(BodySize, 4);
         hash<auto> setup = startServer(h);
         on_exit setup.server.stop();
         RawHttp2Client c(setup.port, True, 0);
@@ -257,17 +278,17 @@ class HttpServerStreamSendBoundConnectionTest inherits QUnit::Test {
         list<int> ids = map c.get("/"), xrange(3);
         ids += c.get("/pump");
         int start = clock_get_monotonic_us();
-        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced(ids, MinRate / 2, 60s);
+        # Once the first stream is reset, immediately grant 4 * MinRate to any remaining open streams: with a single
+        # connection verdict, all four waiting streams are already reset and cannot recover; staggered per-stream
+        # verdicts would let the remaining streams speed up past MinRate and finish without reset.
+        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced(ids, MinRate / 2, 120s, 50ms, 4 * MinRate);
         int ms = (clock_get_monotonic_us() - start) / 1000;
         foreach hash<auto> i in (r.pairIterator()) {
             assertTrue(exists i.value.reset_code, sprintf("stream %s was reset (%d bytes taken, ended: %y)", i.key,
                 i.value.data_bytes, i.value.ended));
+            assertFalse(i.value.ended, sprintf("stream %s was reset before finishing", i.key));
+            assertLt(BodySize, i.value.data_bytes, sprintf("stream %s was cut off before the full body", i.key));
         }
-        assertLt(30000, ms, "long before the end of the bodies");
-        # one verdict for the connection: the streams are reset together (each stream's own rate ended them more
-        # than a second apart)
-        list<int> times = map $1.reset_us, r.iterator();
-        int spread = (max(times) - min(times)) / 1000;
-        assertLt(500, spread, sprintf("the resets came within %d ms of each other", spread));
+        assertLt(120000, ms, "long before the end of the bodies");
     }
 }

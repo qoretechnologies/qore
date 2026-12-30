@@ -35,15 +35,15 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.46
-%requires(reexport) RestClientIo >= 1.29
+%requires(reexport) RestClient >= 2.55
+%requires(reexport) RestClientIo >= 1.38
 %requires(reexport) ConnectionProvider >= 3.19
 
 %requires json
 %requires Logger >= 1.8
 
 module SalesforceRestClient {
-    version = "2.13";
+    version = "2.16";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -170,6 +170,20 @@ rc.bulkJobClose(h.id);
     functionality and a more detailed example of code using this module.
 
     @section salesforcerestclientrelnotes Release Notes
+
+    @subsection salesforcerestclientv2_16 SalesforceRestClient v2.16
+    - a request whose caller gives its authentication header is sent as written, without a new token and a second
+      request (see @ref restclient_caller_authentication)
+    - a Bulk API request that was refused is sent again with the new token; it was sent with the old one
+
+    @subsection salesforcerestclientv2_15 SalesforceRestClient v2.15
+    - a login whose thread was stopped after the server had answered is completed by the next request (see
+      @ref restclient_token_state; <a href="https://github.com/qoretechnologies/qore/issues/10057">issue 10057</a>),
+      and \c logout() revokes its token too
+
+    @subsection salesforcerestclientv2_14 SalesforceRestClient v2.14
+    - threads that use one client share one login or renewal of its token (see @ref restclient_token_state;
+      <a href="https://github.com/qoretechnologies/qore/issues/9980">issue 9980</a>)
 
     @subsection salesforcerestclientv2_13 SalesforceRestClient v2.13
     - the clients get a new token also when the server reports an expired token with HTTP status code 403, and
@@ -355,6 +369,10 @@ rc.bulkJobClose(h.id);
 public namespace SalesforceRestClient {
 #! The unique hash of the client that sets the API with a token that was just issued to it in the current thread, if any
 thread_local *string salesforce_login_client;
+
+# the clients whose Bulk API request this thread sends: such a request has the login of the client in a header of its
+# own
+thread_local hash<string, bool> salesforce_bulk_requests;
 
 #! Checks a URL that an OAuth2 login response gives
 /** The URL must have the \c https scheme (or \c http, if the token URL has it), a host name or an IPv4 address, and
@@ -1108,6 +1126,8 @@ hash<auto> ans = rest.doBulkRequest("POST", "job", job);
             "Authorization": "",
         });
 
+        bool outer = startBulkRequest();
+        on_exit endBulkRequest(outer);
         return RestClient::doRequest(m, path, body, \info, decode_errors, hdr);
     }
 
@@ -1336,6 +1356,8 @@ printf("batch ID: %y batch state: %y\n", h.id, h.state);
         string path = sprintf("job/" + jobid + "/batch");
         preparePath(\path);
 
+        bool outer = startBulkRequest();
+        on_exit endBulkRequest(outer);
         return sendAndDecodeResponse(batch_data, "POST", path, hdr, \info, True);
     }
 
@@ -1395,7 +1417,9 @@ sfrest.bulkJobClose(jh.id);
     */
     login(*reference<hash<auto>> info) {
         AutoLock al(m);
-        loginIntern(\info);
+        hash<auto> login_info = info ?? {};
+        on_exit info = login_info;
+        finishLogin(hash<auto> sub () { return loginIntern(\login_info); });
     }
 
     #! logs out of Salesforce.com by revoking the access token
@@ -1404,7 +1428,8 @@ sfrest.bulkJobClose(jh.id);
 sfrest.logout();
         @endcode
 
-        if not logged in then this method returns immediately
+        if not logged in then this method returns immediately; the token of a login that was not completed, because its
+        thread was stopped, is revoked too
 
         @param info an optional reference to a hash that will be used as an output variable giving a hash of request headers and other information about the HTTP request; if present the hash will contain the following keys:
         - \c headers: a hash of outgoing HTTP request headers
@@ -1423,15 +1448,24 @@ sfrest.logout();
     logout(*reference<hash<auto>> info) {
         AutoLock al(m);
 
-        # if we are not logged in, then do nothing
-        if (!token) {
-            return;
-        }
-
         # the revocation request, with the token, does not follow redirects, and its change of the client's URL and
-        # serialization is serialized with the client's token requests (see @ref restclient_token_redirects)
+        # serialization is serialized with the client's token requests (see @ref restclient_token_redirects); the token
+        # of a renewal that is running is revoked when it has ended
         int max_redirects = enterTokenRequest();
         on_exit exitTokenRequest(max_redirects);
+
+        # the token of a renewal that was not completed is revoked too, and the client does not use it any more
+        list<string> tokens = ();
+        if (*string kept_token = dropKeptLogin()) {
+            tokens += kept_token;
+        }
+        if (token.val() && token != tokens[0]) {
+            tokens += token;
+        }
+        # if we are not logged in, then do nothing
+        if (!tokens) {
+            return;
+        }
 
         # use the Salesforce.com OAuth2 revocation URL to log out
         setURL(oauth2_logout_url);
@@ -1441,11 +1475,22 @@ sfrest.logout();
         setSerialization("url");
         on_exit setSerialization(serialization);
 
-        # create message body hash
-        hash<auto> lh.token = token;
-
-        # make the revoke call
-        RestClient::doRequestIntern("POST", "", lh, \info, NOTHING, getOAuth2AuthHeaders());
+        # make the revoke calls; an error for one token does not keep the other one valid
+        *hash<ExceptionInfo> error;
+        foreach string t in (tokens) {
+            hash<auto> lh.token = t;
+            try {
+                RestClient::doRequestIntern("POST", "", lh, \info, NOTHING, getOAuth2AuthHeaders());
+            } catch (hash<ExceptionInfo> ex) {
+                if (LoginStopErrors{ex.err}) {
+                    rethrow;
+                }
+                error = error ?? ex;
+            }
+        }
+        if (error) {
+            throw error.err, error.desc, error.arg;
+        }
 
         # delete the token
         delete token;
@@ -1601,13 +1646,26 @@ sfrest.logout();
         setApi();
     }
 
+    #! Returns @ref True if the client has no token or does not know the URL of its organization
+    /** @since %SalesforceRestClient 2.14
+    */
+    private bool needsLogin() {
+        return oauth2_grant_type && (!token || !instance_url);
+    }
+
     #! Checks if a login is necessary; if so, then the login is performed
     private checkLogin(*reference<hash<auto>> info) {
-        if (oauth2_grant_type && (!token || !instance_url)) {
-            loginIntern(\info);
-        } else if (!api_used.val()) {
+        RestClient::checkLogin(\info);
+        if (!api_used.val()) {
             setApi();
         }
+    }
+
+    #! Points the client at the API of the organization after a login that a later request completed
+    /** @since %SalesforceRestClient 2.15
+    */
+    private completeLogin() {
+        setServerGivenURL(instance_url + api_hash{api_used}.url);
     }
 
     #! Set headers for Salesforce REST communications
@@ -1618,6 +1676,42 @@ sfrest.logout();
             addDefaultHeaders({"Accept": SalesforceRestClientBase::JsonAcceptHeader});
         } else {
             delete headers.Accept;
+        }
+    }
+
+    #! Returns @ref True if the headers given for a request decide its authentication
+    /** @since %SalesforceRestClient 2.16
+    */
+    bool hasOwnAuthentication(*hash<auto> hdr) {
+        return !isBulkRequest(hdr) && RestClient::hasOwnAuthentication(hdr);
+    }
+
+    #! Returns the headers of a refused request with the current login of the client
+    /** @since %SalesforceRestClient 2.16
+    */
+    hash<auto> replaceRequestLogin(hash<auto> hdr) {
+        return isBulkRequest(hdr)
+            ? AbstractRestClient::mergeRequestHeaders(hdr, {"X-SFDC-Session": token})
+            : RestClient::replaceRequestLogin(hdr);
+    }
+
+    #! Returns @ref True if the headers are those of a Bulk API request that this thread sends with the client's login
+    private:internal bool isBulkRequest(*hash<auto> hdr) {
+        return hdr."X-SFDC-Session".val() && salesforce_bulk_requests{get_object_unique_hash(self)};
+    }
+
+    #! Marks the Bulk API request of this thread; returns the previous state
+    private:internal bool startBulkRequest() {
+        string id = get_object_unique_hash(self);
+        bool rv = salesforce_bulk_requests{id} ?? False;
+        salesforce_bulk_requests{id} = True;
+        return rv;
+    }
+
+    #! Restores the state before a Bulk API request
+    private:internal endBulkRequest(bool outer) {
+        if (!outer) {
+            remove salesforce_bulk_requests{get_object_unique_hash(self)};
         }
     }
 
@@ -1649,7 +1743,9 @@ sfrest.logout();
             # the instance URL is given as the URL of the client only on the origin of the client's URL: a client
             # made from the options would take it for its configured origin, to which an opt-out added to the
             # options later would apply; the instance_url option keeps it (qore#9124)
-            if (h.instance_url != getURL() && !isOtherOrigin(h.instance_url)) {
+            # (it is also given if the client has it already and logs in with a token URL of its own origin)
+            if (!isOtherOrigin(h.instance_url) && (h.instance_url != getURL()
+                || (oauth2_token_url =~ /^https?:\/\//i && !isOtherOrigin(oauth2_token_url)))) {
                 new_opts.url = h.instance_url;
                 # use sfrest:// as scheme
                 new_opts.url =~ s/^https:/sfrests:/;
@@ -2098,12 +2194,6 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
 
         #! Protects @ref api_client during lazy resolution
         Mutex api_lock();
-
-        #! Serializes the renewal of rejected tokens
-        Mutex renew_lock();
-
-        #! The authorization header with the token that the current token replaced; protected by the config lock
-        *string replaced_auth;
     }
 
     #! Creates the object with the given options
@@ -2202,62 +2292,6 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
     */
     bool isTokenErrorResponse(hash<auto> resp) {
         return isAuthTokenError(resp.status_code, resp.headers ?? {}, False, resp.headers."content-type", resp.body);
-    }
-
-    #! Returns @ref True if a rejected request can be sent again with another token
-    /** This is also the case if another request got a new token after this one was sent
-
-        @param resp the raw response
-        @param hdr the prepared headers of the rejected request, with lowercase names
-
-        @since %SalesforceRestClient 2.13
-    */
-    private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
-        return isTokenErrorResponse(resp) && (canRetryAuth() || (oauth2_auto_refresh && isTokenReplaced(hdr)));
-    }
-
-    #! Sets a token for authentication
-    /** @param token_type the token type (e.g., "Bearer")
-        @param token the access token
-        @param new_refresh_token an optional refresh token
-        @param token_expiry an optional token expiry timestamp
-
-        @since %SalesforceRestClient 2.13
-    */
-    setToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
-        string name = getAuthHeaderName();
-        {
-            AutoWriteLock al(config_lock);
-            if (headers{name}.val()) {
-                replaced_auth = headers{name};
-            }
-        }
-        RestClientIo::setToken(token_type, token, new_refresh_token, token_expiry);
-    }
-
-    #! Gets a new token for a rejected request, unless another request got one after this one was sent
-    /** Requests that are rejected at the same time share one new token
-
-        @param hdr the prepared headers of the rejected request, with lowercase names
-
-        @since %SalesforceRestClient 2.13
-    */
-    private refreshTokenForRequest(*hash<auto> hdr) {
-        AutoLock al(renew_lock);
-        # another request can have got a new token while this one waited for the lock
-        if (!isTokenReplaced(hdr) && canRetryAuth()) {
-            getNewTokenIntern();
-        }
-    }
-
-    #! Returns @ref True if the given headers were sent with the token that the client's current token replaced
-    /** A header that the caller set for its request is not a token of the client: another value alone does not tell that
-        the client got a new token
-    */
-    private bool isTokenReplaced(*hash<auto> hdr) {
-        string name = getAuthHeaderName();
-        AutoReadLock al(config_lock);
-        return replaced_auth && hdr{name} === replaced_auth && headers{name}.val() && headers{name} != replaced_auth;
     }
 
     #! Captures the Salesforce org identity from an OAuth2 token response

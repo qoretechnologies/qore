@@ -38,7 +38,7 @@
 %requires FtpClientIo >= 1.2
 
 module FileLocationHandler {
-    version = "3.24";
+    version = "3.27";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -134,7 +134,7 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     Any other location string is a local file path for the \c "file://" handler, also one that has a \c "://"
     after another character, such as a \c "/" or a space.  Local \c "file://" paths undergo environment variable
     substitution via @ref Util::substitute_env_vars() (\c $VAR, \c ${VAR}, <tt>\$(VAR)</tt>), where an undefined
-    variable becomes an empty string and <tt>$$</tt> gives a literal dollar sign.  A Windows path such as \c "c:\\dir\\file" or
+    variable becomes an empty string and \c $ has no escape syntax.  A Windows path such as \c "c:\\dir\\file" or
     \c "c:/dir/file" is a file path as well, but a drive letter followed by a doubled slash, as in
     \c "c://dir/file", is a scheme-shaped prefix and is refused as the unknown scheme \c "c" (as in earlier
     releases); write such a path with a single slash or with a \c "file://" prefix.
@@ -591,7 +591,7 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     |!Operation|!Implementation
     |text and binary reads, writes, and resources|the request is made as for the non-blocking reads, and it is driven on the calling thread until it completes
     |non-blocking reads (\c getIoPollerForLocation() and <tt>getResourcePollerForLocation()</tt>)|a poller that performs no blocking I/O: connections are established and responses are received with the event notifiers of the connection manager, and redirects are followed as the poller is driven
-    |stream reads (\c getBinaryStreamFromLocation() and <tt>getStreamReaderFromLocation()</tt>)|the response headers are received before the stream is returned, so an error response raises an exception there; the body is read from the network as the stream is read, and any content encoding is decoded as it is read
+    |stream reads (\c getBinaryStreamFromLocation() and <tt>getStreamReaderFromLocation()</tt>)|the response headers are received before the stream is returned, so an error response raises an exception there; the body is read from the network as the stream is read, and any content encoding is decoded as it is read; if the REST client deserializes the response (a <tt>rest(s)://</tt> location with structured data, such as JSON, or with the \c swagger option), the whole response is received before the stream is returned
     |stream writes (<tt>getOutputStreamForLocation()</tt>)|the data written is sent as the request body while it is written (with chunked transfer encoding for HTTP/1.1); the response status is checked when the stream is closed and reported by \c OutputStreamWrapper::waitForIo(); a stream that is not closed does not complete the request (see @ref filelocationhandler_cancel)
 
     Requests and responses keep the behavior of the synchronous @ref Qore::HTTPClient "HTTPClient" used by earlier
@@ -724,6 +724,33 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_27 FileLocationHandler v3.27
+    - added @ref FileLocationHandler::FileLocationHandler::isReadOnceLocation()
+      "FileLocationHandler::isReadOnceLocation()", which tells whether a location, such as a named pipe, can be read
+      only once (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+
+    @section filelocationhandler_v3_26 FileLocationHandler v3.26
+    - a handler bound to an @ref Qore::HTTPClient "HTTPClient" (see
+      @ref FileLocationHandler::FileLocationHandler::getHttpHandlerForClient() "getHttpHandlerForClient()") passes
+      client TLS credentials supplied as @ref Qore::SSLCertificate "SSLCertificate" and
+      @ref Qore::SSLPrivateKey "SSLPrivateKey" objects directly to the connection manager for their configured origins
+      without exporting key material; redirects to origins other than the client's configured origins are refused with
+      \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR, as with @ref Qore::HTTPClient "HTTPClient" itself
+      (<a href="https://github.com/qoretechnologies/qore/issues/10361">issue 10361</a>)
+    - the input streams of HTTP and REST locations cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
+
+    @section filelocationhandler_v3_25 FileLocationHandler v3.25
+    - the input streams and stream readers of \c rest:// and \c rests:// locations, and of locations of REST
+      connections, read the body from the server as they are read, as those of \c http:// locations do; before, the
+      whole body was received first (<a href="https://github.com/qoretechnologies/qore/issues/10318">issue 10318</a>)
+    - a stream reader of such a location sends the same request as the matching text read, which accepts any type of
+      content, so a server that answers by the \c Accept header sends the same text
+    - a response that the client deserializes (a \c rest(s):// location with structured data, such as JSON, or with
+      the \c swagger option) is still received as a whole, so its streams give the same data as the other reads;
+      the exception is an error response with structured data that the \c error_passthru option lets through: the
+      streams give its text, while the other reads raise \c REST-DATA-ERROR as before
 
     @section filelocationhandler_v3_24 FileLocationHandler v3.24
     - the \c max_response_body_size option of \c ftp, \c ftps and \c sftp locations limits the size of a file that is

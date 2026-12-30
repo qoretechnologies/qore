@@ -1,0 +1,290 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - resets of HTTP/2 and HTTP/3 (QUIC) client streams over loopback TLS and UDP
+
+/*  HttpClientCancelReset.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The cancellation of a request resets its HTTP/2 or HTTP/3 stream also in a cancelled thread and after a sandbox
+    limit of the calling code is over: the server sees the end of the stream.  Debug hooks hold the I/O thread, which
+    has to send the reset, so that the call waits for it in any case.  A close of a connection in such a thread closes
+    it as well.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientCancelResetTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! the server's wait for data: longer, so that its end is not taken for the end of the stream
+const ServerGuard = 180s;
+
+#! Calls the host's code once the time of the calling code is over
+const LimitCode = "%modern
+sub cancel_late(code<nothing()> call) {
+    on_exit call();
+    while (True) {
+    }
+}";
+
+#! Reports the start of a request and the end of its stream; no response is sent before the end
+class StreamHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue started();
+        Queue ended();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> info = cx."header-info";
+        Queue body_queue(2);
+        if (!info.http3) {
+            info.register_body_queue(body_queue);
+        }
+        started.push(True);
+        on_exit ended.push(True);
+        while (True) {
+            auto chunk = info.http3
+                ? info.sock.readQuicStreamDataBlock(info.session_id, info.stream_id, ServerGuard)
+                : body_queue.get(ServerGuard);
+            if (!(chunk instanceof binary)) {
+                break;
+            }
+        }
+        return makeResponse(200, "ended");
+    }
+}
+
+#! Raises an exception for each message once the test says so
+class FailingLogger inherits Logger {
+    public {
+        bool fail = False;
+    }
+
+    constructor() : Logger("test", LoggerLevel::getLevelAll()) {
+    }
+
+    log(int level, string msg, ...) {
+        if (fail) {
+            throw "LOGGER-ERROR", msg;
+        }
+    }
+}
+
+class HttpClientCancelResetTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        StreamHandler handler;
+        HttpClientConnectionManager mgr;
+        FailingLogger logger;
+        string url;
+    }
+
+    constructor() : QUnit::Test("HttpClientCancelReset", "1.0") {
+        foreach string protocol in (("h2", "h3")) {
+            foreach string how in (("cancelled", "limit", "logger", "operation")) {
+                addTestCase(protocol + ": " + how, \resetTest(), (protocol, how));
+            }
+        }
+        foreach string protocol in (("h1", "h2", "h3")) {
+            foreach string how in (("cancelled", "limit")) {
+                addTestCase(protocol + ": close, " + how, \closeTest(), (protocol, how));
+            }
+        }
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        if (!Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        handler = new StreamHandler();
+        logger = new FailingLogger();
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        server.setDefaultHandler("stream", handler);
+        url = sprintf("https://127.0.0.1:%d/", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        }).port);
+        server.waitForAsyncIo();
+    }
+
+    tearDown() {
+        if (server) {
+            call_function("dbg_async_io_hold_io_commands", False);
+            call_function("dbg_http_hold_clear");
+            logger.fail = False;
+            delete mgr;
+            server.stop();
+            remove server;
+        }
+    }
+
+    private setManager(string protocol) {
+        mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "logger": logger,
+        });
+    }
+
+    private HttpClientStreamHandle start() {
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming("POST", "/", {"Content-Type": "text/plain"}, True);
+        stream.sendData("data");
+        # over HTTP/1.1, the handler is called with the complete body
+        if (!(stream.getConnection() instanceof Http1ClientConnection)) {
+            assertTrue(handler.started.get(HangGuard), "the server has the request");
+        }
+        return stream;
+    }
+
+    #! Cancels a request while the I/O thread is held, so that the call has to wait for the reset
+    /** @param protocol the protocol of the connection
+        @param how "cancelled": the calling thread is cancelled; "limit": the time of the calling code is over;
+        "logger": each log call raises an exception, too; "operation": the poll operation is called directly
+    */
+    resetTest(string protocol, string how) {
+        setManager(protocol);
+        HttpClientStreamHandle stream = start();
+        HttpClientConnection conn = stream.getConnection();
+        int sid = stream.getStreamId();
+        assertEq(protocol == "h2" ? "Http2ClientConnection" : "Http3ClientConnection", conn.className());
+
+        Counter submitted(1);
+        Counter given_up(1);
+        Queue results();
+        {
+            call_function("dbg_async_io_hold_io_commands", True);
+            on_exit call_function("dbg_async_io_hold_io_commands", False);
+            assertTrue(call_function("dbg_async_io_wait_io_commands_held", HangGuard.durationMilliseconds()));
+            call_function("dbg_http_hold_at", "sync-exec-submitted", submitted, new Counter(0), conn.getSocket());
+            call_function("dbg_http_hold_at", "sync-exec-cancel-queued", given_up, new Counter(0));
+
+            code<nothing()> cancel = sub () {
+                logger.fail = how == "logger";
+                if (how == "operation") {
+                    conn.getPollOperation().cancelRequest(sid);
+                } else {
+                    conn.cancelRequest(sid);
+                }
+            };
+            background run(results, how == "limit" ? getLateCall(cancel) : getCancelledCall(cancel));
+            # the call gave the reset to the I/O thread, and waits for it
+            assertEq(0, submitted.waitForZero(HangGuard), "the reset is made");
+        }
+        assertTrue(handler.ended.get(HangGuard), "the server sees the end of the stream");
+        hash<auto> result = results.get(HangGuard);
+        assertEq(how == "limit" ? "SANDBOX-TIMEOUT" : how == "logger" ? "LOGGER-ERROR" : NOTHING, result.err,
+            sprintf("%y", result));
+        assertEq(1, given_up.getCount(), "the reset is not taken back");
+        logger.fail = False;
+
+        # the connection serves other requests
+        assertFalse(conn.isClosed());
+        HttpClientStreamHandle next = start();
+        assertEq(conn.uniqueHash(), next.getConnection().uniqueHash());
+        next.cancel();
+        assertTrue(handler.ended.get(HangGuard), "the server sees the end of the next stream");
+    }
+
+    #! Closes a connection with a request in progress in a thread that gets no lock any more
+    closeTest(string protocol, string how) {
+        setManager(protocol);
+        HttpClientConnection conn = start().getConnection();
+        Socket sock = conn.getSocket();
+        assertTrue(sock.isOpen());
+        Queue results();
+        code<nothing()> close = sub () { conn.close(); };
+        background run(results, how == "limit" ? getLateCall(close) : getCancelledCall(close));
+        hash<auto> result = results.get(HangGuard);
+        assertEq(how == "limit" ? "SANDBOX-TIMEOUT" : NOTHING, result.err, sprintf("%y", result));
+        assertTrue(conn.isClosed());
+        assertFalse(sock.isOpen(), "the socket is closed");
+        if (protocol != "h1") {
+            assertTrue(handler.ended.get(HangGuard), "the server sees the end of the connection");
+        }
+    }
+
+    #! Makes the call and reports its end
+    private static run(Queue results, code<nothing()> call) {
+        try {
+            call();
+            results.push({});
+        } catch (hash<ExceptionInfo> ex) {
+            results.push({"err": ex.err, "desc": ex.desc});
+        }
+    }
+
+    #! Returns code that makes the call in a thread that is cancelled already
+    private static code<nothing()> getCancelledCall(code<nothing()> call) {
+        return sub () {
+            int tid = gettid();
+            Queue ready();
+            background sub () {
+                cancel_thread(tid, "test");
+                ready.push(True);
+            }();
+            try {
+                # ends with the cancellation, which stays pending
+                (new Queue()).get(HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "THREAD-CANCELLED") {
+                    rethrow;
+                }
+            }
+            on_exit clear_thread_cancel();
+            call();
+        };
+    }
+
+    #! Returns code that makes the call when the time limit of the sandboxed code that makes it is over
+    private static code<nothing()> getLateCall(code<nothing()> call) {
+        SandboxManager sm();
+        sm.setWallTimeLimit(200);
+        Program p(PO_NEW_STYLE);
+        p.parse(LimitCode, "late");
+        p.setSandboxManager(sm);
+        return sub () {
+            p.callFunction("cancel_late", call);
+        };
+    }
+}

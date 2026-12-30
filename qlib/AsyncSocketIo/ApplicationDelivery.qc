@@ -124,6 +124,36 @@ public class ApplicationDelivery {
         return ticket;
     }
 
+    #! Runs a delivery on a thread of the application without the context of the calling code
+    /** For work of a module that must be done after the time limit of the application's call is over: the limits, the
+        sandbox and the restrictions of the calling code don't apply to it.  Code of the application that the delivery
+        calls, and the methods of its objects, run in its own sandbox with new limits, as in any call from trusted
+        code.  A static method, as a method of an object that sandboxed code created is governed by that sandbox.
+
+        @param delivery the object of the application
+        @param task the code to run; it must be the code of a module
+        @param dropped see @ref submit()
+
+        @return a ticket to take the delivery back as long as it waits
+
+        @throw PERMISSION-DENIED the calling code is sandboxed; a module calls this from a trusted build (see
+        @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()")
+
+        @note only a sandbox is a security boundary here: code that only parse options restrict is not refused
+
+        @since AsyncSocketIo 3.11
+    */
+    static DeliveryTicket submitDetached(ApplicationDelivery delivery, code<nothing()> task,
+            code<nothing()> dropped) {
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "sandboxed code cannot run a delivery without its sandbox";
+        }
+        DeliveryTicket ticket(delivery.pool);
+        Priv::DeliveryPools::submit(delivery.pool, ticket, NOTHING, AsyncIoController::wrapModuleCleanupWork(task),
+            dropped);
+        return ticket;
+    }
+
     #! Returns @ref True if the calling thread runs a delivery, of whatever application
     /** Other deliveries can need such a thread, so code that would wait for another delivery or for the end of a
         callback asks this first
@@ -131,6 +161,20 @@ public class ApplicationDelivery {
     static bool onDeliveryThread() {
         return _application_delivery ?? False;
     }
+
+%ifdef QoreDebug
+    #! Runs code with the lock that all deliveries of the process share held (DEBUG builds only)
+    /** For tests that create a child process at that moment
+
+        @throw PERMISSION-DENIED the caller is code that a sandbox governs
+    */
+    static dbgWithLock(code<nothing()> c) [dom=PROCESS_CONTROL] {
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "sandboxed code cannot use the test hooks of the deliveries";
+        }
+        Priv::DeliveryPools::dbgWithLock(c);
+    }
+%endif
 
     #! Returns @ref True if a delivery that began at the given time should give its thread to another one
     /** This is the case if @ref MaxTurnTime has passed and a delivery of the application waits.  A delivery of
@@ -150,10 +194,11 @@ public class ApplicationDelivery {
 */
 public class DeliveryTicket {
     private:internal {
-        Mutex m();
         Priv::DeliveryPool pool;
-        #! True when the delivery has begun or was taken back
-        bool taken = False;
+        #! How often the delivery was asked for; the first caller has it
+        /** Not protected by a lock, which a thread that a child process created with fork() doesn't have could hold
+        */
+        int claims = 0;
         #! The process that the delivery belongs to
         int generation = get_fork_generation();
     }
@@ -177,19 +222,13 @@ public class DeliveryTicket {
         before
     */
     bool cancel() {
-        bool rv;
-        # also in a cancelled thread, which gets no lock
-        defer_thread_cancel(sub () {
-            {
-                AutoLock al(m);
-                rv = !taken;
-                taken = True;
-            }
-            # a child process does not count the deliveries of its parent
-            if (rv && generation == get_fork_generation()) {
-                Priv::DeliveryPools::notWaiting(pool);
-            }
-        });
+        # one operation: only one thread gets 0
+        bool rv = !claims++;
+        # a child process does not count the deliveries of its parent
+        if (rv && generation == get_fork_generation()) {
+            # also in a cancelled thread, which gets no lock
+            defer_thread_cancel(sub () { Priv::DeliveryPools::notWaiting(pool); });
+        }
         return rv;
     }
 }
@@ -228,10 +267,11 @@ class DeliveryPool {
     #! Forgets the threads and the deliveries of the parent process in a child process created with fork()
     checkProcess() {
         if (generation != get_fork_generation()) {
-            generation = get_fork_generation();
             remove threads;
             ending = False;
             tasks = waiting = 0;
+            # last: an exception before leaves the rest to the next call
+            generation = get_fork_generation();
         }
     }
 }
@@ -244,11 +284,14 @@ class DeliveryPool {
 */
 class DeliveryPools {
     private:internal {
-        static Mutex m();
+        #! The lock of each process by its fork generation: the first one in the list; see @ref getLock()
+        static hash<string, list<Mutex>> locks;
         #! The pools by the key of the application
         static hash<string, DeliveryPool> pools;
-        #! True when the cleanup of the modules has begun at the end of the process
-        static bool stopping = False;
+        #! The process whose cleanup of the modules has begun at its end
+        /** A child process that is created meanwhile goes on: it has a generation of its own
+        */
+        static *int stopping;
         #! The threads that run @ref endThreads()
         static Counter enders();
         #! The process that the threads in @ref enders belong to
@@ -297,7 +340,7 @@ class DeliveryPools {
     }
 
     #! Gives a delivery to the pool
-    static submit(DeliveryPool pool, AsyncSocketIo::DeliveryTicket ticket, CallContext ctx, code<nothing()> task,
+    static submit(DeliveryPool pool, AsyncSocketIo::DeliveryTicket ticket, *CallContext ctx, code<nothing()> task,
             code<nothing()> dropped) {
         # without the capability, the thread pool gives the delivery the context of this thread
         DeliveryPools::callTrusted("submit", pool, ticket, trusted_call ? ctx : NOTHING, task, dropped);
@@ -310,7 +353,10 @@ class DeliveryPools {
         process does.
 
         The data of the modules is destroyed afterwards, and a destructor can still use a client: its deliveries get
-        new threads, too
+        new threads, too.
+
+        Called from the module's \c del closure during \c qore_cleanup(), which defers any pending cancellation of the
+        main thread while process-end teardown runs (qore#10197).
     */
     static stop() {
         int end_us = clock_getmicros_monotonic() + MaxStopTime.durationMicroseconds();
@@ -325,17 +371,44 @@ class DeliveryPools {
         DeliveryPools::getEnders().waitForZero();
     }
 
+    #! Returns the lock of this process
+    /** A thread of the parent process can hold its lock when a child is created with fork(), and that thread does not
+        exist in the child: nothing would release the lock there.  The child therefore gets one of its own when it needs
+        it first.  Threads that need it first at the same time agree on one without a lock: each adds one with a single
+        operation, and all take the first.
+
+        What the holder was changing is complete enough for the child: each change of a count or of the registry is a
+        single operation, and the counts of the deliveries begin at 0 again (see @ref DeliveryPool::checkProcess()).  A
+        client that this thread was opening or closing can still be counted; its pool then stays in the registry,
+        without threads.
+    */
+    private:internal static Mutex getLock() {
+        string key = get_fork_generation().toString();
+        if (!locks{key}) {
+            locks{key} += (new Mutex(),);
+        }
+        return locks{key}[0];
+    }
+
+%ifdef QoreDebug
+    #! Runs code with the lock of the deliveries held; see AsyncSocketIo::ApplicationDelivery::dbgWithLock()
+    static dbgWithLock(code<nothing()> c) {
+        AutoLock al(DeliveryPools::getLock());
+        c();
+    }
+%endif
+
     #! Returns the counter of the threads that run @ref endThreads() in this process
     private:internal static Counter getEnders() {
-        AutoLock al(m);
+        AutoLock al(DeliveryPools::getLock());
         return DeliveryPools::getEndersIntern();
     }
 
     #! As @ref getEnders(); called with the lock held
     private:internal static Counter getEndersIntern() {
         if (enders_generation != get_fork_generation()) {
-            enders_generation = get_fork_generation();
             enders = new Counter();
+            enders_generation = get_fork_generation();
         }
         return enders;
     }
@@ -346,8 +419,8 @@ class DeliveryPools {
     */
     private:internal static list<ThreadPool> takeThreads() {
         list<ThreadPool> l = ();
-        AutoLock al(m);
-        stopping = True;
+        AutoLock al(DeliveryPools::getLock());
+        stopping = get_fork_generation();
         foreach DeliveryPool pool in (pools.iterator()) {
             pool.checkProcess();
             if (*ThreadPool threads = remove pool.threads) {
@@ -395,7 +468,7 @@ class DeliveryPools {
     private:internal static DeliveryPool openIntern(string key, int max) {
         DeliveryPool pool;
         defer_thread_cancel(sub () {
-            AutoLock al(m);
+            AutoLock al(DeliveryPools::getLock());
             pool = pools{key} ?? new DeliveryPool(key, max);
             pools{key} = pool;
             ++pool.clients;
@@ -414,7 +487,7 @@ class DeliveryPools {
         # ended here, without the lock, only if no other thread can do it
         *ThreadPool unused;
         defer_thread_cancel(sub () {
-            AutoLock al(m);
+            AutoLock al(DeliveryPools::getLock());
             pool.checkProcess();
             count();
             # the thread that ends the threads looks at the pool again
@@ -422,7 +495,7 @@ class DeliveryPools {
                 return;
             }
             *ThreadPool threads = remove pool.threads;
-            if (threads && !stopping) {
+            if (threads && (!exists stopping || stopping != get_fork_generation())) {
                 Counter running = DeliveryPools::getEndersIntern();
                 running.inc();
                 pool.ending = True;
@@ -463,7 +536,7 @@ class DeliveryPools {
         while (current) {
             current.stop();
             remove current;
-            AutoLock al(m);
+            AutoLock al(DeliveryPools::getLock());
             if (!pool.clients && !pool.tasks) {
                 current = remove pool.threads;
             }
@@ -479,7 +552,7 @@ class DeliveryPools {
     private:internal static submitIntern(DeliveryPool pool, AsyncSocketIo::DeliveryTicket ticket, *CallContext ctx,
             code<nothing()> task, code<nothing()> dropped) {
         defer_thread_cancel(sub () {
-            AutoLock al(m);
+            AutoLock al(DeliveryPools::getLock());
             pool.checkProcess();
             ThreadPool threads = pool.threads ?? new ThreadPool(pool.max, 0, MaxIdleThreads,
                 AsyncSocketIo::ApplicationDelivery::IdleTime);

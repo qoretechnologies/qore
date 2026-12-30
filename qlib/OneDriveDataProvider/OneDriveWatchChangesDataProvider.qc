@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore OneDriveDataProvider module definition
 
-/** OneDriveWatchChangesDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* OneDriveWatchChangesDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -248,9 +248,11 @@ public class OneDriveEventsDataProvider inherits OneDriveDataProviderBase {
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-    }
 
-    private {
+        #! The names of the options that belong to the connection; the actions of the events do not have them
+        const ConnectionOptions = keys OneDriveDataProviderBase::ConstructorOptions;
+
+        #! The classes of the events
         const ChildMap = {
             EVENT_FILE_CHANGE:
                 Class::forName("OneDriveDataProvider::OneDriveWatchChangesDataProvider"),
@@ -269,12 +271,18 @@ public class OneDriveEventsDataProvider inherits OneDriveDataProviderBase {
         return keys ChildMap;
     }
 
+    #! Returns the given event provider or @ref nothing if the event is unknown
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::createEventProvider()).  It is also created to list the
+        events, before any value is set.
+    */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (!cls) {
             return;
         }
-        return cls.newObject(rest);
+        return DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions);
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }

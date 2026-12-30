@@ -19022,6 +19022,18 @@
         "app.QVdTQmVkcm9jaw.action.aW52b2tlLW1vZGVs.option.cHJvamVjdElkZW50aWZpZXI.desc": {
           "source": "The ID or Amazon Resource Name (ARN) of the project to use for this invocation. The project must be active and belong to your AWS account and the AWS Region to which you send the request. Specify `default` or omit this field to use the default project for your account.\n\nFor a non-default project, the inference target must resolve to a foundation model or system-defined inference profile. Application inference profiles don't support non-default projects.",
           "message": "이번 호출에 사용할 프로젝트의 ID 또는 Amazon 리소스 이름(ARN). 프로젝트는 활성 상태여야 하며 사용자 AWS 계정과 요청 대상 AWS 리전에 속해야 합니다. 계정의 기본 프로젝트를 사용하려면 `default`를 지정하거나 이 필드를 생략하세요.\n\n기본 프로젝트가 아니면 추론 대상이 기반 모델 또는 시스템 정의 추론 프로필로 확인되어야 합니다. 애플리케이션 추론 프로필은 기본 프로젝트만 지원합니다."
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.desc": {
+          "source": "The text value that the variable maps to.",
+          "message": "변수에 매핑되는 텍스트 값."
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "텍스트"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.short_desc": {
+          "source": "The text value that the variable maps to",
+          "message": "변수에 매핑되는 텍스트 값"
         }
       }
     }

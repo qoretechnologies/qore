@@ -3420,8 +3420,8 @@
           "message": "주문이 완료될 때 트리거"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.desc": {
-          "source": "Fires when an order is completed in ClickFunnels",
-          "message": "ClickFunnels에서 주문이 완료될 때 트리거됩니다."
+          "source": "Fires once for each order when its service status becomes `completed`: when a one-time order was paid, or when the service period of a subscription order has run out. Orders that were completed before the start of the trigger are not reported",
+          "message": "주문의 서비스 상태가 `completed`가 될 때 주문마다 한 번 트리거됩니다. 일회성 주문이 결제되었거나 구독 주문의 서비스 기간이 끝난 경우입니다. 트리거가 시작되기 전에 완료된 주문은 보고되지 않습니다"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.d29ya3NwYWNlX2lk.display_name": {
           "source": "Workspace ID",
@@ -3452,12 +3452,12 @@
           "message": "시작일"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "이 날짜 이후에 생성된 레코드만 감지합니다"
+          "source": "Only detect orders completed after this date",
+          "message": "이 날짜 이후에 완료된 주문만 감지합니다"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "이 날짜/시간 이후에 생성된 레코드만 감지합니다"
+          "source": "Only detect orders completed after this date/time",
+          "message": "이 날짜/시간 이후에 완료된 주문만 감지합니다"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.display_name": {
           "source": "Form submission created",

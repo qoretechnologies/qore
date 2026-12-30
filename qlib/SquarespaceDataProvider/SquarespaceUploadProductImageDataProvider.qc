@@ -41,7 +41,8 @@ public class SquarespaceUploadProductImageRequestDataType inherits HashDataType 
                 "type": StringType,
                 "display_name": "File name",
                 "short_desc": "The image file name or URL",
-                "desc": "The image file name or URL",
+                "desc": "The image file name or URL; only this text is sent to Squarespace, not the content of the "
+                    "file",
                 "required": True,
             },
             "altText": {

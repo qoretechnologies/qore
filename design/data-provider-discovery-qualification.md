@@ -58,6 +58,13 @@ other; release qualification requires both.
    registration lock. This closes the check/write race; ordinary action execution neither takes this path nor updates
    the revision.
 
+   Creating a data provider checks the static initializers of modules (`DataProvider::checkStaticInit()`). The lock
+   that the thread running them holds (`DataProvider::static_init_lock`) comes before the catalog lock, which the
+   initializers need for what they register. A publisher therefore only tries to take it: it runs the initializers
+   itself if no other thread does, and otherwise goes on without them. It never waits for the other thread, nor for
+   a catalog worker that would run them for sandboxed code. No thread waits for `static_init_lock` with `init_lck`
+   held; a thread that already holds it (an initializer that checks again) runs what was registered meanwhile.
+
 Session and token constructors are public because Qore has class-private rather than module-private constructor
 access. They do not confer authority: the catalog records the exact object it issued and rejects externally
 constructed objects even if their visible generation or revision values match.

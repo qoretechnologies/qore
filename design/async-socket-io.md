@@ -55,7 +55,7 @@ code; one that waits on the controller (`HttpClientConnectionManager::closeAll()
 whose callbacks in turn issue controller commands) can never be satisfied on the I/O thread, which stalls it and
 every other controller user, including shutdown.  The I/O thread therefore never drops such references itself:
 `PollInfo::cleanup()`, abandoned submissions, results that are dropped in `deliverResult()`, owner-barrier discards
-in `QoreCallDispatcher::enqueue()` and timer user data go through `AsyncIoControllerPriv::releaseOffIoThread()`,
+in `QoreCallDispatchLane::enqueue()` and timer user data go through `AsyncIoControllerPriv::releaseOffIoThread()`,
 which hands them to a callback worker as a `DT_RELEASE` item.  A release item is not owner-tracked, so no owner
 barrier waits for or discards it; it is released on the calling thread only when the dispatcher is stopping (after
 the I/O threads have exited) or the objects' program is shutting down.  Builtin objects whose destruction is pure
@@ -177,11 +177,14 @@ to their public `HTTPCLIENT-TIMEOUT` error. Explicit Future cancellation still p
   - `SseObservable::stopEvents()` does wait for a running observer of its stream, on every thread: two observers must
     not stop each other's stream.
   - A pool made before `fork()` has no threads in the child: the registry forgets it there with the deliveries of the
-    parent, and makes a new one for the first delivery.
+    parent, and makes a new one for the first delivery.  The registry's lock can be held by a thread of the parent at
+    the moment of the fork, so the child uses a lock of its own (`DeliveryPools::getLock()`), and a ticket is claimed
+    with one atomic operation instead of a lock.
   - A delivery task that wants to give way to others keeps the delivery slot of its connection or stream until the next
     task is submitted, and goes on itself if the submission fails.
   - At the end of the process, the module's `del` code ends the threads, also those of deliveries that follow each
-    other, until `MaxStopTime` has passed; it waits for a delivery that has begun without a limit.  The data of the
+    other, until `MaxStopTime` has passed; it waits for a delivery that has begun without a limit.  A cancellation of
+    the main thread that is pending then is deferred, as it would end these waits (qore#10197).  The data of the
     modules is destroyed after it, and a destructor can still connect a client: its deliveries get new threads.
   - The callback of a raw frame stays on the callback workers: it decides on the frame for the operation.
   - `SseObservable` has one delivery task at a time (`delivery_active`).  Its poll operation only asks for one
@@ -478,11 +481,12 @@ caller, as the counters do not say which operations a target covers.
 ### flushCallbacks() and waitOutsideCallback()
 
 `flushCallbacks()` (`QoreCallDispatcher::waitForIdle()`) waits until no callback item is queued and no worker runs
-one, with three exceptions, all of callbacks that cannot end before the flush returns:
+one, in both lanes at one moment (see [Two lanes](#two-lanes)), with three exceptions, all of callbacks that cannot
+end before the flush returns:
 
 - the callback of the calling worker, when a callback flushes (qore#6508);
-- for a callback caller, the callbacks of the other workers that flush at the same time (`callback_idle_waiters`,
-  qore#7509);
+- for a callback caller, the callbacks of the other workers of its lane that flush at the same time
+  (`callback_idle_waiters`, qore#7509);
 - for the thread that a callback names in `AsyncIoController::waitOutsideCallback()`, that callback while it waits
   (`outside_waits`, qore#8182).
 
@@ -1837,12 +1841,16 @@ Representative bridges:
   to the caller until TLS negotiation has completed.
   `QoreSocket::acceptAndReplace()` also accepts and swaps the accepted descriptor
   into the target socket in one controller operation.
-  Lifecycle calls such as `bind*()`, `listen()`, `shutdown()`, and `close()` use
-  controller-backed execution.  Close runs a socket-scoped controller cancel that waits
-  for any deferred worker `continuePoll()` aborts and then closes the descriptor on the
-  socket's I/O thread (one command when the socket has one candidate thread; see
-  [I/O Thread Routing](#io-thread-routing)); direct helpers remain direct only after
-  ownership has moved to the I/O thread.
+  Lifecycle calls such as `bind*()`, `listen()`, `shutdownWrite()`, and `close()` use
+  controller-backed execution. `shutdown()` does not: it shuts the descriptor down in the
+  calling thread with only the close lock held (`qore_socket_private::shutdown_direct()`),
+  so that it works while another thread uses the socket, in a cancelled thread and on an
+  I/O thread; the operations in progress then end by the state of their descriptor. Close
+  runs a socket-scoped controller cancel that waits for any deferred worker
+  `continuePoll()` aborts and then closes the descriptor on the socket's I/O thread (one
+  command when the socket has one candidate thread; see [I/O Thread
+  Routing](#io-thread-routing)); direct helpers remain direct only after ownership has
+  moved to the I/O thread.
   Calls that only read or set an option of the socket (the *config actions* of
   `SocketSetupPollOperation`: `setNoDelay()`, `getNoDelay()`, the timeouts, `getPort()`,
   the maximum body sizes, the SSL verify mode, ...) and `getPeerInfo()` / `getSocketInfo()`
@@ -2293,9 +2301,51 @@ runs the dispatcher with a single worker held by a blocked `abort()` and marks a
 hook `dbg_async_io_mark_owner_shutting_down()`.  The discard at a program shutdown has no test of its own: it takes the
 same path as an owner's, from a check of `shutting_down_programs` beside that of `shutting_down_owners`.
 
-### QoreCallDispatcher Worker Loop Ordering Contract
+### Two lanes
 
-`QoreCallDispatcher::workerLoop` at `lib/AsyncIoControllerPriv.cpp` processes async work items
+`QoreCallDispatcher` splits the work over two lanes (`QoreCallDispatchLane`), each with its own queue, worker threads,
+lock (`m`) and lock for the Qore-level `continuePoll()` calls (`qore_continue_poll_lock`):
+
+- `governed`: the items whose submitter was governed by a `SandboxManager` (`AsyncIoSandboxContext::manager`);
+- `host`: all others, and the items without a context: releases (`DT_RELEASE`) and native tasks.  A context with a
+  policy manager alone is one of host code that runs with the policy of a caller
+  (`SandboxManager::createTrustedBuildCall()`), such as the connections, timers and watches of a host's connection
+  manager that a request of a sandbox starts and that all users of the manager share.
+
+A callback or a step of sandboxed code that takes long, or that queues much work, thus takes no worker, queue lock or
+step lock that the work of the host needs.  The steps of each lane run one at a time, as before; a step of the host and
+one of governed code can run at the same time.  `setMaxCallbackWorkers(n)` sets the limit of each lane.
+
+What covers the work of the whole controller covers both lanes:
+
+- **Lock order:** where both lanes are locked, the governed lane's lock is taken first, so that no thread waits for it
+  while it holds the host lane's.  Nothing else is locked under them.
+- **General flush** (`waitForIdle()`, `waitForAppIdle()`): `waitForLanes()` waits until the governed lane has no work,
+  then checks the host lane with both locks held, and begins again if that has work.  Only a callback of the governed
+  lane waits for its own lane alone: a callback of the host that flushes waits for it, and each would wait for the
+  other.
+- **Flush of a server that stops** (`AsyncIoController::flushHostCallbacks(owners)`): waits for the host lane as a
+  general flush does, but in the governed lane only for the callbacks of the given owners (`ownersIdleLocked()`): a
+  callback of a sandbox that has nothing to do with the server can take any time.  Called by governed code it is a
+  general flush.  The callbacks of an owner are counted in its entry of `active_per_owner` (`OwnerCount::callbacks`)
+  from the time that they are queued until their references have been released, so one that runs for no application
+  (the code of a thread that a module started) is waited for too, and a worker allocates nothing to count it.
+  `asyncio_flush_host_callbacks.qtest` checks it.
+- **Program marks:** `markProgramShuttingDown()` marks and drains both lanes in one critical section; all memory is
+  reserved before the first change, so a failure to allocate leaves both queues and marks as they were.
+- **Owner marks and the waits for a Program or an owner** take one lane after the other: the marks are set in both
+  before the first wait, and a marked Program or owner starts no callback in either.
+- **A step that is dropped** (its Program or its owner ended before a worker ran it) still sends a result to the I/O
+  thread, `AsyncIoStepEnd::Discarded`, and the operation ends as canceled.
+- **Stop:** both lanes stop taking work, the workers of both end and the queues of both are taken before the first item
+  that is left is released, as a destructor that a release runs can flush the callbacks.
+
+`qore/classes/AsyncIoController/asyncio_sandbox_lane.qtest` checks the lanes with one worker each, and
+`asyncio_steps_serialized.qtest` that the host's steps run one at a time.
+
+### QoreCallDispatchLane Worker Loop Ordering Contract
+
+`QoreCallDispatchLane::workerLoop` at `lib/AsyncIoControllerPriv.cpp` processes async work items
 on a pool of worker threads.  Each item carries a `QoreProgram* pgm` reference (taken by
 `enqueue()` to keep the Program alive while the worker processes the task) and is counted in
 `active_per_program[pgm]` for the duration of processing.
@@ -2344,8 +2394,8 @@ involve every I/O thread (`cancelByOwner()`, `cancelByProgram()`, `cancelBySocke
 The `QORE_IO_THREADS` environment variable, read when the controller is created, sets any positive count, and
 `AsyncIoController::setMaxIoThreads(n)` does so while the controller is stopped (`n = 0` restores the default).
 Sockets are spread over the threads by the hash of their route key (see [I/O Thread Routing](#io-thread-routing)),
-so the load of one busy connection stays on one thread.  The callback worker pool is sized separately
-(`setMaxCallbackWorkers()`).
+so the load of one busy connection stays on one thread.  The callback worker pools are sized separately
+(`setMaxCallbackWorkers()`, for each of the [two lanes](#two-lanes)).
 
 Any changes to queue or EventNotifier handling must preserve the acknowledge-and-recheck loop in `processCommands()` and the post-processCommands re-check protocol described
 above. Any changes to HTTP/2 frame processing must preserve the flush-after-receive pattern and the extended

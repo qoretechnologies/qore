@@ -27,6 +27,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
+%requires ../../RestActionTestServer.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -41,6 +42,7 @@
 %requires BigCommerceDataProvider
 %requires HttpServerUtil
 %requires HttpServer
+%requires reflection
 
 %exec-class BigCommerceDataProviderTest
 
@@ -96,6 +98,100 @@ class FakeBigCommerceHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A local service that filters, orders and pages its records like the lists of the V2 and V3 APIs
+/** The V2 API has times such as "Fri, 02 Jan 2026 12:00:00 +0000" and answers with the list itself; the V3 API has ISO
+    8601 times and answers with the list and the number of pages.  The minimum times include the given time, and a page
+    has at most 250 records
+*/
+class LocalBigCommerceLists inherits AbstractHttpRequestHandler {
+    public {
+        #! the time of the oldest record; each later record is one second newer
+        date oldest;
+        #! the number of records
+        int count;
+        #! the status of all orders
+        int status_id = 1;
+        #! the minimum times of the requests, as sent
+        list<string> bounds = ();
+        #! the page that is refused, if any
+        *int refused;
+        #! the order whose shipments are refused, and the status code
+        *int refused_order;
+        int refused_code;
+        #! orders that got one more shipment: its time in seconds after the oldest record, by the order
+        hash<string, int> shipped;
+        #! called with the order after a request for its shipments was answered
+        *code answered;
+    }
+
+    constructor(date oldest, int count) {
+        self.oldest = oldest;
+        self.count = count;
+    }
+
+    #! Returns the time of a record as the API writes it
+    string getTime(int i, bool v2) {
+        date time = gmtime(oldest + seconds(i));
+        return v2
+            ? time.format("Dy, DD Mon YYYY HH:mm:SS") + " +0000"
+            : time.format("YYYY-MM-DDTHH:mm:SS") + "Z";
+    }
+
+    private static hash<HttpResponseInfo> answer(auto body) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeJson}, "body": make_json(body)};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        bool v2 = hdr.path =~ /v2\//;
+        # each order has a shipment made at the time of the order, and an old one
+        if (*string order = (hdr.path =~ x/orders\/([0-9]+)\/shipments/)[0]) {
+            if (refused_order && order == refused_order.toString()) {
+                return <HttpResponseInfo>{"code": refused_code, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"};
+            }
+            on_exit if (answered) {
+                call_function(answered, order);
+            }
+            list<hash<auto>> shipments = ({"id": int(order), "date_created": getTime(int(order), True)},
+                {"id": -int(order), "date_created": getTime(-3600, True)});
+            if (exists shipped{order}) {
+                push shipments, {"id": 1000 + int(order), "date_created": getTime(shipped{order}, True)};
+            }
+            return LocalBigCommerceLists::answer(shipments);
+        }
+        hash<auto> params = parse_uri_query(hdr.path).params;
+        if (refused && params.page == refused.toString()) {
+            return <HttpResponseInfo>{"code": 400, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"};
+        }
+        *string from = params.min_date_created ?? params.min_date_modified ?? params."date_created:min"
+            ?? params."date_modified:min";
+        push bounds, from;
+        date bound = date(from);
+        list<hash<auto>> found = ();
+        for (int i = count - 1; i >= 0; --i) {
+            # a shipment changes its order
+            int modified = shipped{string(i)} ?? i;
+            if (oldest + seconds(modified) >= bound) {
+                push found, {"id": i, "status_id": status_id} + {"date_created": getTime(i, v2),
+                    "date_modified": getTime(modified, v2)};
+            }
+        }
+        int limit = min(int(params.limit ?? 50), 250);
+        int page = int(params.page ?? 1);
+        int start = (page - 1) * limit;
+        list<auto> records = found.size() > start ? found[start..(start + limit - 1)] : ();
+        if (v2) {
+            return records ? LocalBigCommerceLists::answer(records) : <HttpResponseInfo>{"code": 204};
+        }
+        return LocalBigCommerceLists::answer({
+            "data": records,
+            "meta": {"pagination": {"current_page": page, "total_pages": (found.size() + limit - 1) / limit}},
+        });
+    }
+}
+
 #! A local OAuth2 token endpoint that returns the store in the context of the token response
 class FakeBigCommerceTokenHandler inherits AbstractHttpRequestHandler {
     public {
@@ -116,6 +212,59 @@ class FakeBigCommerceTokenHandler inherits AbstractHttpRequestHandler {
                 "context": "stores/xyz",
             }),
         };
+    }
+}
+
+#! Keeps the records that a watch provider reports
+class WatchObserver inherits Observer {
+    public {
+        list<auto> records = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push records, data_;
+    }
+}
+
+#! Watches new shipments one look at a time, with a clock that can be put forward
+class LookBigCommerceWatchNewShipmentDataProvider inherits
+        BigCommerceDataProvider::BigCommerceWatchNewShipmentDataProvider {
+    public {
+        #! the time that passed since the records were made
+        date passed = 0s;
+    }
+
+    constructor(object rest, *hash<auto> options) : BigCommerceWatchNewShipmentDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return BigCommerceWatchNewShipmentDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
+#! Watches new customer addresses one look at a time
+class LookBigCommerceWatchNewCustomerAddressDataProvider inherits
+        BigCommerceDataProvider::BigCommerceWatchNewCustomerAddressDataProvider {
+    constructor(object rest, *hash<auto> options) : BigCommerceWatchNewCustomerAddressDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches updated customer addresses one look at a time
+class LookBigCommerceWatchUpdatedCustomerAddressDataProvider inherits
+        BigCommerceDataProvider::BigCommerceWatchUpdatedCustomerAddressDataProvider {
+    constructor(object rest, *hash<auto> options) : BigCommerceWatchUpdatedCustomerAddressDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
     }
 }
 
@@ -160,6 +309,9 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("OAuth2 option tests", \oAuth2OptionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("times in the requests of events", \eventRequestTests());
+        addTestCase("shipments that are made during a look", \shipmentArrivalTests());
+        addTestCase("watch customer address tests", \watchCustomerAddressTests());
         addTestCase("client option tests", \clientOptionTests());
 
         # Integration tests (require BigCommerce credentials)
@@ -820,6 +972,106 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
     }
 
     #! Requests against a local server
+    #! The events ask for the records from their start on, in UTC with the V2 API, and read all pages
+    eventRequestTests() {
+        # one record before the start, one at the start, and 250 later ones
+        LocalBigCommerceLists lists(2026-01-02T11:59:59Z, 252);
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("bigcommerce", lists);
+        RestClientIo::RestClientIo rest = new BigCommerceRestClient::BigCommerceRestClientIo({
+            "url": "http://127.0.0.1:" + port + "/stores/abc", "token": "x"});
+
+        # the service's address lists have no times
+        hash<string, Class> events = BigCommerceEventsDataProvider::ChildMap
+            - ("customer-address-created", "customer-address-updated");
+        assertEq(9, events.size());
+        # the same time in time zones east and west of UTC
+        foreach date start_date in ((2026-01-02T14:00:00+02:00, 2026-01-02T07:00:00-05:00)) {
+            foreach hash<auto> i in (events.pairIterator()) {
+                lists.bounds = ();
+                int second_looks = 0;
+                # The second look starts one minute before the first page, rounded to whole seconds.
+                # Reading hundreds of shipments may take minutes before we examine the recorded requests.
+                date earliest = now_us() - 1m - 1s;
+                object event = i.value.newObject(rest, {"start_date": start_date});
+                NormalMethod fetch = cast<NormalMethod>(Class::getClass(event).findMethod("fetchWatchItems").method);
+                # nothing of a list that cannot be read to its end is reported, so the position does not move
+                lists.refused = 2;
+                assertThrows("REST-RESPONSE-ERROR", \fetch.call(), event);
+                delete lists.refused;
+                if (i.key == "shipment-created") {
+                    lists += {"refused_order": 100, "refused_code": 400};
+                    assertThrows("REST-RESPONSE-ERROR", \fetch.call(), event);
+                    # an order that was deleted in the meantime has no shipments
+                    lists.refused_code = 404;
+                    assertEq(250, fetch.call(event).size());
+                    delete lists.refused_order;
+                }
+                auto items = fetch.call(event);
+                if (i.key == "order-status-updated") {
+                    # the first look only learns the status of the orders
+                    assertEq((), items);
+                    ++lists.status_id;
+                    items = fetch.call(event);
+                }
+                list<int> ids = map int($1.id), items;
+                assertEq({"count": 251, "first": 1, "last": 251},
+                    {"count": ids.size(), "first": min(ids), "last": max(ids)},
+                    sprintf("%s: the records from %y on", i.key, start_date));
+                foreach string bound in (lists.bounds) {
+                    if (i.key == "shipment-created" && date(bound) > 2026-01-02T12:00:00Z) {
+                        # the orders that change while the pages are read are asked for once more
+                        ++second_looks;
+                        assertGe(earliest, date(bound), i.key);
+                        assertLe(now_us() - 1m, date(bound), i.key);
+                        continue;
+                    }
+                    if (bound =~ /,/) {
+                        assertEq("Fri, 02 Jan 2026 12:00:00 +0000", bound, i.key);
+                    } else {
+                        assertEq(2026-01-02T12:00:00Z, date(bound), i.key);
+                    }
+                }
+                assertEq(i.key == "shipment-created", second_looks > 0, i.key);
+            }
+            assertEq("Fri, 02 Jan 2026 12:00:00 +0000", BigCommerceDataProviderBase::formatDateTimeV2(start_date));
+        }
+    }
+
+    #! Shipments that are made while the event reads one order after the other
+    /** One is made for the order that was just read, and a newer one for an order that is read later.  If the newer one
+        was reported at once, the position would be behind the other one
+    */
+    shipmentArrivalTests() {
+        date oldest = localtime(date(get_epoch_seconds(now()) - 3600));
+        LocalBigCommerceLists lists(oldest, 3);
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("bigcommerce", lists);
+        RestClientIo::RestClientIo rest = new BigCommerceRestClient::BigCommerceRestClientIo({
+            "url": "http://127.0.0.1:" + port + "/stores/abc", "token": "x"});
+        # the newest order is read first
+        lists.answered = sub (string order) {
+            assertEq("2", order);
+            int time = get_epoch_seconds(now()) - get_epoch_seconds(oldest);
+            lists.shipped = {"2": time, "1": time + 1};
+            remove lists.answered;
+        };
+        LookBigCommerceWatchNewShipmentDataProvider event(rest, {"start_date": oldest + 1s});
+        WatchObserver observer();
+        event.registerObserver(observer);
+        event.look();
+        assertNothing(lists.answered);
+        event.passed = 2m;
+        event.look();
+        assertEq((1, 2, 1001, 1002), sort(map int($1.id), observer.records));
+        event.look();
+        assertEq(4, observer.records.size());
+    }
+
     localServerTests() {
         HttpServer server(<HttpServerOptionInfo>{
             "logger": new Logger("server", LoggerLevel::getLevelError()),
@@ -1140,5 +1392,206 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
         # updates an order: reported as changing state
         assertTrue(DataProvider::DataProviderActionCatalog::actionMutatesState(
             DataProvider::DataProviderActionCatalog::getAppAction("BigCommerce", "update-order")));
+    }
+
+    #! Customer addresses have no date, and are found by their ID and their content
+    watchCustomerAddressTests() {
+        RestActionServer server();
+        BigCommerceRestClient::BigCommerceRestClientIo rest({"url": server.url, "token": "test-token"});
+        const string Request = "GET /v3/customers/addresses";
+        # sets the pages of the list
+        code answer = sub (list<auto> pages, *int total) {
+            foreach list<auto> page in (pages) {
+                server.handler.setAnswer(sprintf("%s?page=%d", Request, $# + 1), {"data": page, "meta": {"pagination": {
+                    "total": total ?? (foldl $1 + $2, (map $1.size(), pages)),
+                    "total_pages": pages.size(),
+                }}});
+            }
+        };
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+        hash<auto> address = {"id": 1, "customer_id": 1, "city": "Austin", "first_name": "Jane"};
+        # there is no start date for them; one that was set on the action before is ignored
+        {
+            BigCommerceEventsDataProvider events(rest);
+            DataProviderDataContextHelper dch({"start_date": now_us() - 1D, "poll_interval": 120});
+            foreach string name in ("customer-address-created", "customer-address-updated") {
+                hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+                    BigCommerceDataProvider::AppName, name);
+                assertEq(("poll_interval",), keys action.options, name);
+                AbstractWatchDataProviderBase event = cast<AbstractWatchDataProviderBase>(
+                    events.getChildProviderEx(name));
+                assertEq({"start_date": NOTHING}, event.getWatchStreamIdentity(){"start_date",}, name);
+            }
+        }
+        # the known addresses that are missing in the list are asked for by their IDs; there are none of them
+        server.handler.setAnswer(Request, {"data": ()});
+
+        foreach bool changes in ((False, True)) {
+            code create = object sub () {
+                return changes
+                    ? new LookBigCommerceWatchUpdatedCustomerAddressDataProvider(rest)
+                    : new LookBigCommerceWatchNewCustomerAddressDataProvider(rest);
+            };
+            object watch = create();
+            WatchObserver obs();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            saved = ();
+
+            answer(((address,), (address + {"id": 2},)));
+            server.handler.takeRequests();
+            watch.look();
+            assertEq((), obs.records, "what is there at the first look is not reported");
+            assertEq(2, server.handler.takeRequests().size(), "both pages are read");
+            assertFalse((foldl $1 + $2, saved.last().undated_ids) =~ /Austin|Jane/, "no content is stored");
+            assertEq(1, watch.getExampleEventData((keys watch.getEventTypes())[0]).id);
+            assertEq(1, server.handler.takeRequests().size(), "one page is enough for the example");
+
+            # page 2 fails: the address on it is not forgotten
+            server.handler.setAnswer(Request + "?page=2", {"title": "bad request"}, 400);
+            assertThrows("REST-RESPONSE-ERROR", \watch.look());
+            server.handler.setAnswer(Request + "?page=2", {"status": "no list"});
+            assertThrows("WATCH-LIST-ERROR", \watch.look());
+            # an address on page 1 is deleted between the pages, which moves the one on page 2 to page 1
+            server.handler.setAnswer(Request + "?page=2", {"data": (), "meta": {"pagination": {"total": 1,
+                "total_pages": 1}}});
+            assertThrows("WATCH-LIST-ERROR", "changed", \watch.look());
+            # page 2 is empty, repeats page 1, or does not say how many addresses there are
+            foreach list<auto> page in (((), (address,))) {
+                server.handler.setAnswer(Request + "?page=2", {"data": page, "meta": {"pagination": {"total": 2,
+                    "total_pages": 2}}});
+                assertThrows("WATCH-LIST-ERROR", "1 of 2", \watch.look());
+            }
+            server.handler.setAnswer(Request + "?page=2", {"data": (address + {"id": 2},)});
+            assertThrows("WATCH-LIST-ERROR", "number", \watch.look());
+            assertEq((), obs.records);
+
+            # a new address; it comes at the end while the pages are read, and the list is complete all the same
+            answer(((address,), (address + {"id": 2},)));
+            server.handler.setAnswer(Request + "?page=2", {"data": (address + {"id": 2}, address + {"id": 3}),
+                "meta": {"pagination": {"total": 3, "total_pages": 2}}});
+            watch.look();
+            # there is an event of its own for new addresses
+            list<int> ids = changes ? () : (3,);
+            assertEq(ids, (map $1.id, obs.records));
+            answer(((address,), (address + {"id": 2}, address + {"id": 3})));
+            watch.look();
+            watch.look();
+            assertEq(ids, (map $1.id, obs.records));
+
+            # a change, and the way back
+            answer(((address + {"city": "Boston"},), (address + {"id": 2}, address + {"id": 3})));
+            watch.look();
+            watch.look();
+            answer(((address,), (address + {"id": 2}, address + {"id": 3})));
+            watch.look();
+            watch.look();
+            assertEq(changes ? ("Boston", "Austin") : ("Austin",), (map $1.city, obs.records));
+            # the change of an address that was new after the first look
+            answer(((address,), (address + {"id": 2}, address + {"id": 3, "city": "Dallas"})));
+            watch.look();
+            watch.look();
+            assertEq(changes ? ("Boston", "Austin", "Dallas") : ("Austin",), (map $1.city, obs.records));
+            answer(((address,), (address + {"id": 2}, address + {"id": 3})));
+            watch.look();
+            # a change, and the way back in the next look
+            answer(((address + {"city": "Boston"},), (address + {"id": 2}, address + {"id": 3})));
+            watch.look();
+            answer(((address,), (address + {"id": 2}, address + {"id": 3})));
+            watch.look();
+            assertEq(changes ? ("Boston", "Austin", "Dallas", "Austin", "Boston", "Austin") : ("Austin",),
+                (map $1.city, obs.records));
+            int count = obs.records.size();
+            int added = changes ? 0 : 1;
+
+            # one address is deleted and one is added while the pages are read: the number is right, but address 2 is
+            # missing; it is asked for, so that it is not forgotten
+            server.handler.setAnswer(Request + "?id:in=2", {"data": (address + {"id": 2},)});
+            answer(((address,), (address + {"id": 3},)));
+            server.handler.takeRequests();
+            watch.look();
+            assertEq("2", server.handler.takeRequests().last().query."id:in");
+            answer(((address,), (address + {"id": 2}, address + {"id": 3})));
+            watch.look();
+            assertEq(count, obs.records.size(), "the missing address is still known");
+            # the request for it fails: nothing changes
+            server.handler.setAnswer(Request + "?id:in=2", {"title": "bad request"}, 400);
+            answer(((address,), (address + {"id": 3},)));
+            assertThrows("REST-RESPONSE-ERROR", \watch.look());
+            server.handler.setAnswer(Request + "?id:in=2", {"data": ()});
+
+            # a restart: only what came in the meantime
+            object restarted = create();
+            restarted.registerObserver(obs);
+            restarted.setCheckpointPersistence(saved.last(), saver);
+            answer(((address, address + {"id": 2}, address + {"id": 3}, address + {"id": 4}),));
+            restarted.look();
+            assertEq(count + added, obs.records.size());
+            assertEq(changes ? 1 : 4, obs.records.last().id);
+
+            # another store is chosen: its addresses are learned and not reported
+            BigCommerceRestClient::BigCommerceRestClientIo other_rest({
+                "url": server.url,
+                "store_hash": "live1",
+                "token": "test-token",
+            });
+            string other_request = "GET /stores/live1/v3/customers/addresses";
+            code other_answer = sub (list<auto> addresses) {
+                server.handler.setAnswer(other_request, {"data": addresses, "meta": {"pagination": {
+                    "total": addresses.size(),
+                    "total_pages": 1,
+                }}});
+            };
+            code create_other = object sub () {
+                return changes
+                    ? new LookBigCommerceWatchUpdatedCustomerAddressDataProvider(other_rest)
+                    : new LookBigCommerceWatchNewCustomerAddressDataProvider(other_rest);
+            };
+            object other = create_other();
+            other.registerObserver(obs);
+            other.setCheckpointPersistence(saved.last(), saver);
+            other_answer((address + {"id": 101}, address + {"id": 102}));
+            other.look();
+            assertEq(count + added, obs.records.size(), "the addresses of another store are not new");
+            other_answer((address + {"id": 101}, address + {"id": 102}, address + {"id": 103}));
+            other.look();
+            assertEq(changes ? 1 : 103, obs.records.last().id);
+
+            # a restart with the same store goes on
+            other = create_other();
+            other.registerObserver(obs);
+            other.setCheckpointPersistence(saved.last(), saver);
+            other_answer((address + {"id": 101}, address + {"id": 102}, address + {"id": 103},
+                address + {"id": 104}));
+            other.look();
+            assertEq(count + 3 * added, obs.records.size());
+            assertEq(changes ? 1 : 104, obs.records.last().id);
+
+            # the service returns an empty list by mistake
+            list<auto> forty = map address + {"id": $1}, xrange(1, 41);
+            watch = create();
+            WatchObserver empty_obs();
+            watch.registerObserver(empty_obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            server.handler.setAnswer(Request + "?id:in=" + (foldl $1 + "," + $2, (map string($1), xrange(1, 41))),
+                {"data": forty});
+            foreach list<auto> addresses in ((forty, (), forty)) {
+                answer((addresses,));
+                watch.look();
+            }
+            assertEq((), empty_obs.records, "no address is new after an empty list");
+            assertEq(40, saved.last().undated_ids.size());
+            answer((forty + (address + {"id": 41},),));
+            watch.look();
+            watch.look();
+            assertEq(changes ? () : (41,), (map $1.id, empty_obs.records));
+
+            # more addresses than can be remembered
+            answer(((address,),), 10001);
+            assertThrows("WATCH-LIST-ERROR", "up to 10000 addresses", \restarted.look());
+        }
     }
 }

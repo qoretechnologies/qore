@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore PerplexityDataProvider module definition
 
-/** PerplexityDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
+/* PerplexityDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -111,7 +111,7 @@ public class PerplexityDataProviderCommon inherits DataProvider::AbstractDataPro
                 }
                 return rest.restDoRequest(method, path, body, hdr);
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(method, ex, \retries)) {
                     continue;
                 }
                 rethrow ex.err, sprintf("%s (HTTP response code: %y)", ex.desc,
@@ -121,8 +121,9 @@ public class PerplexityDataProviderCommon inherits DataProvider::AbstractDataPro
     }
 
     #! Returns True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
+    private bool retry(string method, hash<ExceptionInfo> ex, reference<int> retries) {
+        if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                && RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             if (++retries == MaxIoRetries) {
                 LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;

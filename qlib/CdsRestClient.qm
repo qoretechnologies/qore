@@ -36,12 +36,13 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
+%requires HttpUtil >= 1.7
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo >= 1.3
 %requires(reexport) ConnectionProvider >= 3.19
 
 module CdsRestClient {
-    version = "2.6";
+    version = "2.7";
     desc = "user module for calling Microsoft Dynamics 365 Common Data Service REST services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -146,6 +147,12 @@ printf("%Y\n", ans.body);
     does to any URL that the user gives.
 
     @section cdsrestclientrelnotes Release Notes
+
+    @subsection cdsrestclientv2_7 CdsRestClient v2.7
+    - an error that the server reports with a text that has not the form of an error code raises
+      \c CDS-REST-RESPONSE-ERROR with that text in the description; see
+      @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10238">issue 10238</a>)
 
     @subsection cdsrestclientv2_6 CdsRestClient v2.6
     - instance URLs in log messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
@@ -459,8 +466,10 @@ public class CdsRestClientBase {
     /** @param ex the exception raised for the error response
         @param body the decoded response body
 
-        @throw <error code> the CDS error code, with the error message as the description and the error hash from
-        the server plus a \c decoded_body argument with the decoded response body as the argument
+        @throw <error code> the CDS error code, or \c CDS-REST-RESPONSE-ERROR if the server's text has not the form of
+        a code (\c Service in @ref HttpUtil::RemoteErrorCodeForm "RemoteErrorCodeForm"), with the error message
+        as the description and the error hash from the server plus a \c decoded_body argument with the decoded response
+        body as the argument
 
         @since CdsRestClient 2.2
     */
@@ -471,7 +480,9 @@ public class CdsRestClientBase {
             hash<auto> error = body.error;
             string errcode = remove error."code";
             string msg = remove error.message;
-            throw errcode, msg, error + (ex.arg.typeCode() == NT_HASH ? ex.arg : {}) + {"decoded_body": body};
+            hash<RemoteErrorInfo> info = http_get_remote_error(errcode, msg, RemoteErrorCodeForm::Service);
+            throw info.code ?? "CDS-REST-RESPONSE-ERROR", info.desc, error
+                + (ex.arg.typeCode() == NT_HASH ? ex.arg : {}) + {"decoded_body": body};
         }
     }
 

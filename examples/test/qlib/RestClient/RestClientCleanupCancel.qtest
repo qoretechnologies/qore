@@ -95,6 +95,24 @@ class LockClient inherits RestClient {
     }
 }
 
+#! a client whose login changes the connection path and then stops until the host releases it
+class PathClient inherits RestClient {
+    public {
+        Counter entered(1);
+        Counter release(1);
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        setConnectionPath("/login");
+        entered.dec();
+        release.waitForZero();
+        RestClient::setOAuth2LoginInfo(h);
+    }
+}
+
 public class RestClientCleanupCancelTest inherits QUnit::Test {
     private {
         const Spec = '{"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}}';
@@ -115,7 +133,8 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
         foreach string how in (("derived URL", "URL derived from a server-given URL", "server-given URL")) {
             addTestCase(sprintf("a cancelled token request ends while a %s is set", how), \originLockTest(), how);
         }
-        addTestCase("a validator set while a token request runs keeps its place", \validatorChangeTest());
+        addTestCase("a validator set while a token request runs", \validatorChangeTest());
+        addTestCase("a login that changed the connection path and is cancelled", \pathTest());
         set_return_value(main());
     }
 
@@ -154,9 +173,8 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
         return srv;
     }
 
-    #! an OAuth2 token request of the client, cancelled while it waits for the response of the token endpoint, gives
-    #! the client back the state that it changed for the request, and the next cancellation point raises the
-    #! cancellation
+    #! an OAuth2 token request of the client, cancelled while it waits for the response of the token endpoint, leaves
+    #! the client with its state, and the next cancellation point raises the cancellation
     tokenRequestTest() {
         Socket srv = listener();
         string url = "http://127.0.0.1:" + srv.getSocketInfo().port;
@@ -166,10 +184,10 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
             "oauth2_grant_type": "client_credentials",
             "oauth2_client_id": "id",
             "oauth2_client_secret": "secret",
-            # on the client's origin with a URL of its own: the client's URL changes during the token request
+            # on the client's origin with a URL of its own: the request does not change the URL of the client
             "oauth2_token_url": url + "/token",
             "validator": v,
-            # the base path that the client gives its validator, which the token request takes out with it
+            # the base path that the client gives its validator
             "swagger_base_path": "/base",
         }, True);
         rc.setMaxRedirects(3);
@@ -196,14 +214,11 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
         assertEq(0, done.waitForZero(Bound), "the request ends");
         assertEq("THREAD-CANCELLED", err.err, "the request is cancelled: " + errs(err).join("; "));
         assertNRegex("SANDBOX|mutex|Gate", errs(err).join("; "), "no error of the restore");
-        assertTrue(rc.getValidator() === v, "the validator gets back its place");
-        assertEq(NOTHING, held(rc, "RestClient::RestClient", "token_validator"), "the swap is cleared");
+        assertTrue(rc.getValidator() === v, "the validator");
         assertEq(base_path, held(rc, "RestClient::RestClient", "validator_base_path"),
-            "the base path of the validator is restored");
-        assertEq(NOTHING, held(rc, "RestClient::RestClient", "token_validator_base_path"),
-            "the base path of the swapped-out validator is cleared");
-        assertEq(orig_url, rc.getURL(), "the URL is restored");
-        assertEq(path, rc.getConnectionPath(), "the connection path is restored");
+            "the base path of the validator");
+        assertEq(orig_url, rc.getURL(), "the URL");
+        assertEq(path, rc.getConnectionPath(), "the connection path");
         assertEq(3, rc.getMaxRedirects(), "the redirect limit is restored");
         Gate g = held(rc, "RestClient::RestClient", "token_request_gate");
         assertEq(0, g.numInside(), "the lock of the token requests is left");
@@ -295,9 +310,8 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
     }
 
     #! the end of a token request of the host, cancelled while another thread points the client at a derived URL or
-    #! at a URL that a server gave it and stops in the setURL() of a subclass: the end of the request, which restores
-    #! the URL with thread cancellation deferred, waits for no lock that that thread holds, and the thread of the
-    #! request ends (qore#9623)
+    #! at a URL that a server gave it and stops in the setURL() of a subclass: the end of the request waits for no lock
+    #! that that thread holds, and the thread of the request ends (qore#9623)
     originLockTest(string how) {
         Socket srv = listener();
         string url = "http://127.0.0.1:" + srv.getSocketInfo().port;
@@ -308,7 +322,7 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
             "oauth2_grant_type": "client_credentials",
             "oauth2_client_id": "id",
             "oauth2_client_secret": "secret",
-            # on the origin of the client's URL: the client's URL changes during the token request
+            # on the origin of the client's URL
             "oauth2_token_url": url + "/token",
         });
         if (given_start) {
@@ -328,7 +342,6 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
             done.waitForZero(Bound);
         }
         int tid = run(sub () { rc.getNewToken(); }, done, \err);
-        # the request has set the URL of the token endpoint
         *Socket s = srv.accept(Bound);
         assertTrue(exists s, how + ": the token request");
         on_exit s.close();
@@ -343,7 +356,7 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
             }
         }, pdone, \perr);
         assertEq(0, rc.entered.waitForZero(Bound), how + ": the setURL() of the subclass runs");
-        # the token request fails, and its end restores the URL while the other thread is in setURL()
+        # the token request fails while the other thread is in setURL()
         s.close();
         cancel_thread(tid);
         bool ended = !done.waitForZero(StopBound);
@@ -359,8 +372,44 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
         assertEq(NOTHING, perr, how + ": the URL is set: " + errs(perr).join("; "));
     }
 
-    #! a validator that the host sets while a token request runs keeps its place after the request: the request gives
-    #! the validator that it swapped out back its place only if the placeholder still holds it
+    #! the connection path that the code of a login set is taken back when the thread is cancelled after that
+    pathTest() {
+        Socket srv = listener();
+        string url = "http://127.0.0.1:" + srv.getSocketInfo().port;
+        PathClient rc({
+            "url": url + "/base",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/token",
+        });
+        *string path = rc.getConnectionPath();
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        on_exit {
+            if (rc.release.getCount()) {
+                rc.release.dec();
+            }
+            done.waitForZero(Bound);
+        }
+        int tid = run(sub () { rc.getNewToken(); }, done, \err);
+        *Socket s = srv.accept(Bound);
+        assertTrue(exists s, "the token request");
+        on_exit s.close();
+        hash<auto> hdr = s.readHTTPHeader(Bound);
+        s.recv(hdr."content-length".toInt(), Bound);
+        s.send("HTTP/1.1 200 OK\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 34\r\n\r\n"
+            "access_token=new&token_type=Bearer");
+        assertEq(0, rc.entered.waitForZero(Bound), "the login has changed the connection path");
+        assertEq("/login", rc.getConnectionPath());
+        cancel_thread(tid);
+        assertEq(0, done.waitForZero(Bound), "the request ends");
+        assertEq("THREAD-CANCELLED", err.err, "the request is cancelled: " + errs(err).join("; "));
+        assertEq(path, rc.getConnectionPath(), "the connection path is restored");
+    }
+
+    #! a token request does not use the validator of the client: it keeps its place, and so does one that the host sets
+    #! while the request runs
     validatorChangeTest() {
         Socket srv = listener();
         string url = "http://127.0.0.1:" + srv.getSocketInfo().port;
@@ -381,7 +430,7 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
         assertTrue(exists s, "the token request");
         on_exit s.close();
         s.readHTTPHeader(Bound);
-        assertTrue(rc.getValidator() !== v, "the token request swaps the validator out");
+        assertTrue(rc.getValidator() === v, "the client has its validator during the token request");
         AbstractRestSchemaValidator v2 = OpenApi3Loader::fromString(Spec, True);
         rc.setValidator(v2);
         # the token request fails
@@ -389,7 +438,6 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
         assertEq(0, done.waitForZero(Bound), "the token request ends");
         assertTrue(exists err, "the token request fails");
         assertTrue(rc.getValidator() === v2, "the validator set during the request keeps its place");
-        assertEq(NOTHING, held(rc, "RestClient::RestClient", "token_validator"), "the swap is cleared");
     }
 
 }

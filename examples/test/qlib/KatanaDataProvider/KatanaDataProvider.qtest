@@ -29,6 +29,7 @@
 %requires Util
 %requires QUnit
 %requires ../../ProviderExampleServer.qm
+%requires ../../TestConnectionCount.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -36,6 +37,9 @@
 %requires RestClient
 %requires RestClientIo
 %requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires reflection
 
 %requires json
 
@@ -43,6 +47,239 @@
 %requires KatanaDataProvider
 
 %exec-class KatanaDataProviderTest
+
+#! A local service that answers lists as documented (see testRequestTimes())
+/** The minimum times include the given time, a time without a zone is in UTC, the newest records come first, and a page
+    has at most 250 records (developer.katanamrp.com/reference/list-all-sales-orders, read on 2026-12-29)
+*/
+class LocalKatanaHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the records, from the oldest to the newest
+        list<hash<auto>> records = ();
+        #! the parameters of the requests
+        list<hash<auto>> requests = ();
+        #! the page that is refused, if any
+        *int refused;
+        #! a record that is added after the first page was read, if any
+        *hash<auto> arrival;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> params = parse_uri_query(hdr.path).params ?? {};
+        push requests, params;
+        if (refused && params.page == refused.toString()) {
+            return <HttpResponseInfo>{"code": 400, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"};
+        }
+        TimeZone utc("UTC");
+        list<hash<auto>> found = records;
+        foreach string field in (("created_at", "updated_at")) {
+            if (*string min = params{field + "_min"}) {
+                date bound = utc.date(min);
+                found = select found, utc.date($1{field}) >= bound;
+            }
+        }
+        found = reverse(found);
+        int limit = min(int(params.limit ?? 50), 250);
+        int start = (int(params.page ?? 1) - 1) * limit;
+        if (arrival && !start) {
+            on_exit {
+                push records, arrival;
+                delete arrival;
+            }
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"data": found.size() > start ? found[start..(start + limit - 1)] : ()}),
+        };
+    }
+}
+
+#! Collects the records that a watch reports
+class WatchObserver inherits Observer {
+    public {
+        list<auto> records = ();
+
+        #! the ID of a record that cannot be handled
+        *int refused;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (data_.id == refused) {
+            throw "TEST-ERROR", "refused";
+        }
+        push records, data_;
+    }
+}
+
+#! A list of the service: changed records at or after a date, newest record first, in pages
+class KatanaList {
+    public {
+        #! the records, oldest first
+        list<hash<auto>> records = ();
+
+        #! the parameters of all requests
+        list<hash<auto>> requests = ();
+
+        #! the page that cannot be read
+        *int failing_page;
+
+        #! the time that has passed for the watch
+        date passed = 0s;
+
+        #! the position of the record that is deleted after the first page was read
+        *int deleted;
+
+        #! the time of the last request for a first page
+        *date first_request;
+
+        #! the time that the watch takes for the start of its look
+        *date look;
+    }
+
+    #! Returns one page
+    list<auto> get(hash<auto> params) {
+        push requests, params;
+        int page = params.page ?? 1;
+        if (page == 1) {
+            first_request = now_us();
+        }
+        if (page == failing_page) {
+            throw "TEST-ERROR", "page " + page;
+        }
+        date since = date(params.updated_at_min);
+        list<auto> rv = select reverse(records), date($1.updated_at) >= since;
+        # deleted records are in the list only if they are asked for
+        if (params.include_deleted != "true") {
+            rv = select rv, !$1.deleted_at.val();
+        }
+        if (exists deleted) {
+            int pos = remove deleted;
+            records[pos].deleted_at = records[pos].updated_at;
+        }
+        int start = (page - 1) * params.limit;
+        return start < rv.size() ? rv[start..(start + params.limit - 1)] : ();
+    }
+
+    #! Adds records that changed ten seconds after each other
+    add(int first_id, int count, date changed) {
+        for (int i = 0; i < count; ++i) {
+            push records, {
+                "id": first_id + i,
+                "updated_at": (changed + seconds(i * 10)).format("YYYY-MM-DDTHH:mm:SSZ"),
+            };
+        }
+    }
+
+    #! Returns the requests since the last call
+    list<hash<auto>> takeRequests() {
+        on_exit requests = ();
+        return requests;
+    }
+}
+
+#! Watches deleted purchase orders one look at a time
+class LookKatanaWatchPurchaseOrderDeletedDataProvider inherits
+        KatanaDataProvider::KatanaWatchPurchaseOrderDeletedDataProvider {
+    private {
+        KatanaList service;
+    }
+
+    constructor(KatanaList service) : KatanaWatchPurchaseOrderDeletedDataProvider() {
+        self.service = service;
+    }
+
+    list<auto> doGetList(string path, *hash<auto> params) {
+        return service.get(params);
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        service.look = start;
+        return KatanaWatchPurchaseOrderDeletedDataProvider::isOlderThanLook(record, start + service.passed);
+    }
+}
+
+#! Watches deleted purchase-order rows one look at a time
+class LookKatanaWatchPurchaseOrderRowDeletedDataProvider inherits
+        KatanaDataProvider::KatanaWatchPurchaseOrderRowDeletedDataProvider {
+    private {
+        KatanaList service;
+    }
+
+    constructor(KatanaList service) : KatanaWatchPurchaseOrderRowDeletedDataProvider() {
+        self.service = service;
+    }
+
+    list<auto> doGetList(string path, *hash<auto> params) {
+        return service.get(params);
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        service.look = start;
+        return KatanaWatchPurchaseOrderRowDeletedDataProvider::isOlderThanLook(record, start + service.passed);
+    }
+}
+
+#! Watches received purchase-order rows one look at a time
+class LookKatanaWatchPurchaseOrderRowReceivedDataProvider inherits
+        KatanaDataProvider::KatanaWatchPurchaseOrderRowReceivedDataProvider {
+    private {
+        KatanaList service;
+    }
+
+    constructor(KatanaList service) : KatanaWatchPurchaseOrderRowReceivedDataProvider() {
+        self.service = service;
+    }
+
+    list<auto> doGetList(string path, *hash<auto> params) {
+        return service.get(params);
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        service.look = start;
+        return KatanaWatchPurchaseOrderRowReceivedDataProvider::isOlderThanLook(record, start + service.passed);
+    }
+}
+
+#! Watches deleted sales orders one look at a time
+class LookKatanaWatchSalesOrderDeletedDataProvider inherits
+        KatanaDataProvider::KatanaWatchSalesOrderDeletedDataProvider {
+    private {
+        KatanaList service;
+    }
+
+    constructor(KatanaList service) : KatanaWatchSalesOrderDeletedDataProvider() {
+        self.service = service;
+    }
+
+    list<auto> doGetList(string path, *hash<auto> params) {
+        return service.get(params);
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        service.look = start;
+        return KatanaWatchSalesOrderDeletedDataProvider::isOlderThanLook(record, start + service.passed);
+    }
+}
 
 public class KatanaDataProviderTest inherits QUnit::Test {
     private {
@@ -111,6 +348,10 @@ public class KatanaDataProviderTest inherits QUnit::Test {
         addTestCase("child map structure", \testChildMapStructure());
         addTestCase("events container", \testEventsContainer());
         addTestCase("example event data", \testExampleEventData());
+        addTestCase("times in requests", \testRequestTimes());
+        addTestCase("dates are sent in UTC", \testUtcDates());
+        addTestCase("the texts of events and dates", \testEventAndDateTexts());
+        addTestCase("watch deleted and received tests", \testWatchDeletedAndReceived());
 
         # Integration tests (require -c <connection> or -k <apikey>)
         addTestCase("integration: ping", \testPing());
@@ -245,7 +486,7 @@ public class KatanaDataProviderTest inherits QUnit::Test {
             }
         }
 
-        # Native webhook events
+        # Events of orders
         assertTrue(event_actions{KatanaDataProvider::EVENT_SO_CREATED},
             "EVENT_SO_CREATED registered");
         assertTrue(event_actions{KatanaDataProvider::EVENT_PO_CREATED},
@@ -358,6 +599,77 @@ public class KatanaDataProviderTest inherits QUnit::Test {
     }
 
     #! Walks every watch provider and verifies its example event data is well-formed
+    #! Every event, search and request sends its times in UTC, and the events read all pages
+    testRequestTimes() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        LocalKatanaHandler handler();
+        server.setDefaultHandler("katana", handler);
+        RestClientIo::RestClientIo rest = new KatanaRestClient::KatanaRestClientIo({
+            "url": "http://127.0.0.1:" + port, "apikey": "x"});
+
+        # one record before the start, one at the start, and 250 later ones
+        date start = 2026-01-02T12:00:00Z;
+        for (int i = 0; i < 252; ++i) {
+            string time = gmtime(start + seconds(i - 1)).format("YYYY-MM-DDTHH:mm:SS.000") + "Z";
+            push handler.records, {"id": i, "created_at": time, "updated_at": time, "deleted_at": time,
+                "received_date": time};
+        }
+        # the same time in time zones east and west of UTC
+        list<date> starts = (2026-01-02T14:00:00+02:00, 2026-01-02T07:00:00-05:00);
+        assertEq(30, KatanaEventsDataProvider::ChildMap.size());
+        list<hash<auto>> records = handler.records;
+        foreach hash<auto> i in (KatanaEventsDataProvider::ChildMap.pairIterator()) {
+            # a row that was deleted is not reported as received
+            handler.records = i.key == "purchase-order-row-received" ? (map $1 - "deleted_at", records) : records;
+            foreach date start_date in (starts) {
+                handler.requests = ();
+                object event = i.value.newObject(rest, {"start_date": start_date});
+                NormalMethod fetch = cast<NormalMethod>(Class::getClass(event).findMethod("fetchWatchItems").method);
+                # nothing of a list that cannot be read to its end is reported, so the position does not move
+                handler.refused = 2;
+                assertEq((), fetch.call(event), sprintf("%s: the second page is refused", i.key));
+                delete handler.refused;
+                handler.requests = ();
+                auto items = fetch.call(event);
+                list<int> ids = map int($1.id), items;
+                assertEq({"count": 251, "first": 1, "last": 251},
+                    {"count": ids.size(), "first": min(ids), "last": max(ids)},
+                    sprintf("%s: the records from %y on", i.key, start_date));
+                assertEq(("2026-01-02T12:00:00Z", "2026-01-02T12:00:00Z"),
+                    (map $1.created_at_min ?? $1.updated_at_min, handler.requests),
+                    sprintf("%s: the time of the requests from %y on", i.key, start_date));
+            }
+        }
+
+        # a record that is added while the pages are read moves the last one of the first page to the second page
+        {
+            object event = KatanaEventsDataProvider::ChildMap."sales-order-created".newObject(rest,
+                {"start_date": start});
+            NormalMethod fetch = cast<NormalMethod>(Class::getClass(event).findMethod("fetchWatchItems").method);
+            handler.arrival = {"id": 252, "created_at": "2026-01-02T13:00:00.000Z"};
+            handler.requests = ();
+            list<int> ids = map int($1.id), fetch.call(event);
+            assertEq(2, handler.requests.size());
+            assertEq({"count": 251, "first": 1, "last": 251},
+                {"count": ids.size(), "first": min(ids), "last": max(ids)}, "each record once");
+            assertEq(252, max(map int($1.id), fetch.call(event)), "the added record is in the next list");
+            pop handler.records;
+        }
+
+        # a search, and a request with a date in its body
+        KatanaDataProvider::KatanaDataProvider provider(rest);
+        foreach date start_date in (starts) {
+            handler.requests = ();
+            assertEq(251, (map $1.id, provider.getChildProvider("sales-orders").searchRecords(NOTHING,
+                {"created_at_min": start_date})).size());
+            assertEq("2026-01-02T12:00:00Z", handler.requests[0].created_at_min);
+            assertEq({"a": ({"b": "2026-01-02T12:00:00Z"},)},
+                KatanaDataProviderBase::serializeDates({"a": ({"b": start_date},)}));
+        }
+    }
+
     testExampleEventData() {
         ProviderExampleServer::ProviderExampleServer server();
         on_exit server.stop();
@@ -384,6 +696,245 @@ public class KatanaDataProviderTest inherits QUnit::Test {
         }
         assertGt(0, checked, "checked at least one event example");
         assertTrue(server.received());
+    }
+
+    #! A date is converted before it is marked as UTC
+    testUtcDates() {
+        # the same time written in three time zones
+        foreach date d in ((2026-07-01T10:30:15Z, 2026-07-01T12:30:15+02:00, 2026-06-30T23:30:15-11:00)) {
+            assertEq("2026-07-01T10:30:15Z", KatanaDataProvider::KatanaDataProviderBase::formatUtcIso8601(d),
+                d.format("Z"));
+        }
+        # in a request body and in search options
+        assertEq({"rows": ({"delivery_date": "2026-07-01T10:30:15Z"},)},
+            KatanaDataProvider::KatanaDataProviderBase::serializeDates({
+                "rows": ({"delivery_date": 2026-07-01T12:30:15+02:00},),
+            }));
+        assertEq({"updated_at_min": "2026-07-01T10:30:15Z"},
+            KatanaDataProvider::KatanaDataProviderBase::buildListParams({
+                "updated_at_min": 2026-07-01T12:30:15+02:00,
+            }));
+    }
+
+    #! The texts say what the events and the dates do
+    testEventAndDateTexts() {
+        checkJson();
+        # every event polls Katana; none of them registers a webhook
+        list<hash<auto>> actions = DataProviderActionCatalog::getActions("Katana");
+        list<hash<auto>> events = select actions, $1.action_code == DPAT_EVENT;
+        assertEq(30, events.size());
+        foreach hash<auto> event in (events) {
+            assertRegex("\\(via polling\\)", event.desc, event.action);
+            assertNRegex("(?i)webhook", event.desc, event.action);
+        }
+        hash<auto> app = DataProviderActionCatalog::getAppEx("Katana");
+        assertRegex("event triggers, which ask Katana for changes every 120 seconds by default", app.desc);
+
+        # the dates of searches
+        int checked = 0;
+        foreach hash<auto> action in (actions) {
+            foreach string name in (("created_at_min", "created_at_max", "updated_at_min", "updated_at_max")) {
+                *hash<auto> option = action.options{name};
+                if (!option) {
+                    continue;
+                }
+                ++checked;
+                string msg = action.action + ": " + name;
+                assertNRegex("UTC", option.short_desc, msg);
+                assertNRegex("UTC", option.desc, msg);
+                assertRegex("a time without a time zone is in the server's time zone$", option.desc, msg);
+            }
+        }
+        assertEq(72, checked);
+        foreach string name in (("created_at_min", "created_at_max", "updated_at_min", "updated_at_max")) {
+            hash<auto> option = KatanaDataProvider::KatanaDataProviderBase::CommonSearchOptions{name};
+            assertNRegex("UTC", option.short_desc, name);
+            assertRegex("a time without a time zone is in the server's time zone$", option.desc, name);
+            # this is what is sent to Katana
+            foreach hash<auto> i in (({
+                "2026-07-01T10:30:15": gmtime(2026-07-01T10:30:15).format("YYYY-MM-DDTHH:mm:SS") + "Z",
+                "2026-07-01T10:30:15Z": "2026-07-01T10:30:15Z",
+                "2026-07-01T10:30:15-05:00": "2026-07-01T15:30:15Z",
+            }).pairIterator()) {
+                assertEq({name: i.value}, KatanaDataProvider::KatanaDataProviderBase::buildListParams({
+                    name: option.type[0].acceptsValue(i.key),
+                }), name);
+            }
+        }
+    }
+
+    #! Events whose list also has the records that changed for another reason
+    testWatchDeletedAndReceived() {
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+        # a checkpoint of an earlier version
+        const hash<auto> OldCheckpoint = {
+            "version": 1,
+            "last_check": 2026-04-01T10:00:00Z,
+            "last_ids": ("1",),
+        };
+        hash<string, code> watches = {
+            "purchase order deleted": object sub (KatanaList service) {
+                return new LookKatanaWatchPurchaseOrderDeletedDataProvider(service);
+            },
+            "purchase order row deleted": object sub (KatanaList service) {
+                return new LookKatanaWatchPurchaseOrderRowDeletedDataProvider(service);
+            },
+            "purchase order row received": object sub (KatanaList service) {
+                return new LookKatanaWatchPurchaseOrderRowReceivedDataProvider(service);
+            },
+            "sales order deleted": object sub (KatanaList service) {
+                return new LookKatanaWatchSalesOrderDeletedDataProvider(service);
+            },
+        };
+
+        foreach hash<auto> i in (watches.pairIterator()) {
+            string field = i.key =~ /received/ ? "received_date" : "deleted_at";
+            KatanaList service();
+            object watch = i.value(service);
+            WatchObserver obs();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(OldCheckpoint, saver);
+            saved = ();
+
+            # the event is the oldest of 600 changes, so it is on the third page
+            service.add(100, 600, 2026-04-01T11:00:00Z);
+            service.records[0]{field} = service.records[0].updated_at;
+
+            # a page that cannot be read: nothing is reported, and the position stays
+            service.failing_page = 3;
+            watch.look();
+            assertEq((), obs.records, i.key);
+            assertEq((), saved, i.key);
+            service.failing_page = NOTHING;
+            service.takeRequests();
+
+            watch.look();
+            assertEq((100,), (map $1.id, obs.records), i.key);
+            assertEq((1, 2, 3), (map $1.page, service.takeRequests()), i.key);
+            # what comes while the pages are read is newer than the look
+            assertTrue(service.look <= service.first_request, i.key + ": the look starts before the first request");
+
+            # the next look starts at the newest change, although it was not reported
+            watch.look();
+            list<hash<auto>> requests = service.takeRequests();
+            assertEq(1, requests.size(), i.key);
+            assertEq(2026-04-01T12:39:50Z - 5m, date(requests[0].updated_at_min), i.key);
+            assertEq(1, obs.records.size(), i.key);
+
+            # changes without the event move the position, too, and it is stored
+            int count = saved.size();
+            service.add(1000, 300, 2026-04-02T11:00:00Z);
+            watch.look();
+            assertEq(1, obs.records.size(), i.key);
+            assertEq(count + 1, saved.size(), i.key);
+            service.takeRequests();
+            # without a change nothing is stored
+            watch.look();
+            assertEq(count + 1, saved.size(), i.key);
+            assertEq(1, service.takeRequests().size(), i.key);
+
+            # after a restart it goes on there, and nothing is reported again
+            object restarted = i.value(service);
+            WatchObserver obs2();
+            restarted.registerObserver(obs2);
+            restarted.setCheckpointPersistence(saved.last(), saver);
+            restarted.look();
+            assertEq((), obs2.records, i.key);
+            requests = service.takeRequests();
+            assertEq(1, requests.size(), i.key);
+            assertEq(2026-04-02T11:49:50Z - 5m, date(requests[0].updated_at_min), i.key);
+
+            # an event that cannot be handled is reported by the next look, also if newer changes were listed
+            service.add(2000, 300, 2026-04-03T11:00:00Z);
+            service.records[service.records.size() - 300]{field} = "2026-04-03T11:00:00Z";
+            obs2.refused = 2000;
+            restarted.look();
+            assertEq((), obs2.records, i.key);
+            obs2.refused = NOTHING;
+            restarted.look();
+            assertEq((2000,), (map $1.id, obs2.records), i.key);
+
+            # an event comes after its page was read, and a moment later one that is on a later page
+            KatanaList busy();
+            object watch3 = i.value(busy);
+            WatchObserver obs3();
+            watch3.registerObserver(obs3);
+            watch3.setCheckpointPersistence(OldCheckpoint, saver);
+            date moment = now_us();
+            busy.add(10, 1, moment - 2m);
+            busy.add(12, 1, moment);
+            map busy.records[$1]{field} = busy.records[$1].updated_at, (0, 1);
+            watch3.look();
+            assertEq((10,), (map $1.id, obs3.records), i.key + ": the newer one waits for the next look");
+            busy.add(11, 1, moment - 1s);
+            busy.records[2]{field} = busy.records[2].updated_at;
+            busy.passed = 2m;
+            watch3.look();
+            assertEq((10, 11, 12), (map $1.id, obs3.records), i.key + ": none is lost");
+
+            # a change has a date in the future: the next look does not start later than this one did
+            KatanaList ahead();
+            object watch5 = i.value(ahead);
+            watch5.registerObserver(new WatchObserver());
+            watch5.setCheckpointPersistence(OldCheckpoint, saver);
+            ahead.add(40, 300, now_us() - 1D);
+            ahead.records[299].updated_at = (now_us() + 1D).format("YYYY-MM-DDTHH:mm:SSZ");
+            date before = now_us();
+            watch5.look();
+            date after = now_us();
+            ahead.takeRequests();
+            watch5.look();
+            date next = date(ahead.takeRequests()[0].updated_at_min);
+            # the time is sent in seconds
+            assertTrue(next >= before - 5m - 1s && next <= after - 5m, sprintf("%s: %y", i.key, next));
+
+            # one page is enough for the example
+            KatanaList recent();
+            recent.add(1, 600, now_us() - 1D);
+            map recent.records[$1]{field} = recent.records[$1].updated_at, xrange(600);
+            object example = i.value(recent);
+            assertEq(600, example.getExampleEventData((keys example.getEventTypes())[0]).id, i.key);
+            assertEq(1, recent.takeRequests().size(), i.key);
+
+            # an event of an earlier changed record that does not count as a change: a list of one page goes on
+            # from the last event
+            KatanaList quiet();
+            object watch4 = i.value(quiet);
+            WatchObserver obs4();
+            watch4.registerObserver(obs4);
+            watch4.setCheckpointPersistence(OldCheckpoint, saver);
+            quiet.add(30, 1, 2026-04-01T11:00:00Z);
+            quiet.add(31, 1, 2026-04-02T11:00:00Z);
+            watch4.look();
+            assertEq((), obs4.records, i.key);
+            quiet.records[0]{field} = "2026-04-03T11:00:00Z";
+            watch4.look();
+            assertEq((30,), (map $1.id, obs4.records), i.key);
+        }
+
+        # a received row is deleted while the pages are read: the later ones do not move to the page before
+        KatanaList service();
+        LookKatanaWatchPurchaseOrderRowReceivedDataProvider watch(service);
+        WatchObserver obs();
+        watch.registerObserver(obs);
+        watch.setCheckpointPersistence(OldCheckpoint, saver);
+        service.add(100, 300, 2026-04-01T11:00:00Z);
+        map service.records[$1].received_date = service.records[$1].updated_at, xrange(300);
+        service.deleted = 299;
+        watch.look();
+        assertEq(300, obs.records.size());
+        hash<string, bool> ids = map {$1.id: True}, obs.records;
+        assertEq(300, ids.size());
+        # a deleted row is not reported as received
+        service.add(500, 2, 2026-04-02T11:00:00Z);
+        map service.records[$1].received_date = service.records[$1].updated_at, (300, 301);
+        service.records[300].deleted_at = service.records[300].updated_at;
+        watch.look();
+        assertEq(301, obs.records.size());
+        assertEq(501, obs.records.last().id);
     }
 
     ########################################################################

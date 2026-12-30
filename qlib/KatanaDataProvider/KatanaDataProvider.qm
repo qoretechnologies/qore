@@ -27,15 +27,15 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) KatanaRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 
 module KatanaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.5";
     desc = "User module providing a data provider API for Katana MRP";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -54,8 +54,9 @@ module KatanaDataProvider {
                 "platform. This integration provides full CRUD operations for products, "
                 "materials, variants, manufacturing orders, sales orders, purchase orders, "
                 "customers, suppliers, locations, stock adjustments, tax rates, and webhooks, "
-                "plus inventory visibility, batch stock tracking, and native webhook and "
-                "polling event triggers.",
+                "plus inventory visibility, batch stock tracking, and event "
+                "triggers, which ask Katana for changes every "
+                + DefaultPollInterval + " seconds by default.",
             "scheme": "katanarest",
             "processing": <DataProviderProcessingInfo>{
                 "locality": "external",
@@ -1895,7 +1896,7 @@ module KatanaDataProvider {
                 KatanaDeleteWebhookRequestDataType::Fields),
         };
 
-        # ========== EVENT TRIGGERS (NATIVE WEBHOOKS) ==========
+        # ========== EVENT TRIGGERS (POLLING): EVENTS OF ORDERS ==========
 
         push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
@@ -1904,9 +1905,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Sales order created",
             "short_desc": "Trigger when a sales order is created",
-            "desc": "Fires when a new sales order is created in Katana (native webhook)",
+            "desc": "Fires when a new sales order is created in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SO_CREATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_SO_CREATED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -1916,9 +1920,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Sales order updated",
             "short_desc": "Trigger when a sales order is updated",
-            "desc": "Fires when a sales order is updated in Katana (native webhook)",
+            "desc": "Fires when a sales order is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SO_UPDATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_SO_UPDATED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -1928,9 +1935,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Sales order deleted",
             "short_desc": "Trigger when a sales order is deleted",
-            "desc": "Fires when a sales order is deleted in Katana (native webhook)",
+            "desc": "Fires when a sales order is deleted in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SO_DELETED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_SO_DELETED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -1940,9 +1950,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Sales order packed",
             "short_desc": "Trigger when a sales order is packed",
-            "desc": "Fires when a sales order is packed in Katana (native webhook)",
+            "desc": "Fires when a sales order is packed in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SO_PACKED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_SO_PACKED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -1952,9 +1965,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Sales order delivered",
             "short_desc": "Trigger when a sales order is delivered",
-            "desc": "Fires when a sales order is delivered in Katana (native webhook)",
+            "desc": "Fires when a sales order is delivered in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SO_DELIVERED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_SO_DELIVERED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -1964,9 +1980,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Purchase order created",
             "short_desc": "Trigger when a purchase order is created",
-            "desc": "Fires when a new purchase order is created in Katana (native webhook)",
+            "desc": "Fires when a new purchase order is created in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PO_CREATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_PO_CREATED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -1976,9 +1995,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Purchase order updated",
             "short_desc": "Trigger when a purchase order is updated",
-            "desc": "Fires when a purchase order is updated in Katana (native webhook)",
+            "desc": "Fires when a purchase order is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PO_UPDATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_PO_UPDATED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -1988,9 +2010,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Purchase order deleted",
             "short_desc": "Trigger when a purchase order is deleted",
-            "desc": "Fires when a purchase order is deleted in Katana (native webhook)",
+            "desc": "Fires when a purchase order is deleted in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PO_DELETED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_PO_DELETED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2000,9 +2025,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Purchase order partially received",
             "short_desc": "Trigger when a purchase order is partially received",
-            "desc": "Fires when a purchase order is partially received in Katana (native webhook)",
+            "desc": "Fires when a purchase order is partially received in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PO_PARTIAL,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_PO_PARTIAL},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2012,9 +2040,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Purchase order received",
             "short_desc": "Trigger when a purchase order is received",
-            "desc": "Fires when a purchase order is fully received in Katana (native webhook)",
+            "desc": "Fires when a purchase order is fully received in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PO_RECEIVED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_PO_RECEIVED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2024,9 +2055,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Purchase order row created",
             "short_desc": "Trigger when a purchase order row is created",
-            "desc": "Fires when a purchase order row is created in Katana (native webhook)",
+            "desc": "Fires when a purchase order row is created in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_POR_CREATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_POR_CREATED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2036,9 +2070,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Purchase order row updated",
             "short_desc": "Trigger when a purchase order row is updated",
-            "desc": "Fires when a purchase order row is updated in Katana (native webhook)",
+            "desc": "Fires when a purchase order row is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_POR_UPDATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_POR_UPDATED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2048,9 +2085,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Purchase order row deleted",
             "short_desc": "Trigger when a purchase order row is deleted",
-            "desc": "Fires when a purchase order row is deleted in Katana (native webhook)",
+            "desc": "Fires when a purchase order row is deleted in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_POR_DELETED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_POR_DELETED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2060,9 +2100,12 @@ module KatanaDataProvider {
             "groups": "Events",
             "display_name": "Purchase order row received",
             "short_desc": "Trigger when a purchase order row is received",
-            "desc": "Fires when a purchase order row is received in Katana (native webhook)",
+            "desc": "Fires when a purchase order row is received in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_POR_RECEIVED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_POR_RECEIVED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         # ========== EVENT TRIGGERS (POLLING) ==========
@@ -2077,6 +2120,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new product is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_PRODUCTS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_NEW_PRODUCTS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2089,6 +2135,9 @@ module KatanaDataProvider {
             "desc": "Fires when a product is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_PRODUCTS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_UPD_PRODUCTS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2101,6 +2150,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new material is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_MATERIALS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_NEW_MATERIALS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2113,6 +2165,9 @@ module KatanaDataProvider {
             "desc": "Fires when a material is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_MATERIALS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_UPD_MATERIALS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2125,6 +2180,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new manufacturing order is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_MOS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_NEW_MOS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2137,6 +2195,9 @@ module KatanaDataProvider {
             "desc": "Fires when a manufacturing order is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_MOS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_UPD_MOS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2147,9 +2208,12 @@ module KatanaDataProvider {
             "display_name": "New sales orders (polling)",
             "short_desc": "Trigger when new sales orders are created (via polling)",
             "desc": "Fires when a new sales order is detected in Katana (via polling); "
-                "complements the `sales-order-created` webhook event",
+                "complements the `sales-order-created` event",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SOS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_NEW_SOS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2160,9 +2224,12 @@ module KatanaDataProvider {
             "display_name": "Updated sales orders (polling)",
             "short_desc": "Trigger when sales orders are updated (via polling)",
             "desc": "Fires when a sales order is updated in Katana (via polling); "
-                "complements the `sales-order-updated` webhook event",
+                "complements the `sales-order-updated` event",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_SOS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_UPD_SOS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2173,9 +2240,12 @@ module KatanaDataProvider {
             "display_name": "New purchase orders (polling)",
             "short_desc": "Trigger when new purchase orders are created (via polling)",
             "desc": "Fires when a new purchase order is detected in Katana (via polling); "
-                "complements the `purchase-order-created` webhook event",
+                "complements the `purchase-order-created` event",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_POS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_NEW_POS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2186,9 +2256,12 @@ module KatanaDataProvider {
             "display_name": "Updated purchase orders (polling)",
             "short_desc": "Trigger when purchase orders are updated (via polling)",
             "desc": "Fires when a purchase order is updated in Katana (via polling); "
-                "complements the `purchase-order-updated` webhook event",
+                "complements the `purchase-order-updated` event",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_POS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_UPD_POS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2201,6 +2274,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new customer is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CUSTOMERS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_NEW_CUSTOMERS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2213,6 +2289,9 @@ module KatanaDataProvider {
             "desc": "Fires when a customer is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_CUSTOMERS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_UPD_CUSTOMERS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2225,6 +2304,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new supplier is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SUPPLIERS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_NEW_SUPPLIERS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2237,6 +2319,9 @@ module KatanaDataProvider {
             "desc": "Fires when a supplier is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_SUPPLIERS,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_UPD_SUPPLIERS},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2249,6 +2334,9 @@ module KatanaDataProvider {
             "desc": "Fires when an inventory entry's stock level changes in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_INV_UPDATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_INV_UPDATED},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -2261,6 +2349,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new stock adjustment is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_STOCK_ADJ,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                KatanaEventsDataProvider::ChildMap{EVENT_NEW_STOCK_ADJ},
+                KatanaEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -2280,6 +2371,27 @@ module KatanaDataProvider {
     All the public symbols in the module are defined in the KatanaDataProvider namespace.
 
     @section katanadataproviderrelnotes Release Notes
+
+    @subsection katanadataproviderv1_4 KatanaDataProvider v1.4
+    - the descriptions of all events say that they poll Katana, and the description of the app says how often
+    - the descriptions of the dates in searches say that a time without a time zone is in the server's time zone
+
+    @subsection katanadataproviderv1_3 KatanaDataProvider v1.3
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
+    - times are sent to the service in UTC; before, the local time was sent as UTC, so that events could miss records,
+      and searches and requests used a wrong time, unless the times were given in UTC
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the events read all pages of the new or changed records; before, they read only the first 250 records
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the triggers for deleted sales orders, deleted purchase orders, and deleted and received purchase order rows read
+      all pages of the list; before, they stopped for good after 250 other changes.  An event is reported a minute after
+      its date at the earliest.
+      A trigger goes on from its stored position, so its first look after the update can report many older records at
+      once
+    - dates are sent to Katana in UTC; before, a date of another time zone was sent without a conversion.  A date
+      without a time zone is a date of the server's time zone
 
     @subsection katanadataproviderv1_2 KatanaDataProvider v1.2
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

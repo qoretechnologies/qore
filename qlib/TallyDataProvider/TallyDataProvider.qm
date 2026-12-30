@@ -29,7 +29,7 @@
 
 %requires(reexport) DataProvider >= 3.68
 %requires(reexport) TallyRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 %try-module uuid
 %define NoUuid
@@ -38,7 +38,7 @@
 module TallyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.7";
     desc = "user module providing a data provider API for Tally.so form management services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -673,7 +673,9 @@ module TallyDataProvider {
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "Polling interval in seconds (minimum `" + MinPollInterval + "`, default `"
-                        + DefaultPollInterval + "`)",
+                        + DefaultPollInterval + "`).\n\nIf Tally saves the partial submissions of the form, each poll "
+                        "reads the submissions since the oldest open one again, for up to a week. Use a longer "
+                        "interval for a form with thousands of submissions a week.",
                 },
             },
         };
@@ -716,6 +718,19 @@ module TallyDataProvider {
     - @ref TallyDataProvider::TallyWatchFormSubmissionDataProvider "TallyWatchFormSubmissionDataProvider" - watch submissions
 
     @section tallydataproviderrelnotes Release Notes
+
+    @subsection tallydataproviderv1_7 TallyDataProvider v1.7
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
+
+    @subsection tallydataproviderv1_6 TallyDataProvider v1.6
+    - the \c payload of a block is required when a form is created or updated, as Tally documents it, and it is an
+      object; before, the form of the action did not show it, and the request was sent without it
+
+    @subsection tallydataproviderv1_5 TallyDataProvider v1.5
+    - the trigger "New form submission" also reports a submission that moved to a page that was read before, because
+      another one was deleted while more than 500 submissions were read; one from before the start of the trigger is
+      not reported
+    - a list of submissions without an end ends a poll of the trigger with an error
 
     @subsection tallydataproviderv1_4 TallyDataProvider v1.4
     - credentials in the fields of action options are declared as sensitive (see @ref dataprovider_sensitive_entries)

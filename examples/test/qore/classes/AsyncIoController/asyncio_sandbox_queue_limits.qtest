@@ -1,0 +1,555 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  Tests the limits of a sandbox for its waiting tasks and timers: SandboxManager::setAsyncQueueLimits() and
+    getAsyncQueueLimits(), the error at the limit, and that every place is given back.
+*/
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+
+%exec-class AsyncIoSandboxQueueLimitsTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! The number of threads for tasks
+const MaxThreads = 2;
+
+#! The limits of a new sandbox
+const DefaultLimit = 10000;
+
+#! The code of a sandbox: it uses only the queues that the host gives it
+const SandboxCode = "
+int sub add_timer(timeout delay, *Queue q) {
+    return AsyncIoController::addTimerDelay(delay, sub () {
+        if (q) {
+            q.push('ran');
+        }
+    });
+}
+
+nothing sub add_timer_call(code c) {
+    AsyncIoController::addTimerDelay(0s, sub () { c(); });
+}
+
+int sub add_timer_at(date when) {
+    return AsyncIoController::addTimer(when, sub () {});
+}
+
+list<int> sub add_timers(int count) {
+    list<int> ids = ();
+    for (int i = 0; i < count; ++i) {
+        ids += AsyncIoController::addTimerDelay(1h, sub () {});
+    }
+    return ids;
+}
+
+nothing sub cancel_timers(softlist<int> ids) {
+    foreach int id in (ids) {
+        AsyncIoController::cancelTimer(id);
+    }
+}
+
+nothing sub submit(Queue entered, Queue release, *Queue cancelled) {
+    AsyncIoController::submitTask(sub () {
+        entered.push('entered');
+        release.get();
+    }, sub () {
+        if (cancelled) {
+            cancelled.push('cancelled');
+        }
+    });
+}
+
+# a timer that is set again in its own code
+class Chain {
+    private {
+        Queue q;
+        int left;
+    }
+
+    constructor(Queue q, int left) {
+        self.q = q;
+        self.left = left;
+    }
+
+    next() {
+        AsyncIoController::addTimerDelay(0s, sub () { run(); });
+    }
+
+    run() {
+        if (--left > 0) {
+            next();
+            return;
+        }
+        q.push('done');
+    }
+}
+
+Chain chain;
+
+nothing sub start_chain(Queue q, int count) {
+    # the chain lives as long as the Program
+    chain = new Chain(q, count);
+    chain.next();
+}
+
+# a timer that sets two timers, of which the first still waits when the second is set
+nothing sub set_two(Queue q) {
+    AsyncIoController::addTimerDelay(0s, sub () {
+        int id = AsyncIoController::addTimerDelay(1h, sub () {});
+        string result = 'both set';
+        try {
+            AsyncIoController::addTimerDelay(1h, sub () {});
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+        AsyncIoController::cancelTimer(id);
+        q.push(result);
+    });
+}
+
+nothing sub throw_in_timer(Queue q) {
+    AsyncIoController::addTimerDelay(0s, sub () {
+        q.push('ran');
+        throw 'TIMER-ERROR', 'expected by the test';
+    });
+}
+
+nothing sub set_limits(SandboxManager sm, int max_tasks, int max_timers) {
+    sm.setAsyncQueueLimits(max_tasks, max_timers);
+}
+
+hash<auto> sub set_own_limits(int max_tasks, int max_timers) {
+    SandboxManager sm();
+    hash<auto> before = sm.getAsyncQueueLimits();
+    try {
+        sm.setAsyncQueueLimits(max_tasks, max_timers);
+    } catch (hash<ExceptionInfo> ex) {
+        return {'before': before, 'err': ex.err};
+    }
+    return {'before': before, 'after': sm.getAsyncQueueLimits()};
+}
+
+nothing sub call_it(code c) {
+    c();
+}
+";
+
+#! The code of a sandbox that makes a sandbox of its own; the latter has no Program restrictions of its own
+const CreatorCode = "
+our SandboxManager inner_sm;
+our Program inner;
+
+nothing sub create() {
+    inner_sm = new SandboxManager();
+    inner = new Program(PO_MODERN);
+    inner.setSandboxManager(inner_sm);
+    inner.parse('
+int sub add_timer() {
+    return AsyncIoController::addTimerDelay(1h, sub () {});
+}
+nothing sub cancel_timer(int id) {
+    AsyncIoController::cancelTimer(id);
+}
+', 'inner');
+}
+
+Program sub get_inner() {
+    return inner;
+}
+
+SandboxManager sub get_inner_manager() {
+    return inner_sm;
+}
+
+hash<SandboxAsyncQueueInfo> sub get_inner_info() {
+    return inner_sm.getAsyncQueueLimits();
+}
+";
+
+#! The restrictions of a Program that runs a tenant's code, which may add timers of its own here
+const Restricted = (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_THREAD_CONTROL | PO_NO_NETWORK
+        | PO_NO_DATABASE))
+    | PO_NO_UNCONTROLLED_APIS | PO_NO_EMBEDDED_LOGIC | PO_NO_PROCESS_CONTROL
+    | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS
+    | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_INHERIT_PROGRAM_DATA;
+
+class AsyncIoSandboxQueueLimitsTest inherits QUnit::Test {
+    constructor() : Test("AsyncIoSandboxQueueLimitsTest", "1.0") {
+        # before the first callback and task: the threads for tasks are as many as the workers for callbacks
+        AsyncIoController::setMaxCallbackWorkers(MaxThreads);
+        addTestCase("the values of the limits", \valuesTest());
+        addTestCase("the default limits", \defaultTest());
+        addTestCase("timers at the limit", \timerTest());
+        addTestCase("a timer that is set again in its own code", \chainTest());
+        addTestCase("the place of a timer is given back on every path", \timerReturnTest());
+        addTestCase("a timer without memory for its command leaves nothing behind", \noMemoryTest());
+        addTestCase("tasks at the limit", \taskTest());
+        addTestCase("a timer that a timer of another sandbox sets", \otherSandboxTimerTest());
+        addTestCase("a limit below what waits", \lowerTest());
+        addTestCase("restricted code can only lower a limit", \restrictedTest());
+        addTestCase("the limit of a sandbox governs what it calls", \nestedTest());
+        addTestCase("what a sandbox creates counts in it", \creatorTest());
+        addTestCase("the host has no limit", \hostTest());
+        addTestCase("a forked child starts at zero", \forkTest());
+        addTestCase("the end of a sandbox gives back its places", \programEndTest());
+        set_return_value(main());
+    }
+
+    private Program getSandbox(SandboxManager sm) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.setParseOptions(PO_NO_MODULES);
+        p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(SandboxCode, "sandbox");
+        return p;
+    }
+
+    private checkCounts(SandboxManager sm, int tasks, int timers, string label) {
+        hash<SandboxAsyncQueueInfo> info = sm.getAsyncQueueLimits();
+        assertEq((tasks, timers), (info.tasks, info.timers), label);
+    }
+
+    valuesTest() {
+        SandboxManager sm();
+        assertEq(<SandboxAsyncQueueInfo>{"max_tasks": DefaultLimit, "max_timers": DefaultLimit},
+            sm.getAsyncQueueLimits());
+        sm.setAsyncQueueLimits(1, 2147483647);
+        assertEq(<SandboxAsyncQueueInfo>{"max_tasks": 1, "max_timers": 2147483647}, sm.getAsyncQueueLimits());
+        foreach list<auto> bad in ((-1, 1), (1, -1), (2147483648, 1), (1, 4294967296)) {
+            assertThrows("SANDBOX-CONFIG-ERROR", "between 0", sub () { sm.setAsyncQueueLimits(bad[0], bad[1]); });
+        }
+        assertEq(<SandboxAsyncQueueInfo>{"max_tasks": 1, "max_timers": 2147483647}, sm.getAsyncQueueLimits(),
+            "a refused call changes nothing");
+        SandboxManager copied = sm.copy();
+        assertEq(sm.getAsyncQueueLimits(), copied.getAsyncQueueLimits(), "a copy has the limits");
+        copied.setAsyncQueueLimits(0, 0);
+        assertEq(<SandboxAsyncQueueInfo>{}, copied.getAsyncQueueLimits(), "0 = no limit");
+        assertEq(1, sm.getAsyncQueueLimits().max_tasks, "the limits of the copy are its own");
+    }
+
+    defaultTest() {
+        SandboxManager sm();
+        Program p = getSandbox(sm);
+        list<int> ids = p.callFunction("add_timers", DefaultLimit);
+        on_exit p.callFunction("cancel_timers", ids);
+        checkCounts(sm, 0, DefaultLimit, "all timers wait");
+        assertThrows("SANDBOX-QUEUE-LIMIT", sprintf("addTimerDelay.*limit of %d waiting timers.*setAsyncQueueLimits",
+            DefaultLimit), \p.callFunction(), ("add_timer", 1h));
+    }
+
+    timerTest() {
+        SandboxManager sm();
+        sm.setAsyncQueueLimits(0, 2);
+        Program p = getSandbox(sm);
+        int first = p.callFunction("add_timer", 1h);
+        int second = p.callFunction("add_timer_at", now_us() + 1h);
+        on_exit p.callFunction("cancel_timers", (first, second));
+        checkCounts(sm, 0, 2, "both timers count");
+        assertThrows("SANDBOX-QUEUE-LIMIT", "addTimerDelay\\(\\): .* limit of 2 waiting timers", \p.callFunction(),
+            ("add_timer", 1h));
+        assertThrows("SANDBOX-QUEUE-LIMIT", "addTimer\\(\\): .* limit of 2 waiting timers", \p.callFunction(),
+            ("add_timer_at", now_us() + 1h));
+        checkCounts(sm, 0, 2, "a refused timer does not count");
+        p.callFunction("cancel_timers", first);
+        checkCounts(sm, 0, 1, "a canceled timer does not count");
+        first = p.callFunction("add_timer", 1h);
+        checkCounts(sm, 0, 2, "its place is free");
+        sm.setAsyncQueueLimits(0, 3);
+        int third = p.callFunction("add_timer", 1h);
+        p.callFunction("cancel_timers", third);
+        checkCounts(sm, 0, 2, "the host can raise the limit");
+    }
+
+    chainTest() {
+        SandboxManager sm();
+        sm.setAsyncQueueLimits(0, 1);
+        Program p = getSandbox(sm);
+        Queue q();
+        p.callFunction("start_chain", q, 20);
+        assertEq("done", q.get(HangTimeout), "each timer takes the place of the one before");
+        AsyncIoController::flushCallbacks();
+        checkCounts(sm, 0, 0, "the last one gives the place back");
+        # only one timer takes it
+        p.callFunction("set_two", q);
+        assertEq("SANDBOX-QUEUE-LIMIT", q.get(HangTimeout), "the second timer of a callback needs a place of its own");
+        AsyncIoController::flushCallbacks();
+        checkCounts(sm, 0, 0, "all places are free");
+    }
+
+    timerReturnTest() {
+        SandboxManager sm();
+        sm.setAsyncQueueLimits(0, 1);
+        Program p = getSandbox(sm);
+        Queue q();
+        for (int i = 0; i < 3; ++i) {
+            p.callFunction("add_timer", 0s, q);
+            assertEq("ran", q.get(HangTimeout), "the timer runs");
+            AsyncIoController::flushCallbacks();
+            checkCounts(sm, 0, 0, "a timer that has run does not count");
+        }
+        p.callFunction("throw_in_timer", q);
+        assertEq("ran", q.get(HangTimeout), "the timer runs");
+        AsyncIoController::flushCallbacks();
+        checkCounts(sm, 0, 0, "a timer whose code raised an exception does not count");
+    }
+
+    noMemoryTest() {
+%ifdef QoreDebug
+        SandboxManager sm();
+        # for the debug function, which is called in the sandbox
+        sm.setUncontrolledApiPolicy(True);
+        sm.setAsyncQueueLimits(0, 1);
+        Program p = getSandbox(sm);
+        Queue q();
+        for (int i = 0; i < 3; ++i) {
+            p.callFunction("call_it", sub () {
+                q.push(dbg_async_io_add_timer_no_memory(sub () { q.push("ran"); }));
+            });
+            assertTrue(q.get(HangTimeout), "no entry of the timer is left");
+            checkCounts(sm, 0, 0, "it does not count");
+        }
+        # a timer that adds one: its place goes back to it
+        p.callFunction("call_it", sub () {
+            AsyncIoController::addTimerDelay(0s, sub () {
+                q.push(dbg_async_io_add_timer_no_memory(sub () { q.push("ran"); }));
+                try {
+                    AsyncIoController::addTimerDelay(0s, sub () { q.push("next"); });
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            });
+        });
+        assertTrue(q.get(HangTimeout), "no entry of the timer in a timer");
+        assertEq("next", q.get(HangTimeout), "the place can be used again");
+        AsyncIoController::flushCallbacks();
+        checkCounts(sm, 0, 0, "nothing waits");
+        assertTrue(q.empty(), "no timer without memory ran");
+%else
+        testSkip("requires a debug build");
+%endif
+    }
+
+    taskTest() {
+        SandboxManager sm();
+        Program p = getSandbox(sm);
+        Queue entered();
+        Queue release();
+        Queue cancelled();
+        int submitted;
+        on_exit {
+            for (int i = 0; i < submitted; ++i) {
+                release.push(True);
+            }
+        }
+        # tasks that run do not count: one that waits needs all threads of the pool to be busy
+        for (int i = 0; i < MaxThreads; ++i) {
+            p.callFunction("submit", entered, release);
+            ++submitted;
+            assertEq("entered", entered.get(HangTimeout));
+        }
+        checkCounts(sm, 0, 0, "a task that runs does not count");
+        sm.setAsyncQueueLimits(2, 0);
+        for (int i = 0; i < 2; ++i) {
+            p.callFunction("submit", entered, release, cancelled);
+            ++submitted;
+        }
+        checkCounts(sm, 2, 0, "the waiting tasks count");
+        assertThrows("SANDBOX-QUEUE-LIMIT", "submitTask\\(\\): .* limit of 2 waiting tasks", \p.callFunction(),
+            ("submit", entered, release, cancelled));
+        assertEq(1, cancelled.size(), "the cancel callback of the refused task has run");
+        checkCounts(sm, 2, 0, "the refused task does not count");
+        # the host's tasks are not limited
+        Queue host();
+        AsyncIoController::submitTask(sub () { host.push(True); });
+        checkCounts(sm, 2, 0, "a task of the host does not count");
+        while (submitted) {
+            release.push(True);
+            --submitted;
+        }
+        assertEq("entered", entered.get(HangTimeout), "the first waiting task runs");
+        assertEq("entered", entered.get(HangTimeout), "the second one too");
+        assertTrue(host.get(HangTimeout), "and the host's");
+        checkCounts(sm, 0, 0, "no task waits");
+        assertEq(1, cancelled.size(), "no other task was canceled");
+    }
+
+    lowerTest() {
+        SandboxManager sm();
+        Program p = getSandbox(sm);
+        list<int> ids = p.callFunction("add_timers", 5);
+        Queue q();
+        sm.setAsyncQueueLimits(1, 2);
+        checkCounts(sm, 0, 5, "nothing is dropped");
+        assertThrows("SANDBOX-QUEUE-LIMIT", \p.callFunction(), ("add_timer", 0s, q));
+        p.callFunction("cancel_timers", extract ids, 0, 3);
+        assertThrows("SANDBOX-QUEUE-LIMIT", \p.callFunction(), ("add_timer", 0s, q));
+        p.callFunction("cancel_timers", ids);
+        p.callFunction("add_timer", 0s, q);
+        assertEq("ran", q.get(HangTimeout), "a timer is added when there is room");
+    }
+
+    restrictedTest() {
+        SandboxManager sm();
+        sm.setAsyncQueueLimits(10, 20);
+        Program p = getSandbox(sm);
+        # the manager that governs the code, a copy of it and one of the code's own
+        foreach SandboxManager m in ((sm, sm.copy())) {
+            foreach list<auto> args in ((11, 20), (10, 21), (0, 20), (10, 0), (0, 0))  {
+                assertThrows("SANDBOX-ACCESS-ERROR", \p.callFunction(), ("set_limits", m, args[0], args[1]));
+            }
+            assertEq((10, 20), (m.getAsyncQueueLimits().max_tasks, m.getAsyncQueueLimits().max_timers));
+            p.callFunction("set_limits", m, 9, 20);
+            assertEq((9, 20), (m.getAsyncQueueLimits().max_tasks, m.getAsyncQueueLimits().max_timers));
+            p.callFunction("set_limits", m, 9, 18);
+            assertEq((9, 18), (m.getAsyncQueueLimits().max_tasks, m.getAsyncQueueLimits().max_timers));
+            # the code of the host that acts for the sandbox cannot raise them either
+            assertThrows("SANDBOX-ACCESS-ERROR", \p.callFunction(), ("call_it", sub () {
+                call_function(\m.setAsyncQueueLimits(), 9, 19);
+            }));
+            m.setAsyncQueueLimits(10, 20);
+        }
+        hash<auto> h = p.callFunction("set_own_limits", 10, 20);
+        assertEq((10, 20), (h.before.max_tasks, h.before.max_timers), "a new sandbox has the limits of its creator");
+        assertEq((10, 20), (h.after.max_tasks, h.after.max_timers));
+        assertEq((5, 6), map $1.value, p.callFunction("set_own_limits", 5, 6).after.pairIterator(),
+            $1.key =~ /^max/);
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("set_own_limits", 0, 0).err);
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("set_own_limits", 10, 21).err);
+    }
+
+    #! Code that runs under two sandboxes: what it adds counts in both
+    nestedTest() {
+        SandboxManager outer_sm();
+        outer_sm.setAsyncQueueLimits(0, 2);
+        SandboxManager inner_sm();
+        inner_sm.setAsyncQueueLimits(0, 1);
+        Program outer = getSandbox(outer_sm);
+        Program inner = getSandbox(inner_sm);
+        list<int> ids = ();
+        on_exit inner.callFunction("cancel_timers", ids);
+        # code of the host that runs under the sandboxes of both
+        code<nothing()> add = nothing sub () {
+            ids += SandboxManager::callGovernedComposed(int sub () {
+                return AsyncIoController::addTimerDelay(1h, sub () {});
+            }, inner);
+        };
+        outer.callFunction("call_it", add);
+        checkCounts(outer_sm, 0, 1, "the timer counts in the outer sandbox");
+        checkCounts(inner_sm, 0, 1, "and in the inner one");
+        assertThrows("SANDBOX-QUEUE-LIMIT", "limit of 1 waiting", \outer.callFunction(), ("call_it", add));
+        checkCounts(outer_sm, 0, 1, "what one sandbox refuses counts in none");
+        # the outer sandbox reaches its limit
+        inner_sm.setAsyncQueueLimits(0, 0);
+        list<int> own = outer.callFunction("add_timers", 1);
+        on_exit outer.callFunction("cancel_timers", own);
+        assertThrows("SANDBOX-QUEUE-LIMIT", "limit of 2 waiting", \outer.callFunction(), ("call_it", add));
+        checkCounts(inner_sm, 0, 1, "what one sandbox refuses counts in none");
+        # called by the host, the inner sandbox alone counts
+        ids += inner.callFunction("add_timer", 1h);
+        checkCounts(outer_sm, 0, 2, "the outer sandbox is not involved");
+        checkCounts(inner_sm, 0, 2, "the inner one is");
+    }
+
+    #! A sandbox gets no more places by creating other sandboxes, also if the host calls these directly
+    creatorTest() {
+        SandboxManager sm();
+        sm.setAsyncQueueLimits(5, 1);
+        Program p(PO_MODERN);
+        p.setSandboxManager(sm);
+        p.parse(CreatorCode, "creator");
+        p.callFunction("create");
+        hash<SandboxAsyncQueueInfo> info = p.callFunction("get_inner_info");
+        assertEq((5, 1), (info.max_tasks, info.max_timers), "the new sandbox has the limits of its creator");
+        Program inner = p.callFunction("get_inner");
+        int id = inner.callFunction("add_timer");
+        checkCounts(sm, 0, 1, "the timer counts in the creator");
+        assertEq(1, p.callFunction("get_inner_info").timers, "and in the sandbox itself");
+        assertThrows("SANDBOX-QUEUE-LIMIT", "limit of 1 waiting", \inner.callFunction(), "add_timer");
+        inner.callFunction("cancel_timer", id);
+        checkCounts(sm, 0, 0, "the canceled timer does not count");
+
+        # the same for a Program of the host that is given the new sandbox
+        Program host(PO_MODERN);
+        host.setSandboxManager(p.callFunction("get_inner_manager"));
+        host.parse(SandboxCode, "host");
+        id = host.callFunction("add_timer", 1h);
+        checkCounts(sm, 0, 1, "the timer of the host's Program counts in the creator");
+        host.callFunction("cancel_timers", id);
+        checkCounts(sm, 0, 0, "the canceled timer of the host's Program does not count");
+    }
+
+    otherSandboxTimerTest() {
+        SandboxManager sm();
+        SandboxManager other_sm();
+        Program p = getSandbox(sm);
+        Program other = getSandbox(other_sm);
+        Queue q();
+        # the new timer counts in both sandboxes: it does not take the place of the timer that runs
+        p.callFunction("add_timer_call", sub () {
+            q.push(other.callFunction("add_timer", 1h));
+        });
+        int id = q.get(HangTimeout);
+        AsyncIoController::flushCallbacks();
+        checkCounts(other_sm, 0, 1, "the timer counts in the sandbox that set it");
+        checkCounts(sm, 0, 1, "and in the sandbox whose timer called it");
+        other.callFunction("cancel_timers", id);
+        checkCounts(other_sm, 0, 0, "the canceled timer does not count");
+        checkCounts(sm, 0, 0, "nor in the other sandbox");
+    }
+
+    #! The places of the parent process do not count in a child
+    forkTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        string script = get_script_dir() + DirSep + "asyncio-sandbox-queue-limits" + DirSep + "queue-limits-fork.q";
+        int status;
+        string out = backquote(sprintf("%s -b %s 2>&1", TestInterpreter::qore_interpreter(), script), \status);
+        assertEq(0, status, out);
+        assertEq(("child: 0 timers", "parent: 1 timers"), sort(split("\n", trim(out))), out);
+    }
+
+    hostTest() {
+        list<int> ids = ();
+        on_exit map AsyncIoController::cancelTimer($1), ids;
+        for (int i = 0; i <= DefaultLimit; ++i) {
+            ids += AsyncIoController::addTimerDelay(1h, sub () {});
+        }
+        assertEq(DefaultLimit + 1, ids.size(), "more timers than a sandbox can have");
+    }
+
+    programEndTest() {
+        SandboxManager sm();
+        sm.setAsyncQueueLimits(0, 3);
+        Program p = getSandbox(sm);
+        p.callFunction("add_timers", 3);
+        checkCounts(sm, 0, 3, "the timers count");
+        delete p;
+        # the timers wait until they are due, also without their Program, and need their places as long
+        checkCounts(sm, 0, 3, "the timers of the deleted Program still wait");
+        Queue q();
+        Program other = getSandbox(sm);
+        sm.setAsyncQueueLimits(0, 5);
+        other.callFunction("add_timer", 0s, q);
+        assertEq("ran", q.get(HangTimeout));
+        p = getSandbox(sm);
+        p.callFunction("add_timer", 100ms, q);
+        delete p;
+        # it is due before this one
+        AsyncIoController::addTimerDelay(200ms, sub () { q.push("later"); });
+        assertEq("later", q.get(HangTimeout), "a due timer of a deleted Program does not run");
+        AsyncIoController::flushCallbacks();
+        checkCounts(sm, 0, 3, "it gives its place back");
+    }
+}

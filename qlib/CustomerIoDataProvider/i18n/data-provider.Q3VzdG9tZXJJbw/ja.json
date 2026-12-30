@@ -2452,8 +2452,8 @@
           "message": "メール送信イベントを監視"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc2VudA.desc": {
-          "source": "Receive a notification when an email is sent via Customer.io.",
-          "message": "Customer.io経由でメールが送信されたときに通知を受信します。"
+          "source": "Receive a notification when an email is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でメールが送信されたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZGVsaXZlcmVk.display_name": {
           "source": "Watch email delivered",
@@ -2464,8 +2464,8 @@
           "message": "メール配信イベントを監視"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZGVsaXZlcmVk.desc": {
-          "source": "Receive a notification when an email is delivered via Customer.io.",
-          "message": "Customer.io経由でメールが配信されたときに通知を受信します。"
+          "source": "Receive a notification when an email is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でメールが配信されたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtb3BlbmVk.display_name": {
           "source": "Watch email opened",
@@ -2476,8 +2476,8 @@
           "message": "メール開封イベントを監視"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtb3BlbmVk.desc": {
-          "source": "Receive a notification when an email is opened via Customer.io.",
-          "message": "Customer.io経由でメールが開封されたときに通知を受信します。"
+          "source": "Receive a notification when an email is opened via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でメールが開封されたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtY2xpY2tlZA.display_name": {
           "source": "Watch email clicked",
@@ -2488,8 +2488,8 @@
           "message": "メールクリックイベントを監視"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtY2xpY2tlZA.desc": {
-          "source": "Receive a notification when a link in an email is clicked via Customer.io.",
-          "message": "Customer.io経由でメール内のリンクがクリックされたときに通知を受信します。"
+          "source": "Receive a notification when a link in an email is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でメール内のリンクがクリックされたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtYm91bmNlZA.display_name": {
           "source": "Watch email bounced",
@@ -2500,8 +2500,8 @@
           "message": "メールバウンスイベントを監視"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtYm91bmNlZA.desc": {
-          "source": "Receive a notification when an email bounces via Customer.io.",
-          "message": "Customer.io経由でメールがバウンスしたときに通知を受信します。"
+          "source": "Receive a notification when an email bounces via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でメールがバウンスしたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZHJvcHBlZA.display_name": {
           "source": "Watch email dropped",
@@ -2512,8 +2512,8 @@
           "message": "メールドロップイベントを監視"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtZHJvcHBlZA.desc": {
-          "source": "Receive a notification when an email is dropped by Customer.io.",
-          "message": "Customer.ioによってメールがドロップされたときに通知を受信します。"
+          "source": "Receive a notification when an email is dropped by Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.ioによってメールがドロップされたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc3BhbW1lZA.display_name": {
           "source": "Watch email spammed",
@@ -2524,8 +2524,8 @@
           "message": "メールスパム報告イベントを監視"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtc3BhbW1lZA.desc": {
-          "source": "Receive a notification when an email is marked as spam via Customer.io.",
-          "message": "Customer.io経由でメールがスパムとして報告されたときに通知を受信します。"
+          "source": "Receive a notification when an email is marked as spam via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でメールがスパムとして報告されたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtdW5zdWJzY3JpYmVk.display_name": {
           "source": "Watch email unsubscribed",
@@ -2536,8 +2536,8 @@
           "message": "メール配信停止イベントを監視"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtZW1haWwtdW5zdWJzY3JpYmVk.desc": {
-          "source": "Receive a notification when a recipient unsubscribes via an email from Customer.io.",
-          "message": "受信者がCustomer.ioからのメール経由で配信停止したときに通知を受信します。"
+          "source": "Receive a notification when a recipient unsubscribes via an email from Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "受信者がCustomer.ioからのメール経由で配信停止したときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLXNlbnQ.display_name": {
           "source": "Watch SMS sent",
@@ -2548,8 +2548,8 @@
           "message": "SMS送信イベントを監視します"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLXNlbnQ.desc": {
-          "source": "Receive a notification when an SMS message is sent via Customer.io.",
-          "message": "Customer.io経由でSMSメッセージが送信されたときに通知を受信します。"
+          "source": "Receive a notification when an SMS message is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でSMSメッセージが送信されたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWRlbGl2ZXJlZA.display_name": {
           "source": "Watch SMS delivered",
@@ -2560,8 +2560,8 @@
           "message": "SMS配信イベントを監視"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWRlbGl2ZXJlZA.desc": {
-          "source": "Receive a notification when an SMS message is delivered via Customer.io.",
-          "message": "Customer.io経由でSMSメッセージが配信されたときに通知を受信します。"
+          "source": "Receive a notification when an SMS message is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でSMSメッセージが配信されたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWZhaWxlZA.display_name": {
           "source": "Watch SMS failed",
@@ -2572,8 +2572,8 @@
           "message": "SMS送信失敗イベントを監視します"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWZhaWxlZA.desc": {
-          "source": "Receive a notification when an SMS message fails to send via Customer.io.",
-          "message": "Customer.io経由でSMSメッセージの送信に失敗したときに通知を受信します。"
+          "source": "Receive a notification when an SMS message fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でSMSメッセージの送信に失敗したときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWNsaWNrZWQ.display_name": {
           "source": "Watch SMS clicked",
@@ -2584,8 +2584,8 @@
           "message": "SMSクリックイベントを監視"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc21zLWNsaWNrZWQ.desc": {
-          "source": "Receive a notification when a link in an SMS message is clicked via Customer.io.",
-          "message": "Customer.io経由でSMSメッセージ内のリンクがクリックされたときに通知を受信します。"
+          "source": "Receive a notification when a link in an SMS message is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でSMSメッセージ内のリンクがクリックされたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1zZW50.display_name": {
           "source": "Watch push sent",
@@ -2596,8 +2596,8 @@
           "message": "プッシュ送信イベントを監視します"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1zZW50.desc": {
-          "source": "Receive a notification when a push notification is sent via Customer.io.",
-          "message": "Customer.io経由でプッシュ通知が送信されたときに通知を受信します。"
+          "source": "Receive a notification when a push notification is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でプッシュ通知が送信されたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1kZWxpdmVyZWQ.display_name": {
           "source": "Watch push delivered",
@@ -2608,8 +2608,8 @@
           "message": "プッシュ配信イベントを監視します"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1kZWxpdmVyZWQ.desc": {
-          "source": "Receive a notification when a push notification is delivered via Customer.io.",
-          "message": "Customer.io経由でプッシュ通知が配信されたときに通知を受信します。"
+          "source": "Receive a notification when a push notification is delivered via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でプッシュ通知が配信されたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1vcGVuZWQ.display_name": {
           "source": "Watch push opened",
@@ -2620,8 +2620,8 @@
           "message": "プッシュ開封イベントを監視します"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1vcGVuZWQ.desc": {
-          "source": "Receive a notification when a push notification is opened via Customer.io.",
-          "message": "Customer.io経由でプッシュ通知が開封されたときに通知を受信します。"
+          "source": "Receive a notification when a push notification is opened via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でプッシュ通知が開封されたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1mYWlsZWQ.display_name": {
           "source": "Watch push failed",
@@ -2632,8 +2632,8 @@
           "message": "プッシュ送信失敗イベントを監視します"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtcHVzaC1mYWlsZWQ.desc": {
-          "source": "Receive a notification when a push notification fails to send via Customer.io.",
-          "message": "Customer.io経由でプッシュ通知の送信が失敗したときに通知を受信します。"
+          "source": "Receive a notification when a push notification fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でプッシュ通知の送信が失敗したときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stc2VudA.display_name": {
           "source": "Watch Slack sent",
@@ -2644,8 +2644,8 @@
           "message": "Slack送信イベントを監視します"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stc2VudA.desc": {
-          "source": "Receive a notification when a Slack message is sent via Customer.io.",
-          "message": "Customer.io経由でSlackメッセージが送信されたときに通知を受信します。"
+          "source": "Receive a notification when a Slack message is sent via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でSlackメッセージが送信されたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stY2xpY2tlZA.display_name": {
           "source": "Watch Slack clicked",
@@ -2656,8 +2656,8 @@
           "message": "Slackクリックイベントを監視します"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stY2xpY2tlZA.desc": {
-          "source": "Receive a notification when a link in a Slack message is clicked via Customer.io.",
-          "message": "Customer.io経由でSlackメッセージ内のリンクがクリックされたときに通知を受信します。"
+          "source": "Receive a notification when a link in a Slack message is clicked via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でSlackメッセージ内のリンクがクリックされたときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stZmFpbGVk.display_name": {
           "source": "Watch Slack failed",
@@ -2668,8 +2668,8 @@
           "message": "Slack送信失敗イベントを監視します"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc2xhY2stZmFpbGVk.desc": {
-          "source": "Receive a notification when a Slack message fails to send via Customer.io.",
-          "message": "Customer.io経由でSlackメッセージの送信が失敗したときに通知を受信します。"
+          "source": "Receive a notification when a Slack message fails to send via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由でSlackメッセージの送信が失敗したときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc3Vic2NyaWJlZA.display_name": {
           "source": "Watch subscribed",
@@ -2680,8 +2680,8 @@
           "message": "顧客の購読イベントを監視します"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtc3Vic2NyaWJlZA.desc": {
-          "source": "Receive a notification when a customer subscribes via Customer.io.",
-          "message": "Customer.io経由で顧客が購読したときに通知を受信します。"
+          "source": "Receive a notification when a customer subscribes via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由で顧客が購読したときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtdW5zdWJzY3JpYmVk.display_name": {
           "source": "Watch unsubscribed",
@@ -2692,8 +2692,8 @@
           "message": "顧客の購読解除イベントを監視します"
         },
         "app.Q3VzdG9tZXJJbw.action.d2F0Y2gtdW5zdWJzY3JpYmVk.desc": {
-          "source": "Receive a notification when a customer unsubscribes via Customer.io.",
-          "message": "Customer.io経由で顧客が購読解除したときに通知を受信します。"
+          "source": "Receive a notification when a customer unsubscribes via Customer.io. Customer.io shows the key that it signs its deliveries with only on its own pages, so that the signature is not checked; the address that receives the deliveries is random and new at each start.",
+          "message": "Customer.io経由で顧客が購読解除したときに通知を受信します。Customer.io は配信の署名に使用するキーを自社のページにのみ表示するため、署名は検証されません。配信を受け取るアドレスはランダムで、起動するたびに新しくなります。"
         }
       }
     }

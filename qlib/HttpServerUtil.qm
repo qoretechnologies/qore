@@ -25,7 +25,7 @@
 %requires qore >= 1.0
 %requires Mime >= 1.0
 %requires(reexport) Util >= 3.13
-%requires Logger >= 1.12
+%requires Logger >= 1.13
 %requires FileLocationHandler
 %requires(reexport) HttpUtil
 
@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.26";
+    version = "1.33";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,32 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_33 HttpServerUtil 1.33
+    - added @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+      "AbstractHttpRequestHandler::restrictRequestSocket()" for a handler that chooses the code that serves a request
+      while the request is served
+    - a stream request of a class of a restricted %Program gets the same socket from every handler
+    - added @ref HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass()
+      "AbstractHttpSocketHandlerInterface::checkConnectionClass()" for socket handlers
+
+    @section httputil1_32 HttpServerUtil 1.32
+    - the information that @ref HttpServer::http_get_client_exception_info() "http_get_client_exception_info()" gives
+      has a limited size
+
+    @section httputil1_31 HttpServerUtil 1.31
+    - a message body that cannot grow for lack of memory raises \c SOCKET-RECV-ERROR as before, now that appending
+      binary data raises \c MEMORY-ALLOCATION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10028">issue 10028</a>)
+
+    @section httputil1_30 HttpServerUtil 1.30
+    - @ref HttpServer::AbstractHttpRequestHandler::servesSession() "AbstractHttpRequestHandler::servesSession()" says
+      whether a request is served by the code of the owners of a persistent session
+    - the objects whose code a handler runs are known for a handler with several parent classes in any order
+
+    @section httputil1_29 HttpServerUtil 1.29
+    - the arguments of a request that is filtered (see @ref httpserverutil_request_credentials) take values of any
+      type: a request body that is read late, with a number, and a query argument were refused by a REST handler
 
     @section httputil1_26 HttpServerUtil 1.26
     - the internal cleanup that takes a lock also completes in a thread that is canceled
@@ -2233,6 +2259,13 @@ public *int sub http_parse_content_length(auto value) {
     wrap the exception that they rethrow); not its location (\c file, \c line, \c endline, \c source, \c offset,
     \c lang) or its call stack.
 
+    The information has a limited size, as an exception can have a small argument whose lists and hashes are used in so
+    many places that the response would be very large: if it has more than 100,000 parts, as counted by
+    @ref Qore::value_exceeds() "value_exceeds()", each type, error code, description and argument of more than 1000
+    parts (of more than 10 parts, if the information is too large then as well) is replaced by a description of it with
+    its type, and its size if it has one.  At most 100 exceptions are given; in place of any further one, the
+    information says that it was omitted.
+
     An argument or its \c ex key is taken as the information of an exception if it is a hash with \c err and a
     \c callstack list (as every exception has, also one without a description), or with \c err, \c desc, \c file
     and \c line; any other argument is given as it is.  Exceptions in
@@ -2246,18 +2279,89 @@ public *int sub http_parse_content_length(auto value) {
     @since %HttpServerUtil 1.6
 */
 public hash<ExceptionInfo> sub http_get_client_exception_info(hash<auto> ex) {
+    int count = 0;
+    int copied = 0;
+    hash<ExceptionInfo> rv = http_get_client_exception_info_intern(ex, NOTHING, \count, \copied);
+    foreach int limit in (HttpClientExceptionMaxValueParts) {
+        if (copied <= HttpClientExceptionMaxParts && !http_client_value_exceeds(rv, HttpClientExceptionMaxParts)) {
+            break;
+        }
+        count = copied = 0;
+        rv = http_get_client_exception_info_intern(ex, limit, \count, \copied);
+    }
+    return rv;
+}
+
+# the most parts of the information of an exception for a client, and of each value in it if there are more, where the
+# second number is for information that is too large with the first one; see http_get_client_exception_info()
+const HttpClientExceptionMaxParts = 100000;
+const HttpClientExceptionMaxValueParts = (1000, 10);
+# the most exceptions in the information of an exception for a client
+const HttpClientExceptionMaxCount = 100;
+
+# returns True if a value has more parts than given, or too many levels to be counted
+bool sub http_client_value_exceeds(auto v, int parts) {
+    try {
+        return value_exceeds(v, parts, -1);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "STACK-LIMIT-EXCEEDED") {
+            rethrow;
+        }
+        return True;
+    }
+}
+
+# returns a value of the information of an exception for a client; see http_get_client_exception_info()
+auto sub http_get_client_exception_value(auto v, *int limit) {
+    if (!limit || !http_client_value_exceeds(v, limit)) {
+        return v;
+    }
+    # a string is not cut, as the information can be logged after its credentials are masked: what tells that a text is
+    # a credential can come after the cut
+    return sprintf("<omitted, as it is too large: %s>", http_get_value_summary(v));
+}
+
+# returns the parts of the keys of a hash and of its values without what is in lists and hashes, as value_exceeds()
+# counts them, or a number greater than "max" if there are more; the keys are not copied, as the same hash can be used
+# in many places and its keys can be long
+int sub http_get_key_parts(hash<auto> h, int max) {
+    int low = 0;
+    int high = max + 1;
+    while (low < high) {
+        int parts = (low + high) / 2;
+        if (value_exceeds(h, parts, 1)) {
+            low = parts + 1;
+        } else {
+            high = parts;
+        }
+    }
+    return low;
+}
+
+# returns the information of an exception for a client; "limit" is the most parts of each value, if there is a limit,
+# "count" the number of exceptions that the whole information has, and "copied" the parts of the hashes that are copied
+# into it: no more are copied once they are too many, and the information is then too large; see
+# http_get_client_exception_info()
+hash<ExceptionInfo> sub http_get_client_exception_info_intern(hash<auto> ex, *int limit, reference<int> count,
+        reference<int> copied) {
+    if (++count > HttpClientExceptionMaxCount) {
+        return <ExceptionInfo>{
+            "err": "EXCEPTIONS-OMITTED",
+            "desc": "further exceptions are omitted",
+        };
+    }
     # a hash without a type, from which reading any key gives no exception (reading a key that the hashdecl of a
-    # hash does not declare raises one)
-    ex = {} + ex;
+    # hash does not declare raises one); the other keys are not copied, as the same hash can be used in many places
+    ex = map {$1: ex{$1}}, ("err", "desc", "type", "arg", "next"), ex.hasKey($1);
     hash<ExceptionInfo> rv = <ExceptionInfo>{
-        "err": ex.err,
+        "err": http_get_client_exception_value(ex.err, limit),
     };
     # an exception thrown without a description has no "desc" key
     if (exists ex.desc) {
-        rv.desc = ex.desc;
+        rv.desc = http_get_client_exception_value(ex.desc, limit);
     }
-    if (ex.type.typeCode() == NT_STRING) {
-        rv.type = ex.type;
+    if (http_type_code(ex.type) == NT_STRING) {
+        rv.type = http_get_client_exception_value(ex.type, limit);
     }
     if (ex.type == "User" && exists ex.arg) {
         auto arg = ex.arg;
@@ -2265,20 +2369,72 @@ public hash<ExceptionInfo> sub http_get_client_exception_info(hash<auto> ex) {
         # hashdecl does not declare raises an exception
         if (http_is_exception_info(arg)) {
             # an exception given as the argument
-            arg = http_get_client_exception_info(arg);
-        } else if (arg.typeCode() == NT_HASH && arg.hasKey("ex") && http_is_exception_info(arg.ex)) {
+            arg = http_get_client_exception_info_intern(arg, limit, \count, \copied);
+        } else if (http_type_code(arg) == NT_HASH && arg.hasKey("ex") && http_is_exception_info(arg.ex)) {
             # an exception wrapped in the argument; the argument is copied to a hash without a type, which takes the
             # exception's information whatever the type of its "ex" member
-            hash<auto> h = {} + arg;
-            h.ex = http_get_client_exception_info(arg.ex);
+            hash<auto!> h;
+            # two parts are the key and the value of the exception in the argument
+            if (limit && value_exceeds(arg, limit + 2, 1)) {
+                h = {"info": sprintf("<omitted, as it is too large: hash of %d keys>", arg.size() - 1)};
+            } else {
+                # asked first, as counting the parts goes through the keys several times; an exception before this one
+                # can have been too large already
+                if (copied > HttpClientExceptionMaxParts
+                        || value_exceeds(arg, HttpClientExceptionMaxParts - copied, 1)) {
+                    copied = HttpClientExceptionMaxParts + 1;
+                    return rv;
+                }
+                copied += http_get_key_parts(arg, HttpClientExceptionMaxParts);
+                h = {} + arg;
+                if (limit && http_client_value_exceeds(h - "ex", limit)) {
+                    h = {"info": http_get_client_exception_value(h - "ex", limit)};
+                }
+            }
+            h.ex = http_get_client_exception_info_intern(arg.ex, limit, \count, \copied);
             arg = h;
+        } else {
+            arg = http_get_client_exception_value(arg, limit);
         }
         rv.arg = arg;
     }
-    if (ex.next.typeCode() == NT_HASH) {
-        rv.next = http_get_client_exception_info(ex.next);
+    if (http_type_code(ex.next) == NT_HASH) {
+        rv.next = http_get_client_exception_info_intern(ex.next, limit, \count, \copied);
     }
     return rv;
+}
+
+#! the type codes by the names of the types that type() gives; see http_type_code()
+const HttpTypeCodes = {
+    "nothing": NT_NOTHING,
+    "NULL": NT_NULL,
+    "integer": NT_INT,
+    "float": NT_FLOAT,
+    "number": NT_NUMBER,
+    "bool": NT_BOOLEAN,
+    "char": NT_CHAR,
+    "string": NT_STRING,
+    "date": NT_DATE,
+    "binary": NT_BINARY,
+    "buffer": NT_BUFFER,
+    "hash": NT_HASH,
+    "list": NT_LIST,
+    "object": NT_OBJECT,
+    "closure": NT_CLOSURE,
+    "call reference": NT_CALLREF,
+    # a weak reference is a value of the type of its target
+    "weak reference": NT_OBJECT,
+    "weak hash reference": NT_HASH,
+    "weak list reference": NT_LIST,
+};
+
+#! Returns the type code of a value without calling a method of the value
+/** An object can have methods with the names of the pseudo-methods \c typeCode(), \c type() and \c callp(), which are
+    then called in their place, so a decision about a value that can be an object of other code is made with this
+    function.  A value of a type that is not known here is taken for an object: it is never taken for plain data.
+*/
+int sub http_type_code(auto v) {
+    return HttpTypeCodes{type(v)} ?? NT_OBJECT;
 }
 
 #! Returns True if the value is the information of an exception, with its location or its call stack
@@ -2288,8 +2444,8 @@ public hash<ExceptionInfo> sub http_get_client_exception_info(hash<auto> ex) {
     @since %HttpServerUtil 1.6
 */
 bool sub http_is_exception_info(auto v) {
-    return v.typeCode() == NT_HASH && v.hasKey("err")
-        && ((v.hasKey("callstack") && v.callstack.typeCode() == NT_LIST)
+    return http_type_code(v) == NT_HASH && v.hasKey("err")
+        && ((v.hasKey("callstack") && http_type_code(v.callstack) == NT_LIST)
             || (v.hasKey("desc") && v.hasKey("file") && v.hasKey("line")));
 }
 
@@ -3021,7 +3177,7 @@ public nothing sub http_send_streamed_response(Socket sock, int code, string sta
                 break;
             default:
                 throw "SOCKET-CALLBACK-ERROR", sprintf("HTTP response data callback returned type %y; expecting "
-                    "one of: \"string\", \"binary\", \"hash\", \"nothing\" (or \"NULL\")", chunk.type());
+                    "one of: \"string\", \"binary\", \"hash\", \"nothing\" (or \"NULL\")", type(chunk));
         }
         if (!exists chunk || !chunk.size()) {
             break;
@@ -3348,7 +3504,7 @@ auto sub http_bound_log_value(auto value, reference<bool> cut) {
 # see http_bound_log_value()
 auto sub http_bound_log_value_intern(auto value, reference<int> parts, reference<int> size, reference<int> omitted,
         int depth) {
-    switch (value.typeCode()) {
+    switch (http_type_code(value)) {
         case NT_STRING:
         case NT_BINARY: {
             int len = value.size();
@@ -3402,7 +3558,7 @@ auto sub http_bound_log_value_intern(auto value, reference<int> parts, reference
                     }
                 }
             }
-            if (omitted > start && value.hasKey("query_log_mask") && value.query_log_mask.typeCode() == NT_HASH) {
+            if (omitted > start && value.hasKey("query_log_mask") && http_type_code(value.query_log_mask) == NT_HASH) {
                 rv.query_log_mask = {"mode": HttpQueryLogMasking::MaskAll};
             }
             return rv;
@@ -3547,7 +3703,7 @@ hash<auto> hdr = http_mask_host_headers({"Host": "[user:password]", "Accept": "t
     @since HttpServerUtil 1.16
 */
 public auto sub http_mask_host_headers(auto hdrs) {
-    if (hdrs.typeCode() != NT_HASH) {
+    if (http_type_code(hdrs) != NT_HASH) {
         return hdrs;
     }
     # the result is a new hash<auto>, in the order of the keys of the headers: a copy of the argument would keep its
@@ -3571,7 +3727,7 @@ auto sub http_mask_host_header_entry(string key, auto val) {
     \c "<masked>"
 */
 auto sub http_mask_host_header_any(auto val) {
-    switch (val.typeCode()) {
+    switch (http_type_code(val)) {
         case NT_STRING:
             return http_mask_host_header_value(val);
         case NT_NOTHING:
@@ -3582,7 +3738,7 @@ auto sub http_mask_host_header_any(auto val) {
             # http_mask_host_headers()): the list that a map expression returns would get the type of its elements
             # (ex: list<string>)
             list<auto> rv = ();
-            map rv[$#] = $1.typeCode() == NT_LIST ? "<masked>" : http_mask_host_header_any($1), val;
+            map rv[$#] = http_type_code($1) == NT_LIST ? "<masked>" : http_mask_host_header_any($1), val;
             return rv;
         }
     }
@@ -4739,6 +4895,22 @@ public class Http1BodyReader {
                 buffered_offset = 0;
             }
         } else {
+            bool prev_keep_open = False;
+            bool own_keep_open = False;
+            try {
+                prev_keep_open = s.getKeepOpenOnPeerEof();
+                if (!prev_keep_open) {
+                    s.setKeepOpenOnPeerEof(True);
+                    own_keep_open = True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "HTTP-HANDLER-SOCKET-ERROR") {
+                    rethrow;
+                }
+            }
+            on_exit if (own_keep_open) {
+                s.setKeepOpenOnPeerEof(prev_keep_open);
+            }
             part = s.recvBinary(size, timeout_ms);
             if (part.size() != size) {
                 throw "HTTP-BODY-INCOMPLETE", sprintf("HTTP/1.x request body ended after %d of %d bytes",
@@ -4880,6 +5052,26 @@ class HttpRawRequestScope {
         }
         AutoLock al(host_view_lck);
         return host_view_classes{cls} ?? False;
+    }
+
+    #! makes the server's response filter bound a socket of a request alone (see
+    #! AbstractHttpRequestHandler::restrictRequestSocket())
+    /** @throw HTTP-SERVER-ERROR the socket cannot be bound
+    */
+    static restrictStreamView(*Socket s) {
+        if (!s || !HttpRawRequestScope::isStreamView(s)) {
+            return;
+        }
+        try {
+            # each class of the server has the method; a class of a host can have it
+            if (ServerViewClasses{get_class_name(s)} || has_callable_method(s, "restrictResponseSends")) {
+                call_object_method(s, "restrictResponseSends");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # fails closed
+            throw "HTTP-SERVER-ERROR", sprintf("the socket of the request cannot be prepared for the code of a "
+                "restricted Program: %s: %s", ex.err, ex.desc);
+        }
     }
 
     #! returns @ref True if the socket is an open socket that is not a socket of the request alone (see isStreamView())
@@ -5107,13 +5299,13 @@ class HttpRawRequestScope {
 #! restricted code on the thread, with the server's values; the innermost last (qore#9161)
 thread_local *list<hash<auto>> http_server_contexts;
 
-#! the type codes of plain data, which holds no object or code: a value of another type is examined (qore#9161)
+#! the names of the types of plain data, which holds no object or code: a value of another type is examined (qore#9161)
 /** The server examines every value of a request context for each method of a handler of restricted code that it
     calls (AbstractStreamRequest::withholdServerValues()), so the values of plain data are told apart with one
-    expression and not examined further
+    expression and not examined further; the names are those that type() gives, which calls no method of the value
 */
-const HttpPlainDataTypes = map {$1.toString(): True}, (NT_NOTHING, NT_INT, NT_FLOAT, NT_STRING, NT_DATE,
-    NT_BOOLEAN, NT_NULL, NT_BINARY, NT_NUMBER);
+const HttpPlainDataTypes = map {$1: True}, ("nothing", "integer", "float", "string", "date", "bool", "NULL",
+    "binary", "number");
 
 #! The server's values of a request context for the trusted code of the class of a handler of restricted code
 #! (qore#9161)
@@ -5497,7 +5689,10 @@ class HttpServerDispatchCapability {
         restricted code gets (see @ref httpserver_handler_socket); a socket of another class than the handler sockets
         of the HTTP server is the socket of a connection otherwise, unless it is not open.  The host registers only a
         class of its own code whose every socket carries the I/O of one request alone, never an operation on another
-        request of the connection.
+        request of the connection.  A class whose sockets send through a socket of the HTTP server also has that
+        socket's method \c restrictResponseSends() and calls it there (see
+        @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+        "AbstractHttpRequestHandler::restrictRequestSocket()").
 
         The registry is a host-only API: it is process-wide (it applies to every dispatch of the process, also of the
         HTTP server), it is keyed by the unqualified name of the class (see
@@ -5944,6 +6139,10 @@ public class AbstractStreamRequest {
                 "the raw request: the request handler must filter the request for it (see "
                 "AbstractHttpRequestHandler::setFilterRequests() and setHostsCode())", get_class_name(self));
         }
+        # the handler can choose the class while it serves the request
+        if (restricted) {
+            HttpRawRequestScope::restrictStreamView(self.s);
+        }
         # the trailer fields are filtered when the request is filtered for the code that serves it, with the
         # credential fields that the trusted options of the dispatched handler keep (setRequestCredentialHeaders()),
         # which the dispatch gives with the raw request: never from the header fields that the code that created the
@@ -6039,8 +6238,8 @@ public class AbstractStreamRequest {
             return True;
         }
         # a container is examined only if it is one: each request filters every key of its context
-        int t = value.typeCode();
-        return t == NT_OBJECT || value.callp()
+        int t = http_type_code(value);
+        return t == NT_OBJECT || t == NT_CLOSURE || t == NT_CALLREF
             || ((t == NT_HASH || t == NT_LIST) && AbstractHttpRequestHandler::holdsObjectOrCode(value));
     }
 
@@ -6063,8 +6262,8 @@ public class AbstractStreamRequest {
         @since HttpServerUtil 1.7
     */
     static bool isServerInfoValue(auto value, bool handler_state = False) {
-        int t = value.typeCode();
-        if (value.callp() || (!handler_state && t == NT_OBJECT)) {
+        int t = http_type_code(value);
+        if (t == NT_CLOSURE || t == NT_CALLREF || (!handler_state && t == NT_OBJECT)) {
             return True;
         }
         if (t != NT_HASH && t != NT_LIST) {
@@ -6097,11 +6296,11 @@ public class AbstractStreamRequest {
         # handler of restricted code that it calls for a request, so only the values that are not plain data are
         # examined further
         hash<auto> rv = cx - (handler_state ? ServerOnlyContextKeys : ServerContextKeys);
-        foreach string key in (select keys rv, !HttpPlainDataTypes{rv{$1}.typeCode()}) {
+        foreach string key in (select keys rv, !HttpPlainDataTypes{type(rv{$1})}) {
             auto v = rv{key};
-            if ((key == "header-info" || key == "peer-info") && v.typeCode() == NT_HASH) {
+            if ((key == "header-info" || key == "peer-info") && http_type_code(v) == NT_HASH) {
                 hash<auto> info = v;
-                foreach string k in (select keys v, !HttpPlainDataTypes{v{$1}.typeCode()}) {
+                foreach string k in (select keys v, !HttpPlainDataTypes{type(v{$1})}) {
                     if (AbstractStreamRequest::isServerInfoValue(v{k}, handler_state)) {
                         remove info{k};
                     }
@@ -6199,7 +6398,7 @@ public class AbstractStreamRequest {
         # the target holds the declared credentials); otherwise the context's own raw_path (qore#9161)
         *string raw_target = request_target
             ? request_target.raw_path
-            : (cx.raw_path.typeCode() == NT_STRING ? cx.raw_path : NOTHING);
+            : (http_type_code(cx.raw_path) == NT_STRING ? cx.raw_path : NOTHING);
 
         # the request context: plain data only, never the server's values (isServerValue(): an object or code;
         # qore#7303, qore#9161); the header information and the peer information are checked for the keys that are
@@ -6207,8 +6406,8 @@ public class AbstractStreamRequest {
         # only the values that are not plain data are examined further (the filter runs for each method of a handler
         # of restricted code that the server calls)
         hash<auto> rv = cx{ContextKeys} - ServerContextKeys;
-        foreach string key in (select keys rv, !HttpPlainDataTypes{rv{$1}.typeCode()}) {
-            if (!((key == "header-info" || key == "peer-info") && rv{key}.typeCode() == NT_HASH)
+        foreach string key in (select keys rv, !HttpPlainDataTypes{type(rv{$1})}) {
+            if (!((key == "header-info" || key == "peer-info") && http_type_code(rv{key}) == NT_HASH)
                     && AbstractStreamRequest::isServerValue(key, rv{key})) {
                 remove rv{key};
             }
@@ -6219,9 +6418,9 @@ public class AbstractStreamRequest {
                 rv{key} = cx{key};
             }
         }
-        if (cx."header-info".typeCode() == NT_HASH) {
+        if (http_type_code(cx."header-info") == NT_HASH) {
             hash<auto> info = cx."header-info"{HeaderInfoKeys};
-            foreach string key in (select keys info, !HttpPlainDataTypes{info{$1}.typeCode()}) {
+            foreach string key in (select keys info, !HttpPlainDataTypes{type(info{$1})}) {
                 if (AbstractStreamRequest::isServerInfoValue(info{key})) {
                     remove info{key};
                 }
@@ -6238,7 +6437,7 @@ public class AbstractStreamRequest {
         }
         if (rv."peer-info".typeCode() == NT_HASH) {
             hash<auto> peer = rv."peer-info"{PeerInfoKeys};
-            foreach string key in (select keys peer, !HttpPlainDataTypes{peer{$1}.typeCode()}) {
+            foreach string key in (select keys peer, !HttpPlainDataTypes{type(peer{$1})}) {
                 if (AbstractStreamRequest::isServerInfoValue(peer{key})) {
                     remove peer{key};
                 }
@@ -6319,7 +6518,7 @@ public class AbstractStreamRequest {
         @since HttpServerUtil 1.6
     */
     static bool holdsObject(auto v) {
-        switch (v.typeCode()) {
+        switch (http_type_code(v)) {
             case NT_OBJECT:
                 return True;
             case NT_HASH: {
@@ -7494,7 +7693,7 @@ public class CallbackInputStream inherits InputStream {
             } else {
                 throw "CALLBACK-INPUT-STREAM-ERROR",
                     sprintf("callback returned unexpected type %y; expected string, binary, hash, or NOTHING",
-                        chunk.type());
+                        type(chunk));
             }
         }
         if (buf.size() <= limit) {
@@ -7538,7 +7737,7 @@ public class CallbackInputStream inherits InputStream {
             } else {
                 throw "CALLBACK-INPUT-STREAM-ERROR",
                     sprintf("callback returned unexpected type %y; expected string, binary, hash, or NOTHING",
-                        chunk.type());
+                        type(chunk));
             }
         }
         return buf[0];
@@ -7893,17 +8092,26 @@ public class PendingRequestBody {
     int add(binary part) {
         int old = body.size();
         if (old) {
-            body += part;
+            try {
+                body += part;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                    throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be "
+                        "allocated", old + part.size());
+                }
+                rethrow;
+            }
         } else {
             # the first part is taken as it is, without a copy
             body = part;
         }
-        if (body.size() != old + part.size()) {
-            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be allocated",
-                old + part.size());
-        }
         bound.add(part.size());
         return size - body.size();
+    }
+
+    #! Returns the number of bytes collected so far
+    int getReceived() {
+        return body.size();
     }
 
     #! Returns the part of the body that has arrived, which this object then no longer holds
@@ -8030,14 +8238,20 @@ public class DeferredRequestBody {
         AutoLock al(lck);
         # a part that comes after the dispatch belongs to the body all the same: the thread takes it
         int size = body.size();
-        body += part;
-        if (body.size() != size + part.size()) {
-            error = {
-                "err": "HTTP-BODY-MEMORY-ERROR",
-                "desc": sprintf("the memory for a request body of %d bytes could not be allocated",
-                    size + part.size()),
-            };
-        } else {
+        try {
+            body += part;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                error = {
+                    "err": "HTTP-BODY-MEMORY-ERROR",
+                    "desc": sprintf("the memory for a request body of %d bytes could not be allocated",
+                        size + part.size()),
+                };
+            } else {
+                rethrow;
+            }
+        }
+        if (!error) {
             try {
                 bound.add(part.size());
             } catch (hash<ExceptionInfo> ex) {
@@ -8592,6 +8806,297 @@ hashdecl HttpAuthenticatorTrustInfo {
     #! the restriction epoch of the answer (see @ref sandbox_restriction_epoch)
     int epoch;
 }
+
+#! The parts of the key of a persistent session (see HttpSessionCodeRecord::parseKey())
+/** Not public
+*/
+hashdecl HttpSessionKeyInfo {
+    #! the key of the owners of the objects that serve the requests
+    string owners;
+    #! the mark of the owner of the stream that opened the session, if it is none of the others
+    *string stream_owner;
+    #! the path that such a session belongs to; empty if the handler itself returned the stream
+    string stream_path = "";
+}
+
+#! The record of whose code serves the request of a handler, for the thread of a persistent session
+/** Not public: only AbstractHttpRequestHandler::runRecorded() makes one, for the time of one call, and gives it to
+    nobody.  The owners are named by marks: the ID of the restricted %Program of an object, or \c "host" for all code
+    that is not restricted; the owner of the handler itself has no mark.
+
+    An opening request notes the owners of the objects that serve it; a request on the thread of a session notes
+    nothing, as its objects must be those of the session's key.
+
+    An object can have the request served by a stream of another owner.  The key then has a second part after a
+    \c ";": the mark of this owner, \c "@" and the path of the object, to which the session belongs.  A mark has none
+    of these characters.
+*/
+class HttpSessionCodeRecord {
+    private:internal {
+        #! the handler whose request this is
+        AbstractHttpRequestHandler handler;
+        #! the owners of the session on whose thread the request runs; no value for a request without a session
+        *hash<string, bool> owners;
+        #! the parts of the key of this session; no value for a request without a session
+        *hash<HttpSessionKeyInfo> session;
+        #! True for a request on the thread of a session
+        bool in_session;
+        #! the owners of the objects that serve the opening request
+        hash<string, bool> noted = {};
+        #! how often a method of an object was about to be called: the objects of the request are chosen before that
+        int method_calls = 0;
+        #! the second part of the key as noted for the opening request: empty without such a stream; no value before
+        #! it was noted
+        *string stream_key;
+        #! True if it cannot be decided whose code opened the session
+        bool undecided = False;
+        #! the owners of the objects that serve the requests which code of the request makes itself, by call
+        hash<string, hash<string, bool>> calls = {};
+        #! the number of such calls until now
+        int call_count = 0;
+        #! True if the persistence that the handler has now was set while an object of another owner served such a call
+        bool set_by_other = False;
+    }
+
+    constructor(AbstractHttpRequestHandler handler, *string key) {
+        self.handler = handler;
+        in_session = exists key;
+        if (in_session) {
+            session = HttpSessionCodeRecord::parseKey(key);
+            if (session.owners.val()) {
+                owners = map {$1: True}, session.owners.split(",");
+            }
+        }
+    }
+
+    #! returns @ref True if the objects can serve the request; see AbstractHttpRequestHandler::allowSessionCode()
+    bool allow(object handler, list<auto> objects, bool method, *string path, bool registered) {
+        if (handler !== self.handler) {
+            return True;
+        }
+        hash<string, bool> marks;
+        try {
+            marks = HttpSessionCodeRecord::getMarks(handler, objects);
+        } catch (hash<ExceptionInfo> ex) {
+            # fails closed: the request is refused, or gets no persistence
+            undecided = True;
+            return !in_session;
+        }
+        if (in_session) {
+            foreach string mark in (keys marks) {
+                if (!owners{mark}) {
+                    return False;
+                }
+            }
+            # a method is called for the owners of the session only, never for a part of them
+            return !method || (marks.size() == owners.size()
+                && HttpSessionCodeRecord::isSessionPath(session, path, registered));
+        }
+        foreach string mark in (keys marks) {
+            if (!noted{mark}) {
+                # code that a method calls does not make its owner an owner of the session
+                if (method_calls) {
+                    undecided = True;
+                }
+                noted{mark} = True;
+            }
+        }
+        if (method) {
+            ++method_calls;
+        }
+        return True;
+    }
+
+    #! returns @ref True if the stream can serve the request; see AbstractHttpRequestHandler::allowSessionStream()
+    bool allowStream(object handler, *object stream, string path) {
+        if (handler !== self.handler) {
+            return True;
+        }
+        *string mark = NOTHING;
+        if (exists stream) {
+            try {
+                mark = (keys HttpSessionCodeRecord::getMarks(handler, (stream,)))[0];
+            } catch (hash<ExceptionInfo> ex) {
+                # fails closed, as allow() does
+                undecided = True;
+                return !in_session;
+            }
+        }
+        if (in_session) {
+            return !exists mark || (owners{mark} ?? False) || mark === session.stream_owner;
+        }
+        # the stream of an owner whose objects serve the request adds no owner
+        string key = !exists mark || noted{mark} ? "" : mark + "@" + path;
+        # a stream of another owner counts only if nothing else was noted, whatever came first, and only for the one
+        # method that is called for the request (see also getKey()): code that a method calls can take the persistence
+        # from the request, but not choose the owner or the path of the session
+        if ((exists stream_key && (key.val() || stream_key.val())) || (key.val() && method_calls != 1)) {
+            undecided = True;
+        }
+        stream_key = key;
+        return True;
+    }
+
+    #! notes that code of the request makes a request itself; returns the name of the call
+    string enterCall() {
+        string id = (++call_count).toString();
+        calls{id} = {};
+        return id;
+    }
+
+    #! notes the owners of objects that serve a request that code of the request makes
+    noteCall(string id, list<auto> objects) {
+        hash<string, bool> marks;
+        try {
+            marks = HttpSessionCodeRecord::getMarks(handler, objects);
+        } catch (hash<ExceptionInfo> ex) {
+            # fails closed: no owner has this mark
+            marks = {"?": True};
+        }
+        calls{id} += marks;
+    }
+
+    #! removes a call that has ended
+    leaveCall(string id) {
+        remove calls{id};
+    }
+
+    #! notes that a handler sets persistence on the thread, which it did not have
+    setsPersistence(object handler) {
+        if (handler === self.handler) {
+            set_by_other = isCallOfOther();
+        }
+    }
+
+    #! returns @ref True if an object of another owner runs in a call, and has not set the persistence of the handler
+    bool isOtherSession(object handler) {
+        return handler === self.handler && !set_by_other && isCallOfOther();
+    }
+
+    #! returns @ref True if the persistence that the handler has now was set by an object of another owner in a call
+    bool isSetByOther() {
+        return set_by_other;
+    }
+
+    #! returns @ref True if a call that is being served has an object of an owner that the request does not have
+    private:internal bool isCallOfOther() {
+        foreach hash<string, bool> marks in (calls.values() ?? ()) {
+            foreach string mark in (keys marks) {
+                if (in_session ? !owners{mark} && mark !== session.stream_owner : !noted{mark}) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    #! returns the key of the owners that opened the session; nothing if it cannot be decided, or in a session
+    *string getKey() {
+        # an owner that only a call of the request's code has does not open the session of the request
+        if (set_by_other) {
+            return;
+        }
+        # a method called for another object after the stream was noted: it is not known which one served the request
+        if (!in_session && !undecided && (!stream_key.val() || method_calls == 1)) {
+            return HttpSessionCodeRecord::makeKey(noted) + (stream_key.val() ? ";" + stream_key : "");
+        }
+    }
+
+    #! returns the parts of a key
+    static hash<HttpSessionKeyInfo> parseKey(string key) {
+        int i = key.find(";");
+        if (i == -1) {
+            return <HttpSessionKeyInfo>{"owners": key};
+        }
+        string stream = key.substr(i + 1);
+        int j = stream.find("@");
+        return <HttpSessionKeyInfo>{
+            "owners": key.substr(0, i),
+            "stream_owner": stream.substr(0, j),
+            "stream_path": stream.substr(j + 1),
+        };
+    }
+
+    #! returns @ref True if a session can have requests for the path
+    /** @param session the parts of the key of the session
+        @param path the path of the request; no value if it is not known
+        @param registered @ref True if the first name in the path is that of a registered object
+    */
+    static bool isSessionPath(hash<HttpSessionKeyInfo> session, *string path, bool registered) {
+        if (!exists session.stream_owner) {
+            return True;
+        }
+        if (!exists path) {
+            return False;
+        }
+        # whole names are compared; the session of a stream of the handler itself has the requests for the handler
+        return session.stream_path.val()
+            ? (path + "/").startsWith(session.stream_path + "/")
+            : !registered;
+    }
+
+    #! returns the marks of the owners of the objects other than the owner of the handler
+    /** @throw HTTP-SERVER-ERROR the %Program of an object or of the handler is not known
+    */
+    static hash<string, bool> getMarks(object handler, list<auto> objects) {
+        hash<string, bool> rv = {};
+        string own = HttpSessionCodeRecord::getOwner(handler);
+        foreach auto obj in (objects) {
+            string mark = HttpSessionCodeRecord::getOwner(obj);
+            if (mark != own) {
+                rv{mark} = True;
+            }
+        }
+        return rv;
+    }
+
+    #! returns the key for the marks: equal keys have the same owners
+    static string makeKey(hash<string, bool> marks) {
+        return (foldl $1 + "," + $2, sort(keys marks)) ?? "";
+    }
+
+    #! returns the mark of the owner of an object
+    private:internal static string getOwner(object obj) {
+        if (!SandboxManager::isFromRestrictedProgram(obj)) {
+            return "host";
+        }
+        *int id = SandboxManager::getSandboxedProgramId(obj);
+        if (!exists id) {
+            throw "HTTP-SERVER-ERROR", sprintf("the restricted Program of the object of class %y is not known",
+                get_class_name(obj));
+        }
+        return id.toString();
+    }
+}
+
+#! A request that code of a recorded request makes itself, until the object is deleted
+/** Not public: only AbstractHttpRequestHandler::enterSessionCall() makes one
+*/
+class HttpSessionCall {
+    private:internal {
+        HttpSessionCodeRecord record;
+        string id;
+    }
+
+    constructor(HttpSessionCodeRecord record) {
+        self.record = record;
+        id = record.enterCall();
+    }
+
+    #! notes objects that serve this request
+    note(list<auto> objects) {
+        record.noteCall(id, objects);
+    }
+
+    destructor() {
+        # each object removes its own call only, whatever the order is
+        record.leaveCall(id);
+    }
+}
+
+#! The record of the request that is served on the thread (see AbstractHttpRequestHandler::runRecorded())
+/** Not public: only runRecorded() sets it, and removes it on every exit */
+thread_local *HttpSessionCodeRecord http_session_code_record;
 
 #! The authenticators that the requests being served on the thread started with, the innermost last
 /** Not public: only HttpRequestAuthScope changes it; see there */
@@ -9375,6 +9880,10 @@ public class AbstractHttpRequestHandler {
         bool filter_requests = False;
         #! set by setHostsCode(): the handler runs the code of objects of other code (see hostedObjects(); qore#7305)
         bool host_code = False;
+        #! the checks given to setHostsCode(), which are only added to; a copy of the handler has them, too
+        list<code> session_checks = ();
+        #! the calls given to setHostsCode() that return the objects whose code the handler runs; as session_checks
+        list<code> hosted_object_lists = ();
         #! set by setHandlerSocketView(): the handler's code gets the socket of its HTTP/1.x request (qore#7305)
         bool handler_socket_view = False;
         #! whether the class of the handler overrides authenticateRequest() or preprocessRequest(); -1 until it is
@@ -9541,7 +10050,7 @@ public class AbstractHttpRequestHandler {
             if (!host_code) {
                 return False;
             }
-            foreach object obj in (hostedObjects()) {
+            foreach object obj in (getAllHostedObjects()) {
                 if (SandboxManager::isFromRestrictedProgram(obj)) {
                     return True;
                 }
@@ -9560,10 +10069,32 @@ public class AbstractHttpRequestHandler {
         sandboxed Program, and if so, the handler's code gets the socket of its HTTP/1.x request (see
         @ref httpserver_handler_socket).  It cannot be undone
 
-        @since HttpServerUtil 1.6
+        A handler whose requests can be served by the code of different owners also gives a check for its persistent
+        sessions, which servesSession() asks in addition to the handler's isSessionCode() method.  The check belongs to
+        the handler object: its result does not depend on the order in which a subclass inherits this handler and other
+        handlers, nor on the methods of the subclass.  If this method is called with several checks, all of them must
+        return @ref True, and none can be removed: a check can only keep requests out of a session.
+
+        @param session_check called with the handler, the context of the request and the key of the owners of the
+        session (see isSessionCode()); returns @ref True if the owners of the code that serves the request are exactly
+        those of the key.  It gets the handler as an argument, as a copy of the handler has the same checks: it must
+        not be bound to one handler
+        @param hosted_objects called with the handler; returns a list of objects whose code the handler runs, in
+        addition to those that hostedObjects() returns.  As \a session_check, it belongs to the handler object, must not
+        be bound to one handler, and cannot be removed
+
+        @since
+        - HttpServerUtil 1.6
+        - HttpServerUtil 1.30 added the \a session_check and \a hosted_objects arguments
     */
-    final private setHostsCode() {
+    final private setHostsCode(*code session_check, *code hosted_objects) {
         host_code = True;
+        if (hosted_objects) {
+            hosted_object_lists += hosted_objects;
+        }
+        if (session_check) {
+            session_checks += session_check;
+        }
     }
 
     #! Returns the objects whose code the handler runs, for a handler that called setHostsCode() (qore#7305)
@@ -9574,6 +10105,15 @@ public class AbstractHttpRequestHandler {
     */
     private list<object> hostedObjects() {
         return ();
+    }
+
+    #! Returns the objects of hostedObjects() and those of the calls given to setHostsCode()
+    private:internal list<object> getAllHostedObjects() {
+        list<object> rv = hostedObjects();
+        foreach code objects in (hosted_object_lists) {
+            rv += objects(self);
+        }
+        return rv;
     }
 
     #! Returns @ref True "True" if this handler wants to receive streaming requests without waiting for the full
@@ -9836,6 +10376,234 @@ public class AbstractHttpRequestHandler {
         return False;
     }
 
+    #! Returns @ref True if a request is served by the code of the owners that a persistent session belongs to
+    /** A handler that runs the code of other objects (see setHostsCode()) can serve the requests of one connection with
+        the code of different owners.  The thread of a persistent session, with its thread resources (such as an open
+        transaction) and its thread-local data, is that of the code that opened the session.  The server records whose
+        code serves the request that opens a session (see runRecorded()), and asks this method:
+        - before each later request that is routed to the session's handler: if the owners are not the same, the
+          request is served on a thread of its own, as a request for another handler is (see setPersistent())
+        - after a request that sets persistence: if the record and the path of the request do not name the same owners,
+          the persistence is not granted
+
+        The owners are the restricted Programs (see
+        @ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()") of the objects
+        that serve the request, other than that of the handler itself.  A session that a stream of another owner opened
+        also has a path: only the requests for this path are in the session.  This method returns @ref True for a
+        handler that serves every request with its own code.  For a @ref RestHandler::RestHandler "RestHandler", also
+        one that inherits other handlers, it decides from the REST classes registered on the path of the request,
+        without running any code of these classes.
+
+        A subclass can override this method to keep more requests out of a session.  The server asks with
+        servesSession(): a @ref RestHandler::RestHandler "RestHandler" whose override returns @ref True still serves
+        only the requests of the owners of the session on its thread.
+
+        A handler that hands its requests to another handler object, such as a
+        @ref RestHandler::RestHandler "RestHandler" of its own, must override this method, as the default return value
+        @ref True is right only for a handler that serves every request with its own code.  If all requests go to one
+        such object, the override returns the result of servesSession() for that object with the same context and key:
+        a request with a REST class of another owner on its path is then not in a persistent session.
+
+        The path is that of the request as the client sent it: a request that a preprocessRequest() method sends to the
+        code of another owner by changing the path in the context is refused on the thread of a session, and its
+        persistence is not granted.
+
+        @param cx the context of the request, with its \c raw_path and \c root_path; without the credentials of the
+        request if the code of the handler is restricted (see handlerCodeIsRestricted())
+        @param key the key of the owners of the session
+
+        @return @ref True if the owners of the code that serves the request are exactly those of the key
+
+        @throw any exception means that it cannot be decided whose code serves the request: it is then not run on the
+        thread of the session, and persistence that it sets is not granted (see setPersistent())
+
+        @since HttpServerUtil 1.27
+    */
+    bool isSessionCode(hash<auto> cx, string key) {
+        return AbstractHttpRequestHandler::passesSessionChecks(self, cx, key);
+    }
+
+    #! Returns @ref True if a request to a handler is served by the code of the owners of a persistent session
+    /** The server asks this before it serves a request on the thread of a session, and before it grants persistence.
+        The request is in the session only if the handler's isSessionCode() method returns @ref True and, for a
+        @ref RestHandler::RestHandler "RestHandler", the REST classes on the path of the request are of the owners of
+        the session, whatever the handler's class or its other parent classes make of isSessionCode().
+
+        @param handler the handler of the request
+        @param cx the context of the request (see isSessionCode())
+        @param key the key of the owners of the session
+
+        @return @ref True if the owners of the code that serves the request are exactly those of the key
+
+        @throw any exception means that it cannot be decided whose code serves the request (see isSessionCode())
+
+        @since HttpServerUtil 1.30
+    */
+    static bool servesSession(AbstractHttpRequestHandler handler, hash<auto> cx, string key) {
+        return AbstractHttpRequestHandler::passesSessionChecks(handler, cx, key) && handler.isSessionCode(cx, key);
+    }
+
+    #! Returns @ref True if all checks of the handler (see setHostsCode()) return @ref True, or if it has none
+    private:internal static bool passesSessionChecks(AbstractHttpRequestHandler handler, hash<auto> cx, string key) {
+        foreach code check in (handler.session_checks) {
+            if (check(handler, cx, key) !== True) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Internal: calls the handler for a request with a record of whose code serves it
+    /** @internal
+        For the dispatch of the HTTP server: the record exists only during this call, on this thread, and no code gets
+        it (see allowSessionCode()).  If a request with a record is served on the thread already, the call is a part of
+        that request: it gets no record of its own, and there is no key.
+
+        @param handler the handler of the request
+        @param key the key of the owners of the session on whose thread the request runs; no value for a request
+        without a session
+        @param listener the listener object for the handler
+        @param s the socket for the handler
+        @param cx the context of the request
+        @param hdr the header of the request
+        @param body the message body, if any
+
+        @return a hash with \c response: the return value of the handler's handleRequest() method, and \c key: the
+        key of the owners of the code that served the request, if it could be decided; no value for a request of a session
+
+        @since HttpServerUtil 1.27
+    */
+    static hash<auto> runRecorded(AbstractHttpRequestHandler handler, *string key, HttpListenerInterface listener,
+            Socket s, hash<auto> cx, hash<auto> hdr, *data body) {
+        if (http_session_code_record) {
+            return {"response": handler.handleRequest(listener, s, cx, hdr, body)};
+        }
+        HttpSessionCodeRecord record(handler, key);
+        http_session_code_record = record;
+        on_exit http_session_code_record = NOTHING;
+        # the code of the session ended the persistence, and code of another owner set it again in a call: the session
+        # ends with this request, also after an error
+        on_exit if (exists key && record.isSetByOther() && handler.isPersistent()) {
+            on_exit handler.clearPersistentThread();
+            handler.persistentClosed();
+        }
+        auto response = handler.handleRequest(listener, s, cx, hdr, body);
+        return {
+            "response": response,
+            "key": record.getKey(),
+        };
+    }
+
+    #! Internal: returns @ref True if objects can serve the request of a handler on this thread
+    /** @internal
+        For the code of a handler that hands its requests to other objects: called before any code of an object runs,
+        and again before a method of the last one is called.  On the thread of a persistent session, only the objects of
+        the owners of the session can serve a request; the owners of the objects that serve a request without a session
+        are recorded for the session that it can open.  A caller can only add owners, and with that lose the
+        persistence of the request that is being served.
+
+        @param handler the handler of the request
+        @param objects the objects chosen for the request until now
+        @param method @ref True if a method of the last object is called next
+        @param path for a method: the names in the path of the request that lead to the last object, each one with a
+        \c "/" before it and encoded so that it has none of the characters <tt>/ ; @ ,</tt>; needed on the thread of a
+        session that a stream opened (see allowSessionStream())
+        @param registered @ref True if the first one of these names is that of a registered object
+
+        @return @ref False if the request must be refused; @ref True also if there is no record of a request of the
+        handler on this thread
+
+        @since HttpServerUtil 1.27
+    */
+    static bool allowSessionCode(object handler, list<auto> objects, bool method = False, *string path,
+            bool registered = False) {
+        return http_session_code_record
+            ? http_session_code_record.allow(handler, objects, method, path, registered)
+            : True;
+    }
+
+    #! Internal: returns @ref True if a stream can serve the request of a handler on this thread
+    /** @internal
+        For the code of a handler whose objects can give a stream for the request: called when a method has returned
+        the stream, before any method of the stream is called, and once for a request without a stream.  The session
+        that a stream of another owner opens is that of the owner of the stream, too, and has only the requests for
+        the path of the object that returned it.  On the thread of a session, a stream must be of an owner of the
+        session.  As with allowSessionCode(), a caller can only lose the persistence of the request that is served.
+
+        @param handler the handler of the request
+        @param stream the stream; no value if the request has none
+        @param path the path of the object that returned the stream (see allowSessionCode()); empty for the handler
+
+        @return @ref False if the request must be refused; @ref True also if there is no record of a request of the
+        handler on this thread
+
+        @since HttpServerUtil 1.28
+    */
+    static bool allowSessionStream(object handler, *object stream, string path = "") {
+        return http_session_code_record ? http_session_code_record.allowStream(handler, stream, path) : True;
+    }
+
+    #! Internal: notes that the code of the request on this thread makes a request itself, which this code serves
+    /** @internal
+        For a handler that serves a request which other code calls it for, as
+        @ref RestHandler::RestHandler::handleExternalRequest() "RestHandler::handleExternalRequest()" does.
+        Persistence that is set during the call opens a session only if the objects that serve the call are of the
+        owners of the request.  As with allowSessionCode(), a caller can only lose the persistence of the request.
+
+        @return an object for noteSessionCall(), to be deleted when the call has ended, and given to no other code;
+        nothing if there is no record of a request on this thread
+
+        @since HttpServerUtil 1.28
+    */
+    static *object enterSessionCall() {
+        return http_session_code_record ? new HttpSessionCall(http_session_code_record) : NOTHING;
+    }
+
+    #! Internal: notes objects that serve a call, before any code of them runs
+    /** @internal
+        @param call the return value of enterSessionCall() for the call
+        @param objects the objects
+
+        @since HttpServerUtil 1.28
+    */
+    static noteSessionCall(*object call, list<auto> objects) {
+        if (call instanceof HttpSessionCall) {
+            cast<HttpSessionCall>(call).note(objects);
+        }
+    }
+
+    #! Internal: returns @ref True if a handler's persistence on this thread is not that of the call being served
+    /** @internal
+        For a stream that would end the persistence: @ref True if an object of another owner than those of the request
+        or of its session serves a call (see enterSessionCall()), and the persistence was not set in such a call
+
+        @param handler the handler
+
+        @since HttpServerUtil 1.28
+    */
+    static bool isSessionOfOther(object handler) {
+        return http_session_code_record ? http_session_code_record.isOtherSession(handler) : False;
+    }
+
+    #! Returns @ref True if a request is one of the session with the key
+    /** The owners of the objects, other than that of the handler, must be exactly those of the key, and the path one of
+        the session
+
+        @param handler the handler of the request
+        @param objects the objects that serve the request
+        @param key the key of the session
+        @param path the names in the path of the request (see allowSessionCode())
+        @param registered @ref True if the first one of these names is that of a registered object
+
+        @throw HTTP-SERVER-ERROR the %Program of an object or of the handler is not known
+    */
+    private static bool sessionCodeMatches(object handler, list<auto> objects, string key, *string path,
+            bool registered = False) {
+        hash<HttpSessionKeyInfo> session = HttpSessionCodeRecord::parseKey(key);
+        return HttpSessionCodeRecord::makeKey(HttpSessionCodeRecord::getMarks(handler, objects)) == session.owners
+            && HttpSessionCodeRecord::isSessionPath(session, path, registered);
+    }
+
     #! Sets or clears persistent mode for the current connection
     /** When persistent mode is enabled, the server ensures that all subsequent requests
         on this connection are handled by the same thread until persistence is released.
@@ -9858,12 +10626,57 @@ public class AbstractHttpRequestHandler {
         thread resources (such as an open transaction) and thread-local data are this handler's.  The session's
         thread waits for the request, so the requests of the connection are answered in their order.
 
+        @par Requests for the Code of Other Owners
+        The owner of an object is the restricted %Program that declares its class; all other objects have the host as
+        their owner.  A handler that runs the code of other objects, such as a
+        @ref RestHandler::RestHandler "RestHandler" with the REST classes of several services, serves a request with
+        restricted code of another owner than that of the request that opened the session on a thread of its own, too
+        (see isSessionCode()); the session continues.
+        The persistence that is set in such a request is not granted, also when the handler keeps the connection
+        dedicated and no request has persistence: the call raises no exception, and the close notification runs once the
+        response has been sent.
+
+        If a class of another owner is about to serve a request on the session's thread after all, because the class was
+        replaced or removed while the request was being dispatched, the handler answers the request with a \c 503
+        response before any code of the class runs: the request was not executed, and can be sent again on another
+        connection; the session continues.
+
+        @par Sessions That a Stream Opens
+        An object of a handler can return a stream of another owner for a request, as a REST class can (see
+        @ref RestHandler::AbstractRestStreamRequestHandler "AbstractRestStreamRequestHandler").  If the stream makes
+        the connection persistent, the session belongs to the path of the object that returned it: the requests for
+        this path and for the paths below it are in the session, also those that ordinary methods serve, and each other
+        request is served on a thread of its own.  If the handler itself returned the stream, the requests for its
+        registered objects are the other requests.
+
+        This holds for a stream that the object chosen for the request returned itself.  If the object hands the request
+        to another object, or if another method is called in the same way while the request is served, a stream of
+        another owner is served, but its persistence is not granted.  The same holds if the request ends before an
+        object is chosen for it.
+
+        The code of a request can make a request itself, as with
+        @ref RestHandler::RestHandler::handleExternalRequest() "RestHandler::handleExternalRequest()".  This is a part
+        of the request: it opens a session only if the objects that serve it, and its stream, are of the owners that
+        the request has without it.  The persistence that a stream or a method of another owner sets there is not
+        granted, and a stream of another owner does not end the session of the request.  If the session's own code has
+        ended the persistence before, the session ends with the request, although such code has set it again.
+        This applies to the requests that are made until the handler has returned the response.  A method that gives the
+        message body, such as @ref RestHandler::AbstractRestStreamRequestHandler::sendImpl(), should make no request
+        that is served by a stream, or that sets or ends persistence.
+
+        Whose stream serves a request is known only when a method has returned it.  On the thread of a session, a stream
+        of an owner that is neither the handler's nor one of the session is refused then: no method of the stream is
+        called, and the client gets a \c 409 response which says that a part of the request was executed: a client can
+        send a request again after a \c 503 response, but not after this one.  The session continues, unless the
+        request has a body that was not read: then the connection is closed after the response.
+
         @par Persistence That Is Not Granted
         Only the handler for which the session was made can have the session of its connection, also between its
         persistent requests when it keeps the connection dedicated (see keepPersistentConnectionDedicated()).  The
         persistence that another handler sets in a request on the connection is not granted, nor is persistence set
         in a request that the handler's main call does not answer (such as an error response of
-        authenticateRequest() or preprocessRequest()): the server ends it in the request's thread once the response
+        authenticateRequest() or preprocessRequest()), or in a request for which it cannot be decided whose code
+        serves it (see isSessionCode()): the server ends it in the request's thread once the response
         has been sent, and calls the close notification of the handler (see notifyClosed()).  When the resources of
         a thread on which a handler is persistent are released, the handler's close notification for the thread is
         called as well.
@@ -9876,10 +10689,12 @@ public class AbstractHttpRequestHandler {
         if (p) {
             registerPersistentThread();
         }
+        bool set = False;
         {
             _persistent_mutex.lock();
             on_exit _persistent_mutex.unlock();
             if (p) {
+                set = !_persistent_threads{tid};
                 _persistent_threads{tid} = True;
             } else {
                 remove _persistent_threads{tid};
@@ -9887,12 +10702,17 @@ public class AbstractHttpRequestHandler {
         }
         if (!p) {
             unregisterPersistentThread();
+        } else if (set && http_session_code_record) {
+            http_session_code_record.setsPersistence(self);
         }
     }
 
     #! calls the argument when the persistent connection is closed
     /** The callback is kept by this handler for the calling thread; it is called by @ref persistentClosed() of this
         handler only, never for another handler that runs on the same thread
+
+        If the handler ends the persistence of the session in a request, the callback can run in the thread of this
+        request before the server sends the response; an exception that it raises then replaces the response.
 
         @param c the callback to call, or @ref nothing to remove the callback
     */
@@ -10253,8 +11073,11 @@ logDebug("args: %s", getMaskedArgsLogString(cx, args));
     #! ends the per-thread persistence of every handler that set persistence on the calling thread
     /** The thread resource of the persistence makes the same cleanup when the thread's resources are released, so
         that the thread appears persistent to none of these handlers when it runs other work
+
+        @note code that may not control threads (@ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") cannot call
+        this method, as it ends the persistence of the handlers of other code, too
     */
-    static staticPersistenceCleanup() {
+    static staticPersistenceCleanup() [dom=THREAD_CONTROL] {
         *hash<auto> reg = remove_thread_data(PersistentThreadHandlersKey){PersistentThreadHandlersKey};
         remove_thread_data(PersistenceThreadKey, PersistenceHandlerKey);
         if (reg) {
@@ -10533,7 +11356,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             case NT_STRING:
             case NT_BINARY: return <HttpResponseInfo>{"code": 200, "body": rv};
         }
-        throw "HANDLER-ERROR", sprintf("handler returned type %s; expecting \"hash\"; value: %y", rv.type(), rv);
+        throw "HANDLER-ERROR", sprintf("handler returned type %s; expecting \"hash\"; value: %y", type(rv), rv);
     }
 
     #! top-level request handling method
@@ -10541,6 +11364,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         (@ref HttpServer::HttpServer "HttpServer"), which makes the raw request current for the stream request; a call
         of this method by other code for a stream request raises \c HTTP-SERVER-ERROR (see
         @ref httpserverutil_request_credentials)
+
+        @note Any code that has the handler can have this method called by the trusted code of this module, so the
+        %Program of the caller (@ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()")
+        does not tell who sent the request
     */
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
@@ -11125,7 +11952,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             return args;
         }
         hash<string, bool> withheld = map {$1.lwr(): True}, names;
-        return (map {$1.key: $1.value}, args.pairIterator(), !withheld{$1.key.lwr()}) ?? {};
+        # the caller can add values of any type
+        hash<auto!> rv = (map {$1.key: $1.value}, args.pairIterator(), !withheld{$1.key.lwr()}) ?? {};
+        return rv;
     }
 
     #! Returns the arguments of a request without those that came from the query parameters that carry the
@@ -11164,8 +11993,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             return args;
         }
         hash<string, bool> declared = map {$1.lwr(): True}, names;
-        return (map {$1.key: $1.value}, args.pairIterator(),
+        # the caller can add values of any type
+        hash<auto!> rv = (map {$1.key: $1.value}, args.pairIterator(),
             !(declared{$1.key.lwr()} && (!exists query_names || query_names{$1.key}))) ?? {};
+        return rv;
     }
 
     #! Returns the names of the keys of the request context that the handler adds for the code that it calls, which
@@ -11247,8 +12078,8 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @since HttpServerUtil 1.6
     */
     static bool holdsObjectOrCode(auto v) {
-        int t = v.typeCode();
-        if (t == NT_OBJECT || v.callp()) {
+        int t = http_type_code(v);
+        if (t == NT_OBJECT || t == NT_CLOSURE || t == NT_CALLREF) {
             return True;
         }
         if (t != NT_HASH && t != NT_LIST) {
@@ -11256,7 +12087,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         }
         # only the values that are not plain data are examined further: the server examines every value of a request
         # context for each method of a handler of restricted code that it calls (qore#9161)
-        foreach auto e in (select (t == NT_HASH ? v.values() : v), !HttpPlainDataTypes{$1.typeCode()}) {
+        foreach auto e in (select (t == NT_HASH ? v.values() : v), !HttpPlainDataTypes{type($1)}) {
             if (AbstractHttpRequestHandler::holdsObjectOrCode(e)) {
                 return True;
             }
@@ -11277,14 +12108,14 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @since HttpServerUtil 1.7
     */
     static bool holdsCode(auto v) {
-        if (v.callp()) {
+        int t = http_type_code(v);
+        if (t == NT_CLOSURE || t == NT_CALLREF) {
             return True;
         }
-        int t = v.typeCode();
         if (t != NT_HASH && t != NT_LIST) {
             return False;
         }
-        foreach auto e in (select (t == NT_HASH ? v.values() : v), !HttpPlainDataTypes{$1.typeCode()}) {
+        foreach auto e in (select (t == NT_HASH ? v.values() : v), !HttpPlainDataTypes{type($1)}) {
             if (AbstractHttpRequestHandler::holdsCode(e)) {
                 return True;
             }
@@ -11606,6 +12437,28 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         return HttpRawRequestScope::isStreamView(s);
     }
 
+    #! Prepares the socket of a request for the code of a restricted %Program that is about to get it
+    /** For trusted code that chooses the code that serves a request while the request is served, such as a handler
+        that hands the request to an object of another class: until the request ends, the socket sends no response
+        while the server has a response filter (see
+        @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"), as the socket that the
+        server gives a handler of such a %Program.  It cannot be undone for the request, and applies to each user of
+        the socket.
+
+        A socket that is not a socket of a request (see isRequestSocket()) is not changed.  Neither is a socket of a
+        class that a host registered (HttpServerDispatchCapability::registerStreamViewClass()) and that has no method
+        \c restrictResponseSends(): the host decides what its own sockets send.
+
+        @param s the socket that the code gets
+
+        @throw HTTP-SERVER-ERROR the socket cannot be prepared: the code must not get the request then
+
+        @since HttpServerUtil 1.33
+    */
+    static restrictRequestSocket(Socket s) {
+        HttpRawRequestScope::restrictStreamView(s);
+    }
+
     #! Returns @ref True if the code that serves the request of this handler gets it filtered
     /** The request is filtered (see @ref httpserverutil_request_credentials) for restricted code, which a sandbox that
         does not trust its code governs: when the calling code is restricted
@@ -11640,7 +12493,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             if (!hostsCode()) {
                 return False;
             }
-            foreach object obj in (hostedObjects()) {
+            foreach object obj in (getAllHostedObjects()) {
                 if (SandboxManager::isFromRestrictedProgram(obj)) {
                     return True;
                 }
@@ -11810,6 +12663,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     }
 
     #! returns the AbstractStreamRequest object for handling chunked requests
+    /** @note The constructor of @ref HttpServer::AbstractStreamRequest "AbstractStreamRequest" prepares the socket of
+        the request for a class of a restricted %Program.  A method of the host that runs code of such a %Program with
+        the request before that prepares the socket itself with restrictRequestSocket().
+    */
     private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
             hash<auto> hdr, *data body) {
         return new AbstractStreamRequest(listener, self, s, cx, hdr, body);
@@ -12054,10 +12911,14 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             code recv = sub (hash<auto> part) {
                 if (part.hasKey("data")) {
                     int size = chunks.size();
-                    chunks += part.data;
-                    if (chunks.size() != size + part.data.size()) {
-                        throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not "
-                            "be allocated", size + part.data.size());
+                    try {
+                        chunks += part.data;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could "
+                                "not be allocated", size + part.data.size());
+                        }
+                        rethrow;
                     }
                     bound.add(part.data.size());
                 } else {
@@ -12068,6 +12929,24 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             *bool old_whole = http_whole_body_read;
             http_whole_body_read = True;
             on_exit http_whole_body_read = old_whole;
+            # keep the socket open on clean peer read-EOF for raw Socket callers (Http1HandlerSocket manages this
+            # itself in runBodyRead() and refuses setKeepOpenOnPeerEof() with HTTP-HANDLER-SOCKET-ERROR; qore#10277)
+            bool prev_keep_open = False;
+            bool own_keep_open = False;
+            try {
+                prev_keep_open = s.getKeepOpenOnPeerEof();
+                if (!prev_keep_open) {
+                    s.setKeepOpenOnPeerEof(True);
+                    own_keep_open = True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "HTTP-HANDLER-SOCKET-ERROR") {
+                    rethrow;
+                }
+            }
+            on_exit if (own_keep_open) {
+                s.setKeepOpenOnPeerEof(prev_keep_open);
+            }
             try {
                 # a wait without data is not longer than the time for a part
                 s.readHTTPChunkedBodyBinaryWithCallback(recv, bound.getWait());
@@ -12668,6 +13547,34 @@ public class AbstractHttpSocketHandlerInterface {
 
         #! the lock of @ref server_grants
         Mutex grant_lock();
+    }
+
+    #! Checks that a handler can have a connection object of the class of the given object
+    /** The connection objects of a handler whose class is not of a restricted %Program are of such classes as well (see
+        @ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()").  The class
+        of the object decides, also if it inherits a class of the host, not the code that created or holds the object.
+        A handler of a restricted %Program can have connection objects of any class.
+
+        No other method of a refused object is called, but its destructor is, when the object is released.
+
+        @param handler the handler of the connection
+        @param conn the connection object
+        @param err the error code of the exception
+
+        @throw err the handler cannot have the connection object, or it cannot be decided
+
+        @since HttpServerUtil 1.33
+    */
+    static checkConnectionClass(object handler, object conn, string err) {
+        try {
+            if (!SandboxManager::isFromRestrictedProgram(conn) || SandboxManager::isFromRestrictedProgram(handler)) {
+                return;
+            }
+        } catch () {
+            # fails closed: refused below
+        }
+        throw err, sprintf("a connection object of class %y of a restricted Program cannot serve a connection of the "
+            "handler of class %y", get_class_name(conn), get_class_name(handler));
     }
 
     #! Grants the start of a connection on the current thread to this handler; for the HTTP server only

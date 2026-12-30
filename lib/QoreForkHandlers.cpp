@@ -51,15 +51,6 @@ namespace {
 //! incremented in each child process created with fork(); see qore_fork_get_generation()
 std::atomic<unsigned> qore_fork_generation{0};
 
-//! true while the child handlers of a fork() run in the child; see qore_fork_child_exit_quickly()
-std::atomic<bool> qore_fork_in_child_handlers{false};
-
-//! the fork generation of the child process in which qore_fork_child_exit_quickly() was called, 0 if none
-/** The generation of the parent of all forks is 0, so the request is never in effect there; a child created by a
-    later fork() has another generation
-*/
-std::atomic<unsigned> qore_fork_quick_exit_generation{0};
-
 //! the registered fork handlers, sorted by rank (handlers of one rank in registration order)
 class QoreForkRegistry {
 public:
@@ -120,11 +111,9 @@ public:
     //! re-initializes the handlers in decreasing rank order and then the registry lock (only this thread is left)
     void child() noexcept {
         qore_fork_generation.fetch_add(1, std::memory_order_relaxed);
-        qore_fork_in_child_handlers.store(true, std::memory_order_relaxed);
         for (auto i = handlers.rbegin(), e = handlers.rend(); i != e; ++i) {
             (*i)->child();
         }
-        qore_fork_in_child_handlers.store(false, std::memory_order_relaxed);
         // held by this thread since prepare(); a mutex held by a thread of the parent cannot be unlocked in the
         // child on every platform, so it is reset to the static initializer (see QoreThreadLock::reinitAfterFork())
         static const pthread_mutex_t unlocked = PTHREAD_MUTEX_INITIALIZER;
@@ -199,16 +188,17 @@ QoreForkRegistry::QoreForkRegistry() {
 
 #ifdef DEBUG
 std::atomic<void (*)(const char*)> qore_fork_prepare_hook{nullptr};
-std::atomic<void (*)(const std::mutex*) noexcept> qore_fork_contended_hook{nullptr};
+std::atomic<void (*)(const void*) noexcept> qore_fork_contended_hook{nullptr};
 
 QoreForkHandler* qore_fork_find_handler(const char* name) {
     return qore_fork_registry().find(name);
 }
 #endif
 
-static inline void qore_fork_acquire_mutex(std::mutex& m) noexcept {
+template <typename MutexType>
+static inline void qore_fork_acquire_mutex(MutexType& m) noexcept {
 #ifdef DEBUG
-    if (void (*hook)(const std::mutex*) noexcept = qore_fork_contended_hook.load(std::memory_order_acquire)) {
+    if (void (*hook)(const void*) noexcept = qore_fork_contended_hook.load(std::memory_order_acquire)) {
         if (!m.try_lock()) {
             hook(&m);
             m.lock();
@@ -224,17 +214,34 @@ unsigned qore_fork_get_generation() {
 }
 
 void qore_fork_child_exit_quickly() {
-    // only a child handler of the current fork() can request it, so the request is never in effect in the parent
-    if (!qore_fork_in_child_handlers.load(std::memory_order_relaxed)) {
-        return;
-    }
-    qore_fork_quick_exit_generation.store(qore_fork_generation.load(std::memory_order_relaxed),
-        std::memory_order_relaxed);
+    // every child process ends without exit(); see qore_fork_child_exits_quickly()
 }
 
 bool qore_fork_child_exits_quickly() {
-    unsigned gen = qore_fork_quick_exit_generation.load(std::memory_order_relaxed);
-    return gen && gen == qore_fork_generation.load(std::memory_order_relaxed);
+    // exit() takes locks of the C library that a thread of the parent can have held when the process was copied, and
+    // that the child cannot initialize again: no child process may call it, whatever its modules do (qore#9941)
+    return qore_fork_get_generation();
+}
+
+void qore_flush_streams_at_exit() {
+#ifdef __GLIBC__
+    // the C library initializes the lock of every stream again in a child process
+    fflush(nullptr);
+#else
+    if (!qore_fork_get_generation()) {
+        fflush(nullptr);
+        return;
+    }
+    // musl and macOS do not initialize the locks of streams again in a child process, so fflush(nullptr) would wait
+    // forever for a stream that another thread of the parent was using when the process was copied.  Such a stream is
+    // left out: its buffer has the data of the parent, in any state
+    for (FILE* f : {stdout, stderr}) {
+        if (!ftrylockfile(f)) {
+            fflush(f);
+            funlockfile(f);
+        }
+    }
+#endif
 }
 
 void qore_fork_child_quick_exit(int rc) {
@@ -243,7 +250,7 @@ void qore_fork_child_quick_exit(int rc) {
     if (qore_fork_child_exits_quickly() || qore_jit_exit_quickly() || qore_cleanup_left_library()) {
         // no atexit() handler and no static destructor runs; the buffered output of the standard I/O streams is
         // written, as exit() would
-        fflush(nullptr);
+        qore_flush_streams_at_exit();
         _exit(rc);
     }
 }
@@ -453,7 +460,7 @@ void QoreForkStdMutex::child() noexcept {
 }
 
 void QoreForkSharedMutex::prepare() noexcept {
-    m.lock();
+    qore_fork_acquire_mutex(m);
 }
 
 void QoreForkSharedMutex::parent() noexcept {
@@ -541,24 +548,15 @@ std::mutex& qore_cache_stripe_lock(const void* obj) {
 }
 
 namespace {
-//! One lock per cache line, so that containers hashed to different stripes do not share one
-struct alignas(64) WeakWriteStripe {
-    std::recursive_mutex m;
-};
-
-//! the number of stripes of the locks of the writes through weak references; a power of two
-constexpr size_t WeakWriteStripeCount = 256;
-
-//! the locks of the writes through weak references; see qore_weak_write_lock()
+//! the lock of the writes through weak references; see qore_weak_write_lock()
 // never destroyed: code run at exit can use it (qore#8458)
-static QoreNeverDestroyed<WeakWriteStripe[WeakWriteStripeCount]> weak_write_stripes_storage;
-WeakWriteStripe (&weak_write_stripes)[WeakWriteStripeCount] = weak_write_stripes_storage.value;
+static QoreNeverDestroyed<QoreWeakWriteLock> weak_write_lock_storage;
 
-//! the fork handler of the stripes, which are held while code of a change runs: they are only created again in the
-//! child (see QFLR_WEAK_WRITE)
+//! the fork handler of the lock, which is held while a container is changed: it is only created again in the child (see
+//! QFLR_WEAK_WRITE)
 class WeakWriteForkHandler : public QoreForkHandler {
 public:
-    WeakWriteForkHandler() : QoreForkHandler(QFLR_WEAK_WRITE, "weak_write_stripes") {
+    WeakWriteForkHandler() : QoreForkHandler(QFLR_WEAK_WRITE, "weak_write_lock") {
     }
 
     void prepare() noexcept override {
@@ -568,20 +566,41 @@ public:
     }
 
     void child() noexcept override {
-        // a stripe that another thread held is held forever in the child, which has no such thread
-        for (WeakWriteStripe& s : weak_write_stripes) {
-            new (&s.m) std::recursive_mutex();
-        }
+        // a lock that another thread held is held forever in the child, which has no such thread
+        new (&weak_write_lock_storage.value) QoreWeakWriteLock();
     }
 };
 
-// never destroyed, like the locks that it handles (qore#8458)
+// never destroyed, like the lock that it handles (qore#8458)
 QoreNeverDestroyed<WeakWriteForkHandler> weak_write_fork_handler;
+
+//! the number of times that QoreWeakWriteLock::lock() tries the lock before the thread sleeps
+constexpr int WeakWriteLockTries = 100;
 }
 
-std::recursive_mutex& qore_weak_write_lock(const void* container) {
-    // the low bits only reflect the allocation granularity
-    return weak_write_stripes[(reinterpret_cast<uintptr_t>(container) >> 6) % WeakWriteStripeCount].m;
+//! lets the processor know that the thread waits in a loop
+static inline void weak_write_lock_pause() {
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#endif
+}
+
+void QoreWeakWriteLock::lock() {
+    for (int i = 0; i < WeakWriteLockTries; ++i) {
+        if (m.try_lock()) {
+            return;
+        }
+        for (int j = 0; j < 8; ++j) {
+            weak_write_lock_pause();
+        }
+    }
+    m.lock();
+}
+
+QoreWeakWriteLock& qore_weak_write_lock() {
+    return weak_write_lock_storage.value;
 }
 
 #ifdef DEBUG

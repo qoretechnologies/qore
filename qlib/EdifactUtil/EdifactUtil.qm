@@ -26,15 +26,15 @@
 %requires qore >= 2.0
 
 %requires Util
-%requires(reexport) DataProvider >= 3.27
-%requires(reexport) FileLocationHandler >= 3.6
+%requires(reexport) DataProvider >= 3.74
+%requires(reexport) FileLocationHandler >= 3.27
 
 %modern
 
 module EdifactUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.7";
     desc = "user module for working with UN/EDIFACT messages";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -423,6 +423,9 @@ w.writeInterchangeTrailer();
 string edifact_output = w.getData();
     @endcode
 
+    For a complete program that reads messages and answers them, see <tt>examples/edifact-orders.qr</tt>: it checks
+    the lines of purchase orders (\c ORDERS) against prices and stock, and writes order responses (\c ORDRSP).
+
     @subsection edifactutil_write_options Writer Options
 
     |!Option|!Type|!Description
@@ -629,6 +632,23 @@ auto schema = EdifactSchemaRegistry::loadRelease("D01B", (
     @endverbatim
 */
 /** @page edifactutil_relnotes Release Notes
+
+    @section edifactutil_v1_7 Version 1.7
+    - a path of \c EdifactReadDataProvider that is not a regular file, such as a named pipe, can be searched once, and
+      a second search raises \c EDIFACT-READ-ERROR; before, the search waited without an end
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+
+    @section edifactutil_v1_6 Version 1.6
+    - \c EdifactReadDataProvider asks the object given with
+      @ref DataProvider::AbstractDataProcessor::setKeepLimit() "setKeepLimit()" before it keeps the text that it reads
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - the constructor of \c EdifactReadDataProvider opens a file, but no longer reads it, and it does not read a stream:
+      errors in the data are raised by the search
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+
+    @section edifactutil_v1_5 Version 1.5
+    - the preparation time in the \c UNB header of a written interchange has the hour and the minutes; before, the month
+      stood in the place of the minutes
 
     @section edifactutil_v1_4 Version 1.4
     - The directory loader reads fixed lengths, change marks, wrapped entries and boxed segment

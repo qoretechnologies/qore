@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file Http3ClientPollOperationImpl.qc HTTP/3 client poll operation implementation over QUIC
 
-/** Http3ClientPollOperationImpl.qc Copyright 2026 Qore Technologies, s.r.o.
+/* Http3ClientPollOperationImpl.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -111,6 +111,12 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
     */
     private int submitQuicRequestWithStreamCredit(Socket sock, string method, string path,
             hash<auto> req_headers, *data body, bool streaming, int max_streams) {
+        # the raw socket sends the fields as given: the caller's credentials for a proxy are left out, as an HTTP/3
+        # connection always goes to the server
+        *list<string> proxy_only = select keys req_headers, HTTPClient::isProxyAuthorizationHeader($1);
+        if (proxy_only) {
+            req_headers -= proxy_only;
+        }
         # RFC 9220: an extended CONNECT request waits for the server's SETTINGS, which say whether it may be sent
         if (streaming && req_headers{":protocol"}) {
             self.waitForExtendedConnectSettings();
@@ -407,13 +413,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         # Phase 3: register Promise (C++ creates PromiseAction internally)
         *hash<auto> reg_result = self.registerStreamWithPromise(stream_id, promise);
         if (reg_result.need_cancel) {
-            try {
-                int sid = self.getSessionId();
-                if (sid) {
-                    sock.cancelQuicStream(sid, stream_id);
-                    self.releaseStream(stream_id);
-                }
-            } catch () {}
+            dropUnreadStream(stream_id);
             throwClosedDuringSubmission();
         }
 
@@ -488,13 +488,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         # Phase 3: register CompositeAction (PromiseAction + EventNotifierAction)
         *hash<auto> reg_result = self.registerStreamWithPromiseAndNotifier(stream_id, promise, notifier);
         if (reg_result.need_cancel) {
-            try {
-                int sid = self.getSessionId();
-                if (sid) {
-                    sock.cancelQuicStream(sid, stream_id);
-                    self.releaseStream(stream_id);
-                }
-            } catch () {}
+            dropUnreadStream(stream_id);
             throwClosedDuringSubmission();
         }
 
@@ -575,13 +569,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         *hash<auto> reg_result = self.registerStreamWithChannel(stream_id, channel, notifier,
             sse_install_eligible);
         if (reg_result.need_cancel) {
-            try {
-                int sid = self.getSessionId();
-                if (sid) {
-                    sock.cancelQuicStream(sid, stream_id);
-                    self.releaseStream(stream_id);
-                }
-            } catch () {}
+            dropUnreadStream(stream_id);
             throwClosedDuringSubmission();
         }
 
@@ -658,13 +646,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         # Register Queue as the SSE completion action
         *hash<auto> reg_result = self.registerStreamWithQueue(stream_id, queue, notifier);
         if (reg_result.need_cancel) {
-            try {
-                int sid = self.getSessionId();
-                if (sid) {
-                    sock.cancelQuicStream(sid, stream_id);
-                    self.releaseStream(stream_id);
-                }
-            } catch () {}
+            dropUnreadStream(stream_id);
             throwClosedDuringSubmission();
         }
 
@@ -719,25 +701,68 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
     }
 
     #! Cancels a pending request
+    /** The stream is reset also if the calling thread is cancelled or a sandbox limit of its code is over
+    */
     cancelRequest(int stream_id) {
-        # cancelStream notifies the action with executeError (pure C++)
-        if (!self.cancelStream(stream_id)) {
+        *hash<ExceptionInfo> err;
+        # True until the stream is known to have ended
+        bool open = True;
+        {
+            # also if the end of the request raises an exception here: the stream is not found a second time
+            on_exit if (open) {
+                err = resetStream(stream_id);
+            }
+            # cancelStream notifies the action with executeError (pure C++)
+            open = self.cancelStream(stream_id);
+        }
+        if (!open) {
             log(LoggerLevel::DEBUG, "cancel ignored: stream %d not found (already completed)",
                 stream_id);
             return;
         }
-
-        int sid = self.getSessionId();
-        if (sid) {
-            Socket sock = Http3ClientPollOperationBase::getSocket();
-            try {
-                # also releases the records of the stream's resets (qore#9829); the datagrams that arrived before can be
-                # read until the caller releases the stream
-                sock.cancelQuicStream(sid, stream_id);
-            } catch () {}
+        if (err) {
+            log(LoggerLevel::DEBUG, "cancel stream %d failed: %s", stream_id, log_get_masked_exception_summary(err));
         }
-
         log(LoggerLevel::DEBUG, "cancelled request: stream_id=%d", stream_id);
+    }
+
+    #! Resets and releases a stream that no caller gets, as the operation no longer reads its connection
+    private:internal dropUnreadStream(int stream_id) {
+        *hash<ExceptionInfo> err = resetStream(stream_id);
+        if (self.getSessionId()) {
+            self.releaseStream(stream_id);
+        }
+        if (err) {
+            try {
+                log(LoggerLevel::DEBUG, "cancel stream %d failed: %s", stream_id,
+                    log_get_masked_exception_summary(err));
+            } catch (hash<ExceptionInfo> ex) {
+                # the caller raises the error of the connection, which an exception of a logger must not replace
+            }
+        }
+    }
+
+    #! Resets a stream; returns the exception if that fails
+    /** The I/O thread takes the reset, and the call waits for it: a wait that a cancellation or a sandbox limit ended
+        would take the reset back, and the server would never learn that the stream has ended.  Both are deferred; the
+        wait does not depend on the server.  Only the reset is made here, no log call: nothing could stop the code of
+        a logger meanwhile.
+    */
+    private:internal *hash<ExceptionInfo> resetStream(int stream_id) {
+        *hash<ExceptionInfo> err;
+        defer_thread_cancel(sub () {
+            try {
+                int sid = self.getSessionId();
+                if (sid) {
+                    # also releases the records of the stream's resets (qore#9829); the datagrams that arrived before
+                    # can be read until the caller releases the stream
+                    Http3ClientPollOperationBase::getSocket().cancelQuicStream(sid, stream_id);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+        });
+        return err;
     }
 
     #! Requests a QUIC connection migration to a new network path

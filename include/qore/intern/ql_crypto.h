@@ -118,9 +118,9 @@ public:
     }
 
     DLLLOCAL BinaryNode* getBinary() const {
-        BinaryNode* b = new BinaryNode;
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
         b->append(md_value, md_len);
-        return b;
+        return b.release();
     }
 };
 
@@ -271,5 +271,10 @@ DLLLOCAL inline bool q_digest_has_length(const EVP_MD* md) {
     // the NULL digest also has the size 0, but its result is always empty
     return EVP_MD_get_size(md) > 0 || !(EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF);
 }
+
+//! Returns true if a digest has a length of its own but cannot be calculated from data alone
+/** Such as ML-DSA-MU of OpenSSL 4, which takes no data before it is given a public key
+*/
+DLLLOCAL bool q_digest_needs_key(const EVP_MD* md);
 
 #endif // _QORE_QL_CRYPTO_H

@@ -385,11 +385,16 @@ string sub store_keep(string how, string what) {
 }
 
 #! stores a hash of its own that it pinned and dropped the alias of, then writes through an alias of the getter
-string sub store_then_alias(string what) {
+string sub store_then_alias(string what, bool builtin_call) {
     return run(sub () {
         hash<auto!> h = {'t': 1};
         sub () { hash<auto!> w := h; }();
-        call_function(host_fn('assign'), h);
+        code assign = host_fn('assign');
+        if (builtin_call) {
+            call_function(assign, h);
+        } else {
+            assign(h);
+        }
         auto w := call_function(host_fn('cap'));
         w.k = value(what);
     });
@@ -681,6 +686,20 @@ string sub pair_own_object() {
         assertEq(1, fn{"get"}().m, "the other change is kept");
         assertFalse(fn{"get"}().hasKey("k2"), "the change is not made");
 
+        # another change of the hash through another weak reference, whose lock this thread does not hold, just before
+        # the change is made, without any wait: it is refused as well, as the contents are compared and changed in one
+        # step (qore#9670)
+        hash<auto> w2 := fn{"get"}();
+        call_function("dbg_registered_write_commit_hook", sub () { runInThread(sub () { w2.m = 3; }); });
+        on_exit call_function("dbg_registered_write_commit_hook");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { w.k6 = 6; });
+        assertEq(3, fn{"get"}().m, "commit: the other change is kept");
+        assertFalse(fn{"get"}().hasKey("k6"), "commit: the change is not made");
+        # the refused write can be made again
+        w.k6 = 6;
+        assertEq(6, fn{"get"}().k6);
+        w.m = 1;
+
         # a weak reference held by a member of an object: the object's lock is released while the thread waits (the
         # other thread writes through the same member), and taken again
         HostBox holder_box();
@@ -698,6 +717,35 @@ string sub pair_own_object() {
         assertTrue(SandboxManager::isRegisteredObject(b3));
         holder_box.v.k5 = 5;
         assertEq(5, fn{"get"}().k5);
+
+        # the thread waits with no lock held that the readers of every list and hash that a weak reference designates
+        # take: another thread reads such a list during the wait of a write of the variable itself, also through a weak
+        # reference that the variable's value holds to a part of itself (qore#9670)
+        {
+            hash<auto> cap = {"a": 1, "sub": {"x": 1, "y": "s"}};
+            code write = sub (auto x) { cap.k = x; };
+            code weak_write = sub (auto x) { cap.own.k = x; };
+            sub () { cap.own := cap.sub; }();
+            HostHolder wait_holder();
+            wait_holder.v = (write, weak_write);
+            SandboxManager::checkProcessWideRegistrationOf("q9670-wait", wait_holder);
+            list<auto> other = (1, 2, 3);
+            auto other_ref := other;
+            int sum;
+            foreach code c in ((write, weak_write)) {
+                HostBox wb();
+                sum = 0;
+                # the hook is called once
+                call_function("dbg_registered_write_wait_hook", sub () {
+                    runInThread(sub () { foreach int i in (other_ref) { sum += i; } });
+                });
+                call_function("dbg_registration_walk_busy");
+                c(wb);
+                assertEq(6, sum, "the other thread read the list during the wait");
+                assertTrue(SandboxManager::isRegisteredObject(wb));
+            }
+            call_function("dbg_registered_write_wait_hook");
+        }
 
         # objects that another thread writes while the host stores them through the alias: every write is made
         int failures = 0;
@@ -913,9 +961,15 @@ string sub pair_own_object() {
             }
             # through an alias of the getter, after the tenant dropped its own
             make_closures();
-            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("store_then_alias", "obj"),
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("store_then_alias", "obj", False),
                 c.label + ": getter");
             assertEq({"t": 1}, fn.cap(), c.label + ": getter: the variable's hash is unchanged");
+            # builtin code gets a copy of a hash that was the target of a weak reference (qore#9670), so the variable
+            # holds a hash that never was one, and its getter gives the tenant a copy, which ends with the statement
+            make_closures();
+            assertRegex("^error: HASH-ERROR", c.p.callFunction("store_then_alias", "obj", True),
+                c.label + ": getter, stored through a builtin function");
+            assertEq({"t": 1}, fn.cap(), c.label + ": getter, stored through a builtin function: unchanged");
         }
         # a member of a registered object
         rec = new HostRec();
@@ -1180,8 +1234,9 @@ string sub pair_own_object() {
             file_holder = new HostHolder();
             file_holder.v = {"f": f, "q": q};
             SandboxManager::checkProcessWideRegistrationOf("q8936-weak-file", file_holder);
-            # the event argument is plain data, which is stored: the tenant's alias of its pinned list is refused
-            assertRegex("^ok / error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("file_event_alias"), c.label);
+            # the event argument is plain data, which is stored as a copy, as builtin code gets a copy of a list that a
+            # weak reference designates (qore#9670): the tenant's alias changes only its own list
+            assertEq("ok / ok", c.p.callFunction("file_event_alias"), c.label);
             # the event that the file posts carries the argument as it was stored
             string fn = sprintf("%s/f%d.txt", tmp.path, ++n);
             {

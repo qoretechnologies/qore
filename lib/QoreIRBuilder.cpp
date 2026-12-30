@@ -739,12 +739,17 @@ QoreIRInstruction* QoreIRBuilder::createListAppendElement(QoreIRValue list, Qore
 }
 
 QoreIRInstruction* QoreIRBuilder::createListSetScannedType(QoreIRValue list, const QoreTypeInfo* element_type,
-        QoreIRValue source, const QoreProgramLocation* loc) {
+        QoreIRValue source, const QoreProgramLocation* loc, int64_t source_flags) {
+    QoreIRValue flags_val = source.isValid() && source_flags ? createConstInt(source_flags, loc)->result
+        : QoreIRValue();
     auto inst = append<QoreIRInstruction>(QoreIROpcode::ListSetScannedType);
     inst->loc = loc;
     inst->operands.push_back(list);
     if (source.isValid()) {
         inst->operands.push_back(source);
+        if (flags_val.isValid()) {
+            inst->operands.push_back(flags_val);
+        }
     } else {
         inst->element_type = element_type;
     }

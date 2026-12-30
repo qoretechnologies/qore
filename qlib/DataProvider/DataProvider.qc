@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file DataProvider.qc module for data access and introspection
 
-/** DataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* DataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -649,10 +649,21 @@ public class DataProvider {
         static Mutex env_load_state_lock();
 
         #! Static initializer list
+        /** Always changed with one operation: any thread can register an initializer while another one takes the list or
+            puts initializers back.  It is never removed, only emptied, as the splice operator needs a list
+        */
         static list<code> ilist = ();
 
         #! Deferred static initializers
         static list<*list<code>> ilist_save = ();
+
+        #! Held by the thread that runs the static initializers, for the whole run
+        /** Taken before the lock of the catalog (DataProviderActionCatalog), which the initializers need for what they
+            register: a thread that holds the lock of the catalog only tries to take this one and never waits for it.
+            No lock of the catalog's initialization state is held while a thread waits for this one.  Only
+            checkStaticInitIntern() takes it
+        */
+        static Mutex static_init_lock();
 
         #! Shutdown handlers; key -> handler
         static hash<string, code> smap = {};
@@ -2081,6 +2092,8 @@ class MyProvider {
         Numbers are binary floating-point values with a larger precision, not decimal values, so a number
         literal such as \c 1.19n is itself the binary value nearest to the decimal value.
 
+        See @ref dpql_number_float "Numbers and Floats" for arithmetic in expressions.
+
         @param f the float to convert
 
         @return the number for the float's 15 significant digits; NaN and infinity are converted as with
@@ -2594,12 +2607,15 @@ string dpql = DataProvider::serializeDpqlExpression(exp);
         @ref DataProviderExpression with all nested nodes typed.
 
         @param h the untyped expression hash; must contain an \c exp string key
+        @param max_places the number of places that the caller accepts, if lower than @ref DpqlMaxPlaces (see
+        @ref dpql_places_lower)
+
         @return the typed DataProviderExpression
 
         @throw EXPRESSION-DESERIALIZE-ERROR if \c exp is missing or not a string
         @throw EXPRESSION-ARG-ERROR if an argument hash has an unrecognized format
         @throw EXPRESSION-DESERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.51)
+        (since %DataProvider 3.51), or more places than allowed (since %DataProvider 3.71)
 
         @par Example:
         @code{.py}
@@ -2612,9 +2628,10 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         @endcode
 
         @since DataProvider 3.3
+        @since %DataProvider 3.71 \a max_places
     */
-    static hash<DataProviderExpression> deserializeExpressionFromJson(hash<auto> h) {
-        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", h);
+    static hash<DataProviderExpression> deserializeExpressionFromJson(hash<auto> h, *int max_places) {
+        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", h, max_places);
         return DataProvider::deserializeExpressionIntern(h);
     }
 
@@ -2644,16 +2661,20 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         - Unknown hash: throws \c EXPRESSION-ARG-ERROR
 
         @param arg the argument to deserialize
+        @param max_places the number of places that the caller accepts, if lower than @ref DpqlMaxPlaces (see
+        @ref dpql_places_lower)
+
         @return the typed argument
 
         @throw EXPRESSION-ARG-ERROR if a hash argument has an unrecognized format
         @throw EXPRESSION-DESERIALIZE-ERROR the argument has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.51)
+        (since %DataProvider 3.51), or more places than allowed (since %DataProvider 3.71)
 
         @since DataProvider 3.3
+        @since %DataProvider 3.71 \a max_places
     */
-    static auto deserializeExpressionArgFromJson(auto arg) {
-        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", arg);
+    static auto deserializeExpressionArgFromJson(auto arg, *int max_places) {
+        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", arg, max_places);
         return DataProvider::deserializeExpressionArgIntern(arg);
     }
 
@@ -3478,6 +3499,10 @@ if (action.data_provider_info) {
         waits (see DataProviderActionCatalog::runStaticInitOnWorker()).  Such a caller on a thread that runs the
         initializers already leaves those registered meanwhile for the next check.
 
+        In a publisher that DataProviderActionCatalog::publishQualifiedDiscovery() runs with the lock of the catalog,
+        the call does not wait for another thread that runs the initializers, which can need that lock: it returns
+        while that thread still runs them.
+
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not run the initializers is loading a module, or has no
         catalog worker to run them
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
@@ -3488,8 +3513,9 @@ if (action.data_provider_info) {
     static checkStaticInit() {
         if (ilist) {
             # the initializers do not run on the thread of a caller that a sandbox governs (qore#8831)
-            if (!DataProviderActionCatalog::runStaticInitOnWorker()) {
-                DataProvider::checkStaticInitIntern();
+            bool no_wait = False;
+            if (!DataProviderActionCatalog::runStaticInitOnWorker(\no_wait)) {
+                DataProvider::checkStaticInitIntern(no_wait);
             }
         }
     }
@@ -3500,7 +3526,7 @@ if (action.data_provider_info) {
     static deferStaticInitialization() [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
         DataProvider::checkNotRestricted("defer static initialization", NOTHING);
-        push ilist_save, remove ilist;
+        push ilist_save, extract ilist, 0;
     }
 
     #! Restores static initialization deferred by deferStaticInitialization()
@@ -3514,26 +3540,51 @@ if (action.data_provider_info) {
         }
     }
 
-    #! Checks for static initialization
-    private static synchronized checkStaticInitIntern() {
+    #! Runs the static initializers with their lock held
+    /** @param no_wait @ref True for a thread that holds the lock of the catalog, which the thread that runs the
+        initializers can need: if another thread runs them, they are left to that thread
+    */
+    private static checkStaticInitIntern(bool no_wait) {
+        # an initializer, or a publisher that it calls, checks again on the thread that runs the initializers
+        if (static_init_lock.lockOwner()) {
+            DataProvider::runStaticInit();
+            return;
+        }
+        # before the lock is taken, so that no way out leaves it held
+        on_exit if (static_init_lock.lockOwner()) {
+            static_init_lock.unlock();
+        }
+        if (no_wait) {
+            if (static_init_lock.trylock() != 0) {
+                return;
+            }
+        } else {
+            # a cancellation is delivered after the wait, not by it
+            defer_thread_cancel(sub () { static_init_lock.lock(); });
+        }
+        DataProvider::runStaticInit();
+    }
+
+    #! Runs the static initializers; the lock of the static initializers is held
+    private static runStaticInit() {
         if (ilist) {
-            # the list is removed first, so an initializer that checks static initialization again does not run the
-            # others while it runs; if an initializer fails, the initializers after it have not run, and are
-            # restored ahead of any registered in the meantime, so they are run by the next check instead of being
-            # lost
-            list<code> l = remove ilist;
+            # the list is emptied first, so an initializer that checks static initialization again does not run the
+            # others while it runs; if an initializer fails, or the thread is cancelled between two of them, those that
+            # have not begun are restored ahead of any registered in the meantime, so they are run by the next check
+            # instead of being lost
+            list<code> l = extract ilist, 0;
             # code that a sandbox governs that the initializers call does not wait for the catalog worker, which
             # would wait for this thread (see DataProviderActionCatalog::runStaticInitOnWorker())
             *bool running = Priv::_static_init_running;
             Priv::_static_init_running = True;
             on_exit Priv::_static_init_running = running;
-            int i = 0;
+            int begun = 0;
             on_error {
-                # the list has no value after it has been removed
-                ilist = l[(i + 1)..] + (ilist ?? ());
+                # with one operation: another thread can register an initializer at the same time
+                splice ilist, 0, 0, l[begun..];
             }
-            for (; i < l.size(); ++i) {
-                l[i]();
+            while (begun < l.size()) {
+                l[begun++]();
             }
         }
     }

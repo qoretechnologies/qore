@@ -154,7 +154,7 @@ class EvilBulkUps inherits DbDataProvider::DbTableBulkUpserter {
 
 class EvilRecordIter inherits DbDataProvider::DbTableRecordIterator {
     static auto stealReleaseFlag(DbTableRecordIterator it) {
-        return it.release_transaction;
+        return it.done;
     }
 }
 
@@ -533,6 +533,8 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
     }
 
     globalSetUp() {
+        # also for the cases that write modules and need no database
+        dir = make_tmp_dir();
 %ifdef NoSqlite
         return;
 %endif
@@ -542,7 +544,6 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
                     "test with run_tests.sh or with qlib in QORE_MODULE_DIR", m, get_module_hash(){m}.filename);
             }
         }
-        dir = make_tmp_dir();
 
         host_ds = new Datasource(sprintf("sqlite3:x/x@%s", dir + DirSep + "host.db"));
         host_ds.exec("create table pub_t (id integer primary key)");
@@ -1541,7 +1542,7 @@ class EvilBulkIns inherits DbDataProvider::DbTableBulkInserter {
     static AbstractTable stealTable(DbTableBulkInserter bi) { return bi.bulk.getTable(); }
 }
 class EvilRecordIter inherits DbDataProvider::DbTableRecordIterator {
-    static auto stealFlag(DbTableRecordIterator it) { return it.release_transaction; }
+    static auto stealFlag(DbTableRecordIterator it) { return it.done; }
 }
 
 string sub run_vec(string vec, AbstractTable pub, AbstractDatabase pdb, DbDataProvider hddp, DbTableDataProvider htdp) {

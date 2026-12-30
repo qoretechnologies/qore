@@ -1,0 +1,267 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class DeserializedTypedElementsTest
+
+hashdecl ElementRecord {
+    int a = 1;
+}
+
+class ElementHolder inherits Serializable {
+    public {
+        hash<string, list> lists;
+        list<int> direct;
+    }
+}
+
+#! Lists and hashes with an element type in a container with the plain element type list or hash
+/** A plain list or hash type takes every list or hash, and an assignment to a key of a hash<string, list> can store a
+    list<int> with its own type, if a hash literal made the hash, so data written by %Qore has such elements
+*/
+class DeserializedTypedElementsTest inherits QUnit::Test {
+    private {
+        #! {"a": (1, 2), "b": (1, 2)} as hash<string, list> with one list<int> for both keys, as written by an earlier
+        #! build of %Qore
+        const FixedLists = parse_hex_string(
+            "515300312e3200010717516f72653a3a53657269616c697a6174696f6e496e666f07020307065f696e64657800070203" +
+            "07013101071b516f72653a3a4c69737453657269616c697a6174696f6e496e666f07020307055f6c697374030703696e" +
+            "740307095f656c656d656e7473040702070107020307013001071b516f72653a3a4861736853657269616c697a617469" +
+            "6f6e496e666f07020307055f686173680307055e6c6973740307085f6d656d6265727300070203070161010724516f72" +
+            "653a3a496e64657865644f626a65637453657269616c697a6174696f6e496e666f07010307065f696e64657803070131" +
+            "03070162010724516f72653a3a496e64657865644f626a65637453657269616c697a6174696f6e496e666f0701030706" +
+            "5f696e646578030701310307055f64617461010724516f72653a3a496e64657865644f626a65637453657269616c697a" +
+            "6174696f6e496e666f07010307065f696e64657803070130");
+    }
+
+    constructor() : Test("DeserializedTypedElements", "1.0") {
+        addTestCase("an answer with lists", \answerTest());
+        addTestCase("assigned elements", \assignedTest());
+        addTestCase("every plain element type", \typesTest());
+        addTestCase("fixed data", \fixedTest());
+        addTestCase("one list in several places", \sharedTest());
+        addTestCase("one hash in several places", \sharedHashTest());
+        addTestCase("the member of an object", \memberTest());
+        addTestCase("refused elements", \refusedTest());
+        set_return_value(main());
+    }
+
+    #! Reads the value back from each serialized form and checks its value and its type
+    private auto roundTrip(auto v, string what) {
+        BinaryOutputStream out();
+        Serializable::serialize(v, out);
+        list<auto> copies = (
+            Serializable::deserialize(Serializable::serialize(v)),
+            Serializable::deserialize(new BinaryInputStream(out.getData())),
+            Serializable::deserialize(Serializable::serializeToData(v)),
+        );
+        foreach auto copy in (copies) {
+            assertEq(v, copy, sprintf("%s, form %d", what, $#));
+            assertEq(v.fullType(), copy.fullType(), sprintf("type of %s, form %d", what, $#));
+        }
+        return copies[0];
+    }
+
+    #! Returns data with one element in a container of the index; \a type is the element type
+    private static hash<SerializationInfo> withElement(string kind, string type, auto element, bool first) {
+        hash<SerializationInfo> info = Serializable::serializeToData(element);
+        hash<auto> outer = kind == "list"
+            ? <ListSerializationInfo>{"_list": type, "_elements": (info._data,)}
+            : <HashSerializationInfo>{"_hash": "^" + type, "_members": {"a": info._data}};
+        info._index = first ? {"outer": outer} + info._index : info._index + {"outer": outer};
+        info._data = {"_index": "outer"};
+        return info;
+    }
+
+    #! A hash of lists that gets a list<int>, as an answer with the work done
+    private answerTest() {
+        list<int> owed = ();
+        hash<auto> mixed = {"retained": (), "torn_down": ()};
+        assertEq("hash<string, list>", mixed.fullType());
+        roundTrip(mixed, "empty lists");
+        mixed.torn_down += 5;
+        roundTrip(mixed, "a list with a value");
+        mixed.tombstone_owed = owed;
+        roundTrip(mixed, "an empty list<int>");
+        owed += 7;
+        mixed.tombstone_owed = owed;
+        assertEq("hash<string, list>", mixed.fullType());
+        roundTrip(mixed, "a list<int> with a value");
+        roundTrip({"a": 1, "groups": mixed}, "inside another hash");
+        roundTrip({"n": 1, "tombstone_owed": owed}, "hash<auto>");
+    }
+
+    #! The elements have the same type after reading, whatever type the assignment gave them
+    private assignedTest() {
+        list<int> ints = (1, 2);
+        list<string> texts = ("a",);
+        list<hash<string, int>> hashes = ({"x": 1},);
+        list<hash<ElementRecord>> records = (<ElementRecord>{},);
+        list<list<int>> nested = (ints, ());
+        foreach auto element in ((ints, texts, hashes, records, nested)) {
+            string what = element.fullType();
+            hash<string, list> h = {"k": ()};
+            h.v = element;
+            assertEq(h.v.fullType(), roundTrip(h, what + " in hash<string, list>").v.fullType(), what);
+            hash<string, *list> opt = {"k": ()};
+            opt.v = element;
+            assertEq(opt.v.fullType(), roundTrip(opt, what + " in hash<string, *list>").v.fullType(), what);
+            hash<string, softlist> soft = {"k": ()};
+            soft.v = element;
+            assertEq(soft.v.fullType(), roundTrip(soft, what + " in hash<string, softlist>").v.fullType(), what);
+            list<list> l = ((), ());
+            l[1] = element;
+            assertEq(l[1].fullType(), roundTrip(l, what + " in list<list>")[1].fullType(), what);
+        }
+        hash<string, int> counts = {"x": 1};
+        hash<string, list<int>> lists = {"x": ints};
+        foreach auto element in ((counts, lists)) {
+            string what = element.fullType();
+            hash<string, hash> h = {"k": {}};
+            h.v = element;
+            assertEq(h.v.fullType(), roundTrip(h, what + " in hash<string, hash>").v.fullType(), what);
+            list<hash> l = ({}, {});
+            l[1] = element;
+            assertEq(l[1].fullType(), roundTrip(l, what + " in list<hash>")[1].fullType(), what);
+        }
+    }
+
+    private typesTest() {
+        hash<string, list<auto>> samples = {
+            "list": ((1, 2), ("a",), ({"x": 1},), ((1, 2), (3,)), (<ElementRecord>{},)),
+            "hash": ({"x": 1}, {"x": "a"}, {"x": (1, 2)}, {"x": {"y": 1}}, {"x": <ElementRecord>{}}),
+        };
+        foreach string type in ("hash", "*hash", "list", "*list", "softlist", "*softlist") {
+            foreach auto element in (samples{type =~ /hash/ ? "hash" : "list"}) {
+                # the element type is an exact one
+                assertRegex("^(list<|hash<string, )(?!auto)", element.fullType());
+                foreach string kind in ("list", "hash") {
+                    foreach bool first in (False, True) {
+                        string what = sprintf("%s in %s of %s, outer %s", element.fullType(), kind, type,
+                            first ? "first" : "last");
+                        auto v = Serializable::deserialize(withElement(kind, type, element, first));
+                        assertEq(1, v.size(), what);
+                        auto copy = kind == "list" ? v[0] : v.a;
+                        assertEq(element, copy, what);
+                        assertEq(element.fullType(), copy.fullType(), what);
+                    }
+                }
+            }
+        }
+    }
+
+    private fixedTest() {
+        auto v = Serializable::deserialize(FixedLists);
+        assertEq({"a": (1, 2), "b": (1, 2)}, v);
+        assertEq("hash<string, list>", v.fullType());
+        assertEq("list<int>", v.a.fullType());
+        assertEq("list<int>", v.b.fullType());
+        roundTrip(v, "fixed data");
+        # a key takes any other list
+        v.a = ("x", 1);
+        assertEq({"a": ("x", 1), "b": (1, 2)}, v);
+    }
+
+    #! A list that the data refers to from several places stays one list
+    private sharedTest() {
+        list<int> shared = (1, 2);
+        hash<string, list> lists = {"k": ()};
+        lists.p = shared;
+        lists.q = shared;
+        hash<auto> v = {"lists": lists, "direct": shared, "n": 1};
+        hash<SerializationInfo> info = Serializable::serializeToData(v);
+        hash<SerializationInfo> reversed = info;
+        reversed._index = map {$1: info._index{$1}}, reverse(keys info._index);
+        foreach hash<SerializationInfo> data in ((info, reversed)) {
+            auto copy = Serializable::deserialize(data);
+            assertEq(v, copy);
+            # each list is written once, so the same references show that it is still one list
+            hash<SerializationInfo> again = Serializable::serializeToData(copy);
+            assertEq(info._index.size(), again._index.size());
+            hash<auto> top = again._index{again._data._index}._members;
+            hash<auto> members = again._index{top.lists._index}._members;
+            assertEq(top.direct._index, members.p._index);
+            assertEq(top.direct._index, members.q._index);
+            # a change of one place leaves the others as they are
+            copy.lists.p += 3;
+            assertEq((1, 2, 3), copy.lists.p);
+            assertEq((1, 2), copy.lists.q);
+            assertEq((1, 2), copy.direct);
+        }
+    }
+
+    #! The same for a hash with a value type
+    private sharedHashTest() {
+        hash<string, int> counts = {"x": 1};
+        hash<SerializationInfo> info = Serializable::serializeToData(counts);
+        hash<auto> outer = <HashSerializationInfo>{"_hash": "^hash", "_members": {"p": info._data, "q": info._data}};
+        foreach bool first in (False, True) {
+            hash<SerializationInfo> data = info;
+            data._index = first ? {"outer": outer} + info._index : info._index + {"outer": outer};
+            data._data = {"_index": "outer"};
+            auto copy = Serializable::deserialize(data);
+            assertEq({"p": counts, "q": counts}, copy);
+            assertEq("hash<string, hash>", copy.fullType());
+            assertEq("hash<string, int>", copy.p.fullType());
+            hash<SerializationInfo> again = Serializable::serializeToData(copy);
+            assertEq(2, again._index.size());
+            hash<auto> members = again._index{again._data._index}._members;
+            assertEq(members.p._index, members.q._index);
+            copy.p.x = 2;
+            assertEq({"p": {"x": 2}, "q": {"x": 1}}, copy);
+        }
+    }
+
+    private memberTest() {
+        ElementHolder holder();
+        holder.direct = (1, 2);
+        holder.lists = {"k": ()};
+        holder.lists.v = holder.direct;
+        ElementHolder copy = Serializable::deserialize(Serializable::serialize(holder));
+        assertEq({"k": (), "v": (1, 2)}, copy.lists);
+        assertEq(holder.lists.v.fullType(), copy.lists.v.fullType());
+        assertEq("list<int>", copy.direct.fullType());
+    }
+
+    #! An element of another kind, and any element for a container with an element type
+    private refusedTest() {
+        list<list<auto>> rows = (
+            # the element type and the element
+            ("hash", <ElementRecord>{}),
+            ("*hash", <ElementRecord>{}),
+            ("hash", (1, 2)),
+            ("list", {"x": 1}),
+            ("softlist<string>", (1, 2)),
+            ("list<string>", (1, 2)),
+            ("list<list<string>>", ((1, 2),)),
+            ("hash<string, string>", {"x": 1}),
+            ("hash<string, list<string>>", {"x": (1, 2)}),
+            ("int", (1, 2)),
+        );
+        foreach list<auto> row in (rows) {
+            foreach string kind in ("list", "hash") {
+                foreach bool first in (False, True) {
+                    string what = sprintf("%s in %s of %s, outer %s", row[1].fullType(), kind, row[0],
+                        first ? "first" : "last");
+                    string text = sprintf("expects type '%s', but got type '%s' instead", replace(row[0], "*", "\\*"),
+                        row[1].fullType());
+                    assertThrows("RUNTIME-TYPE-ERROR", text, \Serializable::deserialize(),
+                        (withElement(kind, row[0], row[1], first),), what);
+                }
+            }
+        }
+        # a weak reference to a list<int> that another part of the data holds
+        hash<SerializationInfo> info = Serializable::serializeToData({"held": (1, 2), "n": 1});
+        string held = info._index{info._data._index}._members.held._index;
+        info._index += {
+            "outer": <HashSerializationInfo>{
+                "_hash": "^list",
+                "_members": {"a": <IndexedObjectSerializationInfo>{"_weak": held}},
+            },
+        };
+        assertThrows("RUNTIME-TYPE-ERROR", "^key 'a' expects type 'list', but got type 'list<int>' instead$",
+            \Serializable::deserialize(), (info,), "a weak reference");
+        assertEq({"a": (1, 2), "b": (1, 2)}, Serializable::deserialize(FixedLists), "the next call");
+    }
+}

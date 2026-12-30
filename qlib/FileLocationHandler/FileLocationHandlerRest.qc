@@ -248,6 +248,11 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
 
     #! Makes the request for a text file
     private hash<auto> requestText(string scheme, string location, *hash<auto> opts0) {
+        return request(scheme, location, FileLocationHandlerRest::getTextOptions(opts0), "GET");
+    }
+
+    #! Returns the options of a request for text: any type of content is accepted unless the options say otherwise
+    private static *hash<auto> getTextOptions(*hash<auto> opts0) {
         # a caller's literal may be narrowed (e.g. hash<string, string>), and adding the headers would throw
         *hash<auto!> opts = opts0;
         # make sure we can accept any Content-Type; a headers option that is not a hash is refused by startRequest()
@@ -257,7 +262,7 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             headers.Accept = "*/*";
             opts.headers = headers;
         }
-        return request(scheme, location, opts, "GET");
+        return opts;
     }
 
     #! Returns the text of a response
@@ -298,7 +303,11 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
         @note This method can throw any exception related to making a REST call as well
     */
     private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
-        auto val = request(scheme, location, opts, "GET").body;
+        return getBinaryBody(scheme, location, request(scheme, location, opts, "GET").body);
+    }
+
+    #! Returns the data of a response's body
+    private binary getBinaryBody(string scheme, string location, auto val) {
         if (!exists val) {
             return binary();
         }
@@ -389,35 +398,133 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
     }
 
     #! Returns a stream reader for the file's data at the given location
-    /** @param scheme the scheme being used
+    /** The request is that of @ref getTextFileImpl(); the text is read from the server as the reader is read, as
+        with @ref getBinaryStreamImpl()
+
+        @param scheme the scheme being used
         @param location the location string without the scheme
         @param opts read options
 
         @return a stream reader for the file's contents, if it can be retrieved
 
-        @throw REST-DATA-ERROR the response to a \c rest(s):// location was deserialized to a data type that cannot be
-        converted to a binary; a handler bound to a client returns the response as received
-
         @note This method can throw any exception related to making a REST call as well
     */
     private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
-        return new StreamReader(getBinaryStreamImpl(scheme, location, opts), NOTHING, opts.encoding_errors);
+        *hash<auto> text_opts = FileLocationHandlerRest::getTextOptions(opts);
+        *hash<auto> response = openStream(scheme, location, text_opts);
+        if (!response || response.hasKey("body")) {
+            string text = response
+                ? getResponseText(scheme, location, opts, response)
+                : getTextFileImpl(scheme, location, opts);
+            return new StreamReader(new BinaryInputStream(source: text.toBinary()), text.encoding(),
+                opts.encoding_errors);
+        }
+        if (!response.decoded) {
+            # the octets of a body that is not decoded are not text
+            return new StreamReader(response.stream, opts.encoding, opts.encoding_errors);
+        }
+        return FileLocationHandlerHttp::getTextStreamReader(response.stream, response.headers,
+            opts.encoding ?? response.assumed_encoding, opts.encoding, opts.encoding_errors);
     }
 
     #! Retrieves a binary file from the given location
-    /** @param scheme the scheme being used
+    /** The response headers are received before this method returns, so an error response or a failed connection is
+        raised here; the body is read from the network as the stream is read, and any content encoding is decoded.
+
+        The whole response is received before this method returns if the client deserializes it as in
+        @ref getBinaryFileImpl(): with the \c swagger option, and for a \c rest(s):// location if the content type is
+        one of structured data, such as JSON.  A handler bound to a client gives the body as received.
+
+        @param scheme the scheme being used
         @param location the location string without the scheme
         @param opts read options
 
         @return an input stream of the file's contents, if it can be retrieved
 
         @throw REST-DATA-ERROR the response to a \c rest(s):// location was deserialized to a data type that cannot be
-        converted to a binary; a handler bound to a client returns the response as received
+        converted to a binary
 
         @note This method can throw any exception related to making a REST call as well
     */
     private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
-        return new BinaryInputStream(source: getBinaryFileImpl(scheme, location, opts));
+        *hash<auto> response = openStream(scheme, location, opts);
+        if (response.stream) {
+            return response.stream;
+        }
+        return new BinaryInputStream(source: response
+            ? getBinaryBody(scheme, location, response.body)
+            : getBinaryFileImpl(scheme, location, opts));
+    }
+
+    #! Makes a request and returns the stream of the response's body
+    /** @param scheme the scheme being used
+        @param location the location string without the scheme
+        @param opts read options
+
+        @return a hash with the following keys, or @ref nothing if the response has to be read as a whole: it is
+        validated with a schema, or a client that a program made does not provide response streams
+        - \c stream: the stream of the body
+        - \c headers: the response headers
+        - \c decoded: @ref True if the stream gives the decoded body
+        - \c assumed_encoding: the encoding that the client assumes for text
+        - \c body: only for structured data that the client deserializes, instead of the other keys: the
+          deserialized data
+    */
+    private *hash<auto> openStream(string scheme, string location, *hash<auto> opts) {
+        if (opts.swagger) {
+            return;
+        }
+        hash<auto> req = getRequest(scheme, location, opts, "GET");
+        if (!req.rest.hasCallableMethod("restDoRawRequestInputStream")) {
+            return;
+        }
+        hash<auto> resp;
+        *hash<auto> error_response;
+        try {
+            resp = req.rest.restDoRawRequestInputStream(req.method, req.path, NOTHING, opts.headers);
+        } catch (hash<ExceptionInfo> ex) {
+            # a client that does not pass errors through reports an error response with its response info
+            if (!RestIoSupport::isErrorResponse(ex)) {
+                HttpIoSupport::rethrowError(ex);
+            }
+            error_response = ex.arg;
+        }
+        if (error_response) {
+            RestIoSupport::checkResponse(error_response);
+        }
+        Qore::InputStream stream = new RestIoInputStream(resp.stream);
+        if (!req.error_passthru && (resp.info.status_code < 100 || resp.info.status_code >= 300)) {
+            # the error body is read to be reported in the exception
+            binary body;
+            while (body.size() < HttpIoSupport::MaxErrorBodySize) {
+                *binary b = stream.read(HttpIoSupport::MaxErrorBodySize - body.size());
+                if (!b) {
+                    break;
+                }
+                body += b;
+            }
+            RestIoSupport::checkResponse(resp.info + {"response_body_raw": body});
+        }
+        *string content_type = HttpIoSupport::getHeaderValue(resp.info.headers."content-type");
+        if (!req.raw_response && resp.decoded && resp.info.status_code < 300
+                && call_static_method(RestIoSupport::ClientClass, "isDeserializedContentType", content_type)) {
+            binary body = binary();
+            while (*binary b = stream.read(64 * 1024)) {
+                body += b;
+            }
+            return {
+                "body": body
+                    ? call_static_method(RestIoSupport::ClientClass, "deserializeResponseBody", body,
+                        resp.info.headers, req.rest.getAssumedEncoding())
+                    : NOTHING,
+            };
+        }
+        return {
+            "stream": stream,
+            "headers": resp.info.headers,
+            "decoded": resp.decoded,
+            "assumed_encoding": req.rest.getAssumedEncoding(),
+        };
     }
 
     #! Writes data to a file at the given location
@@ -501,6 +608,23 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
     */
     private RestIoRequestPollOperation startRequest(string scheme, string location, *hash<auto> opts,
             string default_method, *data body) {
+        hash<auto> req = getRequest(scheme, location, opts, default_method);
+        return new RestIoRequestPollOperation(req.rest, req.method, req.path, body, opts.headers, False,
+            req.error_passthru, req.raw_response);
+    }
+
+    #! Returns the client and the request for a location
+    /** @return a hash with the following keys:
+        - \c rest: the client
+        - \c method: the HTTP method
+        - \c path: the encoded request path
+        - \c error_passthru: if error responses are returned instead of raising an exception
+        - \c raw_response: if the body of a successful response is returned as received, without deserialization
+
+        @throw UNIMPLEMENTED the handler is bound to an unsupported client
+        @throw LOCATION-ERROR the location has no URI path; the \c headers option is not a hash
+    */
+    private hash<auto> getRequest(string scheme, string location, *hash<auto> opts, string default_method) {
         if (exists opts.headers && opts.headers.typeCode() != NT_HASH) {
             throw "LOCATION-ERROR", sprintf("%s location: the headers option must be a hash; got type %y instead",
                 scheme, opts.headers.type());
@@ -518,7 +642,13 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             string path = HttpIoSupport::encodeRequestTarget(AbstractFileLocationHandler::getUriPath(location));
             # the client follows redirects with its own options
             # and the response is a file, whose content type says nothing about the API: it is not deserialized
-            return new RestIoRequestPollOperation(bound_rest, method, path, body, opts.headers, False, False, True);
+            return {
+                "rest": bound_rest,
+                "method": method,
+                "path": path,
+                "error_passthru": False,
+                "raw_response": True,
+            };
         }
 
         string url = (scheme == "rests" ? "https" : "http") + "://" + location;
@@ -542,9 +672,15 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             "allow_any_response": True,
         };
         object rest = RestIoSupport::createClient(client_opts);
-        # the value is read only as a boolean value (qore#8909)
-        return new RestIoRequestPollOperation(rest, method, path, body, opts.headers, False,
-            exists opts.error_passthru && location_bool_option(url, "error_passthru", opts.error_passthru));
+        return {
+            "rest": rest,
+            "method": method,
+            "path": path,
+            # the value is read only as a boolean value (qore#8909)
+            "error_passthru": exists opts.error_passthru
+                && location_bool_option(url, "error_passthru", opts.error_passthru),
+            "raw_response": False,
+        };
     }
 }
 
@@ -621,11 +757,57 @@ class RestIoSupport {
         return "<masked>";
     }
 
+    #! Returns @ref True if an exception of the client reports an error response, whose information is its argument
+    static bool isErrorResponse(hash<ExceptionInfo> ex) {
+        return ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.status_code.intp();
+    }
+
     #! Raises \c HTTP-CLIENT-RECEIVE-ERROR if a REST response has an error status
     /** @throw HTTP-CLIENT-RECEIVE-ERROR the response has an error status
     */
     static checkResponse(hash<auto> resp) {
         HttpIoSupport::checkResponse(resp + {"body": resp.response_body_raw ?? resp.body});
+    }
+}
+
+#! The stream of the body of a REST response; its errors are reported as those of the other HTTP-based locations
+/** @since FileLocationHandler 3.25
+*/
+class RestIoInputStream inherits Qore::InputStream {
+    private {
+        #! The stream of the client
+        Qore::InputStream stream;
+    }
+
+    #! Creates the object
+    constructor(Qore::InputStream stream) {
+        self.stream = stream;
+    }
+
+    #! Reads data from the stream
+    /** @param limit the maximum number of bytes to read
+
+        @return the data read, or @ref nothing at the end of the stream
+
+        @throw SOCKET-TIMEOUT no data was received within the I/O timeout
+    */
+    *binary read(int limit) {
+        try {
+            return stream.read(limit);
+        } catch (hash<ExceptionInfo> ex) {
+            HttpIoSupport::rethrowError(ex);
+        }
+    }
+
+    #! Returns the next byte without reading it, or -1 at the end of the stream
+    /** @throw SOCKET-TIMEOUT no data was received within the I/O timeout
+    */
+    int peek() {
+        try {
+            return stream.peek();
+        } catch (hash<ExceptionInfo> ex) {
+            HttpIoSupport::rethrowError(ex);
+        }
     }
 }
 
@@ -740,7 +922,7 @@ class RestIoRequestPollOperation inherits Qore::AbstractPollOperation<auto> {
             resp = op.getOutput();
         } catch (hash<ExceptionInfo> ex) {
             # a client that does not pass errors through reports an error response with its response info
-            if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.typeCode() != NT_HASH || !ex.arg.status_code.intp()) {
+            if (!RestIoSupport::isErrorResponse(ex)) {
                 aborted = True;
                 HttpIoSupport::rethrowError(ex);
             }

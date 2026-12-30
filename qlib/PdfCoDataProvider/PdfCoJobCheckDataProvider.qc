@@ -92,7 +92,7 @@ public class PdfCoJobCheckDataProvider inherits PdfCoDataProviderBase {
 
     #! Performs the request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("job/check", req);
+        return doPost("job/check", req, True);
     }
 
     #! Returns static provider info

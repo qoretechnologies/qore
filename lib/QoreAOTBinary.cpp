@@ -5668,7 +5668,7 @@ const uint8_t* QoreAOTBinaryReader::getSectionData(const QoreAOTSectionHeader& s
     }
     QoreAOTDecodedMetadata::Section& decompressed = decoded->sections[index];
     if (!decompressed.ready.load(std::memory_order_acquire)) {
-        std::lock_guard<std::mutex> lock(decoded->section_mutex);
+        std::lock_guard<QoreForkSafeMutex> lock(decoded->section_mutex);
         if (!decompressed.ready.load(std::memory_order_relaxed)) {
             std::string error;
             auto section_data = std::make_shared<std::vector<uint8_t>>();

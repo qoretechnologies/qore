@@ -1365,10 +1365,11 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
         list<hash<auto>> w1 = drainQueue(q1);
         list<hash<auto>> w2 = drainQueue(q2);
-        list<hash<auto>> op1 = filterType(w1, "SOCKET-OPERATION-WARNING");
+        # sending the request can also take longer than the threshold on a loaded host
+        list<hash<auto>> op1 = select filterType(w1, "SOCKET-OPERATION-WARNING"), $1.operation == "recv";
         list<hash<auto>> tp1 = filterType(w1, "SOCKET-THROUGHPUT-WARNING");
 
-        assertEq(1, op1.size(), sprintf("expected 1 H2 op warning, got: %y", w1));
+        assertEq(1, op1.size(), sprintf("expected 1 H2 recv op warning, got: %y", w1));
         assertEq("recv", op1[0].operation);
         assertGe(100000, op1[0].us);
         assertEq("h2-c1", op1[0].arg);
@@ -1530,10 +1531,11 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
         list<hash<auto>> w1 = drainQueue(q1);
         list<hash<auto>> w2 = drainQueue(q2);
-        list<hash<auto>> op1 = filterType(w1, "SOCKET-OPERATION-WARNING");
+        # sending the request can also take longer than the threshold on a loaded host
+        list<hash<auto>> op1 = select filterType(w1, "SOCKET-OPERATION-WARNING"), $1.operation == "recv";
         list<hash<auto>> tp1 = filterType(w1, "SOCKET-THROUGHPUT-WARNING");
 
-        assertEq(1, op1.size(), sprintf("expected 1 H3 op warning, got: %y", w1));
+        assertEq(1, op1.size(), sprintf("expected 1 H3 recv op warning, got: %y", w1));
         assertEq("recv", op1[0].operation);
         assertGe(100000, op1[0].us);
         assertEq("h3-c1", op1[0].arg);
@@ -2218,92 +2220,81 @@ class SocketWarningQueueTest inherits QUnit::Test {
         assertEq(0, cleared.us_recv);
 
         # Verify FtpClient async controller timeout emits SOCKET-OPERATION-WARNING
-        {
-            Socket silent_listener();
-            silent_listener.bindINET("127.0.0.1", "0", True);
-            int sport = silent_listener.getSocketInfo().port;
-            silent_listener.listen();
+        checkFtpTimeoutWarning("ftp", "recv", "ftp-timeout");
 
-            Counter release_silent(1);
+        # Verify FTPS TLS handshake timeout emits SOCKET-OPERATION-WARNING with operation == "connect"
+        checkFtpTimeoutWarning("ftps", "connect", "ftps-tls-timeout");
+    }
+
+    #! Checks the warning of the step in which an FtpClient connection reaches its time limit
+    /** The server does not answer in this step: it sends no greeting, or it stays silent in the TLS handshake.
+
+        On a loaded host a step before it can also take longer than the warning threshold, which has a warning of its own,
+        or than the time limit: the connection is then made again with a longer limit.
+    */
+    private checkFtpTimeoutWarning(string scheme, string operation, string tag) {
+        string last_state = "no attempt";
+        foreach int timeout_ms in (250, 1000, 5000) {
+            Socket listener();
+            listener.bindINET("127.0.0.1", "0", True);
+            int port = listener.getSocketInfo().port;
+            listener.listen();
+
+            Counter release(1);
             Counter sdone(1);
+            # gets an entry when the server has reached the step in which it does not answer
+            Queue reached();
             background sub () {
                 on_exit sdone.dec();
                 try {
-                    *Socket peer = silent_listener.accept(5s);
+                    *Socket peer = listener.accept(10s);
                     if (!peer) {
                         return;
                     }
                     on_exit peer.close();
-                    release_silent.waitForZero(5s);
+                    if (scheme == "ftps") {
+                        peer.send("220 Mock FTPS ready\r\n", 10s);
+                        *string line = peer.recv(0, 10s);
+                        if (!line || line !~ /^AUTH TLS/i) {
+                            return;
+                        }
+                        peer.send("234 Proceed with TLS\r\n", 10s);
+                    }
+                    reached.push(True);
+                    release.waitForZero(10s);
                 } catch (hash<ExceptionInfo> ex) {
+                    # the client has closed the connection
                 }
             }();
             on_exit {
-                release_silent.dec();
-                silent_listener.close();
-                sdone.waitForZero(10s);
+                release.dec();
+                listener.close();
+                sdone.waitForZero(15s);
             }
 
             Queue twq();
-            FtpClient tftp(sprintf("ftp://user:pass@127.0.0.1:%d", sport));
-            tftp.setTimeout(250ms);
-            tftp.setWarningQueue(100, 20480, twq, "ftp-timeout", 100ms);
+            FtpClient tftp(sprintf("%s://user:pass@127.0.0.1:%d", scheme, port));
+            tftp.setTimeout(milliseconds(timeout_ms));
+            tftp.setWarningQueue(100, 20480, twq, tag, 100ms);
             assertThrows("SOCKET-TIMEOUT", \tftp.connect());
 
             list<hash<auto>> tw = drainQueue(twq);
             list<hash<auto>> top = filterType(tw, "SOCKET-OPERATION-WARNING");
-            assertEq(1, top.size(), sprintf("expected 1 FtpClient timeout op warning: %y", tw));
-            assertEq("recv", top[0].operation);
-            assertGe(100000, top[0].us);
-            assertEq("ftp-timeout", top[0].arg);
-        }
-
-        # Verify FTPS TLS handshake timeout emits SOCKET-OPERATION-WARNING with operation == "connect"
-        {
-            Socket tls_silent_listener();
-            tls_silent_listener.bindINET("127.0.0.1", "0", True);
-            int tport = tls_silent_listener.getSocketInfo().port;
-            tls_silent_listener.listen();
-
-            Counter release_tls(1);
-            Counter tdone(1);
-            background sub () {
-                on_exit tdone.dec();
-                try {
-                    *Socket peer = tls_silent_listener.accept(5s);
-                    if (!peer) {
-                        return;
-                    }
-                    on_exit peer.close();
-                    peer.send("220 Mock FTPS ready\r\n", 5s);
-                    *string line = peer.recv(0, 5s);
-                    if (line && line =~ /^AUTH TLS/i) {
-                        peer.send("234 Proceed with TLS\r\n", 5s);
-                        # Stay silent during TLS handshake so client times out in SSL_UPGRADE
-                        release_tls.waitForZero(5s);
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                }
-            }();
-            on_exit {
-                release_tls.dec();
-                tls_silent_listener.close();
-                tdone.waitForZero(10s);
+            # the step that reached the time limit is the last one
+            if (reached.empty() || !top || top.last().operation != operation) {
+                last_state = sprintf("limit: %d ms, step reached: %y, warnings: %y", timeout_ms, !reached.empty(), tw);
+                continue;
             }
-
-            Queue twq();
-            FtpClient tftp(sprintf("ftps://user:pass@127.0.0.1:%d", tport));
-            tftp.setTimeout(250ms);
-            tftp.setWarningQueue(100, 20480, twq, "ftps-tls-timeout", 100ms);
-            assertThrows("SOCKET-TIMEOUT", \tftp.connect());
-
-            list<hash<auto>> tw = drainQueue(twq);
-            list<hash<auto>> top = filterType(tw, "SOCKET-OPERATION-WARNING");
-            assertEq(1, top.size(), sprintf("expected 1 FTPS TLS timeout op warning: %y", tw));
-            assertEq("connect", top[0].operation);
-            assertGe(100000, top[0].us);
-            assertEq("ftps-tls-timeout", top[0].arg);
+            foreach hash<auto> w in (top) {
+                assertGe(100000, w.us, scheme);
+                assertEq(tag, w.arg, scheme);
+            }
+            # one warning for the step that reached its limit; the clock of the step can start after the limit was set
+            assertEq(1, (select top, $1.operation == operation && $1.us >= timeout_ms * 900).size(),
+                sprintf("%s: %y", scheme, tw));
+            return;
         }
+        fail(sprintf("%s: no warning for the operation %y as the last one: %s", scheme, operation, last_state));
     }
 
     private testConcurrentTimeoutDispatchExactOnce() {

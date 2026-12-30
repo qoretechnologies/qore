@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore PineconeDataProvider module: the pinned Pinecone API descriptions
 
-/** PineconeSchema.qc Copyright 2026 Qore Technologies, s.r.o.
+/* PineconeSchema.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -103,34 +103,34 @@ public class PineconeSchema {
     public {
         #! Where the vendored control-plane description came from
         const ControlProvenance = <PineconeSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/70a7509d34958cde7154efa3b76372bd5dacce8e/2026-07/db_control_2026-07.oas.yaml",
-            "source_sha256": "19dd02de757e651d881bb69962b0bf83fe995b842de7a49c3629cc3c20b19107",
-            "source_size": 193462,
-            "imported": 2026-09-17,
-            "source_paths": 14,
-            "source_operations": 24,
-            "source_schemas": 64,
+            "source_url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/ba55db9f1929c2783009b98280f04586fb63f5a9/2026-07/db_control_2026-07.oas.yaml",
+            "source_sha256": "ae28d2d2ed65a3deec8542de5780188de9bfd1985e0bf9ab6f8277163f5b0a64",
+            "source_size": 235172,
+            "imported": 2026-12-27,
+            "source_paths": 18,
+            "source_operations": 28,
+            "source_schemas": 76,
             "source_webhooks": 0,
         };
 
         #! Where the vendored data-plane description came from
         const DataProvenance = <PineconeSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/70a7509d34958cde7154efa3b76372bd5dacce8e/2026-07/db_data_2026-07.oas.yaml",
-            "source_sha256": "de555d09663b998350701196302f86d80119ba37e39de3eda889ee406d01dcc1",
-            "source_size": 132787,
-            "imported": 2026-09-17,
-            "source_paths": 20,
-            "source_operations": 24,
-            "source_schemas": 68,
+            "source_url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/ba55db9f1929c2783009b98280f04586fb63f5a9/2026-07/db_data_2026-07.oas.yaml",
+            "source_sha256": "6f3d0a87e4b4ec1629eddee8653fd3cea9b598ac036e9909a43771efafbd750a",
+            "source_size": 168442,
+            "imported": 2026-12-27,
+            "source_paths": 22,
+            "source_operations": 29,
+            "source_schemas": 80,
             "source_webhooks": 0,
         };
 
         #! Where the vendored inference description came from
         const InferenceProvenance = <PineconeSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/70a7509d34958cde7154efa3b76372bd5dacce8e/2026-07/inference_2026-07.oas.yaml",
-            "source_sha256": "1e6958c4f554e521d1551bac01029e5902b02533d4663ebe09a279d04a0e3e59",
-            "source_size": 31145,
-            "imported": 2026-09-17,
+            "source_url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/ba55db9f1929c2783009b98280f04586fb63f5a9/2026-07/inference_2026-07.oas.yaml",
+            "source_sha256": "8f00c7edb2c85945a2d4bb5c47e45a10c75c2bbf19d619148e556ef6ed2c3d4c",
+            "source_size": 30828,
+            "imported": 2026-12-27,
             "source_paths": 4,
             "source_operations": 4,
             "source_schemas": 16,
@@ -139,13 +139,13 @@ public class PineconeSchema {
 
         #! Provenance of the separate OAuth2 Admin API
         const AdminProvenance = <PineconeSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/70a7509d34958cde7154efa3b76372bd5dacce8e/2026-07/admin_2026-07.oas.yaml",
-            "source_sha256": "4b0860571ffb538ae58205ec97f28d76ae8d020af0cce8ac018469e1bc3291a2",
-            "source_size": 140279,
-            "imported": 2026-09-17,
-            "source_paths": 16,
-            "source_operations": 32,
-            "source_schemas": 27,
+            "source_url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/ba55db9f1929c2783009b98280f04586fb63f5a9/2026-07/admin_2026-07.oas.yaml",
+            "source_sha256": "028bac7fb8410b0bbcfc255b2f0464567427ae8bf46d0795cb60227d15700401",
+            "source_size": 173982,
+            "imported": 2026-12-27,
+            "source_paths": 18,
+            "source_operations": 35,
+            "source_schemas": 32,
             "source_webhooks": 0,
         };
 

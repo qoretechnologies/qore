@@ -753,6 +753,38 @@ DLLLOCAL bool qore_object_program_is_restricted(const QoreObject* obj);
 /** As qore_object_program_is_restricted(), for a Program; false for nullptr (builtin code)
 */
 DLLLOCAL bool qore_program_is_restricted(const QoreProgram* pgm);
+
+//! The time that the exit blocks of trusted code have after an interrupt of a sandbox
+/** QORE_SANDBOX_CLEANUP_TIME_US for each request of a sandbox, for all calls in it; it starts with the first check for
+    cancellation that an exit block makes, or if an operation with a cancel callback runs in one: with the request, or
+    with the operation if that comes later.  At its end every wait is woken, so that its thread checks again, and the
+    callbacks of the operations that exit blocks began are called.  Kept outside of the sandbox, whose class is public
+    and has no room for it.  This class is the only place that gives a cleanup time after an interrupt: if timeLeft()
+    returns false and holdCallback() does nothing, an interrupt ends it at once
+*/
+class QoreSandboxInterruptCleanup {
+public:
+    //! Returns true if no interrupt of the sandbox ends an exit block of trusted code now
+    /** Starts the time if an interrupt is requested; for a composition, that of each member
+    */
+    DLLLOCAL static bool timeLeft(QoreSandboxManager& sm);
+
+    //! Holds the cancel callback of an operation that an exit block of trusted code begins on this thread
+    /** Called before the callback is registered; nothing if no such block runs; may throw std::bad_alloc
+    */
+    DLLLOCAL static void holdCallback(void* context);
+
+    //! Starts the time of the sandbox, whose interrupt is requested, if the callback with the context is held
+    /** For a callback registered after the request, whose operation makes no check itself
+    */
+    DLLLOCAL static void startHeld(QoreSandboxManager& sm, void* context);
+
+    //! Ends what holdCallback() started
+    DLLLOCAL static void releaseCallback(void* context);
+
+    //! Ends the time of the sandbox: a new request, or none any more
+    DLLLOCAL static void reset(QoreSandboxManager& sm);
+};
 //! The restricted state of a sandboxed Program whose sandboxes are gone (it was deleted) and all trusted its code when
 //! they were released (qore#9373)
 /** Not 0, so every caller that tests for a restricted Program fails closed for it; the restricted classification of
@@ -924,6 +956,15 @@ DLLLOCAL bool qore_call_reference_has_recorded_provenance(const ResolvedCallRefe
 #endif
 DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
     ExceptionSink* xsink, int64 relief_classes = 0);
+//! Returns true if a sandbox that does not trust its code governs the code of the closure or call reference, or if
+//! restricted code created it (see SandboxManager::isCodeFromRestrictedProgram())
+DLLLOCAL bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c);
+//! Creates a capability that calls a fixed callback with the exception being handled and its places in trusted code
+/** See SandboxManager::createExceptionOriginCall(); raises SANDBOX-CAPABILITY-ERROR and returns nullptr if the creation
+    is refused
+*/
+DLLLOCAL ResolvedCallReferenceNode* qore_create_exception_origin_call(const ResolvedCallReferenceNode* callback,
+    ExceptionSink* xsink);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())
 /** Raises SANDBOX-CAPABILITY-ERROR and returns nullptr if the creation is refused
 

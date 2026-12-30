@@ -476,9 +476,11 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
         mkdir(dir);
         string head = "{ version = '1.0'; desc = 't'; author = 't'; url = 'http://x'; license = 'MIT';";
         # Find a depth where the call fits but the parser needs more stack. Frame sizes vary by build and mode.
-        # Each probe needs a fresh module because a successful load registers it. Limit the search to 15 probes.
+        # Each probe needs a fresh module because a successful load registers it. Limit a search to 15 probes. The JIT
+        # compiler can replace the recursive function during a search, which changes the size of its frames; it does so
+        # once, so a search after that one finds the depth.
         string nest = strmul("a + ", 400) + "a";
-        for (int i = 0; i < 15; ++i) {
+        for (int i = 0; i < 45; ++i) {
             writeFile(sprintf("%s/Deep9943x%d.qm", dir, i), sprintf("%%modern\nmodule Deep9943x%d %s }\n"
                 "public int sub deep9943x%d(int a) { return %s; }\n", i, head, i, nest));
         }
@@ -487,7 +489,8 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             "    init = sub () {\n"
             "        our hash<auto> result = {};\n"
             "        int lo = 0; int hi = 32768;\n"
-            "        for (int i = 0; i < 15; ++i) {\n"
+            "        for (int i = 0; i < 45; ++i) {\n"
+            "            if (!(i % 15)) { lo = 0; hi = 32768; }\n"
             "            int depth = (lo + hi) / 2;\n"
             "            string path = '" + dir + "/Deep9943x' + i + '.qm';\n"
             "            string first;\n"

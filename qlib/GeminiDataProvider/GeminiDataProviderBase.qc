@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore GeminiDataProvider module definition
 
-/** GeminiDataProviderBase.qc Copyright 2026 Qore Technologies, s.r.o.
+/* GeminiDataProviderBase.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -288,7 +288,9 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
                     default: return rest.restDoRequest(method, path, body, hdr);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                # Counting tokens is a read. Repeating an embedding or generation can incur a second charge.
+                bool read_only = method == "POST" && path.endsWith(":countTokens");
+                if (retry(ex, \retries, method, read_only)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -389,9 +391,11 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
     }
 
     #! Returns True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retry(hash<ExceptionInfo> ex, reference<int> retries, string method,
+            bool read_only = False) {
         # nothing is retried while retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
-        if (DataProviderRetryUtil::retriesSuppressed()) {
+        if (DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex, read_only)) {
             return False;
         }
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {

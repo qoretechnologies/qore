@@ -421,8 +421,10 @@ int NegotiatingHttpClientConnection::buildAndSubmit(const Http1SslConfig& ssl_co
     }
 
     // 3. Apply SSL configuration.
-    sock_priv_raw->setSslVerifyMode(ssl_config.verify_mode);
-    sock_priv_raw->acceptAllCertificates(ssl_config.accept_all);
+    if (qore_socket_object_private(sock_priv_raw).setSslVerificationForAsyncPoll(&ssl_config.verify_mode,
+            ssl_config.accept_all, xsink)) {
+        return -1;
+    }
     if (ssl_config.cert) {
         ssl_config.cert->ref();
         sock_priv_raw->setCertificate(ssl_config.cert);

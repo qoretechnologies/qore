@@ -230,6 +230,10 @@ class UrlChangingClient inherits WebSocketClient {
         http_url =~ s/^ws/http/;
         http_opts.url = http_url;
     }
+
+    setHttpVersion(string ver) {
+        http_opts.http_version = ver;
+    }
 }
 
 #! The messages of the logger of a client
@@ -289,6 +293,12 @@ class WebSocketClientHandshakeLoginTest inherits QUnit::Test {
         addTestCase("the URL's login comes before the options; the options only as a pair", \precedenceTest());
         addTestCase("an Authorization header given in any case wins", \explicitTest());
         addTestCase("the login of the options goes only to the origin of the URL", \originTest());
+        addTestCase("HTTP/1.1: the credential fields of the options go only to the origin of the URL",
+            \optionFieldsOriginTest(), ("1.1", False));
+        addTestCase("TLS HTTP/2: the credential fields of the options go only to the origin of the URL",
+            \optionFieldsOriginTest(), ("2.0", True));
+        addTestCase("TLS HTTP/3: the credential fields of the options go only to the origin of the URL",
+            \optionFieldsOriginTest(), ("3.0", True));
         addTestCase("through a proxy with wss:// the login is sent inside the tunnel only", \proxyTest());
         addTestCase("a refused handshake gives no password in an error or a log", \refusedTest());
         addTestCase("the ping of a connection object sends the login of its client", \connectionTest());
@@ -532,6 +542,65 @@ class WebSocketClientHandshakeLoginTest inherits QUnit::Test {
         assertEq("o", dc.getUsername(), "the default port written out: the same origin");
         dc.changeUrl("ws://127.0.0.2/path");
         assertNothing(dc.getUsername(), "another host: another origin");
+    }
+
+    #! the fields of the headers, token and cookie options with another origin of the given protocol
+    optionFieldsOriginTest(string ver, bool tls) {
+        if (ver == "3.0" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
+        string first = sprintf("ws://127.0.0.1:%d/path", plain_port);
+        string other = tls
+            ? sprintf("wss://127.0.0.1:%d/path", tls_port)
+            : sprintf("ws://127.0.0.1:%d/path", plain_port2);
+        hash<string, hash<auto>> cases = {
+            "the headers option": {
+                "headers": {"AUTHORIZATION": "Bearer " + pass, "cookie": "s=" + pass, "X-Api-Key": pass, "X-Plain": "p"},
+            },
+            "the token and cookie options": {
+                "token": pass,
+                "cookie": "s=" + pass,
+                "headers": {"X-Plain": "p"},
+            },
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            UrlChangingClient wsc(sub (*data msg) {}, {
+                "url": first,
+                "ssl_verify_cert": False,
+                "timeout": HangGuard,
+            } + i.value);
+            on_exit wsc.disconnect();
+            hash<auto> r = connectOnce(wsc, i.key);
+            assertEq("Bearer " + pass, r.hdr.authorization, i.key + ": the origin: Authorization");
+            assertEq("s=" + pass, r.hdr.cookie, i.key + ": the origin: Cookie");
+            assertEq(i.value.headers."X-Api-Key", r.hdr."x-api-key", i.key + ": the origin: X-Api-Key");
+            assertEq("p", r.hdr."x-plain", i.key + ": the origin: another field");
+            wsc.disconnect();
+
+            # another origin: only the field that carries no credentials
+            wsc.changeUrl(other);
+            wsc.setHttpVersion(ver);
+            r = connectOnce(wsc, i.key);
+            assertEq(tls ? tls_port : plain_port2, r.port, i.key + ": the client reached the other listener");
+            assertEq((ver == "2.0", ver == "3.0"), (r.http2, r.http3), i.key + ": the protocol");
+            assertEq("p", r.hdr."x-plain", i.key + ": another origin: another field");
+            assertEq(-1, sprintf("%y", r.hdr).find(pass), i.key + ": another origin: no credentials");
+            wsc.disconnect();
+
+            # the fields given to connect() belong to that connection
+            r = connectOnce(wsc, i.key, {"Authorization": "Bearer given"});
+            assertEq("Bearer given", r.hdr.authorization, i.key + ": another origin: the field given to connect()");
+            assertEq(-1, sprintf("%y", r.hdr).find(pass), i.key + ": another origin: only the given credentials");
+            wsc.disconnect();
+
+            # back at the origin
+            wsc.changeUrl(first);
+            wsc.setHttpVersion("1.1");
+            r = connectOnce(wsc, i.key);
+            assertEq("Bearer " + pass, r.hdr.authorization, i.key + ": the origin again: Authorization");
+            assertEq("s=" + pass, r.hdr.cookie, i.key + ": the origin again: Cookie");
+            wsc.disconnect();
+        }
     }
 
     proxyTest() {

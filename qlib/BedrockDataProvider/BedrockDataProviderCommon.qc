@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore BedrockDataProvider common base class
 
-/** BedrockDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
+/* BedrockDataProviderCommon.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -610,11 +610,13 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                 return rest.restDoRawRequest(method.upr(), path, exists body ? binary(make_json(body)) : NOTHING,
                     {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson} + (hdr ?? {}));
             } catch (hash<ExceptionInfo> ex) {
-                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && ++retries < MaxIoRetries) {
+                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                        && RestClientIo::RestClientIo::canRepeatRequest(method, ex) && ++retries < MaxIoRetries) {
                     warn("Bedrock transient error: %s; retrying", log_get_masked_exception_summary(ex));
                     continue;
                 }
                 if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429
+                        && RestClientIo::RestClientIo::canRepeatRequest(method, ex)
                         && !DataProviderRetryUtil::retriesSuppressed() && ++retries < MaxIoRetries) {
                     int wait_secs = 1 << retries;
                     warn("Bedrock rate-limited; waiting %ds before retry %d", wait_secs, retries);
