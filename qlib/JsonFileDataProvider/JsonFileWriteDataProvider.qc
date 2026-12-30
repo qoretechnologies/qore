@@ -285,6 +285,13 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         if (exception_count) {
             updateExceptionCount();
         }
+        if (keep_limited) {
+            keepValue("json-file-write", rec);
+            on_error cancelKeptRecord();
+            records += rec;
+            acceptKeptRecord();
+            return rec;
+        }
         records += rec;
         return rec;
     }
@@ -306,6 +313,8 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         @ref DataProvider::AbstractDataProvider::finishCreate() "finishCreate()" to get the data.
 
         A record that is created by code of the output while this method writes needs another call.
+
+        The records stay in memory until the provider ends.
     */
     commit() {
         updateExceptionCount();

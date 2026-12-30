@@ -1,0 +1,1136 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires CsvUtil
+%requires EdifactUtil
+%requires FixedLengthUtil
+%requires JsonFileDataProvider
+%requires YamlDocumentDataProvider
+%requires FsUtil
+%requires json
+%requires yaml
+%exec-class ProviderKeepLimitTest
+
+#! Counts what the providers keep and refuses more than "max" values
+class CountingLimit inherits AbstractDataKeepLimit {
+    public {
+        int max;
+        int count = 0;
+        int size = 0;
+        list<auto> values = ();
+        hash<string, bool> kinds = {};
+        *code on_keep;
+    }
+
+    constructor(int max = 1000) {
+        self.max = max;
+    }
+
+    int keep(string what, auto value) {
+        return add(what, value, 10);
+    }
+
+    int keepSize(string what, int bytes) {
+        return add(what, bytes, bytes);
+    }
+
+    release(string what, int count, int size) {
+        self.count -= count;
+        self.size -= size;
+        kinds{what} = True;
+    }
+
+    private int add(string what, auto value, int size) {
+        if (count >= max) {
+            throw "TEST-LIMIT", sprintf("%s: no more than %d values", what, max);
+        }
+        ++count;
+        self.size += size;
+        push values, value;
+        kinds{what} = True;
+        if (on_keep) {
+            on_keep();
+        }
+        return size;
+    }
+
+    string state() {
+        return sprintf("%d values, size %d", count, size);
+    }
+}
+
+#! Returns an invalid size
+class InvalidLimit inherits AbstractDataKeepLimit {
+    int keep(string what, auto value) {
+        return -1;
+    }
+
+    int keepSize(string what, int bytes) {
+        return -1;
+    }
+
+    release(string what, int count, int size) {
+    }
+}
+
+#! Collects the data written; the first writes can fail
+class CollectingStream inherits OutputStream {
+    public {
+        binary data = binary();
+        int failures;
+    }
+
+    constructor(int failures = 0) {
+        self.failures = failures;
+    }
+
+    write(binary data) {
+        if (failures) {
+            --failures;
+            throw "TEST-WRITE", "failed";
+        }
+        self.data += data;
+    }
+
+    close() {
+    }
+}
+
+#! Gives data and then an error, or runs code before the first block
+class TestInputStream inherits InputStream {
+    public {
+        binary data;
+        bool fail;
+        *code on_read;
+    }
+
+    constructor(binary data, bool fail = False, *code on_read) {
+        self.data = data;
+        self.fail = fail;
+        self.on_read = on_read;
+    }
+
+    *binary read(int limit) {
+        if (on_read) {
+            code c = remove on_read;
+            c();
+        }
+        if (!data.size()) {
+            if (fail) {
+                throw "TEST-READ", "failed";
+            }
+            return;
+        }
+        binary rv = data.substr(0, limit);
+        data = data.size() > rv.size() ? data.substr(rv.size()) : binary();
+        return rv;
+    }
+
+    int peek() {
+        return data.size() ? data[0] : -1;
+    }
+}
+
+#! Gives the data in the given parts
+class PartStream inherits InputStream {
+    public {
+        list<auto> parts;
+    }
+
+    constructor(list<auto> parts) {
+        self.parts = parts;
+    }
+
+    *binary read(int limit) {
+        return shift parts;
+    }
+
+    int peek() {
+        return parts[0] ? parts[0][0] : -1;
+    }
+}
+
+#! Gives at most some bytes for each call
+class SlowStream inherits TestInputStream {
+    public {
+        int max_part;
+    }
+
+    constructor(binary data, int max_part) : TestInputStream(data) {
+        self.max_part = max_part;
+    }
+
+    *binary read(int limit) {
+        return TestInputStream::read(min(limit, max_part));
+    }
+}
+
+#! Changes the flag that tells that there is a limit
+class FlagWriter inherits JsonFileWriteDataProvider {
+    setFlag(bool flag) {
+        keep_limited = flag;
+    }
+}
+
+#! Writes to a stream with a writer of its own
+class OwnFixedLengthWriter inherits FixedLengthWriteDataProvider {
+    constructor(hash<auto> opts, OutputStream stream, hash<auto> spec) : FixedLengthWriteDataProvider(opts) {
+        writer = new FixedLengthWriter(stream, spec);
+    }
+}
+
+#! Reads its data itself
+class OwnReader inherits JsonFileReadDataProvider {
+    constructor() : JsonFileReadDataProvider({"data": "[]"}) {
+    }
+
+    private string readContent() {
+        return "[{\"a\": 1}]";
+    }
+}
+
+#! Runs code before it reads
+class HookReader inherits JsonFileReadDataProvider {
+    public {
+        *code before;
+    }
+
+    constructor(hash<auto> opts) : JsonFileReadDataProvider(opts) {
+    }
+
+    private string readContent() {
+        if (before) {
+            before();
+        }
+        return JsonFileReadDataProvider::readContent();
+    }
+}
+
+#! Gives out the object that counts for another keeper
+class CounterProvider inherits JsonFileReadDataProvider {
+    constructor() : JsonFileReadDataProvider({"data": "[]"}) {
+    }
+
+    *object getCounter() {
+        return countKeptData("test");
+    }
+}
+
+public class ProviderKeepLimitTest inherits QUnit::Test {
+    private {
+        const Empty = "0 values, size 0";
+        const MiB = 1024 * 1024;
+
+        list<hash<auto>> records = map ("id": $1, "name": "name " + $1), xrange(0, 5);
+        TmpDir dir();
+    }
+
+    constructor() : Test("ProviderKeepLimit", "1.0") {
+        foreach string kind in (("json", "yaml", "csv")) {
+            addTestCase("written in memory - " + kind, \writeMemoryTest(), (kind,));
+        }
+        foreach string kind in (("json", "yaml")) {
+            addTestCase("written more than once - " + kind, \writeAgainTest(), (kind,));
+            addTestCase("failed and repeated - " + kind, \writeFailedTest(), (kind,));
+        }
+        addTestCase("records given up", \rollbackTest());
+        addTestCase("CSV data that is not kept", \csvNotKeptTest());
+        addTestCase("records that cannot be converted", \invalidRecordTest());
+        addTestCase("end of a JSON writer with lost records", \lostRecordsTest());
+        addTestCase("a cancelled thread", \cancelTest());
+        addTestCase("copy of a writer", \copyTest());
+        addTestCase("read", \readTest());
+        addTestCase("read in blocks", \readBlocksTest());
+        addTestCase("read from a stream that gives little", \readSlowTest());
+        addTestCase("read from a stream with a wrong read()", \readWrongTest());
+        addTestCase("a derived class that changes the flag", \flagTest());
+        addTestCase("characters at the border of blocks", \readBorderTest());
+        addTestCase("errors while reading", \readErrorsTest());
+        addTestCase("iterators", \iteratorTest());
+        addTestCase("searches at one time", \nestedReadTest());
+        addTestCase("a search before another one reads", \outerSearchTest());
+        addTestCase("searches that read at one time", \parallelReadTest());
+        addTestCase("a derived class that reads", \derivedReadTest());
+        addTestCase("fixed-length text written in memory", \fixedLengthTest());
+        addTestCase("fixed-length text that is not kept", \fixedLengthNotKeptTest());
+        addTestCase("EDIFACT data", \edifactTest());
+        addTestCase("EDIFACT data in blocks", \edifactBlocksTest());
+        addTestCase("errors while EDIFACT data are read", \edifactErrorsTest());
+        addTestCase("EDIFACT iterators", \edifactIteratorTest());
+        addTestCase("streams made in another thread", \streamThreadTest());
+        addTestCase("counting object", \counterTest());
+        addTestCase("sandboxed code", \sandboxTest());
+        set_return_value(main());
+    }
+
+    private static AbstractDataProvider writer(string kind, *hash<auto> opts, *AbstractDataKeepLimit limit) {
+        AbstractDataProvider rv;
+        switch (kind) {
+            case "json": rv = new JsonFileWriteDataProvider(opts); break;
+            case "yaml": rv = new YamlDocumentWriteDataProvider(opts); break;
+            default: rv = new CsvWriteDataProvider(opts); break;
+        }
+        if (limit) {
+            rv.setKeepLimit(limit);
+        }
+        return rv;
+    }
+
+    #! returns the records of the data
+    private static list<auto> parse(string kind, data d) {
+        string str = d.typeCode() == NT_BINARY ? d.toString("UTF-8") : d;
+        return kind == "json" ? parse_json(str) : (map parse_yaml($1), str.split("---\n"), $1.val());
+    }
+
+    writeMemoryTest(string kind) {
+        CountingLimit limit();
+        AbstractDataProvider with = writer(kind, NOTHING, limit);
+        AbstractDataProvider without = writer(kind);
+        for (int i = 0; i < 2; ++i) {
+            map with.createRecord($1), records;
+            map without.createRecord($1), records;
+            # only CSV data is handed out
+            assertEq(kind == "csv" ? 5 : 5 * (i + 1), limit.count);
+            assertEq(without.finishCreate(), with.finishCreate());
+            assertEq(kind == "csv" ? 0 : 5 * (i + 1), limit.count);
+            # finished again without new records
+            assertEq(without.finishCreate(), with.finishCreate());
+            assertEq(kind == "csv" ? 0 : 5 * (i + 1), limit.count);
+        }
+        assertEq(10, limit.values.size(), "asked once for each record");
+        assertEq(({"json": "json-file-write", "yaml": "yaml-document-write", "csv": "csv-write"}{kind},),
+            keys limit.kinds);
+        if (kind == "yaml") {
+            assertEq("---\n" + make_yaml(records[0], YAML::BlockStyle), limit.values[0]);
+        } else {
+            assertEq(records[0], limit.values[0]);
+        }
+        delete with;
+        assertEq(Empty, limit.state());
+
+        # refused records leave nothing
+        limit = new CountingLimit(3);
+        with = writer(kind, NOTHING, limit);
+        without = writer(kind);
+        map with.createRecord($1), records[0..2];
+        map without.createRecord($1), records[0..2];
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("CREATE-RECORD-ERROR", "TEST-LIMIT: .*no more than 3", \with.createRecord(), (records[3],));
+            assertEq(3, limit.count);
+        }
+        assertEq(without.finishCreate(), with.finishCreate());
+        delete with;
+        assertEq(Empty, limit.state());
+    }
+
+    writeAgainTest(string kind) {
+        CountingLimit limit();
+        string path = dir.path + DirSep + kind;
+        AbstractDataProvider p = writer(kind, {"path": path}, limit);
+        map p.createRecord($1), records[0..2];
+        p.commit();
+        assertEq(3, limit.count, "the records are kept for the next call");
+        assertEq(records[0..2], parse(kind, ReadOnlyFile::readTextFile(path)));
+        p.commit();
+        assertEq(3, limit.count);
+        assertEq(3, limit.values.size(), "nothing is asked for again");
+        p.createRecord(records[3]);
+        p.finishCreate();
+        assertEq(records[0..3], parse(kind, ReadOnlyFile::readTextFile(path)));
+        assertEq(4, limit.count);
+        delete p;
+        assertEq(Empty, limit.state());
+    }
+
+    writeFailedTest(string kind) {
+        CountingLimit limit();
+        CollectingStream stream(1);
+        AbstractDataProvider p = writer(kind, {"stream": stream}, limit);
+        map p.createRecord($1), records;
+        assertThrows("TEST-WRITE", \p.commit());
+        assertEq(5, limit.count, "the records are kept for another call");
+        p.commit();
+        assertEq(records, parse(kind, stream.data));
+        assertEq(5, limit.count);
+        assertEq(5, limit.values.size());
+        delete p;
+        assertEq(Empty, limit.state());
+    }
+
+    rollbackTest() {
+        CountingLimit limit();
+        CollectingStream stream();
+        JsonFileWriteDataProvider p({"stream": stream});
+        p.setKeepLimit(limit);
+        map p.createRecord($1), records;
+        p.rollback();
+        assertEq(5, limit.count, "rollback() does not remove the records");
+        p.commit();
+        assertEq(records, parse("json", stream.data));
+        assertEq(5, limit.count);
+        delete p;
+        assertEq(Empty, limit.state());
+    }
+
+    csvNotKeptTest() {
+        CountingLimit limit(0);
+        CollectingStream stream();
+        string path = dir.path + DirSep + "csv";
+        foreach hash<auto> opts in (({"path": path}, {"stream": stream})) {
+            AbstractDataProvider p = writer("csv", opts, limit);
+            map p.createRecord($1), records;
+            p.finishCreate();
+        }
+        assertEq((), limit.values);
+        assertEq(1 + records.size(), trim(ReadOnlyFile::readTextFile(path)).split("\n").size());
+        assertEq(ReadOnlyFile::readTextFile(path), stream.data.toString("UTF-8"));
+    }
+
+    invalidRecordTest() {
+        # nothing is asked for a record that has no text
+        CountingLimit limit();
+        AbstractDataProvider p = writer("yaml", NOTHING, limit);
+        assertThrows("CREATE-RECORD-ERROR", "YAML-EMITTER-ERROR", \p.createRecord(), ({"a": self},));
+        assertEq((), limit.values);
+
+        # a record that is refused by the writer is given back
+        p = writer("csv", {"encoding": "ISO-8859-1"}, limit);
+        p.createRecord(records[0]);
+        assertThrows("CREATE-RECORD-ERROR", "ENCODING-CONVERSION-ERROR", \p.createRecord(),
+            (records[1] + {"name": "\xe4\xb8\xad"},));
+        assertEq("1 values, size 10", limit.state());
+        delete p;
+        assertEq(Empty, limit.state());
+    }
+
+    lostRecordsTest() {
+        CountingLimit limit();
+        JsonFileWriteDataProvider p({"stream": new CollectingStream()});
+        p.setKeepLimit(limit);
+        map p.createRecord($1), records;
+        assertThrows("JSON-FILE-WRITE-ERROR", "5 records .* are lost", sub () { delete p; });
+        assertEq(Empty, limit.state());
+    }
+
+    #! a thread that is cancelled while the limit is asked
+    cancelTest() {
+        foreach string kind in (("json", "yaml", "csv")) {
+            CountingLimit limit();
+            CollectingStream stream();
+            AbstractDataProvider p = writer(kind, kind == "csv" ? NOTHING : {"stream": stream}, limit);
+            p.createRecord(records[0]);
+            limit.on_keep = \ProviderKeepLimitTest::cancelThisThread();
+            Queue result();
+            background sub () {
+                try {
+                    p.createRecord(records[1]);
+                    result.push("created");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push("failed");
+                }
+            }();
+            bool created = result.get(20s) == "created";
+            remove limit.on_keep;
+            # the record is either counted and stored, or neither
+            int count = created ? 2 : 1;
+            assertEq(sprintf("%d values, size %d", count, count * 10), limit.state(), kind);
+            p.createRecord(records[2]);
+            ++count;
+            assertEq(sprintf("%d values, size %d", count, count * 10), limit.state(), kind);
+            auto info = p.finishCreate();
+            if (kind == "csv") {
+                assertEq(count, info.record_count);
+                assertEq(1 + count, trim(info.data.toString("UTF-8")).split("\n").size());
+            } else {
+                assertEq(count, parse(kind, stream.data).size(), kind);
+            }
+            delete p;
+            assertEq(Empty, limit.state(), kind);
+        }
+    }
+
+    #! returns when the calling thread is cancelled; a thread cannot cancel itself
+    private static cancelThisThread() {
+        int tid = gettid();
+        Counter cancelled(1);
+        background sub () {
+            on_exit cancelled.dec();
+            cancel_thread(tid);
+        }();
+        defer_thread_cancel(sub () {
+            cancelled.waitForZero();
+        });
+    }
+
+    copyTest() {
+        foreach string kind in (("json", "yaml", "csv")) {
+            CountingLimit limit();
+            AbstractDataProvider p = writer(kind, kind == "json" ? {"stream": new CollectingStream()} : NOTHING, limit);
+            p.createRecord(records[0]);
+            assertThrows("PROCESSOR-ERROR", "cannot be copied while its limit counts 1 kept value$",
+                sub () { AbstractDataProvider other = p.copy(); });
+            assertEq(1, limit.count, kind);
+            p.finishCreate();
+            delete p;
+            assertEq(Empty, limit.state(), kind);
+        }
+    }
+
+    readTest() {
+        string text = make_json(records);
+        string path = dir.path + DirSep + "read.json";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(text);
+        f.close();
+        foreach hash<auto> opts in (({"path": path}, {"stream": new BinaryInputStream(binary(text))}, {"data": text})) {
+            CountingLimit limit();
+            JsonFileReadDataProvider p(opts);
+            p.setKeepLimit(limit);
+            AbstractDataProviderRecordIterator i = p.searchRecords();
+            assertEq((text.size(),), limit.values);
+            assertEq(sprintf("1 values, size %d", text.size()), limit.state());
+            assertEq(records, map $1, i);
+            assertEq(1, limit.count, "the iterator still has the records");
+            delete i;
+            assertEq(Empty, limit.state());
+            assertEq({"json-file-read": True}, limit.kinds);
+
+            limit.max = 0;
+            if (!opts.stream) {
+                assertThrows("TEST-LIMIT", \p.searchRecords());
+                assertEq(Empty, limit.state());
+            }
+        }
+    }
+
+    readBlocksTest() {
+        # two blocks and a part of a third one
+        string text = make_json(({"a": strmul("x", 2 * MiB)},));
+        CountingLimit limit();
+        JsonFileReadDataProvider p({"stream": new BinaryInputStream(binary(text))});
+        p.setKeepLimit(limit);
+        AbstractDataProviderRecordIterator i = p.searchRecords();
+        assertEq((MiB, MiB, text.size() - 2 * MiB), limit.values);
+        assertEq(text.size(), limit.size);
+        assertTrue(i.next());
+        assertEq(2 * MiB, i.getValue().a.size());
+        delete i;
+        assertEq(Empty, limit.state());
+
+        # exactly one block
+        text = make_json(({"a": strmul("x", MiB - 100)},));
+        text += strmul(" ", MiB - text.size());
+        limit = new CountingLimit();
+        p = new JsonFileReadDataProvider({"stream": new BinaryInputStream(binary(text))});
+        p.setKeepLimit(limit);
+        i = p.searchRecords();
+        assertEq((MiB,), limit.values);
+        delete i;
+        assertEq(Empty, limit.state());
+
+        # refused in the middle: at most one block more was read
+        text = make_json(({"a": strmul("x", 2 * MiB)},));
+        limit = new CountingLimit(1);
+        TestInputStream stream(binary(text));
+        p = new JsonFileReadDataProvider({"stream": stream});
+        p.setKeepLimit(limit);
+        assertThrows("TEST-LIMIT", \p.searchRecords());
+        assertEq(Empty, limit.state());
+        assertEq(text.size() - 2 * MiB, stream.data.size(), "not read any further");
+    }
+
+    readSlowTest() {
+        # sizes below and above 1 MiB; the last call for a part can give less than the others
+        foreach list<int> l in (((100, 50000), (4096, 2 * MiB), (1000, MiB + 1), (1000, 1))) {
+            string text = make_json(({"a": strmul("x", l[1])},));
+            CountingLimit limit();
+            JsonFileReadDataProvider p({"stream": new SlowStream(binary(text), l[0])});
+            p.setKeepLimit(limit);
+            AbstractDataProviderRecordIterator i = p.searchRecords();
+            list<auto> sizes = map MiB, xrange(0, text.size() / MiB);
+            sizes += text.size() % MiB;
+            assertEq(sizes, limit.values, sprintf("%y", l));
+            assertTrue(i.next());
+            assertEq(l[1], i.getValue().a.size());
+            delete i;
+            assertEq(Empty, limit.state());
+        }
+    }
+
+    #! the errors are those that are raised without a limit
+    readWrongTest() {
+        # the text before the empty part is complete
+        hash<auto> cases = {
+            "returned an empty binary; NOTHING should be used": (binary("[1]"), binary(), binary("x")),
+            "returned an empty binary; NOTHING": (binary(), binary("[1]")),
+            "bytes which is more than the specified limit": (binary(strmul(" ", 2 * MiB)), binary("[1]")),
+            "returned 1048576 bytes which is more than the specified limit": (binary("["),
+                binary(strmul(" ", MiB)), binary("]")),
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            CountingLimit limit();
+            JsonFileReadDataProvider p({"stream": new PartStream(c.value)});
+            # the reader asks for parts of another size without a limit
+            assertThrows("INPUT-STREAM-ERROR", "PartStream::read.*(returned an|bytes which)",
+                \p.searchRecords());
+            p = new JsonFileReadDataProvider({"stream": new PartStream(c.value)});
+            p.setKeepLimit(limit);
+            assertThrows("INPUT-STREAM-ERROR", "PartStream::read.*" + c.key, \p.searchRecords());
+            assertEq(Empty, limit.state());
+        }
+    }
+
+    #! what is counted is given back once, whatever the flag is
+    flagTest() {
+        CountingLimit limit();
+        FlagWriter p();
+        p.setKeepLimit(limit);
+        map p.createRecord($1), records;
+        assertEq(5, limit.count);
+        p.setFlag(False);
+        assertThrows("PROCESSOR-ERROR", "cannot be copied while its limit counts 5", sub () { object o = p.copy(); });
+        assertEq(5, limit.count, "the refused copy gives nothing back");
+        assertThrows("PROCESSOR-ERROR", "cannot be serialized", sub () { Serializable::serialize(p); });
+        assertThrows("PROCESSOR-ERROR", "cannot be changed", \p.setKeepLimit());
+        delete p;
+        assertEq(Empty, limit.state());
+
+        # without a limit nothing is asked for
+        p = new FlagWriter();
+        p.setFlag(True);
+        assertThrows("CREATE-RECORD-ERROR", "was deleted", \p.createRecord(), (records[0],));
+        delete p;
+    }
+
+    readBorderTest() {
+        foreach string encoding in (("UTF-8", "UTF-16")) {
+            int cut = 0;
+            foreach int offset in (xrange(0, 12)) {
+                # a four-byte character lies across the border at some of the shifts
+                string value = strmul("x", (encoding == "UTF-8" ? MiB : MiB / 2) - 11 + offset)
+                    + "\xf0\x9f\x98\x80\xc3\xa9";
+                binary data = binary(convert_encoding(make_json(({"a": value},)), encoding));
+                assertGt(MiB, data.size());
+                # the second block starts within a character
+                if (encoding == "UTF-8" ? (data[MiB] & 0xc0) == 0x80
+                    : (data[MiB] & 0xfc) == 0xdc || (data[MiB + 1] & 0xfc) == 0xdc) {
+                    ++cut;
+                }
+                CountingLimit limit();
+                JsonFileReadDataProvider p({"stream": new BinaryInputStream(data), "encoding": encoding});
+                p.setKeepLimit(limit);
+                AbstractDataProviderRecordIterator i = p.searchRecords();
+                assertEq(data.size(), limit.size);
+                assertEq(2, limit.count);
+                assertTrue(i.next());
+                assertTrue(value == i.getValue().a, sprintf("%s, %d", encoding, offset));
+            }
+            assertGt(0, cut, encoding);
+        }
+    }
+
+    readErrorsTest() {
+        string text = make_json(({"a": strmul("x", MiB)},));
+        CountingLimit limit();
+        hash<auto> cases = {
+            "TEST-READ": {"stream": new TestInputStream(binary(text), True)},
+            "JSON-PARSE-ERROR": {"data": "[1, "},
+            "JSON-FILE-READ-ERROR": {"stream": new BinaryInputStream(binary())},
+            "INVALID-ENCODING": {"stream": new BinaryInputStream(binary("[\"") + <ff> + binary("\"]"))},
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            JsonFileReadDataProvider p(c.value);
+            p.setKeepLimit(limit);
+            int asked = limit.values.size();
+            assertThrows(c.key, \p.searchRecords());
+            # an error before 1 MiB is complete: only the part before it was asked for
+            assertEq(c.key == "JSON-FILE-READ-ERROR" ? 0 : 1, limit.values.size() - asked, c.key);
+            assertEq(Empty, limit.state(), c.key);
+        }
+
+        JsonFileReadDataProvider p({"data": "[]"});
+        p.setKeepLimit(limit);
+        delete limit;
+        assertThrows("PROCESSOR-ERROR", "was deleted", \p.searchRecords());
+        p.setKeepLimit(new InvalidLimit());
+        assertThrows("PROCESSOR-ERROR", "keepSize\\(\\) returned the invalid size -1", \p.searchRecords());
+    }
+
+    iteratorTest() {
+        string text = make_json(records);
+        CountingLimit limit();
+        JsonFileReadDataProvider p({"data": text});
+        p.setKeepLimit(limit);
+        AbstractDataProviderRecordIterator i1 = p.searchRecords();
+        AbstractDataProviderRecordIterator i2 = p.searchRecords({"id": 2});
+        assertEq(2, limit.count);
+        # the limit can be changed: the iterators count for the old one
+        CountingLimit second();
+        p.setKeepLimit(second);
+        delete p;
+        assertEq(2, limit.count, "the iterators outlive the provider");
+        assertEq((records[2],), map $1, i2);
+        delete i2;
+        assertEq(1, limit.count);
+
+        # a copy has the same records, which are counted once
+        assertTrue(i1.next());
+        AbstractDataProviderRecordIterator i3 = i1.copy();
+        assertEq(1, limit.count);
+        delete i1;
+        assertEq(1, limit.count);
+        assertEq(records[0], i3.getValue());
+        delete i3;
+        assertEq(Empty, limit.state());
+        assertEq((), second.values);
+    }
+
+    nestedReadTest() {
+        CountingLimit limit();
+        # code of the stream searches the same provider
+        TestInputStream stream(binary("[{\"a\": 1}]"));
+        JsonFileReadDataProvider p({"stream": stream});
+        p.setKeepLimit(limit);
+        *string inner;
+        stream.on_read = sub () {
+            # reads all the data
+            AbstractDataProviderRecordIterator i = p.searchRecords();
+            assertEq(({"a": 1},), map $1, i);
+            inner = limit.state();
+        };
+        # nothing is left for the outer one
+        assertThrows("JSON-FILE-READ-ERROR", \p.searchRecords());
+        assertEq("1 values, size 10", inner);
+        assertEq(Empty, limit.state());
+
+        # searches in several threads
+        p = new JsonFileReadDataProvider({"data": make_json(records)});
+        CountingLimit shared();
+        Mutex m();
+        list<auto> found = ();
+        p.setKeepLimit(shared);
+        Counter done();
+        for (int i = 0; i < 4; ++i) {
+            done.inc();
+            background sub () {
+                on_exit done.dec();
+                list<auto> l = map $1, p.searchRecords();
+                AutoLock al(m);
+                push found, l;
+            }();
+        }
+        done.waitForZero();
+        assertEq(4, found.size());
+        map assertEq(records, $1), found;
+    }
+
+    #! a search that a derived class makes before it reads does not end the counting of the outer one
+    outerSearchTest() {
+        string text = make_json(({"a": strmul("x", MiB)},));
+        string path = dir.path + DirSep + "outer.json";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(text);
+        f.close();
+        CountingLimit limit();
+        HookReader p({"path": path});
+        p.setKeepLimit(limit);
+        *string inner;
+        p.before = sub () {
+            remove p.before;
+            AbstractDataProviderRecordIterator i = p.searchRecords();
+            inner = limit.state();
+        };
+        AbstractDataProviderRecordIterator i = p.searchRecords();
+        assertEq(sprintf("2 values, size %d", text.size()), inner);
+        assertEq((MiB, text.size() - MiB, MiB, text.size() - MiB), limit.values, "each block is asked for");
+        assertEq(inner, limit.state(), "only the data of the outer search is kept");
+        delete i;
+        assertEq(Empty, limit.state());
+    }
+
+    #! two searches of one provider are at the same point; each counts its own data
+    parallelReadTest() {
+        string text = make_json(records);
+        string path = dir.path + DirSep + "parallel.json";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(text);
+        f.close();
+        CountingLimit limit();
+        HookReader p({"path": path});
+        p.setKeepLimit(limit);
+        Counter second_waits(1);
+        Counter first_done(1);
+        Queue result();
+        bool released = False;
+        # an error here must not leave the other thread waiting
+        on_error if (!released) {
+            first_done.dec();
+        }
+        bool arrived = False;
+        code second = sub () {
+            try {
+                AbstractDataProviderRecordIterator i = p.searchRecords();
+                assertEq(records, map $1, i);
+                result.push(i);
+            } catch (hash<ExceptionInfo> ex) {
+                # nor must an error here leave the first one waiting
+                if (!arrived) {
+                    second_waits.dec();
+                }
+                result.push(ex.err);
+            }
+        };
+        int first = gettid();
+        p.before = sub () {
+            if (gettid() == first) {
+                # the first search counts already when the second one starts
+                background second();
+                second_waits.waitForZero();
+            } else {
+                arrived = True;
+                second_waits.dec();
+                first_done.waitForZero();
+            }
+        };
+        AbstractDataProviderRecordIterator i1 = p.searchRecords();
+        assertEq(sprintf("1 values, size %d", text.size()), limit.state());
+        released = True;
+        first_done.dec();
+        auto i2 = result.get(20s);
+        assertEq(sprintf("2 values, size %d", 2 * text.size()), limit.state());
+        delete i1;
+        assertEq(sprintf("1 values, size %d", text.size()), limit.state());
+        delete i2;
+        assertEq(Empty, limit.state());
+    }
+
+    derivedReadTest() {
+        CountingLimit limit();
+        OwnReader p();
+        assertEq(({"a": 1},), map $1, p.searchRecords());
+        p.setKeepLimit(limit);
+        AbstractDataProviderRecordIterator i = p.searchRecords();
+        assertEq((10,), limit.values, "the text of the derived class is counted");
+        assertEq(({"a": 1},), map $1, i);
+        delete i;
+        assertEq(Empty, limit.state());
+    }
+
+    #! the text cannot be taken, so all records stay counted until the provider ends
+    fixedLengthTest() {
+        const hash<auto> Spec = {"r": {"id": {"length": 2, "type": "int"}, "name": {"length": 6, "type": "string"}}};
+        list<hash<auto>> lines = map ("type": "r", "record": $1), records;
+        CountingLimit limit(3);
+        FixedLengthWriteDataProvider p({"spec": Spec});
+        p.setKeepLimit(limit);
+        map p.createRecord($1), lines[0..2];
+        assertEq(lines[0..2], limit.values);
+        assertEq(("fixed-length-write",), keys limit.kinds);
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("CREATE-RECORD-ERROR", "TEST-LIMIT: .*no more than 3", \p.createRecord(), (lines[3],));
+            assertEq(3, limit.count);
+        }
+        p.finishCreate();
+        p.commit();
+        assertEq(3, limit.count, "nothing takes the text");
+        # a record that cannot be written
+        limit.max = 10;
+        assertThrows("CREATE-RECORD-ERROR", "FIELD-", \p.createRecord(),
+            ({"type": "r", "record": {"id": 100000, "name": "x"}},));
+        assertEq("3 values, size 30", limit.state());
+        assertEq(4, limit.values.size(), "it was asked for");
+        delete p;
+        assertEq(Empty, limit.state());
+    }
+
+    fixedLengthNotKeptTest() {
+        const hash<auto> Spec = {"r": {"id": {"length": 2, "type": "int"}, "name": {"length": 6, "type": "string"}}};
+        list<hash<auto>> lines = map ("type": "r", "record": $1), records;
+        string path = dir.path + DirSep + "fixed.txt";
+        CollectingStream stream();
+        CountingLimit limit(0);
+        foreach object p in (
+            new FixedLengthWriteDataProvider({"spec": Spec, "path": path}),
+            new FixedLengthWriteDataProvider({"spec": Spec, "stream": stream}),
+            new FixedLengthWriteDataProvider(path + "2", Spec),
+            new FixedLengthWriteDataProvider(stream, Spec),
+            new OwnFixedLengthWriter({"spec": Spec}, stream, Spec),
+        ) {
+            p.setKeepLimit(limit);
+            map p.createRecord($1), lines;
+            p.finishCreate();
+        }
+        assertEq((), limit.values);
+        assertEq(5 * 3 * (2 + 6 + 1), stream.data.size());
+        assertEq(5 * (2 + 6 + 1), ReadOnlyFile::readTextFile(path).size());
+
+        # without a limit
+        FixedLengthWriteDataProvider p({"spec": Spec});
+        assertEq(lines, map p.createRecord($1), lines);
+    }
+
+    private static list<auto> segments(AbstractIterator i) {
+        return map $1.raw, i;
+    }
+
+    private static string edifact(int size) {
+        return "BGM+1'FTX+AAA+++" + strmul("x", size) + "'DTM+2'";
+    }
+
+    edifactTest() {
+        string text = "UNH+1+ORDERS:D:96A:UN'" + edifact(10);
+        string path = dir.path + DirSep + "data.edi";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(text);
+        f.close();
+        hash<string, code> cases = {
+            "path argument": auto sub (*hash<auto> o) { return new EdifactReadDataProvider(path, o); },
+            "path": auto sub (*hash<auto> o) { return new EdifactReadDataProvider({"path": path} + o); },
+            "location": auto sub (*hash<auto> o) {
+                return new EdifactReadDataProvider({"path": "file://" + path} + o);
+            },
+            "data": auto sub (*hash<auto> o) { return new EdifactReadDataProvider({"data": text} + o); },
+            "stream": auto sub (*hash<auto> o) {
+                return new EdifactReadDataProvider({"stream": new BinaryInputStream(binary(text))} + o);
+            },
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            CountingLimit limit();
+            EdifactReadDataProvider p = c.value();
+            p.setKeepLimit(limit);
+            assertEq((), limit.values, "nothing is kept before the search");
+            AbstractDataProviderRecordIterator i = p.searchRecords();
+            assertEq((text.size(),), limit.values, c.key);
+            assertEq(("edifact-read",), keys limit.kinds);
+            assertEq(sprintf("1 values, size %d", text.size()), limit.state());
+            AbstractDataProviderRecordIterator i2 = c.value().searchRecords();
+            assertEq(segments(i2), segments(i), c.key);
+            assertEq(1, limit.count, "the segments are kept to the end of the iterator");
+            delete i;
+            assertEq(Empty, limit.state());
+
+            # the iterators have the options of the provider, with and without a limit
+            foreach bool limited in (False, True) {
+                p = c.value({"skip_service_segments": True});
+                if (limited) {
+                    p.setKeepLimit(new CountingLimit());
+                }
+                assertEq(("BGM", "FTX", "DTM"), (map $1.tag, p.searchRecords()), c.key + ": service segments skipped");
+            }
+
+            p = c.value();
+            limit = new CountingLimit(0);
+            p.setKeepLimit(limit);
+            assertThrows("TEST-LIMIT", \p.searchRecords());
+            assertEq(Empty, limit.state());
+        }
+    }
+
+    edifactBlocksTest() {
+        # a four-byte character lies across the border of the two blocks; the data are not larger, as they are split
+        # character by character
+        string value = strmul("x", MiB - 13) + "\xc3\xa9\xf0\x9f\x98\x80\xc3\xa9";
+        binary data = binary("BGM+1'FTX+" + value + "'DTM+2'");
+        assertEq(0x80, data[MiB] & 0xc0, "the second block starts within a character");
+        CountingLimit limit();
+        EdifactReadDataProvider p({"stream": new SlowStream(data, 4096), "encoding": "UTF-8"});
+        p.setKeepLimit(limit);
+        AbstractDataProviderRecordIterator i = p.searchRecords();
+        assertEq((MiB, data.size() - MiB), limit.values);
+        list<auto> found = segments(i);
+        assertEq(3, found.size());
+        assertTrue("FTX+" + value == found[1]);
+        assertEq(data.size(), limit.size);
+        delete i;
+        assertEq(Empty, limit.state());
+
+        # refused in the middle: the rest is not read
+        data = binary(strmul("x", 3 * MiB));
+        limit = new CountingLimit(1);
+        TestInputStream stream(data);
+        p = new EdifactReadDataProvider({"stream": stream});
+        assertEq(3 * MiB, stream.data.size(), "the constructor reads nothing");
+        p.setKeepLimit(limit);
+        assertThrows("TEST-LIMIT", \p.searchRecords());
+        assertEq(MiB, stream.data.size());
+        assertEq(Empty, limit.state());
+    }
+
+    edifactErrorsTest() {
+        # the errors are the same with and without a limit
+        hash<auto> cases = {
+            "TEST-READ": {"stream": new TestInputStream(binary(edifact(10)), True)},
+            "INPUT-STREAM-ERROR": {"stream": new PartStream((binary("BGM+1'"), binary(), binary("DTM+2'")))},
+            "INVALID-ENCODING": {"stream": new BinaryInputStream(binary("FTX+") + <ff> + binary("'")),
+                "encoding": "UTF-8"},
+        };
+        foreach bool limited in ((False, True)) {
+            foreach hash<auto> c in (cases.pairIterator()) {
+                CountingLimit limit();
+                switch (c.key) {
+                    case "TEST-READ": c.value.stream.data = binary(edifact(10)); break;
+                    case "INPUT-STREAM-ERROR":
+                        c.value.stream.parts = (binary("BGM+1'"), binary(), binary("DTM+2'"));
+                        break;
+                    default: c.value.stream = new BinaryInputStream(binary("FTX+") + <ff> + binary("'")); break;
+                }
+                EdifactReadDataProvider p(c.value);
+                if (limited) {
+                    p.setKeepLimit(limit);
+                }
+                assertThrows(c.key, \p.searchRecords());
+                assertThrows("EDIFACT-READ-ERROR", "searched only once", \p.searchRecords());
+                assertEq(Empty, limit.state(), c.key);
+            }
+        }
+        # a location that cannot be read is an error of the constructor
+        assertThrows("FILE-OPEN2-ERROR", sub () { new EdifactReadDataProvider(dir.path + "/missing.edi"); });
+        assertThrows("EDIFACT-READ-ERROR", sub () { new EdifactReadDataProvider({}); });
+    }
+
+    # what is read does not depend on the thread that made the stream, with and without a limit
+    streamThreadTest() {
+        string segs = edifact(10);
+        string json = "[{\"a\": 1}, {\"a\": 2}]";
+        string path = dir.path + DirSep + "thread.data";
+        hash<string, hash<string, code>> cases = {
+            "EDIFACT": {
+                "make": auto sub (InputStream is) { return new EdifactReadDataProvider({"stream": is}); },
+                "get": auto sub (AbstractDataProviderRecordIterator i) { return (map $1.tag, i); },
+            },
+            "JSON": {
+                "make": auto sub (InputStream is) { return new JsonFileReadDataProvider({"stream": is}); },
+                "get": auto sub (AbstractDataProviderRecordIterator i) { return (map $1.a, i); },
+            },
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            string text = c.key == "JSON" ? json : segs;
+            list<auto> expected = c.key == "JSON" ? (1, 2) : ("BGM", "FTX", "DTM");
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write(text);
+            f.close();
+            hash<string, code> streams = {
+                "string": InputStream sub () { return new StringInputStream(text); },
+                "binary": InputStream sub () { return new BinaryInputStream(binary(text)); },
+                "file": InputStream sub () { return new FileInputStream(path); },
+                "written in Qore": InputStream sub () { return new TestInputStream(binary(text)); },
+            };
+            foreach hash<auto> s in (streams.pairIterator()) {
+                foreach bool limited in (False, True) {
+                    string label = sprintf("%s, %s stream, limit %y", c.key, s.key, limited);
+                    CountingLimit limit();
+                    AbstractDataProvider p = c.value.make(s.value());
+                    if (limited) {
+                        p.setKeepLimit(limit);
+                    }
+                    Queue q();
+                    code get = c.value.get;
+                    background sub () {
+                        try {
+                            q.push(get(p.searchRecords()));
+                        } catch (hash<ExceptionInfo> ex) {
+                            q.push(ex.err + ": " + ex.desc);
+                        }
+                    }();
+                    assertEq(expected, q.get(30s), label);
+                    assertEq(limited ? (text.size(),) : (), limit.values, label);
+                    delete p;
+                }
+            }
+        }
+    }
+
+    edifactIteratorTest() {
+        string text = edifact(10);
+        CountingLimit limit();
+        EdifactReadDataProvider p({"data": text});
+        p.setKeepLimit(limit);
+        AbstractDataProviderRecordIterator i1 = p.searchRecords();
+        AbstractDataProviderRecordIterator i2 = p.searchRecords();
+        assertEq(2, limit.count);
+        delete p;
+        assertEq(2, limit.count, "the iterators outlive the provider");
+        delete i2;
+        assertEq(1, limit.count);
+        assertTrue(i1.next());
+        assertEq("BGM", i1.getValue().tag);
+        delete i1;
+        assertEq(Empty, limit.state());
+    }
+
+    counterTest() {
+        CounterProvider p();
+        assertNothing(p.getCounter());
+        CountingLimit limit();
+        p.setKeepLimit(limit);
+        object c = p.getCounter();
+        c.add(5);
+        c.add(7);
+        assertEq("2 values, size 12", limit.state());
+        assertThrows("PROCESSOR-ERROR", "cannot be copied", sub () { object other = c.copy(); });
+        assertEq("2 values, size 12", limit.state());
+        delete p;
+        delete c;
+        assertEq(Empty, limit.state());
+    }
+
+    sandboxTest() {
+        CountingLimit limit();
+        JsonFileReadDataProvider p({"data": make_json(records)});
+        p.setKeepLimit(limit);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(new SandboxManager());
+        pgm.loadModule("JsonFileDataProvider");
+        pgm.parse("
+            auto sub search(auto p) { return p.searchRecords(); }
+            auto sub get_member(auto i) { return i.kept; }
+            sub set_limit(auto p) { p.setKeepLimit(); }", "sandboxed");
+        object i = pgm.callFunction("search", p);
+        assertEq(1, limit.count);
+        # the name is looked up in the current record
+        assertThrows("ITERATOR-ERROR", \pgm.callFunction(), ("get_member", i));
+        assertThrows("PERMISSION-DENIED", \pgm.callFunction(), ("set_limit", p));
+        pgm = new Program(PO_NEW_STYLE);
+        pgm.setSandboxManager(new SandboxManager());
+        pgm.loadModule("JsonFileDataProvider");
+        assertThrows("PARSE-EXCEPTION", "private", \pgm.parse(), ("
+            class Sub inherits JsonFileReadDataProvider {
+                constructor() : JsonFileReadDataProvider({'data': '[]'}) { }
+                auto get() { return countKeptData('x'); }
+            }", "sandboxed class"));
+        delete i;
+        assertEq(Empty, limit.state());
+    }
+}

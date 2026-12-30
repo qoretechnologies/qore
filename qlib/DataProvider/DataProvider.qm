@@ -2649,6 +2649,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       such a publisher and then raise \c DATA-PROVIDER-DISCOVERY-STALE, so it must be safe to run again
     - a thread that is stopped while it registers a REST application gets its error, and the <tt>make-api-call</tt>
       action of the application is registered when the application is registered again
+    - the limit of @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" also counts the data that the data
+      providers for JSON, YAML, CSV, EDIFACT and fixed-length files keep in memory
 
     @section dataprovider_v3_73 DataProvider v3.73
     - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and
