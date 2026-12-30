@@ -40,8 +40,9 @@ public namespace DataProvider {
     types only</b> (the tenant's own types and the process-wide cache's built-in types) and never from the view's own
     empty base members; a read of a host-owned, non-built-in type is reported as unknown.  The reads fall into two
     groups:
-    - the single-type reads by path (getTypeImpl(), and getType()/getTypeEx()/lookupTypeFromPath()/lookupTypeFromPathEx()
-      which call it) ask the per-tenant cache first (so a path registered in both resolves to the tenant's type) and then
+    - the single-type reads by path -- getTypeImpl() (and getType()/getTypeEx(), which call it) and the separately
+      overridden lookupTypeFromPath()/lookupTypeFromPathEx() -- ask the per-tenant cache first (so a path registered in
+      both resolves to the tenant's type) and then
       the process-wide cache with \c builtin_only set, each lookup under the respective cache's read lock.  These copy
       nothing and build no tree; they are live, so they reflect a concurrent host change at once.  lookupTypeFromPath()
       returns a type, which is safe to return live; a not-found error from getType()/getTypeEx() is thrown from the
@@ -65,8 +66,10 @@ public namespace DataProvider {
     A built-in type is frozen once, when the host marks it (see DataProviderTypeCache::markBuiltin()); the per-tenant
     cache freezes its own types when it registers them; so the single-type path reads freeze nothing per read.  A
     structural read taken from the cached snapshot can lag a concurrent host change that a live single-type read would
-    show, but it never exposes a hidden type (the snapshot holds only visible types); the lazy build stores the tree
-    only when it is complete.
+    show, but it never exposes a hidden type: the snapshot captures each visible type's type, epheremal ID and
+    information together with its built-in mark under the source cache's read lock, so an in-place host registration
+    running after the snapshot cannot place its type in the built tree; the lazy build stores the tree only when it is
+    complete.
 */
 public class DataProviderTypeReadView inherits DataProviderTypeCache {
     private:internal {
@@ -316,24 +319,24 @@ public class DataProviderTypeReadView inherits DataProviderTypeCache {
     private:internal static DataProviderTypeCache buildVisibleTree(DataProviderTypeCache proc,
             *DataProviderTypeCache tenant) {
         DataProviderTypeCache tree();
-        # take a consistent snapshot of the source caches' entries while holding their read locks, then build the tree
-        # after releasing the locks: the structural reads (listRegisteredTypes()/lookupTypeEntryFromPath() read the
-        # cache's trmap, and isBuiltin() reads the entry's flag) must not race a concurrent
-        # registerType/markBuiltin/removeType that runs under the cache's write lock, which could crash libqore; but
-        # type code (freeze()) must run outside the cache lock, as the cache's own discipline requires (qore#10127)
-        list<DataProviderTypeEntry> tenant_entries = DataProviderTypeReadView::snapshot(tenant, False);
-        list<DataProviderTypeEntry> proc_entries = DataProviderTypeReadView::snapshot(proc, True);
+        # take a consistent snapshot of the source caches under their read locks, capturing each visible type's type,
+        # epheremal ID and free-form information together with its built-in mark, then build the tree after releasing
+        # the locks: the structural reads (listRegisteredTypes()/lookupTypeEntryFromPath() read the cache's trmap,
+        # isBuiltin() reads the entry's flag, and getType()/getEpheremalTypeId()/getFreeFormInfo() read the entry's
+        # values) must not race a concurrent registerType/registerOrReplaceType/markBuiltin/removeType that runs under
+        # the cache's write lock, which could crash libqore or, worse, pair a mark read taken before an in-place type
+        # replacement with a type read taken after it, letting a hidden host type into the kept tree; so the snapshot
+        # hands out plain values, never entries whose getType()/getEpheremalTypeId()/getFreeFormInfo() a caller would
+        # re-read after the lock is released.  Only type code (freeze()) runs outside the lock, as the cache's own
+        # discipline requires (qore#10127)
+        list<hash<auto>> tenant_entries = DataProviderTypeReadView::snapshot(tenant, False);
+        list<hash<auto>> proc_entries = DataProviderTypeReadView::snapshot(proc, True);
 
         # the tenant's types first, so that a path registered in both resolves to the tenant's type (qore#10127)
         hash<string, bool> tenant_paths = {};
-        foreach DataProviderTypeEntry entry in (tenant_entries) {
-            # capture the type reference once, which keeps it alive, and skip the entry if the host removed or replaced
-            # the type after the snapshot (getType() -> NOTHING): a concurrent clear()/removeType simply hides that
-            # path (fail-safe, qore#10127)
-            *AbstractDataProviderType type = entry.getType();
-            if (!exists type) {
-                continue;
-            }
+        foreach hash<auto> ti in (tenant_entries) {
+            # the type was captured under the snapshot's read lock and is held live here (qore#10127)
+            AbstractDataProviderType type = ti.type;
             # freeze the type so one tenant interface cannot change it for the tenant's others; a type the calling
             # tenant owns cannot be frozen and is exposed as-is (qore#10127)
             try {
@@ -346,37 +349,35 @@ public class DataProviderTypeReadView inherits DataProviderTypeCache {
                 }
                 # freeze() refused the type (ex: the calling tenant owns it): expose it unchanged
             }
-            DataProviderTypeReadView::addVisibleType(tree, entry.getPath(), type, entry, False);
-            tenant_paths{entry.getPath()} = True;
+            DataProviderTypeReadView::addVisibleType(tree, ti.path, type, ti.id, ti.free_form, False);
+            tenant_paths{ti.path} = True;
         }
         # then the built-in types of the process-wide cache, but never a path the tenant already provides (qore#10127)
-        foreach DataProviderTypeEntry entry in (proc_entries) {
-            if (tenant_paths{entry.getPath()}) {
+        foreach hash<auto> ti in (proc_entries) {
+            if (tenant_paths{ti.path}) {
                 continue;
             }
-            # capture the type reference once and skip it if the host removed it after the snapshot; the built-in types
-            # are already frozen (the process-wide cache froze them at registration and markBuiltin() freezes them
-            # again), so they are not frozen here (qore#10127)
-            *AbstractDataProviderType type = entry.getType();
-            if (!exists type) {
-                continue;
-            }
-            DataProviderTypeReadView::addVisibleType(tree, entry.getPath(), type, entry, True);
+            # the built-in types are already frozen (the process-wide cache froze them at registration and
+            # markBuiltin() freezes them again), so they are not frozen here (qore#10127)
+            DataProviderTypeReadView::addVisibleType(tree, ti.path, ti.type, ti.id, ti.free_form, True);
         }
         return tree;
     }
 
-    #! Snapshots the cache's registered entries under its read lock, so the structural reads do not race a concurrent
-    #! change under the write lock (qore#10127)
+    #! Snapshots the cache's registered built-in or all types under its read lock, capturing each type's value,
+    #! epheremal ID, information and mark together, so no read of them races a concurrent change under the write lock
+    #! (qore#10127)
     /** @param cache the source cache, or @ref nothing for an empty snapshot
         @param builtin_only if @ref True, include only entries marked as built-in types
 
-        @return the entries that have a type (and, when \a builtin_only is set, are marked built-in); the entry objects
-        are held by reference, so reading their stable data (type, epheremal ID, free-form info) after the lock is
-        released does not race, while type code (freeze()) runs on them outside the lock
+        @return for each included entry, a hash with its \c "path", the captured \c "type" (held live), its epheremal
+        \c "id" and its \c "free_form" information, all read under the one read lock.  The view hands out these plain
+        values and never an entry, so a caller cannot re-read getType()/getEpheremalTypeId()/getFreeFormInfo() after
+        the lock is released and so cannot pair the built-in mark read here with a type an in-place
+        registerOrReplaceType() wrote afterwards.  Only type code (freeze()) runs on the captured type outside the lock
     */
-    private:internal static list<DataProviderTypeEntry> snapshot(*DataProviderTypeCache cache, bool builtin_only) {
-        list<DataProviderTypeEntry> ret = ();
+    private:internal static list<hash<auto>> snapshot(*DataProviderTypeCache cache, bool builtin_only) {
+        list<hash<auto>> ret = ();
         if (!exists cache) {
             return ret;
         }
@@ -390,13 +391,27 @@ public class DataProviderTypeReadView inherits DataProviderTypeCache {
         }
         foreach string path in (cache.listRegisteredTypes()) {
             *DataProviderTypeEntry entry = cache.lookupTypeEntryFromPath(path);
-            if (!exists entry || !exists entry.getType()) {
+            if (!exists entry) {
                 continue;
             }
+            # read the built-in mark and, below, the type/ID/information under this one read lock, so that a
+            # concurrent in-place registerOrReplaceType() (which writes the type and then the mark under the write
+            # lock) can never be observed half-applied (qore#10127)
             if (builtin_only && !entry.isBuiltin()) {
                 continue;
             }
-            ret += entry;
+            # capture the type, epheremal ID and free-form information together with the mark; skip an entry whose
+            # type a concurrent clear()/removeType already cleared (getType() -> NOTHING; fail-safe, qore#10127)
+            *AbstractDataProviderType type = entry.getType();
+            if (!exists type) {
+                continue;
+            }
+            ret += {
+                "path": path,
+                "type": type,
+                "id": entry.getEpheremalTypeId(),
+                "free_form": entry.getFreeFormInfo(),
+            };
         }
         return ret;
     }
@@ -404,14 +419,16 @@ public class DataProviderTypeReadView inherits DataProviderTypeCache {
     #! Registers a visible type in the given visible-only tree, preserving its epheremal ID and free-form info
     #! (qore#10127)
     /** @param tree the visible-only tree being built (a plain cache, not a view, so its base registration runs)
-        @param type the already-captured type reference; the caller holds it live, so the registration never sees a
-        NOTHING type from a concurrent host removeType/clear (qore#10127)
+        @param type the type captured under the source cache's read lock; the caller holds it live, so the
+        registration never sees a NOTHING type from a concurrent host removeType/clear (qore#10127)
+        @param id the epheremal type ID captured with the type under the same read lock (qore#10127)
+        @param free_form the free-form information captured with the type under the same read lock (qore#10127)
     */
     private:internal static addVisibleType(DataProviderTypeCache tree, string path, AbstractDataProviderType type,
-            DataProviderTypeEntry entry, bool builtin) {
+            *int id, *hash<auto> free_form, bool builtin) {
         # the visible tree is not shared, so this registration runs no sandbox check and no (re-)publication; it
         # preserves the epheremal ID so that the type's ID is stable for the tenant (qore#10127)
-        tree.registerOrReplaceType(path, type, entry.getEpheremalTypeId(), entry.getFreeFormInfo());
+        tree.registerOrReplaceType(path, type, id, free_form);
         if (builtin) {
             if (*DataProviderTypeEntry e = tree.lookupTypeEntryFromPath(path)) {
                 DataProviderTypeEntryPrivate::setBuiltin(e, True);
