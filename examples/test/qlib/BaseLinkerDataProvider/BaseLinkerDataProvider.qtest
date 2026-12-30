@@ -47,11 +47,82 @@
 
 %exec-class BaseLinkerDataProviderTest
 
-#! A local BaseLinker API server that records the calls and answers them with the given products
+#! An event for new orders that reads a local journal and is polled by the test
+/** The journal is answered as the service documents it: the entries after \c last_log_id, in pages; no other parameter
+    limits them
+*/
+class LocalJournalWatch inherits BaseLinkerWatchOrderCreatedDataProvider {
+    public {
+        #! the journal
+        list<hash<auto>> journal = ();
+        #! entries in a page
+        int page_size = 100;
+        #! the parameters of the requests
+        list<hash<auto>> requests = ();
+        #! the IDs of the reported entries
+        list<int> reported = ();
+        #! the errors of the polls
+        list<string> errors = ();
+        #! the checkpoints that were stored
+        list<hash<auto>> checkpoints = ();
+    }
+
+    constructor(list<hash<auto>> journal, *hash<auto> options, *hash<auto> checkpoint)
+            : BaseLinkerWatchOrderCreatedDataProvider(new BaseLinkerRestClient::BaseLinkerRestClientIo({"token": "x"}),
+                options) {
+        self.journal = journal;
+        setCheckpointPersistence(checkpoint, nothing sub (hash<auto> info) {
+            push checkpoints, info;
+        });
+    }
+
+    hash<auto> callMethod(string method, *hash<auto> parameters) {
+        push requests, {"method": method} + parameters;
+        int last = parameters.last_log_id ?? 0;
+        list<hash<auto>> logs = ();
+        foreach hash<auto> entry in (journal) {
+            if (entry.log_id > last && logs.size() < page_size) {
+                push logs, entry;
+            }
+        }
+        # as parsed from the answer of the service
+        return parse_json(make_json({"status": "SUCCESS", "logs": logs}));
+    }
+
+    notifyObservers(string event_id, hash<auto> data_) {
+        push reported, data_.log_id;
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+        push errors, sprintf("%s: %s", ex.err, ex.desc);
+    }
+
+    #! Polls once, and returns the IDs of the entries that this poll reported
+    list<int> look() {
+        reported = ();
+        pollOnce();
+        # an error of a poll is only logged
+        if (errors) {
+            throw "POLL-ERROR", errors[0];
+        }
+        return reported;
+    }
+}
+
+#! A local BaseLinker API server that records the calls and answers them with the given products and journal
 class FakeBaseLinkerHandler inherits AbstractHttpRequestHandler {
     public {
         #! the products returned
         hash<auto> products = {};
+        #! the journal; an answer has the first two entries after the requested one
+        list<auto> logs = ();
+        #! if the entry with the requested ID is part of the answer, too
+        bool inclusive;
+        #! the error returned, if any
+        *string error;
+
+        #! the number of calls that the service allows, if not 0
+        int limit;
         #! the calls received
         list<hash<auto>> calls = ();
     }
@@ -62,11 +133,56 @@ class FakeBaseLinkerHandler inherits AbstractHttpRequestHandler {
         }
         hash<auto> args = map {$1[0]: decode_url($1[1])}, (map $1.split("="), body.toString().split("&"));
         calls += {"method": args.method, "parameters": parse_json(args.parameters)};
+        hash<auto> answer = {"status": "SUCCESS", "products": products};
+        # a poll that does not end by itself gets an error in the end
+        if (calls.size() > 100) {
+            answer = {"status": "ERROR", "error_code": "ERROR_TEST", "error_message": "too many calls"};
+        } else if (error) {
+            answer = {"status": "ERROR", "error_code": "ERROR_TEST", "error_message": error};
+        } else if (limit && calls.size() > limit) {
+            answer = {"status": "ERROR", "error_code": "ERROR_TEST", "error_message": "limit exceeded"};
+        } else if (args.method == "getJournalList") {
+            int last = calls.last().parameters.last_log_id ?? 0;
+            answer = {"status": "SUCCESS", "logs": (select logs, $1.log_id > last || (inclusive && $1.log_id == last))[0..1]};
+        }
         return <HttpResponseInfo>{
             "code": 200,
             "hdr": {"Content-Type": MimeTypeJson},
-            "body": make_json({"status": "SUCCESS", "products": products}),
+            "body": make_json(answer),
         };
+    }
+
+    #! Adds an entry for a new order to the journal
+    add(int log_id, *date time) {
+        logs += {"log_id": log_id, "log_type": 1, "order_id": 1000 + log_id, "object_id": 0,
+            "date": get_epoch_seconds(time ?? now_us())};
+    }
+}
+
+class LookBaseLinkerWatchOrderCreatedDataProvider inherits
+        BaseLinkerDataProvider::BaseLinkerWatchOrderCreatedDataProvider {
+    constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
+            : BaseLinkerWatchOrderCreatedDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class JournalObserver inherits DataProvider::Observer {
+    private {
+        list<int> ids = ();
+    }
+
+    update(string event_id, hash<auto> data) {
+        ids += data.log_id;
+    }
+
+    #! Returns the IDs of the entries that were reported since the last call
+    list<int> take() {
+        on_exit ids = ();
+        return ids;
     }
 }
 
@@ -117,9 +233,11 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("example event data tests", \exampleEventDataTests());
         addTestCase("type class tests", \typeClassTests());
+        addTestCase("the start of the events", \eventStartTest());
         addTestCase("inventory price records", \inventoryPricesTest());
         addTestCase("inventory stock records", \inventoryStockTest());
         addTestCase("inventory product records", \inventoryProductsTest());
+        addTestCase("first look at the journal", \firstLookTest());
 
         # Integration tests (require BaseLinker credentials or a connection)
         addTestCase("setup diagnostics", \setupDiagnosticsTest());
@@ -272,6 +390,216 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         assertEq(True, scheme.val(), "baselinkerrest scheme registered");
     }
 
+    #! Returns a journal entry; no date if none is given
+    private static hash<auto> journalEntry(int id, auto secs) {
+        return {"log_id": id, "log_type": 1, "order_id": 1000 + id} + (exists secs ? {"date": secs} : {});
+    }
+
+    #! The events report the journal entries from their start on, whatever the service returns
+    private eventStartTest() {
+        # 2026-01-02 12:00:00 UTC, given in another time zone
+        date since = 2026-01-02T14:00:00+02:00;
+        int start = 1767355200;
+
+        # entries before, at and after the start
+        list<hash<auto>> journal = (
+            journalEntry(1, start - 86400), journalEntry(2, start - 1), journalEntry(3, start),
+            journalEntry(4, start + 1),
+        );
+        {
+            LocalJournalWatch watch(journal, {"since": since});
+            assertEq((3, 4), watch.look(), "the entries from the start on are reported");
+            assertEq({"method": "getJournalList", "logs_types": (1,)}, watch.requests[0],
+                "only documented parameters are sent");
+            assertEq((0, 2, 3, 4), (map $1.last_log_id, watch.checkpoints),
+                "the start is stored first, and the cursor passes the old entries");
+            assertEq((), watch.look(), "no entry is reported twice");
+            assertEq(4, watch.requests[1].last_log_id, "the next request has the cursor");
+        }
+        # a fraction of a second in the option: the journal has whole seconds
+        assertEq((3, 4), (new LocalJournalWatch(journal, {"since": since + milliseconds(500)})).look(),
+            "an entry of the same second is reported");
+
+        # old entries among new ones and after them
+        {
+            LocalJournalWatch watch((journalEntry(1, start + 5), journalEntry(2, start - 5),
+                journalEntry(3, start + 6), journalEntry(4, start - 4)), {"since": since});
+            assertEq((1, 3), watch.look(), "old entries among new ones are not reported");
+            assertEq(4, watch.checkpoints.last().last_log_id, "the cursor passes an old entry at the end");
+        }
+
+        # dates that cannot be used
+        assertEq((1, 2, 3, 5), (new LocalJournalWatch((journalEntry(1, NOTHING), journalEntry(2, "?"),
+            journalEntry(3, 0), journalEntry(4, string(start - 1)), journalEntry(5, string(start))),
+            {"since": since})).look(), "an entry without a usable date is reported");
+
+        # without the option: the time of the first poll
+        {
+            int now = get_epoch_seconds(now_us());
+            LocalJournalWatch watch((journalEntry(1, now - 86400), journalEntry(2, now - 60),
+                journalEntry(3, now + 60)));
+            assertEq((3,), watch.look(), "without the option only entries from now on are reported");
+            *int first = watch.checkpoints[0].start_secs;
+            assertEq(True, first >= now && first <= now + 30, "the start is the time of the first poll");
+            sleep(1100ms);
+            watch.journal += journalEntry(4, first);
+            assertEq((4,), watch.look(), "the start does not move with later polls");
+            assertEq(first, watch.checkpoints.last().start_secs, "the stored start does not move");
+        }
+
+        # pages with only old entries
+        list<hash<auto>> pages = (map journalEntry($1, start - 100 + $1), xrange(1, 5))
+            + (journalEntry(5, start + 1), journalEntry(6, start + 2));
+        LocalJournalWatch paged(pages, {"since": since});
+        paged.page_size = 2;
+        assertEq((5, 6), paged.look(), "a look goes on after pages that have only old entries");
+        assertEq((0, 2, 4, 5, 6), (map $1.last_log_id, paged.checkpoints),
+            "the start is stored first, and the cursor is stored once for the old entries of a page");
+        # a restart between two pages of old entries
+        {
+            LocalJournalWatch restarted(pages, {"since": since}, paged.checkpoints[1]);
+            restarted.page_size = 2;
+            assertEq((5, 6), restarted.look(), "after a restart the rest of the old entries is not reported");
+        }
+
+        # after the end of the journal the ID alone decides: the clock of the service can be behind that of this host
+        foreach *hash<auto> options in ({"since": since}, NOTHING) {
+            foreach bool restart in (False, True) {
+                string label = sprintf("options %y, restart %y", options, restart);
+                int now = get_epoch_seconds(now_us());
+                int old = options ? start : now;
+                LocalJournalWatch watch((journalEntry(1, old - 7), journalEntry(2, old - 6)), options);
+                assertEq((), watch.look(), label);
+                assertEq(2, watch.checkpoints.last().last_log_id, label);
+                if (restart) {
+                    watch = new LocalJournalWatch(watch.journal, options, watch.checkpoints.last());
+                }
+                watch.journal += journalEntry(3, old - 5);
+                assertEq((3,), watch.look(), label);
+                watch.journal += journalEntry(4, old - 5);
+                assertEq((4,), watch.look(), label);
+                assertEq((), watch.look(), label);
+            }
+        }
+        # an empty journal has an end, too
+        {
+            LocalJournalWatch watch(());
+            assertEq((), watch.look());
+            watch.journal += journalEntry(1, get_epoch_seconds(now_us()) - 5);
+            assertEq((1,), watch.look(), "the first entry after an empty journal is reported");
+        }
+        # as long as the end was not seen, the date counts
+        {
+            LocalJournalWatch watch((journalEntry(1, start),), {"since": since});
+            assertEq((1,), watch.look());
+            watch.journal += journalEntry(2, start - 1);
+            assertEq((), watch.look(), "no look has seen the end before this entry");
+            watch.journal += journalEntry(3, start - 1);
+            assertEq((3,), watch.look(), "the last look has seen the end");
+        }
+        # a start that is still to come goes on counting after the end of the journal
+        {
+            int now = get_epoch_seconds(now_us());
+            LocalJournalWatch watch((journalEntry(1, now - 5),), {"since": now_us() + 1h});
+            assertEq((), watch.look());
+            watch.journal += journalEntry(2, now);
+            assertEq((), watch.look(), "an entry before the start");
+            watch.journal += journalEntry(3, now + 3700);
+            assertEq((3,), watch.look(), "an entry after the start");
+        }
+
+        # restored checkpoints
+        {
+            LocalJournalWatch watch(journal, {"since": since}, {"version": 1, "last_log_id": 1});
+            assertEq((2, 3, 4), watch.look(), "a checkpoint without a start continues after its cursor");
+            assertEq({"version": 1, "last_log_id": 4}, watch.checkpoints.last(), "no start is added to it");
+        }
+        assertEq((2, 3, 4), (new LocalJournalWatch(journal, NOTHING, {"version": 1, "last_log_id": 1})).look(),
+            "a checkpoint without a start continues after its cursor without the option");
+        assertEq((3, 4), (new LocalJournalWatch(journal, NOTHING,
+            {"version": 1, "last_log_id": 1, "start_secs": start})).look(),
+            "entries that were made while the event was stopped are reported");
+        foreach hash<auto> bad in ({"start_secs": "x"}, {"start_secs": start, "start_passed": "x"}) {
+            assertThrows("WATCH-CHECKPOINT-ERROR", sub () {
+                new LocalJournalWatch(journal, NOTHING, {"version": 1, "last_log_id": 1} + bad);
+            });
+        }
+
+        # the start of the action: it is not part of the identity, so that the stored position is found
+        {
+            *hash<auto> plain = (new LocalJournalWatch(journal)).getWatchStreamIdentity();
+            assertEq({"since": NOTHING}, plain);
+            code from_action = object sub (*date value, *hash<auto> checkpoint) {
+                *hash<auto> options = exists value ? {"since": value} : NOTHING;
+                DataProviderDataContextHelper dch(options);
+                return new LocalJournalWatch(journal, options, checkpoint);
+            };
+            # the first start, and two more with a start that is computed each time; an entry came in between
+            LocalJournalWatch first = from_action(since);
+            assertEq(plain, first.getWatchStreamIdentity());
+            assertEq((3, 4), first.look());
+            LocalJournalWatch second = from_action(since + 1h, first.checkpoints.last());
+            assertEq(plain, second.getWatchStreamIdentity());
+            second.journal += journalEntry(5, start + 60);
+            assertEq((5,), second.look(), "a later start skips nothing");
+            assertEq(start, second.checkpoints.last().start_secs, "it does not move the stored start");
+            LocalJournalWatch third = from_action(since + 2h, second.checkpoints.last());
+            third.journal = second.journal;
+            assertEq((), third.look());
+            # an earlier start enters the journal again, and its dates count again
+            assertEq(True, third.checkpoints.last().start_passed, "the end of the journal was seen");
+            LocalJournalWatch back = from_action(since - 1s, third.checkpoints.last());
+            back.journal = second.journal;
+            assertEq((2, 3, 4, 5), back.look(), "the entry before the new start is not reported");
+            assertEq(start - 1, back.checkpoints.last().start_secs);
+            assertNothing(back.checkpoints.last().start_passed, "the end was not seen since the new start");
+            assertEq((), back.look());
+            assertEq(True, back.checkpoints.last().start_passed);
+            # the same start with a fraction of a second is no earlier one
+            assertEq((), from_action(since + milliseconds(500), first.checkpoints.last()).look());
+            # a position that was stored before the start reached the event
+            assertEq((2, 3, 4), from_action(since, {"version": 1, "last_log_id": 1}).look());
+            assertEq((4,), from_action(since, {"version": 1, "last_log_id": 3, "start_secs": start}).look());
+        }
+        # a start that is still to come is replaced by the one that the action has now
+        {
+            int now = get_epoch_seconds(now_us());
+            list<hash<auto>> entries = (journalEntry(1, now - 5), journalEntry(2, now + 1200));
+            hash<auto> waiting = {"version": 1, "last_log_id": 1, "start_secs": now + 3600};
+            foreach hash<auto> i in (
+                {"start": 1970-01-01Z + seconds(now + 3600), "ids": ()},
+                {"start": 1970-01-01Z + seconds(now + 600), "ids": (2,)},
+                {"start": 1970-01-01Z + seconds(now + 7200), "ids": ()},
+                {"start": NOTHING, "ids": (2,)},
+            ) {
+                *hash<auto> options = exists i.start ? {"since": i.start} : NOTHING;
+                DataProviderDataContextHelper dch(options);
+                LocalJournalWatch watch(entries, options, waiting);
+                assertEq(i.ids, watch.look(), sprintf("%y", i.start));
+                if (exists i.start) {
+                    assertEq(get_epoch_seconds(i.start), watch.checkpoints.last().start_secs);
+                } else {
+                    assertEq(True, watch.checkpoints.last().start_secs - now <= 60, "without a start: from now on");
+                }
+            }
+        }
+
+        # the identity has the configured value only
+        {
+            LocalJournalWatch watch(journal);
+            LocalJournalWatch other(journal);
+            LocalJournalWatch configured(journal, {"since": since});
+            auto id = watch.getWatchStreamIdentity();
+            auto configured_id = configured.getWatchStreamIdentity();
+            assertNeq(id, configured_id, "the option is part of the identity");
+            map $1.look(), (watch, configured);
+            assertEq(id, watch.getWatchStreamIdentity(), "the first poll does not change the identity");
+            assertEq(id, other.getWatchStreamIdentity(), "without the option all events have the same identity");
+            assertEq(configured_id, configured.getWatchStreamIdentity(),
+                "the first poll does not change the identity with the option");
+        }
+    }
+
     #! Verifies every watch provider returns a journal-log-shaped example payload.
     /** Exercises the fallback path in BaseLinkerWatchDataProviderBase::getExampleEventDataImpl()
         (triggered when the local server returns an error) to ensure flow-builder previews work
@@ -305,6 +633,156 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
                 sprintf("%s: example log_type is %d", event_name, log_type));
         }
         assertTrue(server.received());
+    }
+
+    #! A new trigger starts from now, or from its start date
+    firstLookTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeBaseLinkerHandler handler();
+        server.setHandler("baselinker", "", NOTHING, handler);
+        server.setDefaultHandler("baselinker", handler);
+
+        BaseLinkerRestClient::BaseLinkerRestClientIo rest({
+            "url": "http://127.0.0.1:" + port,
+            "apikey": "test-key",
+        });
+        *hash<auto> saved;
+        JournalObserver obs();
+        # returns a new trigger with the stored position
+        code start = object sub (*hash<auto> options) {
+            object watch = new LookBaseLinkerWatchOrderCreatedDataProvider(rest, options);
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved, sub (hash<auto> checkpoint) { saved = checkpoint; });
+            return watch;
+        };
+
+        # the first look reports nothing, also if the journal does not fit in one answer
+        map handler.add($1, now_us() - 1m), (11, 12, 13, 14, 15);
+        object watch = start();
+        handler.error = "try again";
+        assertThrows("BASELINKER-API-ERROR", \watch.look());
+        assertEq({"version": 1, "last_log_id": 0}, saved - "start_secs", "the start is the time of the first look");
+        assertEq(NT_INT, saved.start_secs.typeCode());
+        remove handler.error;
+        watch.look();
+        assertEq((), obs.take());
+        assertEq({"version": 1, "last_log_id": 15, "start_passed": True}, saved - "start_secs");
+        assertEq(15, watch.getLastLogId());
+        watch.look();
+        assertEq((), obs.take());
+        # later entries are reported once, also the ones that come while the trigger is stopped
+        handler.add(16);
+        watch.look();
+        assertEq((16,), obs.take());
+        handler.add(17);
+        watch = start();
+        watch.look();
+        assertEq((17,), obs.take());
+        watch.look();
+        assertEq((), obs.take());
+
+        # the journal needs more calls than the service allows: the next look goes on after the entries that were read;
+        # a restart changes nothing, as the start and the last entry of each answer are stored
+        foreach bool restart in (False, True) {
+            handler.logs = ();
+            map handler.add($1, now_us() - 1m), xrange(61, 70);
+            handler.calls = ();
+            saved = NOTHING;
+            watch = start();
+            handler.limit = 3;
+            assertThrows("BASELINKER-API-ERROR", \watch.look());
+            handler.limit = 0;
+            assertEq({"version": 1, "last_log_id": 66}, saved - "start_secs");
+            if (restart) {
+                watch = start();
+            }
+            handler.calls = ();
+            watch.look();
+            assertEq(66, handler.calls[0].parameters.last_log_id);
+            assertEq((), obs.take());
+            assertEq({"version": 1, "last_log_id": 69, "start_passed": True}, saved - "start_secs");
+            handler.add(70);
+            watch.look();
+            assertEq((70,), obs.take());
+        }
+
+        # an empty journal: the first entry after the first look is reported, also after a restart
+        foreach bool restart in (False, True) {
+            handler.logs = ();
+            saved = NOTHING;
+            watch = start();
+            watch.look();
+            assertEq({"version": 1, "last_log_id": 0, "start_passed": True}, saved - "start_secs");
+            handler.add(21);
+            if (restart) {
+                watch = start();
+            }
+            watch.look();
+            assertEq((21,), obs.take(), restart ? "with a restart" : "without a restart");
+        }
+
+        # with a start date, the entries from that date on are reported; the service has no parameter for it
+        date now = now_us();
+        handler.logs = ();
+        handler.calls = ();
+        handler.add(31, now - 2h);
+        handler.add(32, now - 1h);
+        saved = NOTHING;
+        watch = start({"since": now - 1h});
+        watch.look();
+        assertEq((32,), obs.take());
+        handler.add(33, now);
+        watch.look();
+        assertEq((33,), obs.take());
+        assertEq(({"logs_types": (1,)}, {"logs_types": (1,), "last_log_id": 32}), (map $1.parameters, handler.calls));
+        saved = NOTHING;
+        watch = start({"since": now - 30D});
+        watch.look();
+        watch.look();
+        assertEq((31, 32, 33), obs.take());
+        # the first answers have only entries from before the date; an entry without a date is reported
+        handler.logs = ();
+        map handler.add($1, now - 2h), (41, 42, 43, 44, 45);
+        handler.add(46, now);
+        saved = NOTHING;
+        watch = start({"since": now - 1h});
+        watch.look();
+        assertEq((46,), obs.take());
+        map handler.add($1, now - 2h), (47, 48);
+        watch.look();
+        assertEq((), obs.take());
+        assertEq({"version": 1, "last_log_id": 48, "start_passed": True}, saved - "start_secs");
+        handler.add(49);
+        remove handler.logs[8].date;
+        watch.look();
+        assertEq((49,), obs.take());
+
+        # an answer that also has the entry with the requested ID neither repeats an entry nor keeps a poll from ending
+        on_exit handler.inclusive = False;
+        handler.inclusive = True;
+        handler.logs = ();
+        map handler.add($1, now - 2h), (51, 52, 53);
+        foreach *hash<auto> options in ({"since": now - 1h}, NOTHING) {
+            saved = NOTHING;
+            handler.calls = ();
+            watch = start(options);
+            watch.look();
+            assertEq((), obs.take());
+            assertEq({"version": 1, "last_log_id": handler.logs.last().log_id, "start_passed": True},
+                saved - "start_secs");
+            assertLt(10, handler.calls.size());
+            int next = handler.logs.last().log_id + 1;
+            # made while the trigger looks, with the date of a clock that is behind
+            handler.add(next, now - 5s);
+            watch.look();
+            watch.look();
+            assertEq((next,), obs.take());
+            handler.logs[handler.logs.size() - 1].date = get_epoch_seconds(now - 2h);
+        }
     }
 
     #! Checks the records of a provider that adds the product ID to the values that a local server returns
@@ -697,8 +1175,9 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
 
         DataProvider::AbstractWatchDataProviderBase watch;
         try {
-            AbstractDataProvider events_dp = provider.getChildProvider("events");
-            watch = cast<DataProvider::AbstractWatchDataProviderBase>(events_dp.getChildProvider("order-created"));
+            # with a start date, the order created below is also reported if it comes before the first look
+            watch = new BaseLinkerDataProvider::BaseLinkerWatchOrderCreatedDataProvider(client,
+                {"since": now_us() - 1m});
         } catch (hash<ExceptionInfo> ex) {
             testSkip(sprintf("watch provider 'events/order-created' not available: %s", ex.desc));
         }

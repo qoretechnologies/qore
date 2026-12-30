@@ -73,6 +73,9 @@
       - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached (see
         @ref connectionprovider_3_15 "ConnectionProvider 3.15"; <a
         href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - @ref ConnectionProvider::FtpConnection "FtpConnection" has the \c max_response_body_size option (see
+        @ref connectionprovider_3_36 "ConnectionProvider 3.36";
+        <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
       - @ref ConnectionProvider::FtpConnection "FtpConnection" now enforces \c timeout and drops ignored HTTP-only
         options with a warning on stored connections (see @ref connectionprovider_3_16 "ConnectionProvider 3.16" and
         @ref porting_3_0_ftp_smtp_options "FTP and SMTP Connections Drop Ignored HTTP-Only Options"; <a
@@ -224,6 +227,12 @@
         @ref dataprovider_v3_21 "DataProvider v3.21", @ref dataprovider_v3_20 "DataProvider v3.20", @ref dataprovider_v3_19 "DataProvider v3.19", @ref dataprovider_v3_18 "DataProvider v3.18", @ref dataprovider_v3_17 "DataProvider v3.17", @ref dataprovider_v3_16 "DataProvider v3.16",
         @ref dataprovider_v3_15 "DataProvider v3.15", @ref dataprovider_v3_14 "DataProvider v3.14", @ref dataprovider_v3_13 "DataProvider v3.13" and @ref dataprovider_v3_12 "DataProvider v3.12" for all changes
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - streams of \c rest(s):// locations and of REST connections read the body from the server as they are
+        read (see @ref filelocationhandler_v3_25 "FileLocationHandler v3.25";
+        <a href="https://github.com/qoretechnologies/qore/issues/10318">issue 10318</a>)
+      - \c ftp(s):// and \c sftp:// locations have the \c max_response_body_size option, and \c conn:// locations take
+        the limit of the connection (see @ref filelocationhandler_v3_24 "FileLocationHandler v3.24";
+        <a href="https://github.com/qoretechnologies/qore/issues/10295">issue 10295</a>)
       - write providers can bind and check a destination without opening it (see
         @ref filelocationhandler_v3_6 "FileLocationHandler v3.6")
       - one reading of the URL gives the origin, the path and the user information of an HTTP or REST location (see
@@ -360,6 +369,9 @@
       - see @ref asyncsocketio_3_2 "AsyncSocketIo 3.2", @ref asyncsocketio_3_1 "AsyncSocketIo 3.1" and
         @ref asyncsocketio_3_0 "AsyncSocketIo 3.0" for all changes
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module
+      - the \c max_response_body_size option limits the files that \c get-file returns (see
+        @ref ftpclientdataprovider_v2_4 "FtpClientDataProvider v2.4";
+        <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
       - the \c get-file request takes the \c encoding_errors field for text (see @ref encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
       - \c stat and \c delete read file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I
@@ -370,6 +382,9 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
       - see @ref ftpclientdataprovider_v2_1 "FtpClientDataProvider v2.1" for all other changes
     - @ref ftppollerintro "FtpPoller" module
+      - the \c max_response_body_size option leaves larger files on the server and logs an error for each (see
+        @ref ftppollerv2_12 "FtpPoller 2.12";
+        <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
       - @ref FtpPoller::FtpPoller::stop() "stop()" and @ref FtpPoller::FtpPoller::waitStop() "waitStop()"
         report a polling thread that the starter discarded without running
       - a host that can hold credentials is masked in the URL of the log messages (see
@@ -718,6 +733,9 @@
       - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, and it is called once
         for a fragmented message (@ref wsc_v2_5 "WebSocketClient 2.5"; <a
         href="https://github.com/qoretechnologies/qore/issues/8795">issue 8795</a>)
+      - the origin-bound header fields of the \c headers option and the fields of the \c token and \c cookie
+        options are sent only to the server of the origin of the URL that the client was created with
+        (@ref websocketclient_login "Login of the Handshake")
       - see @ref wsc_v2_15 "WebSocketClient 2.15", @ref wsc_v2_14 "WebSocketClient 2.14",
         @ref wsc_v2_13 "WebSocketClient 2.13", @ref wsc_v2_8 "WebSocketClient 2.8", @ref wsc_v2_7 "WebSocketClient 2.7",
         @ref wsc_v2_6 "WebSocketClient 2.6" and @ref wsc_v2_5 "WebSocketClient 2.5" for all changes
@@ -889,6 +907,11 @@
       - \c getSqlName() of the table class is final (see @ref oracle18 "OracleSqlUtilBase v1.8";
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - @ref pgsqlsqlutilbaseintro "PgsqlSqlUtilBase" module
+      - PostgreSQL converts strings to the column type for inserts, updates and upserts, including a single value
+        for all rows of a batch (see @ref pgsqlsqlutilbasev1_32 "PgsqlSqlUtilBase v1.32",
+        <a href="https://github.com/qoretechnologies/qore/issues/10275">issue 10275</a>)
+      - PostgreSQL compares strings with typed columns in conditions, joins and key lookups (see
+        @ref pgsqlsqlutilbasev1_33 "PgsqlSqlUtilBase v1.33", <a href="https://github.com/qoretechnologies/qore/issues/10279">issue 10279</a>)
       - tables, sequences, and materialized views are listed only from the schemas of the connection's \c search_path
         (see @ref pgsql_schema_scope "Schema Scope of Object Names" and
         @ref porting_3_0_pgsql_schemas "PostgreSQL Lists Only the Connection's Schemas")
@@ -936,6 +959,10 @@
         @ref sqlite3sqlutilv13 "Sqlite3SqlUtil_1_3 Sqlite3SqlUtil Module v1.3"; <a
         href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - @ref sqlutilintro "SqlUtil" module
+      - a column's data field supplies the literal default value without SQL quotes or casts (see
+        @ref sqlutilv3_36 "SqlUtil v3.36", <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
+      - a mapper can omit a nullable column of a database-specific type such as `uuid` from a batch (see
+        @ref sqlutilv3_38 "SqlUtil v3.38", <a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
       - fixed the data types of columns in a sandboxed Program that cannot use reflection (see
         @ref sqlutilv3_33 "SqlUtil v3.33"; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue
         9939</a>)
@@ -1004,6 +1031,11 @@
         @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()", with which an operator adds a value to the
         arguments of a query (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
     - @ref tablemapperintro "TableMapper" module
+      - queued batches retain the values of columns that appear only in later batches and of constants that change
+        between batches (see @ref tablemapperv1_11 "TableMapper v1.11", <a href="https://github.com/qoretechnologies/qore/issues/10261">issue 10261</a>)
+      - when the input omits a field, the database computes the column's default expression (see
+        @ref tablemapper_missing_fields "missing fields", <a href="https://github.com/qoretechnologies/qore/issues/10278">issue 10278</a>)
+      - a mapping can specify the `mand` option for a column (see @ref tablemapperv1_12 "TableMapper v1.12")
       - @ref tablemapperv1_10 "Input record discovery" executes a generated select only when required by the driver
         and skips validation of raw SQL input fields when prepared metadata is unavailable
       - code whose sandbox refuses SQL text creates no mapper subclass of its own (see
@@ -1020,8 +1052,9 @@
 
     @section module_changes_3_0_updated_formats Updated Modules: Files, Text and Data Formats
 
-    - @ref utilintro "Util" 3.14 accepts <tt>$$</tt> for a literal dollar sign in paths and other input to
-      @ref Util::substitute_env_vars() "substitute_env_vars()"
+    - @ref utilintro "Util": new function
+      @ref Util::substitute_env_vars_with_escape() "substitute_env_vars_with_escape()" for strings where <tt>$$</tt>
+      stands for a literal dollar sign
     - @ref utilintro "Util" 3.7 expands unset environment variables in file paths to empty strings
       (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
@@ -1078,6 +1111,8 @@
     - @ref fixedlengthutilintro "FixedLengthUtil" module
       - the read provider reopens its input file for each search (see @ref fixedlengthutil_v1_9 "FixedLengthUtil 1.9")
       - the write provider opens its output with the first record (see @ref fixedlengthutil_v1_8 "FixedLengthUtil 1.8")
+      - the readers refuse an \c "int" value out of range (see @ref fixedlengthutil_v1_10 "FixedLengthUtil 1.10")
+      - the writers write numbers with all their digits (see @ref fixedlengthutil_v1_10 "FixedLengthUtil 1.10")
       - fixed the writers, which refused a record that is a typed hash (@ref hashdecl "hashdecl") without a field of the
         specification (see @ref fixedlengthutil_v1_9_1 "FixedLengthUtil 1.9.1";
         <a href="https://github.com/qoretechnologies/qore/issues/10245">issue 10245</a>)
@@ -1142,10 +1177,10 @@
         the lines after the first unindented one were ignored, so that <tt>dedent("  a\nb\n  c\n")</tt> removed
         the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
     - @ref utilintro "Util" module
-      - added @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()", which reads literal values and
-        inline data only and raises \c LITERAL-VALUE-ERROR, with no text of the input, for \c %EVAL= and the
-        placeholders of files and URLs
-        (see @ref util_3_9 "Util 3.9"; <a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
+      - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads literal values and inline data only and raises
+        \c LITERAL-VALUE-ERROR, with no text of the input, for \c %EVAL= and the placeholders of files and URLs;
+        \c parse_to_qore_literal_value() is another name for it (see @ref util_3_15 "Util 3.15";
+        <a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
       - the new @ref Util::get_http_url_reading() "get_http_url_reading()" gives the origin, the target and the user
         information of an HTTP URL from one reading of it, and
         @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" uses it (see @ref util_3_10 "Util 3.10"; <a
@@ -1165,7 +1200,7 @@
         an IP address (see @ref util_3_10 "Util 3.10")
       - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
         is not a boolean value (see @ref util_3_0 "Util 3.0")
-      - a %Program restricted from the network, the file system, external information, embedded logic or reflection
+      - a %Program restricted from the network, the file system, external information or reflection
         can load the module first, as it declares those functional domains (see @ref util_3_0 "Util 3.0")
       - @ref Util::serialize_to_string() "serialize_to_string()" quotes the strings and hash keys that
         @ref Util::parse_to_qore_value() "parse_to_qore_value()" would not read back as they are, so that they are
@@ -1384,7 +1419,9 @@
       - added the \c -B / \c --dot-batch-size option to \c qdx; the CMake helpers pass \c 1 (\c DOT_BATCH_SIZE=1) for
         Doxygen 1.17+ so generated documentation graphs are reproducible across builds
         (<a href="https://github.com/qoretechnologies/qore/issues/9010">issue 9010</a>)
-      - see @ref qdx_1_1_3 "Qdx v1.1.3" for all changes
+      - type names in module documentation that are given without their namespace, such as \c LoggerInterface, are
+        links to the documentation of the type
+      - see @ref qdx_1_2 "Qdx v1.2" for all changes
     - @ref qorizeintro "Qorize" module (0.1.3)
       - the table of the objects that a call has written already is keyed by the engine's identity of an object, so
         that an object whose class declares \c uniqueHash() is not written as a reference to another
@@ -1528,6 +1565,7 @@
     - @ref chromarestclientintro "ChromaRestClient": REST client for Chroma vector databases
     - @ref coheredataproviderintro "CohereDataProvider": data provider for Cohere chat, embeddings and reranking
     - @ref cohererestclientintro "CohereRestClient": REST client for the Cohere v2 API
+    - @ref commandlinevaluesintro "CommandLineValues": reads the values given on the command line of a tool
     - @ref dataprovidermlintro "DataProviderML": data pipeline processors for the ml module, including
       structured extraction with preset or custom schemas
     - @ref deepgramdataproviderintro "DeepgramDataProvider": data provider for Deepgram speech services

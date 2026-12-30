@@ -11,6 +11,10 @@
 %requires FsUtil
 %requires QUnit
 
+# imported into the program of lateThreadTest()
+our Counter gate;
+our Queue tids;
+
 %exec-class DebugProgramControlTest
 
 class TestDebugProgramControl inherits DebugProgramControl {
@@ -59,6 +63,10 @@ class HeldStopDebugProgramControl inherits DebugProgramControl {
     public {
         #! the stops broadcast to the clients
         list<auto> broadcastMessages = ();
+        #! the answers of the stopped thread
+        Queue answers();
+        #! the number of answers to refuse
+        int refuse = 0;
     }
 
     private {
@@ -104,6 +112,10 @@ class HeldStopDebugProgramControl inherits DebugProgramControl {
     }
 
     public sendDataImpl(hash<auto> cx, auto data) {
+        if (refuse && refuse--) {
+            throw "ENCODE-ERROR", "cannot encode the data", {"object": self};
+        }
+        answers.push(data);
     }
 
     public broadcastDataImpl(auto data) {
@@ -164,6 +176,91 @@ class HeldLaunchDebugProgramControl inherits DebugProgramControl {
     }
 }
 
+#! Records the threads of a program when it is removed from debugging, and the threads whose end is reported
+/** The thread that the program started waits at a gate, which is opened when the end of the program's main code has been
+    handled: when the control waits for the threads of the program, or when the program has been removed.
+*/
+class LateThreadDebugProgramControl inherits DebugProgramControl {
+    public {
+        #! the threads of the program when it was removed from debugging
+        *list<int> threads_at_removal;
+        #! the threads that were reported to have left the program
+        list<int> detached = ();
+        #! opened when the end of the main code has been handled
+        Counter gate(1);
+    }
+
+    private {
+        Mutex m();
+    }
+
+    constructor() : DebugProgramControl("test-server") {
+    }
+
+    public sendDataImpl(hash<auto> cx, auto data) {
+    }
+
+    public broadcastDataImpl(auto data) {
+    }
+
+    #! Runs the program as the debugger runs it
+    *int run(Program pgm) {
+        return runAndDetach(pgm);
+    }
+
+    private waitForProgramThreads(Program pgm) {
+        openGate();
+        DebugProgramControl::waitForProgramThreads(pgm);
+    }
+
+    nothing removeProgram(ProgramControl program) {
+        threads_at_removal = program.getThreadList();
+        DebugProgramControl::removeProgram(program);
+        openGate();
+    }
+
+    onDetach(ProgramControl pgm, reference rs, reference runToStatementId) {
+        {
+            AutoLock al(m);
+            push detached, gettid();
+        }
+        rs = DebugRun;
+    }
+
+    # there is no client that could resume a stopped thread
+    onAttach(ProgramControl pgm, reference rs, reference runToStatementId) {
+        rs = DebugRun;
+    }
+
+    onExit(ProgramControl pgm, int statementId, reference result, reference rs, reference runToStatementId) {
+        rs = DebugRun;
+    }
+
+    private openGate() {
+        AutoLock al(m);
+        if (gate.getCount()) {
+            gate.dec();
+        }
+    }
+}
+
+#! Records the ends of the runs of programs
+class RunEndDebugProgramControl inherits LateThreadDebugProgramControl {
+    public {
+        #! the ID of each program whose run has ended, and True if it was still debugged then
+        Queue ends();
+    }
+
+    #! Starts the program as the debugger starts it
+    int launch(Program pgm) {
+        return launchProgram(pgm);
+    }
+
+    private nothing programRunEnded(int pgm_id) {
+        ends.push((pgm_id, boolean(select getAllPrograms(), $1.getProgramId() == pgm_id)));
+    }
+}
+
 #! A debug control whose events and answers of stopped threads are kept in queues, for data breakpoints
 class DataBreakpointDebugProgramControl inherits DebugProgramControl {
     public {
@@ -207,9 +304,12 @@ public class DebugProgramControlTest inherits QUnit::Test {
         addTestCase("shutdown", \shutdownTests());
         addTestCase("a thread stops with a client: it waits until it is resumed", \stopWithClientTest());
         addTestCase("a thread stops as the last client disconnects: it continues", \stopAsClientDisconnectsTest());
+        addTestCase("an answer of a stopped thread that cannot be sent", \refusedAnswerTest());
         addTestCase("integration", \integrationTests());
         addTestCase("a created program is returned when its thread has entered it", \createEntersProgramTest());
         addTestCase("a program ended while the create command waits for its thread ends", \terminateWhileCreateTest());
+        addTestCase("a program is debugged until its last thread has ended", \lateThreadTest());
+        addTestCase("the end of a run is reported at the end of its thread", \runEndTest());
         addTestCase("data breakpoints through the protocol", \dataBreakpointProtocolTest());
         addTestCase("data breakpoint targets and values", \dataBreakpointFormatTest());
         addTestCase("data breakpoint conditions, members and foreign writers", \dataBreakpointOptionsTest());
@@ -604,6 +704,38 @@ public class DebugProgramControlTest inherits QUnit::Test {
         assertEq(0, h.done.getCount(), "the thread continues when the client disconnects");
     }
 
+    #! The client gets an error for an answer that cannot be encoded, and the thread stays stopped
+    refusedAnswerTest() {
+        hash<auto> h = startHeldStop();
+        HeldStopDebugProgramControl d = h.dpc;
+        int tid;
+        on_exit {
+            d.shutdown();
+            h.done.waitForZero();
+            d.removeProgram(h.pc);
+        }
+        h.release.dec();
+        h.stopped.waitForZero();
+        tid = d.broadcastMessages[0].tid;
+        d.refuse = 1;
+        d.processCommand(CX, {"cmd": "thread/debug/list", "tid": tid, "uid": "u1"});
+        hash<auto> answer = d.answers.get(60s);
+        assertEq(DebugResponseType::Error, answer.type);
+        assertEq({"err": "ENCODE-ERROR", "desc": "cannot encode the data"}, answer.result);
+        assertEq(("thread/debug/list", "u1", tid), (answer.cmd, answer.uid, answer.tid));
+
+        d.processCommand(CX, {"cmd": "thread/debug/list", "tid": tid, "uid": "u2"});
+        answer = d.answers.get(60s);
+        assertEq(DebugResponseType::Response, answer.type, "the thread is still stopped");
+        assertEq("u2", answer.uid);
+
+        # neither answer can be sent: the thread continues
+        d.refuse = 2;
+        d.processCommand(CX, {"cmd": "thread/debug/list", "tid": tid, "uid": "u3"});
+        h.done.waitForZero();
+        assertEq(0, d.answers.size());
+    }
+
     #! A thread that stops while the last client disconnects continues instead of waiting for a client
     /** The client disconnects after the thread has found it connected and before the thread registers as stopped;
         the disconnect resumes only the threads that are registered then.  The thread used to register and wait
@@ -705,6 +837,59 @@ public class DebugProgramControlTest inherits QUnit::Test {
         connected = False;
         d.ended.waitForZero();
         assertEq(0, d.ended.getCount());
+    }
+
+    #! a thread that the program started and that ends after the main code is debugged until it ends, also when the main
+    #! code ends with an exception
+    lateThreadTest() {
+        foreach bool raises in (False, True) {
+            LateThreadDebugProgramControl d();
+            Program pgm(PO_NEW_STYLE);
+            pgm.importGlobalVariable("gate");
+            pgm.importGlobalVariable("tids");
+            pgm.parse(sprintf("%%exec-class Main\n"
+                "class Main {\n"
+                "    constructor() {\n"
+                "        background late();\n%s"
+                "    }\n"
+                "    late() {\n"
+                "        tids.push(gettid());\n"
+                "        gate.waitForZero();\n"
+                "    }\n"
+                "}\n", raises ? "        throw \"MAIN-ERROR\", \"main\";\n" : ""), "late-thread");
+            gate = d.gate;
+            tids = new Queue();
+            d.addProgram(pgm.getProgram());
+            if (raises) {
+                assertThrows("MAIN-ERROR", \d.run(), pgm);
+            } else {
+                d.run(pgm);
+            }
+            int tid = tids.get();
+            assertEq((), d.threads_at_removal);
+            assertTrue(inlist(tid, d.detached), sprintf("TID %d: %y", tid, d.detached));
+            assertTrue(inlist(gettid(), d.detached), sprintf("TID %d: %y", gettid(), d.detached));
+            assertEq((), d.getAllPrograms());
+        }
+    }
+
+    #! The end of a run is reported once, when all threads of the program have ended and it is no longer debugged
+    runEndTest() {
+        # the main code ends before a thread that it starts; a program without statements is not entered
+        foreach string text in ("%exec-class Main\n"
+            "class Main { constructor() { background gate.waitForZero(); } }\n", "") {
+            RunEndDebugProgramControl d();
+            Program pgm(PO_NEW_STYLE);
+            pgm.importGlobalVariable("gate");
+            pgm.parse(text, "run-end");
+            gate = d.gate;
+            ProgramControl pc = pgm.getProgram();
+            d.addProgram(pc);
+            thread_join(d.launch(pgm));
+            assertEq((pc.getProgramId(), False), d.ends.get());
+            assertEq(0, d.ends.size());
+            assertEq((), pc.getThreadList());
+        }
     }
 
     #! a program that another client ends while the create command waits for its thread to enter it ends: the thread

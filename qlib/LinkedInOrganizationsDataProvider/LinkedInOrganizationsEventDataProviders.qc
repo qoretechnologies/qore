@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore LinkedInOrganizationsDataProvider module definition
 
-/** LinkedInOrganizationsEventDataProviders.qc Copyright 2026 Qore Technologies, s.r.o.
+/* LinkedInOrganizationsEventDataProviders.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -98,22 +98,20 @@ public class LinkedInNewPostDataProvider inherits LinkedInOrganizationsDataProvi
     #! Creates the object from a REST client and options
     constructor(LinkedInRestClient::LinkedInRestClientIo rest, *hash<auto> options)
             : LinkedInOrganizationsDataProviderBase(rest),
-              AbstractWatchDataProviderBase(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
+              AbstractWatchDataProviderBase(options, DefaultPollInterval, MinPollInterval) {
         organization = LinkedInNewPostDataProvider::requireOrganization(options);
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options)
             : LinkedInOrganizationsDataProviderBase(options),
-              AbstractWatchDataProviderBase(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
+              AbstractWatchDataProviderBase(options, DefaultPollInterval, MinPollInterval) {
         organization = LinkedInNewPostDataProvider::requireOrganization(options);
     }
 
-    #! Returns the organization option or throws
+    #! Returns the organization of the options or of the action that the provider is made for, or throws
     private static string requireOrganization(*hash<auto> options) {
-        *string rv = options.organization;
+        *string rv = DataProviderDataContextHelper::getOptions(NewPostWatchConstructorOptions, options).organization;
         if (!rv.val()) {
             throw "CONSTRUCTOR-ERROR", "missing required 'organization' option for the LinkedIn "
                 "new-post trigger";

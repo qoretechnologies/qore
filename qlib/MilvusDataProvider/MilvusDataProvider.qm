@@ -32,7 +32,7 @@
 module MilvusDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Milvus / Zilliz vector DB";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -89,6 +89,10 @@ module MilvusDataProvider {
     via @ref QoreRagUtils::RagPipeline "RagPipeline".
 
     @section MilvusDataProviderRelnotes Release Notes
+
+    @subsection MilvusDataProviderv1_2 MilvusDataProvider v1.2
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection MilvusDataProviderv1_1 MilvusDataProvider v1.1
     - added the \c tls_options constructor option accepting the standard TLS client options validated by

@@ -1,0 +1,442 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The maximum size of a request body that a stream request reads in parts is the limit of the whole body with every
+    protocol version (qore#10147).
+
+    Before, the limit applied over HTTP/2 and HTTP/3 only to the data that the server had buffered: the handler of the
+    test takes each part before the client sends the next one, so that the buffered data never reaches the limit.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestHandler
+%requires DataStreamUtil
+%requires DataStreamRequestHandler
+%requires HttpClientIo
+%requires yaml
+%requires json
+%requires ../../TestCertificates.qm
+%exec-class HttpServerStreamedBodyTotalLimitTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const Guard = 30s;
+
+#! The maximum size of a request body
+const Limit = 16384;
+
+#! The size of a part of a body
+const Part = Limit / 4;
+
+#! What the handlers got: the size of each part, "end" for the end of the body
+class Received {
+    public {
+        static Queue parts = new Queue();
+    }
+}
+
+#! Takes a body in parts
+class UploadRequest inherits HttpServer::AbstractStreamRequest {
+    private {
+        int size = 0;
+        bool interactive;
+        bool reply = False;
+    }
+
+    constructor(HttpServer::HttpListenerInterface listener, HttpServer::AbstractHttpRequestHandler handler,
+            Qore::Socket s, hash<auto> cx, hash<auto> hdr, auto body)
+            : HttpServer::AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+        interactive = cx.url.path =~ /interactive/;
+    }
+
+    bool wantsInteractiveStreaming() {
+        return interactive;
+    }
+
+    private hash<HttpServer::HttpHandlerResponseInfo> getResponseHeaderMessageImpl() {
+        return <HttpServer::HttpHandlerResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeText},
+            "body": interactive ? NOTHING : string(size),
+        };
+    }
+
+    private nothing recvImpl(hash<auto> v) {
+        if (exists v.data) {
+            size += v.data.size();
+            Received::parts.push(v.data.size());
+        } else {
+            reply = True;
+            Received::parts.push("end");
+        }
+    }
+
+    private auto sendImpl() {
+        if (reply) {
+            reply = False;
+            return string(size);
+        }
+    }
+}
+
+class UploadHandler inherits HttpServer::AbstractHttpRequestHandler {
+    constructor() : AbstractHttpRequestHandler(NOTHING, True) {
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    private HttpServer::AbstractStreamRequest getStreamRequestImpl(HttpServer::HttpListenerInterface listener,
+            Qore::Socket s, hash<auto> cx, hash<auto> hdr, *data body) {
+        return new UploadRequest(listener, self, s, cx, hdr, body);
+    }
+
+    hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Takes the records of a data stream
+class RecordStream inherits AbstractDataStreamRequestHandler {
+    private {
+        int count = 0;
+        bool sent = False;
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractDataStreamRequestHandler(cx, ah) {
+    }
+
+    private nothing recvDataImpl(auto data) {
+        ++count;
+        Received::parts.push(data.text.size());
+    }
+
+    private nothing recvDataDoneImpl(*string err) {
+        Received::parts.push("end");
+    }
+
+    private auto sendDataImpl() {
+        if (!sent) {
+            sent = True;
+            return {"count": count};
+        }
+    }
+}
+
+class RecordRestHandler inherits RestHandler::RestHandler {
+    constructor() : RestHandler(NOTHING) {
+    }
+
+    AbstractRestStreamRequestHandler streamPostRecords(hash<auto> cx, *hash<auto> ah) {
+        return new RecordStream(cx, ah);
+    }
+}
+
+class HttpServerStreamedBodyTotalLimitTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        HttpServer unlimited;
+        hash<string, string> urls;
+        hash<string, string> unlimited_urls;
+    }
+
+    constructor() : Test("HttpServerStreamedBodyTotalLimitTest", "1.0", \ARGV) {
+        foreach string version in ("1.1", "2", "3") {
+            string v = "HTTP/" + version + ": ";
+            addTestCase(v + "a body of the maximum size is taken", \atLimitTest(), version);
+            addTestCase(v + "a larger body is refused", \aboveLimitTest(), version);
+            addTestCase(v + "a larger declared size is refused before the body is read", \declaredTest(), version);
+            addTestCase(v + "a data stream has the limit for all of its records", \dataStreamTest(), version);
+            addTestCase(v + "a body has no limit if none is set", \noLimitTest(), version);
+            if (version != "1.1") {
+                addTestCase(v + "a client that goes on sending after the refusal is stopped", \sendAfterRefusalTest(),
+                    version);
+                addTestCase(v + "an interactive stream has no limit for its whole data", \interactiveTest(), version);
+            }
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = makeServer(\urls, Limit);
+        unlimited = makeServer(\unlimited_urls);
+    }
+
+    globalTearDown() {
+        delete server;
+        delete unlimited;
+    }
+
+    private static HttpServer makeServer(reference<hash<string, string>> urls, *int limit) {
+        hash<HttpServerOptionInfo> sopts = <HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelFatal()),
+        };
+        if (limit) {
+            sopts.max_request_body_size = limit;
+        }
+        HttpServer srv(sopts);
+        srv.setHandler("upload", "/upload", NOTHING, new UploadHandler());
+        srv.setHandler("interactive", "/interactive", NOTHING, new UploadHandler());
+        srv.setDefaultHandler("rest", new RecordRestHandler());
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        urls."1.1" = "http://127.0.0.1:" + srv.addListener(opts).port;
+        opts += {
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        urls."2" = "https://127.0.0.1:" + srv.addListener(opts).port;
+        if (Option::HAVE_HTTP3) {
+            urls."3" = "https://127.0.0.1:" + srv.addQuicListener(opts).port;
+        }
+        srv.waitForAsyncIo();
+        return srv;
+    }
+
+    private static HttpClientConnectionManager getClient(string version) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": {"1.1": "h1", "2": "h2", "3": "h3"}{version},
+            "accept_all_certs": True,
+            "request_timeout": Guard,
+            "connect_timeout": Guard,
+        });
+    }
+
+    private checkVersion(string version) {
+        if (!urls{version}) {
+            testSkip("needs HTTP/3");
+        }
+        # nothing of an earlier case is left
+        Received::parts.clear();
+    }
+
+    #! Sends the parts of a body, each after the handler took the one before; returns the status and the body
+    /** @param mgr the client
+        @param url the server
+        @param path the path of the request
+        @param parts the parts to send
+        @param got the size that the handler is to report for each part; @ref nothing for a part that it is not to get
+        @param xhdr more header fields
+        @param finish ends the body
+    */
+    private hash<auto> upload(HttpClientConnectionManager mgr, string url, string path, list<data> parts,
+            list<auto> got, *hash<auto> xhdr, bool finish = True) {
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        hash<auto> hdr = {"Content-Type": MimeTypeOctetStream} + xhdr;
+        stream.startStreaming("POST", path, hdr, True);
+        foreach data part in (parts) {
+            try {
+                stream.sendData(part, False);
+            } catch (hash<ExceptionInfo> ex) {
+                # the server can answer, and stop the body, before the client has sent all of it
+                if (exists got[$#]) {
+                    rethrow;
+                }
+                break;
+            }
+            if (!exists got[$#]) {
+                break;
+            }
+            assertEq(got[$#], waitReceived(got[$#]), sprintf("part %d", $# + 1));
+        }
+        if (finish) {
+            stream.writesDone();
+        }
+        return getResponse(stream);
+    }
+
+    #! Reads the response of a request; returns the status and the body
+    private static hash<auto> getResponse(HttpClientStreamHandle stream) {
+        string body;
+        while (True) {
+            auto data = stream.readData(Guard);
+            if (!exists data) {
+                throw "TEST-ERROR", "no response";
+            }
+            if (data.typeCode() != NT_HASH) {
+                body += data.typeCode() == NT_BINARY ? data.toString("utf-8") : data;
+            } else if (data.error) {
+                throw "TEST-ERROR", sprintf("the response is broken: %y", data);
+            } else if (data.end_stream) {
+                break;
+            }
+        }
+        return {"status": stream.getResponse().status_code, "body": body};
+    }
+
+    private static binary getPart(int size) {
+        return binary(strmul("x", size));
+    }
+
+    private static list<data> getParts(int count) {
+        return map getPart(Part), xrange(count);
+    }
+
+    #! Returns the sizes that the handler is to report for the given number of parts
+    private static list<auto> getSizes(int count) {
+        return map Part, xrange(count);
+    }
+
+    #! Waits until the handler has got the given number of bytes; returns the number of bytes that it got
+    /** The transport can give the data of one part to the handler in more than one piece
+    */
+    private static int waitReceived(int size) {
+        int got = 0;
+        while (got < size) {
+            auto part = Received::parts.get(Guard);
+            if (part.typeCode() != NT_INT) {
+                throw "TEST-ERROR", sprintf("the body ended after %d of %d bytes", got, size);
+            }
+            got += part;
+        }
+        return got;
+    }
+
+    #! Checks that the handler was not told that the refused body ended, and that the server still answers
+    private checkRefused(HttpClientConnectionManager mgr, string url, hash<auto> resp) {
+        assertEq(413, resp.status, resp.body);
+        assertRegex("HTTP-BODY-TOO-LARGE", resp.body);
+        assertTrue(Received::parts.empty(), "the handler gets neither the rest of the body nor its end");
+        assertEq(200, mgr.request(url, "GET", "/upload").status_code, "the next request is answered");
+    }
+
+    private atLimitTest(string version) {
+        checkVersion(version);
+        HttpClientConnectionManager mgr = getClient(version);
+        on_exit mgr.closeAll();
+        list<data> parts = getParts(4);
+        assertEq({"status": 200, "body": string(Limit)},
+            upload(mgr, urls{version}, "/upload", parts, getSizes(4)));
+        assertEq("end", Received::parts.get(Guard));
+    }
+
+    private aboveLimitTest(string version) {
+        checkVersion(version);
+        HttpClientConnectionManager mgr = getClient(version);
+        on_exit mgr.closeAll();
+        # one byte more than the limit
+        list<data> parts = getParts(4) + (getPart(1),);
+        checkRefused(mgr, urls{version}, upload(mgr, urls{version}, "/upload", parts, getSizes(4), NOTHING,
+            False));
+    }
+
+    private declaredTest(string version) {
+        checkVersion(version);
+        # the body is given whole, with its size in the Content-Length field
+        HTTPClient c({"url": urls{version}, "http_version": version, "ssl_verify_cert": False, "timeout": Guard});
+        on_exit c.disconnect();
+        c.setErrorPassthru(True);
+        hash<auto> resp = c.send(getPart(1048576), "POST", "/upload", {"Content-Type": MimeTypeOctetStream});
+        assertEq(413, resp.status_code, resp.body);
+        # the declared size is refused, not the sum of the parts that arrived
+        assertRegex("1048576 exceeds maximum allowed body size 16384", resp.body.toString());
+        assertTrue(Received::parts.empty(), "the handler gets no part of the body");
+        resp = c.send(getPart(Limit), "POST", "/upload", {"Content-Type": MimeTypeOctetStream});
+        assertEq(200, resp.status_code, resp.body);
+        assertEq(string(Limit), resp.body);
+    }
+
+    #! The client goes on sending after its request was refused: it is told to stop, and the connection stays usable
+    private sendAfterRefusalTest(string version) {
+        checkVersion(version);
+        HttpClientConnectionManager mgr = getClient(version);
+        on_exit mgr.closeAll();
+        # a request on the same connection that is open meanwhile, with a count of its own
+        HttpClientStreamHandle other = mgr.acquireStream(urls{version});
+        other.startStreaming("POST", "/upload", {"Content-Type": MimeTypeOctetStream}, True);
+        other.sendData(getPart(Part), False);
+        assertEq(Part, waitReceived(Part));
+
+        HttpClientStreamHandle stream = mgr.acquireStream(urls{version});
+        stream.startStreaming("POST", "/upload", {"Content-Type": MimeTypeOctetStream}, True);
+        foreach auto size in (getSizes(4)) {
+            stream.sendData(getPart(size), False);
+            assertEq(size, waitReceived(size));
+        }
+        # far more than the server takes for a stream that nobody reads
+        *string stopped;
+        try {
+            for (int i = 0; i < 512; ++i) {
+                stream.sendData(getPart(65536), False);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            stopped = ex.err;
+        }
+        assertEq(version == "2" ? "HTTPCLIENT-STREAM-CLOSED" : "QUIC-STREAM-RESET", stopped,
+            "the client is told to stop");
+        assertEq(413, HttpServerStreamedBodyTotalLimitTest::getResponse(stream).status);
+        assertTrue(Received::parts.empty(), "the handler gets nothing of the rest");
+
+        # the other request goes on, on the same connection
+        foreach auto size in (getSizes(3)) {
+            other.sendData(getPart(size), False);
+            assertEq(size, waitReceived(size));
+        }
+        other.writesDone();
+        assertEq("end", Received::parts.get(Guard));
+        assertEq({"status": 200, "body": string(Limit)}, getResponse(other));
+        assertEq(200, mgr.request(urls{version}, "GET", "/upload").status_code, "the next request is answered");
+    }
+
+    private dataStreamTest(string version) {
+        checkVersion(version);
+        HttpClientConnectionManager mgr = getClient(version);
+        on_exit mgr.closeAll();
+        hash<auto> hdr = {
+            "Content-Type": "application/connect+json",
+            "Connect-Protocol-Version": "1",
+        };
+        data record = connect_frame_message(binary(make_json({"text": strmul("x", Part)})));
+        # three records are within the limit, and the fourth is not, as each has more than its text
+        assertTrue(record.size() * 3 <= Limit && record.size() * 4 > Limit, "the size of the records");
+        hash<auto> resp = upload(mgr, urls{version}, "/?action=records", (map record, xrange(3)),
+            getSizes(3), hdr);
+        assertEq(200, resp.status, resp.body);
+        assertEq("end", Received::parts.get(Guard));
+        resp = upload(mgr, urls{version}, "/?action=records", (map record, xrange(4)), getSizes(3), hdr,
+            False);
+        checkRefused(mgr, urls{version}, resp);
+    }
+
+    private noLimitTest(string version) {
+        checkVersion(version);
+        HttpClientConnectionManager mgr = getClient(version);
+        on_exit mgr.closeAll();
+        assertEq({"status": 200, "body": string(Part * 8)}, upload(mgr, unlimited_urls{version}, "/upload",
+            getParts(8), getSizes(8)));
+    }
+
+    private interactiveTest(string version) {
+        checkVersion(version);
+        HttpClientConnectionManager mgr = getClient(version);
+        on_exit mgr.closeAll();
+        assertEq({"status": 200, "body": string(Part * 8)}, upload(mgr, urls{version}, "/interactive",
+            getParts(8), getSizes(8)));
+    }
+}

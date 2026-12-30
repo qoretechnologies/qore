@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file AbstractSseConnection.qc Abstract SSE connection interface
 
-/** AbstractSseConnection.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
+/* AbstractSseConnection.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -36,6 +36,11 @@ public namespace HttpServerAsyncIo {
 
 */
 public class AbstractSseConnection {
+    private:internal {
+        #! Calls the heartbeat message callback on a handler thread; set when the server serves the stream
+        *Priv::SseHeartbeatRunner heartbeat_runner;
+    }
+
     private:internal {
         #! Callback run once when the transport reports that the peer is gone
         *code<nothing()> peer_close_callback;
@@ -661,10 +666,16 @@ public class AbstractSseConnection {
         UTF-8.  A callback that returns an empty message skips that heartbeat, as in release 2.2.1: nothing is sent, and
         no warning is logged.  A callback that raises an exception, or returns a message that cannot be converted to
         UTF-8, does not stop the stream: a warning is logged (see @ref setWarningCallback()) and the message given to
-        @ref setHeartbeat() is sent.  The callback is called without any lock of the stream held, so that it can use
-        the connection, on the thread that sends the heartbeat; it is not called for a heartbeat that is not sent
-        because events were queued meanwhile, except that an HTTP/1.x stream can call it once without sending that
-        message.
+        @ref setHeartbeat() is sent.
+
+        The callback is called on a thread of the handler pool of the server, without any lock of the stream held, so
+        that it can use the connection; with HTTP/2 and HTTP/3 the call needs a free place among the handler threads
+        of the connection (see @ref httpserverasyncio_connection_threads).  Its message is sent when it returns, also if
+        events were sent meanwhile.  Only one call runs at a time for a stream.  A heartbeat waits for its call for half
+        of the interval, and one second at most: if the call has not returned then, the message given to
+        @ref setHeartbeat() is sent, and again for each heartbeat until the call returns; if no handler thread has taken
+        the call, the callback is not called for this heartbeat.  The server calls the callback
+        only for a stream that it serves, so not before the handler's setup of the stream has returned.
 
         The callback is released when the stream ends, whichever side ends it: a callback that refers to the object
         that holds the stream (the usual case: the connection of a handler) forms a reference cycle with the stream, and
@@ -687,6 +698,27 @@ public class AbstractSseConnection {
         }
     }
 
+    #! Sets the object that calls the heartbeat message callback on a handler thread; called by the I/O controller
+    /** Final, and with an argument that only this module can make, so that no handler can have the callback called on
+        another thread
+    */
+    final setHeartbeatRunner(Priv::SseHeartbeatRunner runner) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
+        AutoLock al(peer_close_mutex);
+        if (!heartbeat_cb_released) {
+            heartbeat_runner = runner;
+        }
+    }
+
+    #! Returns the heartbeat message callback, or no value if none is set or the stream has ended
+    private:internal *code<string()> getHeartbeatMessageCallback() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
+        AutoLock al(peer_close_mutex);
+        return heartbeat_msg_callback;
+    }
+
     #! Releases the heartbeat message callback, which the stream does not need after its end
     /** The callback is released outside the lock, as releasing it can destroy objects that use the stream.  It is
         called by the end of the stream (see @ref notifyEnded()) and by a transport that closes its stream without
@@ -696,33 +728,41 @@ public class AbstractSseConnection {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pcm_pin = peer_close_mutex;
         *code<string()> cb;
+        *Priv::SseHeartbeatRunner runner;
         {
             AutoLock al(peer_close_mutex);
             heartbeat_cb_released = True;
             cb = remove heartbeat_msg_callback;
+            runner = remove heartbeat_runner;
         }
-        # the callback is released here, outside the lock (the end of the method)
+        # both are released here, outside the lock (the end of the method)
     }
 
-    #! Returns the message of the next heartbeat from the callback set with @ref setHeartbeatMessageCallback(), if any
-    /** @return the UTF-8 bytes of the message; an empty binary if the callback gave an empty message (the heartbeat is
-        skipped); or no value if no callback is set or it gave no usable message, in which case the message of
-        @ref setHeartbeat() is sent (see @ref SseEventFormat::callHeartbeatMessageCallback())
+    #! Has the callback set with @ref setHeartbeatMessageCallback(), if any, make and send the message of a heartbeat
+    /** The callback is never called in the calling thread, which all connections of the process share.
+
+        @param fixed the message given to @ref setHeartbeat(), which is sent if the callback fails
+        @param interval_ms the heartbeat interval
+
+        @return the number of milliseconds after which the caller calls this method again if no data was sent
+        meanwhile: a handler thread sends the message with @ref queueRawString(); or no value if the caller must send
+        \a fixed: no callback is set, its last call has not ended, or there is no handler thread for it
     */
-    private *binary nextHeartbeatMessage() {
+    private *int startHeartbeatMessage(binary fixed, int interval_ms) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pcm_pin = peer_close_mutex;
-        *code<string()> cb;
+        *Priv::SseHeartbeatRunner runner;
         *code<nothing(string)> wcb;
         {
             AutoLock al(peer_close_mutex);
-            cb = heartbeat_msg_callback;
+            if (!heartbeat_msg_callback || !heartbeat_runner) {
+                return;
+            }
+            runner = heartbeat_runner;
             wcb = warning_callback;
         }
-        if (!cb) {
-            return;
-        }
-        return SseEventFormat::callHeartbeatMessageCallback(cb, wcb);
+        return runner.start(interval_ms, *code<string()> sub () { return getHeartbeatMessageCallback(); }, wcb, fixed,
+            sub (string msg) { queueRawString(msg); });
     }
 
     #! Returns True if the connection is still open

@@ -1,10 +1,10 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore ElasticSearchDataProvider class definition
 
-/** ElasticSearchDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* ElasticSearchDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
-    copy of this software and associated doContent-Typecumentation files (the "Software"),
+    copy of this software and associated documentation files (the "Software"),
     to deal in the Software without restriction, including without limitation
     the rights to use, copy, modify, merge, publish, distribute, sublicense,
     and/or sell copies of the Software, and to permit persons to whom the
@@ -45,8 +45,7 @@ public class ElasticSearchDataProviderBase inherits DataProvider::AbstractDataPr
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

@@ -753,6 +753,73 @@ static nothing AsyncIoController::flushCallbacks() {
     ctrl->flushCallbacks();
 }
 
+//! Returns @ref True "True" if the calling thread is one of the controller's callback workers and is doing its work
+/** This is the case in every callback, in the steps of poll operations that run on a worker, and in the destructors of
+    the objects that a worker releases.  Code that can run there must not wait for work that needs a callback worker
+    itself: if all workers wait, that work is never done.
+
+    Unlike @ref inCallback(), it is also @ref True "True" in a step of a poll operation, which no flush waits for.  In a
+    task submitted with @ref submitTask(), which runs in another thread pool, it is @ref False "False".
+
+    @return @ref True "True" if the calling thread is a callback worker at work, @ref False "False" if not
+
+    @par Example:
+    @code{.py}
+if (!AsyncIoController::onCallbackWorker()) {
+    callbacks_done.waitForZero();
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+static bool AsyncIoController::onCallbackWorker() [flags=RET_VALUE_ONLY] {
+    return AsyncIoControllerPriv::onCallbackWorker();
+}
+
+//! Returns @ref True "True" if the calling thread runs a task submitted with @ref submitTask()
+/** This is also the case in the destructors of the objects that are released with the task.  Such a task must not wait
+    for another task: if all threads of the pool wait, the other one never starts.
+
+    Callbacks run on other threads: see @ref onCallbackWorker().
+
+    @return @ref True "True" if the calling thread runs a task of the controller, @ref False "False" if not
+
+    @par Example:
+    @code{.py}
+if (!AsyncIoController::onTaskWorker()) {
+    tasks_done.waitForZero();
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+static bool AsyncIoController::onTaskWorker() [flags=RET_VALUE_ONLY] {
+    return AsyncIoControllerPriv::onTaskWorker();
+}
+
+//! Waits for the callbacks of the host to be processed, and for those of sandboxed code with one of the given owners
+/** As @ref flushCallbacks(), except that of the callbacks of sandboxed code, which run on workers of their own (see
+    @ref setMaxCallbackWorkers()), only those of operations and timers with one of the given owners are waited for.  A
+    server or another object of the host that ends waits with this method for the callbacks that can use it, and not for
+    a callback of a sandbox that has nothing to do with it and can take any time.
+
+    Called by code that is sandboxed, or that acts for sandboxed code, it is the same as @ref flushCallbacks().
+
+    @param owners the owner identifiers of the operations and timers of the calling object
+
+    @since %Qore 3.0
+*/
+static nothing AsyncIoController::flushHostCallbacks(*softlist<string> owners) [flags=NAMED_ARGS] {
+    QoreObject* obj;
+    AsyncIoControllerPriv* ctrl = get_singleton(obj, xsink);
+    if (!ctrl) {
+        return QoreValue();
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
+    ReferenceHolder<QoreObject> obj_holder(obj, xsink);
+    ctrl->flushHostCallbacks(owners, xsink);
+}
+
 //! Returns @ref True "True" if the calling thread runs a callback of the global singleton that a flush waits for
 /** A callback (the completion of an operation, its cancellation, a timer) runs on a callback worker, and
     @ref flushCallbacks() called by another thread waits for it to return.  Code that can run in a callback and must
@@ -835,12 +902,18 @@ static bool AsyncIoController::onGlobalIoExecutionPath() {
     return ctrl && ctrl->onOwnIoExecutionPath();
 }
 
-//! Returns @ref True "True" if the global singleton discards the callbacks of the calling code's @ref Qore::Program "Program", as the Program is being deleted
+//! Returns @ref True "True" if the global singleton can discard the callbacks of the calling code's @ref Qore::Program "Program", as the Program is being deleted or the modules are deleted at the end of the process
 /** When a @ref Qore::Program "Program" is deleted (the Program of a module at the end of the process, for example), its
     poll operations are canceled and released one after the other, and no callback of them runs, such as
-    @ref Qore::AbstractPollOperation::onComplete() "AbstractPollOperation::onComplete()".  A destructor that runs then,
-    and that normally waits for work that a callback of its own operations does, must not wait for it: it checks with
-    this method.
+    @ref Qore::AbstractPollOperation::onComplete() "AbstractPollOperation::onComplete()".
+
+    When the modules are deleted at the end of the process, other threads can no longer enter the
+    @ref Qore::Program "Program" of a module, also before the Program itself is deleted: a callback of an operation or a
+    timer of the module's code that is not canceled by the code that is run for the deletion, but completes by itself,
+    does not run.
+
+    A destructor that runs then, and that normally waits for work that a callback of its own operations does, must not
+    wait for it: it checks with this method.
 
     @par Example:
     @code{.py}
@@ -851,12 +924,15 @@ destructor() {
 }
     @endcode
 
-    @return @ref True "True" while the operations of the calling code's Program are canceled for its deletion,
-    @ref False "False" if not
+    @return @ref True "True" while the operations of the calling code's Program are canceled for its deletion, and in
+    the code of a module from the time that the modules are deleted at the end of the process; @ref False "False" if not
 
     @since %Qore 3.0
 */
 static bool AsyncIoController::callbacksDiscarded() [flags=RET_VALUE_ONLY] {
+    if (qore_module_program_closed(getProgram())) {
+        return true;
+    }
     ReferenceHolder<AsyncIoControllerPriv> ctrl(qore_get_async_io_controller_if_exists(), xsink);
     return ctrl && ctrl->isCancelingProgram(getProgram());
 }
@@ -1278,6 +1354,8 @@ static *LoggerInterfaceBase AsyncIoController::getLogger() {
     @throw ASYNC-IO-SHUTDOWN-ERROR called at the end of the process by the work of an operation that the module
     cleanup canceled, or by work that the cleanup handed over after its deadline; see
     @ref asynciocontroller_module_cleanup
+    @throw SANDBOX-QUEUE-LIMIT a sandbox that governs the caller has reached its limit of timers; see
+    @ref sandbox_async_queue_limits
 
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller added a timer with code that is not
     its own, or with non-callable data
@@ -1343,6 +1421,8 @@ static int AsyncIoController::addTimer(date deadline, auto user_data)
     @throw ASYNC-IO-SHUTDOWN-ERROR called at the end of the process by the work of an operation that the module
     cleanup canceled, or by work that the cleanup handed over after its deadline; see
     @ref asynciocontroller_module_cleanup
+    @throw SANDBOX-QUEUE-LIMIT a sandbox that governs the caller has reached its limit of timers; see
+    @ref sandbox_async_queue_limits
 
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller added a timer with code that is not
     its own, or with non-callable data
@@ -1406,6 +1486,8 @@ int timer_id = AsyncIoController::addTimerDelay(1s, sub () { checkConnection(); 
     @throw ASYNC-IO-SHUTDOWN-ERROR called at the end of the process by the work of an operation that the module
     cleanup canceled, or by work that the cleanup handed over after its deadline; see
     @ref asynciocontroller_module_cleanup
+    @throw SANDBOX-QUEUE-LIMIT a sandbox that governs the caller has reached its limit of timers; see
+    @ref sandbox_async_queue_limits
 
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller added a timer with code that is not
     its own, or with non-callable data
@@ -1465,6 +1547,8 @@ int timer_id = AsyncIoController::addTimerDelay(30s, sub () { sendHeartbeat(); }
     @throw ASYNC-IO-SHUTDOWN-ERROR called at the end of the process by the work of an operation that the module
     cleanup canceled, or by work that the cleanup handed over after its deadline; see
     @ref asynciocontroller_module_cleanup
+    @throw SANDBOX-QUEUE-LIMIT a sandbox that governs the caller has reached its limit of timers; see
+    @ref sandbox_async_queue_limits
 
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller added a timer with code that is not
     its own, or with non-callable data
@@ -1607,6 +1691,8 @@ static nothing AsyncIoController::setTimerCallback(*code callback) [dom=NETWORK,
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller submitted code that is not its own
     @throw ASYNC-IO-SHUTDOWN-ERROR called at the end of the process by the work of an operation that the module
     cleanup canceled; see @ref asynciocontroller_module_cleanup
+    @throw SANDBOX-QUEUE-LIMIT a sandbox that governs the caller has reached its limit of waiting tasks; the
+    cancel callback is run in the calling thread before this exception is raised; see @ref sandbox_async_queue_limits
 
     @note A task that a destructor or its work submits at the end of the process, when the modules are deleted, is
     waited for before the next module is deleted; see @ref asynciocontroller_module_cleanup
@@ -1663,6 +1749,10 @@ static nothing AsyncIoController::submitTask(code<nothing()> task, *code<nothing
     back to 4 if the hardware thread count is unavailable.
 
     Takes effect when the dispatcher or submitTask() pool is next created.
+
+    The limit applies twice: the callbacks and the poll steps of code that a
+    @ref Qore::SandboxManager "SandboxManager" governs run on workers of their own, so that they do not hold up those
+    of other code, with at most \a max_workers workers for each of the two (since %Qore 3.0)
 
     A worker is started when the callbacks queued and running reach the number of workers running.  If a worker
     cannot be started (a thread or stack limit), the failure is logged (with the controller's or the async I/O logger,

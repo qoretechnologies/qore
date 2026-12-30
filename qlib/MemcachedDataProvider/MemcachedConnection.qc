@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MemcachedConnection class definition
 
-/** MemcachedConnection.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
+/* MemcachedConnection.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -84,7 +84,7 @@ public class MemcachedConnection inherits ConnectionProvider::AbstractConnection
                 "default_value": 15000,
             },
             "max_response_size": <ConnectionOptionInfo>{
-                "display_name": "Maximum Response Size",
+                "display_name": "Maximum response size",
                 "short_desc": "Maximum response body size in bytes (0 = no limit)",
                 "type": "int",
                 "desc": "Maximum size in bytes of a Memcached response body (and cumulative multi-get/stats total); "

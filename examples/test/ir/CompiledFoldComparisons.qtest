@@ -1,0 +1,272 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class CompiledFoldComparisonsTest
+
+#! Verifies that ==, !=, <, <=, >, >= match AST in ir, jit, tiered, and qcc (-O0/-O3) when AST
+#! specializes to bigInt*/float* and operands are widened by getAnalysis() (folds, unset/deleted
+#! members and globals, unset/deleted locals), while <=>, +, -, *, unary - stay unchanged.
+class CompiledFoldComparisonsTest inherits QUnit::Test {
+    public {
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        const Rounds = 20;
+
+        const Script = '
+%modern
+
+hashdecl UnsetH {
+    int x;
+    int y;
+    float f;
+    float g;
+}
+
+class UnsetC {
+    public {
+        int x;
+        int y;
+        float f;
+        float g;
+        static int sx;
+        static float sf;
+    }
+}
+
+class InitDelC {
+    public {
+        int x = 5;
+        float f = 2.5;
+    }
+}
+
+our int g_unset_int;
+our float g_unset_float;
+
+const Kinds = ("int", "float", "text", "numtext", "empty", "number", "nothing");
+
+auto sub makeVal(string k, int i) {
+    switch (k) {
+        case "int": return i;
+        case "float": return i + 0.75;
+        case "text": return "a text " + i;
+        case "numtext": return string(i);
+        case "empty": return "";
+        case "number": return number(i) + 0.5n;
+        case "nothing": return NOTHING;
+    }
+}
+
+# All 6 comparisons on foldl/foldr declared int: value context, left & right operand, conditions, switch
+string sub intFoldValues(string k, int i) {
+    list<string> parts = ();
+    # value context: fold on left
+    push parts, sprintf("L:%y,%y,%y,%y,%y,%y",
+        (foldl 1, (map makeVal(k, $1), (i,))) == 0,
+        (foldl 1, (map makeVal(k, $1), (i,))) != 0,
+        (foldl 1, (map makeVal(k, $1), (i,))) < 4,
+        (foldl 1, (map makeVal(k, $1), (i,))) <= 3,
+        (foldl 1, (map makeVal(k, $1), (i,))) > 3,
+        (foldl 1, (map makeVal(k, $1), (i,))) >= 3);
+    # value context: fold on right (foldr)
+    push parts, sprintf("R:%y,%y,%y,%y,%y,%y",
+        0 == (foldr 1, (map makeVal(k, $1), (i,))),
+        0 != (foldr 1, (map makeVal(k, $1), (i,))),
+        4 > (foldr 1, (map makeVal(k, $1), (i,))),
+        3 >= (foldr 1, (map makeVal(k, $1), (i,))),
+        3 < (foldr 1, (map makeVal(k, $1), (i,))),
+        3 <= (foldr 1, (map makeVal(k, $1), (i,))));
+    # conditions: if, while, for, ?:
+    string cond = "";
+    if (0 == (foldl 1, (map makeVal(k, $1), (i,)))) { cond += "eq "; }
+    if (0 != (foldl 1, (map makeVal(k, $1), (i,)))) { cond += "ne "; }
+    if ((foldl 1, (map makeVal(k, $1), (i,))) < 3) { cond += "lt "; }
+    if ((foldl 1, (map makeVal(k, $1), (i,))) <= 3) { cond += "le "; }
+    if ((foldl 1, (map makeVal(k, $1), (i,))) > 3) { cond += "gt "; }
+    if ((foldl 1, (map makeVal(k, $1), (i,))) >= 3) { cond += "ge "; }
+    int n = 0;
+    while (n < (foldl 1, (map makeVal(k, $1), (i,)))) { if (++n == 4) { break; } }
+    cond += "w" + n;
+    for (n = 0; n <= (foldl 1, (map makeVal(k, $1), (i,))); ++n) { if (n == 4) { break; } }
+    cond += "f" + n;
+    cond += (foldl 1, (map makeVal(k, $1), (i,))) > 0 ? "T" : "F";
+    switch (foldl 1, (map makeVal(k, $1), (i,))) {
+        case == 0: cond += "S0"; break;
+        case > 3: cond += "S+"; break;
+        default: cond += "Sd"; break;
+    }
+    push parts, "C:" + cond;
+    return parts.join("|");
+}
+
+# All 6 comparisons on foldl/foldr declared float (float vs float and mixed float vs int): left & right, conditions
+string sub floatFoldValues(string k, int i) {
+    list<string> parts = ();
+    # float vs float: fold on left
+    push parts, sprintf("FL:%y,%y,%y,%y,%y,%y",
+        (foldl 1.5, (map makeVal(k, $1), (i,))) == 0.0,
+        (foldl 1.5, (map makeVal(k, $1), (i,))) != 0.0,
+        (foldl 1.5, (map makeVal(k, $1), (i,))) < 3.5,
+        (foldl 1.5, (map makeVal(k, $1), (i,))) <= 3.5,
+        (foldl 1.5, (map makeVal(k, $1), (i,))) > 3.5,
+        (foldl 1.5, (map makeVal(k, $1), (i,))) >= 3.5);
+    # float vs float: fold on right (foldr)
+    push parts, sprintf("FR:%y,%y,%y,%y,%y,%y",
+        0.0 == (foldr 1.5, (map makeVal(k, $1), (i,))),
+        0.0 != (foldr 1.5, (map makeVal(k, $1), (i,))),
+        3.5 > (foldr 1.5, (map makeVal(k, $1), (i,))),
+        3.5 >= (foldr 1.5, (map makeVal(k, $1), (i,))),
+        3.5 < (foldr 1.5, (map makeVal(k, $1), (i,))),
+        3.5 <= (foldr 1.5, (map makeVal(k, $1), (i,))));
+    # mixed float fold vs int literal: left & right
+    push parts, sprintf("FM:%y,%y,%y,%y,%y,%y",
+        (foldl 1.5, (map makeVal(k, $1), (i,))) == 0,
+        0 != (foldr 1.5, (map makeVal(k, $1), (i,))),
+        (foldl 1.5, (map makeVal(k, $1), (i,))) > 3,
+        3 < (foldr 1.5, (map makeVal(k, $1), (i,))),
+        (foldl 1.5, (map makeVal(k, $1), (i,))) <= 3,
+        3 >= (foldr 1.5, (map makeVal(k, $1), (i,))));
+    # conditions
+    string cond = "";
+    if ((foldl 1.5, (map makeVal(k, $1), (i,))) > 0.5) { cond += "gt "; }
+    if (0.0 == (foldl 1.5, (map makeVal(k, $1), (i,)))) { cond += "eq "; }
+    cond += (foldl 1.5, (map makeVal(k, $1), (i,))) >= 3.5 ? "T" : "F";
+    push parts, "FC:" + cond;
+    return parts.join("|");
+}
+
+# Unchanged arithmetic, spaceship, and unary minus on folds
+string sub nonComparisonFoldOps(string k, int i) {
+    return sprintf("A:%y,%y,%y,%y,%y",
+        1 + (foldl 1, (map makeVal(k, $1), (i,))),
+        1 - (foldl 1, (map makeVal(k, $1), (i,))),
+        2 * (foldl 1, (map makeVal(k, $1), (i,))),
+        3 <=> (foldl 1, (map makeVal(k, $1), (i,))),
+        -(foldl 1, (map makeVal(k, $1), (i,))));
+}
+
+# Unset/deleted members, hashdecl members, globals, and unset/deleted locals (#10271 + tryEmitFusedBranchIfLtLocalInt)
+string sub unsetMembersGlobalsLocals() {
+    UnsetC c();
+    hash<UnsetH> h();
+    InitDelC d();
+    delete d.x;
+    delete d.f;
+    int unset_a;
+    int unset_b;
+    int del_a = 5;
+    int del_b = 3;
+    delete del_a;
+    string local_cond = "";
+    if (unset_a < unset_b) { local_cond += "uu<"; }
+    if (del_a < del_b) { local_cond += "dd<"; }
+    if (del_b < del_a) { local_cond += "bd<"; }
+    return sprintf("U:%y,%y,%y,%y,%y,%y|%y,%y,%y,%y|%y,%y,%y,%y|%y,%y,%y,%y|%s|%y,%y",
+        c.x == 0, c.x != 0, c.x < 1, c.x <= 0, c.x > 0, c.x >= 0,
+        c.f == 0.0, c.f < 0.5, c.f > 0.0, c.f >= 0.0,
+        h.x == 0, h.x < 1, d.x == 0, d.f == 0.0,
+        g_unset_int == 0, g_unset_int < 1, g_unset_float == 0.0, UnsetC::sx == 0,
+        local_cond,
+        typename(c.x + c.y), typename(d.x + c.y));
+}
+
+int rounds = (ARGV[0] ?? "1").toInt();
+for (int r = 0; r < rounds; ++r) {
+    int i = r == 0 ? 3 : (r % 5);
+    foreach string k in (Kinds) {
+        printf("I %s %d: %s\n", k, i, intFoldValues(k, i));
+        printf("F %s %d: %s\n", k, i, floatFoldValues(k, i));
+        printf("N %s %d: %s\n", k, i, nonComparisonFoldOps(k, i));
+    }
+    printf("U %d: %s\n", r, unsetMembersGlobalsLocals());
+}
+';
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        string expected;
+    }
+
+    constructor() : QUnit::Test("CompiledFoldComparisonsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        addTestCase("fold and unset-member comparisons match AST across all execution modes and qcc",
+            \comparisonsTest());
+        set_return_value(main());
+    }
+
+    comparisonsTest() {
+        TmpDir dir("compiled-fold-comparisons-");
+        string script = dir.path + "/probe.q";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(Script);
+        }
+
+        expected = run(script, "ast", DefaultEnv);
+        list<string> lines = expected.split("\n");
+        # sanity anchors against AST
+        assertTrue(inlist("I text 3: L:True,False,True,True,False,False|R:True,False,True,True,False,False|C:eq lt le w0f1FS0", lines),
+            "AST int fold with text element compares as int 0");
+        assertTrue(inlist("I float 3: L:False,True,True,True,False,True|R:False,True,True,True,False,True|C:ne le ge w3f4TSd", lines),
+            "AST int fold with 3.75 compares as int 3 (3.75 > 3 is False, 3.75 >= 3 is True)");
+        assertTrue(inlist("N text 3: A:\"1a text 3\",1,0,-1,0", lines),
+            "AST non-comparison ops (+, -, *, <=>, unary -) stay unchanged on text fold");
+        assertTrue(inlist("N float 3: A:4.75,-2.75,7.5,-1,-3.75", lines),
+            "AST non-comparison ops stay unchanged on float fold");
+        assertTrue(inlist("U 0: U:True,False,True,True,False,True|True,True,False,True|True,True,True,True|True,True,True,True|dd<|\"nothing\",\"nothing\"", lines),
+            "AST unset members/globals/locals match expected values and NOTHING arithmetic");
+
+        foreach string mode in (("ir", "jit", "tiered")) {
+            compare(run(script, mode, DefaultEnv), mode);
+        }
+        compare(ExecModeHarness::run_ir_tier(command(script, "tiered")), ExecModeHarness::IRTierName);
+        compare(ExecModeHarness::run(command(script, "jit")), "jit (synchronous)");
+
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/probe-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            compare(ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Rounds), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+
+    private string command(string script, string mode) {
+        return sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode, script, Rounds);
+    }
+
+    private string run(string script, string mode, string run_env) {
+        return ExecModeHarness::run_command(command(script, mode), NOTHING, run_env).out;
+    }
+
+    private compare(string out, string label) {
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, label);
+    }
+}

@@ -384,6 +384,9 @@ public class FileKeyProvider inherits StaticKeyProvider {
 public class EnvelopeCipher {
     private {
         AbstractKeyProvider provider;
+
+        #! Zero with the highest precision of a number (8192 bits, about 2466 digits)
+        const ZeroWithMaxPrecision = number("1" + strmul("0", 3000)) * 0n;
     }
 
     #! Creates the cipher
@@ -628,6 +631,18 @@ public class EnvelopeCipher {
     /** Hash keys are sorted recursively.  Supported values are strings,
         binary values, booleans, integers, floats, numbers, dates, null,
         nothing, lists, and hashes.
+
+        Different values give different strings, and the same value always gives the same string; see
+        @ref qorecrypto_aad_values for the values of each type.  A string in another encoding gives the AAD of the same
+        text in UTF-8; data that an earlier version encrypted with such a string in its AAD cannot be decrypted if the
+        text has another size in UTF-8 than in its own encoding.
+
+        @param aad the AAD to canonicalize
+
+        @return the canonical string in UTF-8
+
+        @throw QORE-CRYPTO-AAD-ERROR the AAD is missing or has a value of an unsupported type or a string
+        that is not valid in its encoding
     */
     public static string canonicalizeAad(auto aad) {
         if (!exists aad) {
@@ -664,10 +679,20 @@ public class EnvelopeCipher {
         }
     }
 
+    #! Returns the canonical string for a value
+    /** The strings are stored in the digests of envelopes and in blind indexes: a change of the form of a value makes
+        the envelopes made before with such a value in their AAD unreadable
+    */
     private static string canonicalValue(auto val) {
+        # the class of an object can have a typeCode() method of its own
+        if (type(val) == Type::Object) {
+            throw "QORE-CRYPTO-AAD-ERROR", "unsupported AAD value type \"object\"";
+        }
         switch (val.typeCode()) {
-            case NT_STRING:
-                return sprintf("s:%d:%s", val.size(), val);
+            case NT_STRING: {
+                string text = EnvelopeCipher::canonicalText(val);
+                return sprintf("s:%d:%s", text.size(), text);
+            }
             case NT_BINARY:
                 return sprintf("b:%s", make_base64_string(val));
             case NT_BOOLEAN:
@@ -675,11 +700,11 @@ public class EnvelopeCipher {
             case NT_INT:
                 return sprintf("i:%d", val);
             case NT_FLOAT:
-                return sprintf("f:%y", val);
+                return "f:" + EnvelopeCipher::canonicalFloat(val);
             case NT_NUMBER:
-                return sprintf("n:%y", val);
+                return "n:" + EnvelopeCipher::canonicalNumber(val);
             case NT_DATE:
-                return sprintf("d:%s", val.format("%Y-%m-%dT%H:%M:%S.%u%z"));
+                return "d:" + EnvelopeCipher::canonicalDate(val);
             case NT_NULL:
                 return "null";
             case NT_NOTHING:
@@ -693,7 +718,8 @@ public class EnvelopeCipher {
                 return sprintf("l:%d:%s", parts.size(), parts.join(""));
             }
             case NT_HASH: {
-                list<string> key_list = sort(val.keys());
+                # sorted in UTF-8, so that the order does not depend on the encoding of the keys
+                list<string> key_list = sort((map EnvelopeCipher::canonicalText($1), val.keys()));
                 list<string> parts = ();
                 foreach string key in (key_list) {
                     string encoded_key = canonicalValue(key);
@@ -705,7 +731,79 @@ public class EnvelopeCipher {
             }
         }
         throw "QORE-CRYPTO-AAD-ERROR",
-            sprintf("unsupported AAD value type %y", val.typeName());
+            sprintf("unsupported AAD value type %y", type(val));
+    }
+
+    #! Returns a string in UTF-8, as the same text in another encoding is the same value
+    private static string canonicalText(string val) {
+        try {
+            return convert_encoding(val, "UTF-8");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "INVALID-ENCODING" && ex.err != "ENCODING-CONVERSION-ERROR") {
+                rethrow;
+            }
+            # the text itself is not in the error
+            throw "QORE-CRYPTO-AAD-ERROR", sprintf("a string in the AAD is not valid in its encoding %y: %s",
+                val.encoding(), ex.err);
+        }
+    }
+
+    #! Returns the display form of a float if it gives the same float when it is read, otherwise 17 digits
+    private static string canonicalFloat(float val) {
+        # -0.0 is equal to 0.0
+        if (val == 0.0) {
+            return "0.0";
+        }
+        # NaN is not equal to itself
+        if (val.nanp()) {
+            return ".nan";
+        }
+        # the display form has nine digits
+        string text = sprintf("%y", val);
+        return text.toFloat() == val || val.infp()
+            ? text
+            : sprintf("%.17g", val);
+    }
+
+    #! Returns the display form of a number if it gives the same number when it is read, otherwise all its digits
+    private static string canonicalNumber(number val) {
+        # the digits of both forms depend on the precision: with the highest one, equal numbers have the same digits
+        val += ZeroWithMaxPrecision;
+        # the display form removes what looks like noise in the last digits, and the sign of -0, which is equal to 0;
+        # NaN is not equal to itself
+        string text = sprintf("%y", val);
+        return number(text) == val || val.nanp() || val.infp()
+            ? text
+            : val.toStringRoundTrip();
+    }
+
+    #! Returns the instant of an absolute date in UTC, or the duration of a relative date
+    /** Relative dates that are equal can have different texts on purpose: \c 1M and \c 31D are equal for the \c ==
+        operator, but a month is not a number of days.
+    */
+    private static string canonicalDate(date val) {
+        if (val.relative()) {
+            hash<DateTimeInfo> info = val.info();
+            # a year has 12 months and a day has 24 hours; a month has no fixed length, so the months are apart from the
+            # rest (a comparison of dates takes 31 days for a month and 365 days for a year)
+            int seconds = info.day * 86400 + info.hour * 3600 + info.minute * 60 + info.second;
+            # a date in the ISO 8601 form is not normalized: PT1500000u has 1500000 microseconds
+            seconds += info.microsecond / 1000000;
+            int us = info.microsecond % 1000000;
+            # both parts have the same sign
+            if (seconds > 0 && us < 0) {
+                --seconds;
+                us += 1000000;
+            } else if (seconds < 0 && us > 0) {
+                ++seconds;
+                us -= 1000000;
+            }
+            return sprintf("P%d:%d:%d", info.year * 12 + info.month, seconds, us);
+        }
+        # the same instant in another time zone is the same value
+        hash<DateTimeInfo> info = gmtime(val).info();
+        return sprintf("%04d-%02d-%02dT%02d:%02d:%02d.%06dZ", info.year, info.month, info.day, info.hour,
+            info.minute, info.second, info.microsecond);
     }
 
     public static binary normalizeAes256Key(data key, string arg_name) {

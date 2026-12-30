@@ -30,7 +30,6 @@ WARNING_JOBS = {"check-build-warnings": "3"}
 # the jobs of the nightly pipeline only (QORE_CI_NIGHTLY, design/ci-nightly-security.md): no other pipeline has them,
 # and pipeline-passed does not need them (test_ci_nightly_security.py)
 NIGHTLY_JOBS = {"nightly-security", "nightly-security-alert", "vendor-api-documents"}
-MACOS_TRIAL = {"build-macos", "test-macos-trial"}
 MARKER = "ci-pipeline-passed"
 # the top-level keys of .gitlab-ci.yml that are not jobs
 NOT_JOBS = {"stages", "default", "variables", "workflow", "include"}
@@ -176,7 +175,7 @@ class CiRequiredStatusConfigTest(unittest.TestCase):
         self.assertIn(PASSED, self.jobs)
         block = self.blocks[PASSED]
         needed = needs(block)
-        gating = self.jobs - {PASSED, FINAL} - set(WARNING_JOBS) - NIGHTLY_JOBS - MACOS_TRIAL
+        gating = self.jobs - {PASSED, FINAL} - set(WARNING_JOBS) - NIGHTLY_JOBS
         self.assertLessEqual(NIGHTLY_JOBS, self.jobs)
         self.assertGreater(len(gating), 20)
         self.assertEqual(sorted(gating), sorted(needed), "pipeline-passed needs every other job of the pipeline")

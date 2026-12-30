@@ -43,7 +43,7 @@ public namespace CsvUtil {
         |\c "header_reorder"|\c bool|if @ref True "True" (default value) then if \"headers\" are provided by options or read from file then data fields are reordered to follow headers. It has a major effect on the return value of @ref AbstractCsvIterator::getRecordList() and also a minor effect on the hash result of AbstractCsvIterator::getRecord() when a program  depends on the order of keys. If this value is @ref False "False" then fields not yet specified are pushed at the end of the field definition.
         |\c "ignore_empty"|\c bool|if @ref True "True" (the default) then empty lines will be ignored; this option is processed with @ref Qore::parse_boolean() "parse_boolean()"
         |\c "ignore_whitespace"|\c bool|if @ref True "True" (the default) then leading and trailing whitespace will be stripped from non-quoted fields; this option is processed with @ref Qore::parse_boolean() "parse_boolean()"
-        |\c "number_format"|@ref string_type "string"|the default format for \c "int", \c "float", and \c "number" fields as a string giving the thousands separator character (\c "?" for none) optionally followed by a different decimal separator character and, for output, the number of decimals (ex: \c ".," for continental-European-style numbers); an \c "int" value with the decimal separator is invalid
+        |\c "number_format"|@ref string_type "string"|the default format for \c "int", \c "float", and \c "number" fields as a string giving the thousands separator character (\c "?" for none) optionally followed by a different decimal separator character and, for output, the number of decimals (ex: \c ".," for continental-European-style numbers); an \c "int" value with the decimal separator is invalid, and so is a value whose thousands separators do not separate groups of three digits (\c "1.5" with \c ".,"; the groups before the last one can have one to three digits)
         |\c "quote"|@ref string_type "string"|the field quote character (default: \c '\"'); a quote character in a quoted field is escaped by doubling it, as in RFC 4180 CSV data
         |\c "quote_escape"|@ref string_type "string"|the escape character(s) before a \c "quote" character in a quoted field that make it part of the field's text, in addition to doubling it; if not given or an empty string (the default), or if it is the quote character itself, a quote character in a quoted field is only escaped by doubling it and a backslash is an ordinary character, as in RFC 4180 CSV data; set to \c '\\' for data written by %CsvUtil before 1.12 with its default \c "quote_escape" (@since %CsvUtil 1.12)
         |\c "separator"|@ref string_type "string"|the string separating the fields in the file (default: \c ",")
@@ -93,20 +93,21 @@ public namespace CsvUtil {
         <b>AbstractCsvIterator Option Field Types</b>
 
         A line with fewer values than the fields has an empty value for the fields after its last value.  A
-        \c FIELD-VALUE-ERROR names the field, its type and the line.
+        \c FIELD-VALUE-ERROR names the field, its type and the line.  An empty field of type \c "int", \c "float",
+        \c "number", \c "date" or \c "bool" is refused; use \c "*int" etc for values that can be missing.
 
         |!Name|!Description
-        |\c "bool"|the value will be converted to a \c bool: the texts that @ref Util::parse_boolean_strict() "parse_boolean_strict()" takes (\c "true", \c "on", \c "yes", \c "y" and \c "enable" or \c "false", \c "off", \c "no", \c "n" and \c "disable", in upper or lower case), or a whole number in a form that \c "int" takes, where \c 0 is @ref False "False"; any other value, also an empty value, raises \c FIELD-VALUE-ERROR
+        |\c "bool"|the value will be converted to a \c bool: the texts that @ref Util::parse_boolean_strict() "parse_boolean_strict()" takes (\c "true", \c "on", \c "yes", \c "y" and \c "enable" or \c "false", \c "off", \c "no", \c "n" and \c "disable", in upper or lower case), \c "t" or \c "f", or a whole number in a form that \c "int" takes, where \c 0 is @ref False "False"; any other value, also an empty value, raises \c FIELD-VALUE-ERROR
         |\c "*bool"|the value will be converted to @ref nothing if empty, otherwise it will be converted to a \c bool as for \c "bool"
-        |\c "int"|the value will be converted to an @ref integer "integer" using the @ref Qore::int() function; a value that is not an integer, also an empty value, raises \c FIELD-VALUE-ERROR
-        |\c "*int"|the value will be converted to @ref nothing if empty, otherwise it will be converted to an @ref integer "integer" using the @ref Qore::int() function
+        |\c "int"|the value will be converted to an @ref integer "integer"; it can have every form that \c "float" takes if it is a whole number (ex: \c "1e1" is 10); a value that is not a whole number or does not fit into an integer, also an empty value, raises \c FIELD-VALUE-ERROR
+        |\c "*int"|the value will be converted to @ref nothing if empty, otherwise it will be converted to an @ref integer "integer" as for \c "int"
         |\c "float"|the value will be converted to a @ref float "floating-point value" using the @ref Qore::float() function; a value that is not a number, also an empty value, raises \c FIELD-VALUE-ERROR
         |\c "*float"|the value will be converted to @ref nothing if empty, otherwise it will be converted to a @ref float "floating-point value" using the @ref Qore::float() function
         |\c "number"|the value will be converted to an @ref number "arbitrary-precision number value" using the @ref Qore::number() function; a value that is not a number, also an empty value, raises \c FIELD-VALUE-ERROR
         |\c "*number"|the value will be converted to @ref nothing if empty, otherwise it will be converted to an @ref number "arbitrary-precision number value" using the @ref Qore::number() function
         |\c "string"|(the default) the value remains a string; no transformation is done on the input data
         |\c "*string"|the value will be converted to @ref nothing if empty, otherwise, it remains a string
-        |\c "date"|an empty value raises \c FIELD-VALUE-ERROR; otherwise dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
+        |\c "date"|an empty value and a value that is not a date raise \c FIELD-VALUE-ERROR; otherwise dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
         |\c "*date"|the value will be converted to @ref nothing if empty, otherwise dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
 
         @subsection abstractcsviterator_option_field_hash Option Field Hash
@@ -173,6 +174,11 @@ public namespace CsvUtil {
                 "False": False,
                 "1": True,
                 "0": False,
+                # the form of PostgreSQL, which parse_boolean() does not know (qore#10419)
+                "t": True,
+                "f": False,
+                "T": True,
+                "F": False,
             };
 
             # field separator
@@ -826,6 +832,18 @@ while (i.next()) {
             return val;
         }
 
+        #! Returns True if the separators of a value are not where the given number format puts them
+        /** @param val the value
+            @param num the value without separators
+            @param fmt the number format
+
+            @see DataProvider::DataProvider::isFormattedNumber()
+        */
+        private static bool hasWrongSeparators(string val, string num, string fmt) {
+            # spaces around the number are no separators, also if the format has a space for the thousands
+            return num.size() != val.size() && num != trim(val) && !DataProvider::isFormattedNumber(val, fmt);
+        }
+
         #! Returns the value of a \c "bool" field
         /** @param type the field type for the exception
             @param val the value; a text that is no boolean value is not taken as @ref False "False", and a whole number
@@ -843,6 +861,66 @@ while (i.next()) {
                     DataProvider::AbstractDataProvider::getErrorValue(val));
             }
             return number(val) != 0;
+        }
+
+        #! Returns the description of the error for a value of a \c "date" field that is no date
+        /** @param reason the description of the error of the conversion
+            @param name the name of the field
+            @param type the type of the field
+            @param val the value
+        */
+        private string getDateError(string reason, string name, string type, *string val) {
+            return sprintf("field %s of type %y on line %d: invalid date value: %s: %s",
+                DataProvider::AbstractDataProvider::getErrorName(name), type, lineNumber(),
+                DataProvider::AbstractDataProvider::getErrorValue(val), reason);
+        }
+
+        #! Returns the value of an \c "int" field
+        /** @param type the field type for the exception
+            @param val the value: without a number format, a whole number in every form that \c "float" takes (ex:
+            \c "1e1", which is 10)
+            @param fmt the number format, if any; only its thousands separator is removed, and only digits may remain,
+            as a value with the decimal separator is not an integer
+
+            @throw FIELD-VALUE-ERROR the value is no whole number, or it does not fit into an integer
+        */
+        private static int parseInt(string type, string val, *string fmt) {
+            string num = fmt ? replace(val, fmt[0], "") : val;
+            if (is_int(num, True) && (num.size() == val.size() || !hasWrongSeparators(val, num, fmt))) {
+                int rv = int(num);
+                # the largest and the smallest integer are also the results for values out of range
+                if (rv != 9223372036854775807 && rv != -9223372036854775807 - 1) {
+                    return rv;
+                }
+            } else if (fmt || !is_int(num)) {
+                throw "FIELD-VALUE-ERROR", getInvalidValueError(type, val);
+            }
+            return parseLargeInt(type, val, num);
+        }
+
+        #! Returns the value of an \c "int" field that is large or not written with digits only
+        /** @param type the field type for the exception
+            @param val the value for the exception
+            @param num the text of a whole number, without thousands separators
+
+            @throw FIELD-VALUE-ERROR the value does not fit into an integer, or it has decimals
+        */
+        private static int parseLargeInt(string type, string val, string num) {
+            number n = number(num);
+            int rv = n.toInt();
+            if (n == rv) {
+                return rv;
+            }
+            if (abs(n) < 9223372036854775807) {
+                throw "FIELD-VALUE-ERROR", getInvalidValueError(type, val);
+            }
+            throw "FIELD-VALUE-ERROR", sprintf("%s value out of range: %s", type,
+                DataProvider::AbstractDataProvider::getErrorValue(val));
+        }
+
+        #! Returns the description of the error for a value that is not of the type of its field
+        private static string getInvalidValueError(string type, *string val) {
+            return sprintf("invalid %s value: %s", type, DataProvider::AbstractDataProvider::getErrorValue(val));
         }
 
         private auto handleType(hash<auto> fh, *string val) {
@@ -875,23 +953,8 @@ while (i.next()) {
             switch (type) {
                 case "int": {
                     *string fmt = fh.format ?? number_format;
-                    if (fmt) {
-                        # check for invalid chars; only the thousands separator is removed, and only digits may
-                        # remain, as a value with the decimal separator is not an integer (parse_int() would ignore
-                        # the decimals)
-                        string tmp = replace(val, fmt[0], "");
-                        if (!is_int(tmp, True)) {
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
-                                DataProvider::AbstractDataProvider::getErrorValue(val));
-                        }
-                        rv = parse_int(val, fmt);
-                    }
-                    else {
-                        if (!is_int(val))
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
-                                DataProvider::AbstractDataProvider::getErrorValue(val));
-                        rv = int(val);
-                    }
+                    # most values: only digits, and too few of them for a value out of range
+                    rv = !fmt && val.length() < 19 && is_int(val, True) ? int(val) : parseInt(type, val, fmt);
                     break;
                 }
                 case "float": {
@@ -899,16 +962,14 @@ while (i.next()) {
                     if (fmt) {
                         # check for invalid chars
                         string tmp = removeNumberSeparators(val, fmt);
-                        if (!is_float(tmp)) {
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
-                                DataProvider::AbstractDataProvider::getErrorValue(val));
+                        if (!is_float(tmp) || hasWrongSeparators(val, tmp, fmt)) {
+                            throw "FIELD-VALUE-ERROR", getInvalidValueError(type, val);
                         }
                         rv = parse_float(val, fmt);
                     }
                     else {
                         if (!is_float(val))
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
-                                DataProvider::AbstractDataProvider::getErrorValue(val));
+                            throw "FIELD-VALUE-ERROR", getInvalidValueError(type, val);
                         rv = float(val);
                     }
                     break;
@@ -918,16 +979,14 @@ while (i.next()) {
                     if (fmt) {
                         # check for invalid chars
                         string tmp = removeNumberSeparators(val, fmt);
-                        if (!is_number(tmp)) {
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
-                                DataProvider::AbstractDataProvider::getErrorValue(val));
+                        if (!is_number(tmp) || hasWrongSeparators(val, tmp, fmt)) {
+                            throw "FIELD-VALUE-ERROR", getInvalidValueError(type, val);
                         }
                         rv = parse_number(val, fmt);
                     }
                     else {
                         if (!is_number(val))
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
-                                DataProvider::AbstractDataProvider::getErrorValue(val));
+                            throw "FIELD-VALUE-ERROR", getInvalidValueError(type, val);
                         rv = number(val);
                     }
                     break;
@@ -950,11 +1009,21 @@ while (i.next()) {
                     break;
                 }
                 default:
-                    rv = val;
+                    # an empty last field of a "string" field, which the split drops
+                    rv = val ?? getEmptyLastField(fh.idx);
                     break;
             }
 
             return rv;
+        }
+
+        #! Returns an empty string for an empty field after a separator at the end of the line
+        /** @param idx the index of a field without a value
+
+            @return an empty string if the line has the field, or @ref nothing if it ends before it
+        */
+        private *string getEmptyLastField(int idx) {
+            return idx == getCurrentSplitLine().size() && endsWithSeparator() ? "" : NOTHING;
         }
 
         #! Returns a value read with the \c "mask" attribute of its field
@@ -1154,6 +1223,10 @@ while (i.next()) {
                                 DataProvider::AbstractDataProvider::getErrorName(f), fh.type, lineNumber(),
                                 ex.desc),
                                 ex.arg;
+                        }
+                        # a text that is no date (qore#10419)
+                        if (ex.err == "INVALID-DATE") {
+                            throw "FIELD-VALUE-ERROR", getDateError(ex.desc, f, fh.type, val), ex.arg;
                         }
                         rethrow;
                     }

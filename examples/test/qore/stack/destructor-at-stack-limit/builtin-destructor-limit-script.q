@@ -199,10 +199,10 @@ run_thread(sub () {
     Program outer = get_program(OuterCode, limit);
     InnerSandbox::p = get_program(Code, limit * 2);
     foreach string cls in (("AutoLock", "AutoReadLock", "AutoWriteLock", "AutoGate", "AutoLock of the caller")) {
-        printf("%s, sandbox: %s\n", cls, sandbox.callFunction("test", cls));
+        # no destructor is refused here, nor in the thread below, where one has a slice of the stack beyond the limit
+        printf("%s, sandbox: %s\n", cls, sandbox.callFunction("test", cls, 4));
         printf("%s, destructor in a sandbox: %s\n", cls, sandbox.callFunction("test_in_destructor", cls));
         printf("%s, sandbox in another one: %s\n", cls, outer.callFunction("call_inner", cls));
-        # no destructor is refused here, where one has a slice of the stack beyond the limit
         printf("%s, thread: %s\n", cls, plain.callFunction("test", cls, 4));
         printf("%s, destructor in a thread: %s\n", cls, plain.callFunction("test_in_destructor", cls));
     }

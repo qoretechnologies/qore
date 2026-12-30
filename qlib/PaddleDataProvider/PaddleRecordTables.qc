@@ -33,7 +33,7 @@ public namespace PaddleDataProvider {
     A Paddle listing reports <tt>meta.pagination.has_more</tt> and a <tt>meta.pagination.next</tt> URL
     carrying the \c after argument that starts the next page.  \c has_more is authoritative and is what ends
     a walk: Paddle returns the \c next URL even on the last page, so a reader that only looked for one would
-    never stop.  \c per_page is capped at 200 and is asked for in full.
+    never stop.  \c per_page is capped at 200, for transactions at 30, and is asked for in full.
 
     @section paddlerecord_nodelete Paddle Archives Rather Than Deletes
 
@@ -66,11 +66,15 @@ public class PaddleRecordTables {
             "mode": RSRP_CURSOR,
             "page_option": "after",
             "size_option": "per_page",
-            "max_size": 200,
+            "max_size": PaddleManifest::MaxPerPage,
             "next_path": ("meta", "pagination", "next"),
             "has_more_path": ("meta", "pagination", "has_more"),
             "next_cursor": \PaddleRecordTables::cursorFromLink(),
         };
+
+        #! How the transactions page: as the others, but with fewer records in a page
+        const TransactionsPaging = cast<hash<RestSchemaRecordPagingInfo>>(Paging
+            + {"max_size": PaddleManifest::MaxTransactionsPerPage});
 
         #! Filters every Paddle listing offers
         const CommonFilters = (
@@ -203,7 +207,7 @@ public class PaddleRecordTables {
             # already unwraps it - "record_path" here would unwrap the record a second time and read one
             # record as nothing at all
             "records_path": ("data",),
-            "paging": Paging,
+            "paging": TransactionsPaging,
             "filters": CommonFilters + (
                 <RestSchemaRecordFilterInfo>{
                     "field": "customer_id", "operator": DP_SEARCH_OP_EQ, "option": "customer_id",

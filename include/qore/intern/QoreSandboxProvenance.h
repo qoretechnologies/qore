@@ -40,6 +40,12 @@ public:
     //! Returns the members of a composition, or nullptr if the manager is not a composition
     DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager& manager);
 
+    //! Registers a cancel callback with the manager, or with each member of a composition (it is then called once)
+    DLLLOCAL static void addCancelCallback(QoreSandboxManager& sm, void* context,
+        QoreSandboxManager::cancel_callback_t callback);
+    //! Removes the cancel callbacks of \a context from the manager, or from each member of a composition
+    DLLLOCAL static void removeCancelCallback(QoreSandboxManager& sm, void* context);
+
     //! Returns true if the file-system policy of the manager declares the path as the governed code's own
     /** The path is the code's own if it is equal to or below the sandbox root or one of the allowed paths (whole
         components) and not equal to or below one of the denied paths; a composition declares it only if each of its
@@ -918,6 +924,15 @@ DLLLOCAL bool qore_call_reference_has_recorded_provenance(const ResolvedCallRefe
 #endif
 DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
     ExceptionSink* xsink, int64 relief_classes = 0);
+//! Returns true if a sandbox that does not trust its code governs the code of the closure or call reference, or if
+//! restricted code created it (see SandboxManager::isCodeFromRestrictedProgram())
+DLLLOCAL bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c);
+//! Creates a capability that calls a fixed callback with the exception being handled and its places in trusted code
+/** See SandboxManager::createExceptionOriginCall(); raises SANDBOX-CAPABILITY-ERROR and returns nullptr if the creation
+    is refused
+*/
+DLLLOCAL ResolvedCallReferenceNode* qore_create_exception_origin_call(const ResolvedCallReferenceNode* callback,
+    ExceptionSink* xsink);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())
 /** Raises SANDBOX-CAPABILITY-ERROR and returns nullptr if the creation is refused
 

@@ -41,6 +41,7 @@
 
 #include <sys/socket.h>
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <vector>
@@ -775,6 +776,38 @@ public:
     //! Gets the CPU time limit of each call into the sandbox in milliseconds; 0 = unlimited
     DLLEXPORT int64 getCPUTimeLimit() const;
 
+    //! Sets the CPU time that each call into the sandbox may use in each period
+    /** @param limit_ms the CPU time in milliseconds; 0 (or a negative value) = no such limit
+        @param period_ms the length of the periods in milliseconds; at least 1 with a limit
+
+        For a call that runs for a long time, which a limit of its whole CPU time (setCPUTimeLimit()) would end in the
+        end: the call may use \a limit_ms of CPU time in each period of \a period_ms.  The first period starts with the
+        call, and the time not used in a period is not added to the next one.  The CPU time is measured as for
+        setCPUTimeLimit(), and both limits can be set.  A call that exceeds the limit is ended in the same way: its
+        threads raise \c SANDBOX-TIMEOUT at their next cancellation point, also after the period has ended.
+
+        Both values are set together.  Values above 4294967295 are set to it.  Changing the limit affects calls that
+        start afterwards.
+
+        @see _QORE_HAS_SANDBOX_CPU_PERIOD_LIMIT
+
+        @since Qore 3.0
+    */
+    DLLEXPORT void setCPUPeriodLimit(int64 limit_ms, int64 period_ms);
+
+    //! Gets the CPU time that each call into the sandbox may use in each period
+    /** @param limit_ms set to the CPU time in milliseconds; 0 = no such limit
+        @param period_ms set to the length of the periods in milliseconds; 0 = no such limit
+
+        For a composition of sandboxes, each of which limits a call on its own, the values are those of the sandbox that
+        allows the smallest share of the time.
+
+        @return true if there is such a limit
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool getCPUPeriodLimit(int64& limit_ms, int64& period_ms) const;
+
     //! Sets the stack size that each call into the sandbox may use, in bytes
     /** @param bytes the limit in bytes; 0 (or a negative value) = unlimited
 
@@ -828,6 +861,16 @@ public:
         @since Qore 3.0
     */
     DLLEXPORT int64 getMemoryUsage() const;
+
+    //! Returns how many times the memory limit of the sandbox refused an allocation or stopped code (see setMemoryLimit())
+    /** The number counts each \c SANDBOX-MEMORY-LIMIT exception raised for this sandbox, whether code handled it or not,
+        and never decreases; an exception raised for the limit of another sandbox, such as an enclosing one, is not
+        counted; code over the limit gets the exception again at each cancellation point, so the number does not say how
+        often the limit was exceeded
+
+        @since Qore 3.0
+    */
+    DLLEXPORT int64 getMemoryRefusals() const;
 
     //! Sets whether code that the sandbox governs may use uncontrolled APIs
     /** @param allow true if the host trusts the code that the sandbox governs to use uncontrolled APIs (functions,
@@ -1011,6 +1054,10 @@ public:
     /** Call this before starting a blocking operation that should be cancellable.
         The callback will be invoked when requestInterrupt() is called.
 
+        The callback is registered also with each other sandbox that the calling thread runs in, so call this in the
+        thread that makes the call that the operation belongs to.  With more than one sandbox, it is invoked at most
+        once for a registration: not again if another one of them is interrupted, or the same one once more.
+
         @param context Unique context pointer (used to unregister)
         @param callback The callback function to invoke on interrupt
 
@@ -1021,7 +1068,10 @@ public:
     DLLEXPORT void registerCancelCallback(void* context, cancel_callback_t callback);
 
     //! Unregisters a cancel callback
-    /** Call this after the blocking operation completes.
+    /** Call this after the blocking operation completes; it can be called from any thread.
+
+        A requestInterrupt() in another thread can have begun before this call: it can still invoke the callback after
+        this method has returned, so what the callback uses must remain valid (ex: held by the callback itself).
 
         @param context The context pointer used during registration
     */
@@ -1035,6 +1085,9 @@ public:
     //! Checks if interrupt has been requested and raises exception if so
     /** This is a convenience method for I/O operations that need to check
         for interrupts and raise an exception if interrupted.
+
+        It asks only this sandbox.  Code that can run inside of other sandboxes as well calls qore_check_cancel(),
+        which asks each of them and checks for the cancellation of the thread, too.
 
         @param xsink Exception sink for error reporting
         @param operation Description of the operation being interrupted (e.g., "reading file")
@@ -1271,7 +1324,7 @@ private:
     }
     QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
     if (governing) {
-        governing->checkIOInterrupt(xsink, "reading file");
+        governing->registerCancelCallback(this, cancel);
     }
     @endcode
 
@@ -1384,6 +1437,39 @@ DLLEXPORT bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::P
     @since %Qore 3.0 (qore#8320)
 */
 DLLEXPORT bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose);
+
+//! Returns a number for each sandbox that governs the code running on the current thread
+/** For library code that counts something for each sandbox, such as the programs that it started for it: if more than
+    one sandbox governs the code, QoreSandboxManagerHelper gives a combination of them that is made for each lookup, so
+    neither its address nor anything that is kept for it stands for a sandbox.  A module that counts must count for each
+    number returned here, and apply its limit to each of them.
+
+    The number of a sandbox is the same in each call and on each thread, and is never given to another sandbox in the
+    process, also after the sandbox was deleted.  It has no other meaning; it is not one to show to sandboxed code.
+
+    Keep the numbers with what was counted, and give it back for exactly these; do not call the function again for that:
+    a destructor can run on another thread or in host code, for which the list is another one or empty.
+
+    The sandboxes are those that QoreSandboxManagerHelper gives for QoreSandboxManagerHelper::All.  There is no list for
+    a check of a policy, as library code can add a sandbox to the policy for one call.
+
+    A copy of a SandboxManager object is another sandbox, with a number of its own.  A Program that sandboxed code has
+    created keeps the sandbox of that code, so its code has the same numbers wherever it runs.  Whether code is
+    sandboxed at all is a question for QoreModuleCommandRestrictions::isSandboxed(), not for this list.
+
+    @return the numbers in ascending order, each once and none of them 0; empty if no sandbox governs the code, which
+    does not mean that the code is not restricted (see qore_caller_restricts_domain())
+
+    @throw std::bad_alloc if there is no memory for the list
+
+    @see @ref QORE_HAVE_SANDBOX_MEMBER_IDS
+
+    @since %Qore 3.0
+*/
+DLLEXPORT std::vector<uint64_t> qore_sandbox_member_ids();
+
+//! defined if qore_sandbox_member_ids() is available
+#define QORE_HAVE_SANDBOX_MEMBER_IDS 1
 
 //! Returns true if the code that the library acts for may give SQL text, as the sandboxes that govern its %Program
 //! decide (QoreSandboxManager::getRawSqlPolicy())
@@ -2018,11 +2104,12 @@ DLLEXPORT QoreProgram* qore_get_builtin_call_site_program();
     calls the Program, and would govern that Program's code alone.
 
     In the teardown of the Program (when it is deleted, or cleared at the end of the process), the managers are
-    returned until the data that modules keep in the Program (QoreProgram::setExternalData()) has been released, so a
-    module that asks while its data is released, or on another thread meanwhile, gets them; they govern no code of the
-    Program from the start of its teardown.  After that, and for a Program that has been destroyed, nothing is
-    returned: the caller must hold a reference to \a pgm (a strong or a dependency reference) for the call, which also
-    keeps it from being destroyed.
+    returned until everything that can run code has been released: the code and the values of the Program, whose
+    release can run destructors, and the data that modules keep in it (QoreProgram::setExternalData()), so a module
+    that asks in a destructor, while its data is released, or on another thread meanwhile, gets them, and they govern
+    the code of the Program until then.  After that, and for a Program that has been destroyed, nothing is returned,
+    and qore_program_lost_sandbox() returns true: the caller must hold a reference to \a pgm (a strong or a dependency
+    reference) for the call, which also keeps it from being destroyed.
 
     @param pgm the Program, which the caller holds a reference to; nullptr returns nullptr (and sets \a policy to
     nullptr): a null Program gives no manager, which does not mean that the code concerned is unrestricted, so a
@@ -2057,6 +2144,51 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
 
 //! defined if qore_program_get_creator_sandbox() is available (qore#7028)
 #define _QORE_HAS_PROGRAM_CREATOR_SANDBOX 1
+
+//! Returns true if a Program lost a sandbox manager: its own one, or that of its creator
+/** The managers of a Program are its own one (QoreSandboxManagerHelper) and those of the sandbox of its creator
+    (qore_program_get_creator_sandbox()).  The Program lost its own one if it had one and has none now, also while it
+    has one of its creator: the deletion of the Program released it, or the host removed it with
+    QoreProgram::setSandboxManager().  It lost those of its creator once its deletion released them.
+
+    A module that decides from the managers whether it can trust the code of a Program asks this question <b>after</b>
+    it has read the managers: a Program that lost one is not a Program that no sandbox restricts.  A living Program
+    whose own manager the host removed counts as sandboxed with this question, until it gets another manager of its
+    own.
+
+    Each Program has its own answer.  A Program that is created by code of a Program from which the host has removed the
+    sandbox never had a sandbox itself, so it did not lose one.
+
+    A host that gives a Program another manager replaces it with one call of QoreProgram::setSandboxManager().  If it
+    removes the manager first and sets the new one later, a module that asks in between can read no manager and then get
+    false here, as the new manager has been set by then.
+
+    @param pgm the Program, whose memory the caller keeps with a reference (a strong or a dependency reference);
+    nullptr, an unknown Program, returns true
+
+    @return true if the Program lost its own manager or its creator's, also one that restricted nothing; false if it
+    has every manager that it had, or one that replaced it, or never had any
+
+    @par Example:
+    @code{.cpp}
+QoreSandboxManagerHelper own(pgm);
+QoreSandboxManager* policy = nullptr;
+SimpleRefHolder<QoreSandboxManager> creator(qore_program_get_creator_sandbox(pgm, &policy));
+SimpleRefHolder<QoreSandboxManager> creator_policy(policy);
+bool refused = restricts(own.get()) || restricts(*creator) || restricts(*creator_policy)
+    || qore_program_lost_sandbox(pgm);
+    @endcode
+
+    @see
+    - _QORE_HAS_PROGRAM_LOST_SANDBOX
+    - qore_program_get_creator_sandbox()
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_program_lost_sandbox(const QoreProgram* pgm);
+
+//! defined if qore_program_lost_sandbox() is available
+#define _QORE_HAS_PROGRAM_LOST_SANDBOX 1
 
 //! defined if a deleted Program whose sandboxes trusted its code does not make the work that continues it restricted
 //! (qore#9373)
@@ -2581,7 +2713,8 @@ public:
 
     //! Returns the remaining time in microseconds of the tightest captured wall-time or CPU-time limit, or -1 if none
     /** Returns 0 if any captured time limit has expired, is used up, or could not be enforced.
-        Memory-only and stack-only limits are not time limits and do not contribute.
+        Memory-only and stack-only limits are not time limits and do not contribute, nor does the CPU-time limit for
+        each period (setCPUPeriodLimit()), which starts again with each period.
 
         @since %Qore 3.0
     */
@@ -2590,7 +2723,8 @@ public:
     //! Returns true if both objects captured the same sandbox (or both captured none) for code with the same
     //! functional-domain restrictions
     /** Work captured under the same sandbox can be combined, for example into one batch, and run under either
-        capture: the work of either then runs with the same restrictions (see QoreSandboxCaptureHelper).
+        capture: the work of either then runs with the same restrictions (see QoreSandboxCaptureHelper), and the same
+        interrupts end it: the sandboxes of the calls that enclose the capturing code must be the same as well.
     */
     DLLEXPORT bool sameSandbox(const QoreSandboxCapture& other) const;
 
@@ -2639,6 +2773,7 @@ private:
     QoreSandboxContext* ctx;
 
     friend class QoreSandboxCaptureHelper;
+    friend class QoreCallContextScope;
 
     // not assignable
     QoreSandboxCapture& operator=(const QoreSandboxCapture&) = delete;

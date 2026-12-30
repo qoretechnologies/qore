@@ -41,7 +41,7 @@ module GrokDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.2.1";
+    version = "1.3.1";
     desc = "user module providing a data provider API for xAI Grok services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -224,7 +224,7 @@ module GrokDataProvider {
         };
         push actions, <DataProviderActionInfo>{
             "app": GrokDataProvider::AppName,
-            "path": "/responses/{response}/get",
+            "path": "/responses/get",
             "action": "get-response",
             "billing": <DataProviderBillingInfo>{"model": "included"},
             "groups": ("Responses",),
@@ -233,14 +233,6 @@ module GrokDataProvider {
             "desc": "Retrieve a previously stored response by its unique identifier",
             "action_code": DPAT_API,
             "mutates_state": False,
-            "path_vars": {
-                "response": <DataProviderPathVarInfo>{
-                    "display_name": "Response",
-                    "short_desc": "The ID of the response to retrieve",
-                    "desc": "The unique identifier of the response to retrieve",
-                    "example_value": "resp_abc123",
-                },
-            },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GrokResponseGetRequestType.getFields(){"id",}, {
                     "preselected": True,
@@ -251,21 +243,13 @@ module GrokDataProvider {
         };
         push actions, <DataProviderActionInfo>{
             "app": GrokDataProvider::AppName,
-            "path": "/responses/{response}/delete",
+            "path": "/responses/delete",
             "action": "delete-response",
             "groups": ("Responses",),
             "display_name": "Delete response",
             "short_desc": "Delete a stored response by ID",
             "desc": "Delete a previously stored response by its unique identifier",
             "action_code": DPAT_API,
-            "path_vars": {
-                "response": <DataProviderPathVarInfo>{
-                    "display_name": "Response",
-                    "short_desc": "The ID of the response to delete",
-                    "desc": "The unique identifier of the response to delete",
-                    "example_value": "resp_abc123",
-                },
-            },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GrokResponseDeleteRequestType.getFields(){"id",}, {
                     "preselected": True,
@@ -342,6 +326,15 @@ stream.doRequest({
     @endcode
 
     @section grokdataprovider_relnotes Release Notes
+
+    @subsection grokdataprovider_v1_3_1 GrokDataProvider v1.3.1
+    - the action "Process request with a model" uses the model that is selected in the form; until now the request
+      was refused, as it had no model
+    - the key of the conversation context is not sent to the service any more if there is no conversation context store
+
+    @subsection grokdataprovider_v1_3_0 GrokDataProvider v1.3.0
+    - the actions \c get-response and \c delete-response can be used: they asked for the ID of the response twice, and
+      the path to their data provider did not exist
 
     @subsection grokdataprovider_v1_2_1 GrokDataProvider v1.2.1
     - the examples name models that xAI documents

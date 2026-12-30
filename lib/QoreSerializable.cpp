@@ -148,7 +148,44 @@ static void qore_clear_unreachable_hash(QoreHashNode& h, ExceptionSink* xsink) {
     p->sbClear();
 }
 
+QoreValue ObjectIndexMap::makeWeakReference(const QoreValue& v) {
+    assert(v.getType() == NT_HASH || v.getType() == NT_LIST);
+    if (!reachable) {
+        // the entry is made first: nothing can fail once the weak reference exists
+        uncounted_refs.push_back(nullptr);
+    }
+    AbstractQoreNode* rv;
+    if (v.getType() == NT_HASH) {
+        rv = new WeakHashReferenceNode(const_cast<QoreHashNode*>(v.get<QoreHashNode>()), false, reachable);
+    } else {
+        rv = new WeakListReferenceNode(const_cast<QoreListNode*>(v.get<QoreListNode>()), false, reachable);
+    }
+    if (!reachable) {
+        uncounted_refs.back() = rv->refSelf();
+    }
+    return rv;
+}
+
+void ObjectIndexMap::startCounts() {
+    for (AbstractQoreNode* n : uncounted_refs) {
+        // no weak reference was made for the last entry if memory ran out
+        if (!n) {
+            continue;
+        }
+        if (n->getType() == NT_WEAKREF_HASH) {
+            static_cast<WeakHashReferenceNode*>(n)->startCount();
+        } else {
+            assert(n->getType() == NT_WEAKREF_LIST);
+            static_cast<WeakListReferenceNode*>(n)->startCount();
+        }
+        n->deref(xs);
+    }
+    uncounted_refs.clear();
+}
+
 ObjectIndexMap::~ObjectIndexMap() {
+    // before any list or hash is emptied or released, and before the caller gets the value
+    startCounts();
     if (*xs || std::uncaught_exceptions() > uncaught) {
         // Keep every indexed owner until all incomplete objects are invalidated.
         // Releasing one owner at a time could run another incomplete object's destructor.
@@ -189,7 +226,7 @@ static int stream_read_string(ExceptionSink* xsink, InputStream& stream, QoreStr
 
     unsigned char c;
     while (true) {
-        int64 rc = stream.read(&c, 1, xsink);
+        int64 rc = stream.checkCount(stream.read(&c, 1, xsink), 1, xsink);
         if (*xsink) {
             return -1;
         }
@@ -1249,6 +1286,29 @@ static int qore_set_indexed_list_type(QoreListNode& l, const QoreHashNode& oh, E
             qore_get_type_text_reason(value_type).c_str());
         return -1;
     }
+    // Qore 2.2 allowed typed lists (e.g. list<int>) to hold elements without a value (NOTHING) via sparse indexing
+    // or delete.  If the serialized elements contain NOTHING and vti rejects it (excluding object types handled by
+    // qore_deserialized_no_value()), widen to list<*T> here before any indexed container references this list, so
+    // enclosing typed hashes, hashdecls, or class members see list<*T> and refuse it naming the member/key (qore#10043)
+    if (QoreTypeInfo::hasType(vti) && !QoreTypeInfo::parseAcceptsReturns(vti, NT_NOTHING)
+            && !QoreTypeInfo::parseAcceptsReturns(vti, NT_OBJECT)) {
+        const QoreValue elements = oh.getKeyValue("_elements");
+        if (elements.getType() == NT_LIST) {
+            ConstListIterator li(*elements.get<const QoreListNode>());
+            while (li.next()) {
+                if (li.getValue().isNothing()) {
+                    ValueHolder probe(xsink);
+                    ExceptionSink tsink;
+                    QoreTypeInfo::acceptAssignment(vti, "<list element>", *probe, &tsink);
+                    if (tsink) {
+                        tsink.clear();
+                        vti = get_or_nothing_type(vti);
+                    }
+                    break;
+                }
+            }
+        }
+    }
     qore_list_private::get(l)->complexTypeInfo = qore_get_deserialized_container_type(vti, false, xsink);
     return *xsink ? -1 : 0;
 }
@@ -1811,6 +1871,12 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     && checkProgramDeserializeClass(context, cname, xsink)) {
                     return QoreValue();
                 }
+                // Rule 3 (qore#9788): check cheap thread-over flag before walking class hierarchy
+                if (qore_sandbox_seen() && qore_sandbox_has_over_on_thread()
+                        && qore_class_private::get(*cls)->hasGovernedHierarchyDestructor()
+                        && qore_class_private::get(*cls)->checkPostExpiryConstruction(xsink, "deserialization")) {
+                    return QoreValue();
+                }
                 // the object has the Program of its class, as a constructed or copied object does; the deserializing
                 // Program only for a class without one
                 QoreProgram* obj_pgm = cls->getProgram();
@@ -2083,11 +2149,16 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
 
                             if (!deserializeMembers) {
                                 obj->setMemberValue(cmhi.getKey(), &mcls, vh.release(), xsink);
+                                if (*xsink) {
+                                    xsink->appendLastDescription(" (while deserializing member '%s' of class '%s')",
+                                        cmhi.getKey(), mcls.getName());
+                                    return QoreValue();
+                                }
                             } else {
                                 dmh->setKeyValue(cmhi.getKey(), vh.release(), xsink);
-                            }
-                            if (*xsink) {
-                                return QoreValue();
+                                if (*xsink) {
+                                    return QoreValue();
+                                }
                             }
                         }
                     }
@@ -2264,12 +2335,8 @@ QoreValue QoreSerializable::deserializeIndexedWeakReference(const char* key,
     }
     if (i->second.getType() == NT_OBJECT) {
         return new WeakReferenceNode(const_cast<QoreObject*>(i->second.get<QoreObject>()));
-    } else if (i->second.getType() == NT_HASH) {
-        return new WeakHashReferenceNode(const_cast<QoreHashNode*>(i->second.get<QoreHashNode>()));
     }
-
-    assert(i->second.getType() == NT_LIST);
-    return new WeakListReferenceNode(const_cast<QoreListNode*>(i->second.get<QoreListNode>()));
+    return context.oimap.makeWeakReference(i->second);
 }
 
 QoreValue QoreSerializable::deserializeEnumData(const QoreStringNode& enum_path,
@@ -2851,9 +2918,29 @@ QoreValue QoreSerializable::deserializeListData(const QoreListNode& l, QoreInter
             return QoreValue();
         }
         if (check_elements) {
-            const bool kept = val->isNothing() && qore_deserialized_no_value(element_ti, nullptr, val, xsink);
+            bool kept = false;
+            if (val->isNothing()) {
+                kept = qore_deserialized_no_value(element_ti, nullptr, val, xsink);
+                if (*xsink) {
+                    return QoreValue();
+                }
+                if (!kept) {
+                    // Qore 2.2 serialized typed list with an element without a value: widen to list<*T> so the data
+                    // can be read without altering values; subsequent elements are still checked against *T, and any
+                    // enclosing container declared list<T> refuses list<*T> naming its member/key (qore#10043)
+                    const QoreTypeInfo* nullable_ti = get_or_nothing_type(element_ti);
+                    const QoreTypeInfo* widened_list_ti = qore_get_deserialized_container_type(nullable_ti, false,
+                        xsink);
+                    if (*xsink) {
+                        return QoreValue();
+                    }
+                    pl->complexTypeInfo = widened_list_ti;
+                    element_ti = rv->getValueTypeInfo();
+                    kept = true;
+                }
+            }
             // the value is stored as it is after its check, which QoreListNode::push() does not make for every type
-            if (*xsink || (!kept && qore_check_deserialized_element(element_ti, nullptr, val, xsink))
+            if ((!kept && qore_check_deserialized_element(element_ti, nullptr, val, xsink))
                 || pl->checkValid(xsink)
                 || pl->pushWithoutTypeConversion(val.release(), xsink)) {
                 return QoreValue();

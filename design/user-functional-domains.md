@@ -586,7 +586,7 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   whose variant is fixed at parse time (see "Written Calls of Module Code" below).  A call by a name given as a value,
   through reflection or through a call reference is checked against a sandboxed caller's restrictions less the domains
   that the module declares, so a module that makes such calls for Programs that it creates itself declares
-  `EMBEDDED_LOGIC` in its `domains` key, with a comment naming those Programs (`Util`, `ConnectionProvider`,
+  `EMBEDDED_LOGIC` in its `domains` key, with a comment naming those Programs (`ConnectionProvider`,
   `WebUtil`, `DatasourceProvider`, `DataProvider`, `QUnit`, `QLS`, `QoreRepl`, `Schema`, `DebugMcpServer`).  The
   declaration authorizes the domain only for those Programs: the proxy check below is independent of it, so a
   declaring module cannot be a conduit for a Program that a caller gives.

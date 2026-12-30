@@ -129,7 +129,13 @@ class StreamingRequestHttpErrorTest inherits QUnit::Test {
     }
 
     #! Makes a call that must fail and checks its exception
-    private checkError(string err, string desc, code<nothing()> call, string label) {
+    /** @param err the error code
+        @param desc the description, which has no part of the URL or of the response
+        @param call the call
+        @param label the label of the assertions
+        @param arg the argument of the exception: it has nothing of the response except its status
+    */
+    private checkError(string err, string desc, code<nothing()> call, string label, *hash<auto> arg) {
         *hash<ExceptionInfo> ex;
         try {
             call();
@@ -138,7 +144,7 @@ class StreamingRequestHttpErrorTest inherits QUnit::Test {
         }
         assertEq(err, ex.err, label);
         assertEq(desc, ex.desc, label);
-        assertNothing(ex.arg, label);
+        assertEq(arg, ex.arg, label);
         assertEq(1, handler.count, label);
     }
 
@@ -172,13 +178,13 @@ class StreamingRequestHttpErrorTest inherits QUnit::Test {
                 foreach hash<auto> call in (calls.pairIterator()) {
                     setResponse(row.code, row.type, row.body);
                     checkError("A2A-HTTP-ERROR", sprintf("HTTP %d calling %y", row.code, call.key), call.value,
-                        sprintf("%s %y", version, row));
+                        sprintf("%s %y", version, row), {"status_code": row.code});
                     assertEq((), events);
                 }
                 # the calls that do not stream raise the same exception
                 setResponse(row.code, row.type, row.body);
                 checkError("A2A-HTTP-ERROR", sprintf("HTTP %d calling %y", row.code, "tasks/get"),
-                    sub () { client.getTask("t1"); }, sprintf("%s %y", version, row));
+                    sub () { client.getTask("t1"); }, sprintf("%s %y", version, row), {"status_code": row.code});
             }
 
             # a stream that is no error
@@ -294,7 +300,8 @@ class StreamingRequestHttpErrorTest inherits QUnit::Test {
             };
             foreach *string body in (NOTHING, Secret) {
                 setResponse(401, "text/plain", body);
-                checkError("A2A-HTTP-ERROR", "HTTP 401 calling \"tasks/resubscribe\"", call, version);
+                checkError("A2A-HTTP-ERROR", "HTTP 401 calling \"tasks/resubscribe\"", call, version,
+                    {"status_code": 401});
             }
             setResponse(200, SseType, "data: {\"a\":1}\n\n");
             call();

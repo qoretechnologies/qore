@@ -161,6 +161,40 @@ QoreListNode* probe_get_connect_targets(Datasource* ds, ExceptionSink* xsink) {
         return nullptr;
     }
     ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+    if (host == "alias-denied") {
+        // simulates a driver resolving an alias/DSN to a hidden internal address and port (qore#10174)
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("host", new QoreStringNode("203.0.113.42"), xsink);
+        h->setKeyValue("port", 1521, xsink);
+        rv->push(h.release(), xsink);
+        return rv.release();
+    }
+    if (host == "alias-unres") {
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("host", new QoreStringNode("secret-internal.invalid"), xsink);
+        h->setKeyValue("port", 1521, xsink);
+        rv->push(h.release(), xsink);
+        return rv.release();
+    }
+    if (host == "alias-badport") {
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("host", new QoreStringNode("secret-internal.corp"), xsink);
+        h->setKeyValue("port", 70000, xsink);
+        rv->push(h.release(), xsink);
+        return rv.release();
+    }
+    if (host == "alias-socket") {
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("socket", new QoreStringNode("/var/run/secret-db/.s.PGSQL.5432"), xsink);
+        rv->push(h.release(), xsink);
+        return rv.release();
+    }
+    if (host == "alias-abstract") {
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("socket", new QoreStringNode("@secret-abstract-sock"), xsink);
+        rv->push(h.release(), xsink);
+        return rv.release();
+    }
     if (host == "none") {
         return rv.release();
     }
@@ -197,7 +231,12 @@ QoreListNode* probe_get_connect_targets(Datasource* ds, ExceptionSink* xsink) {
 int probe_local_open(Datasource* ds, ExceptionSink* xsink) {
 #ifdef QORE_HAS_DBI_CHECK_CONNECT_PATH
     const char* db = ds->getDBName();
-    if (db && db[0] == '/' && qore_dbi_check_connect_path(ds, db, QSEC_READ, xsink)) {
+    if (db && !strcmp(db, "cfg-alias")) {
+        // simulates a driver checking a host config file resolved from an alias (qore#10174)
+        if (qore_dbi_check_connect_path(ds, "/etc/secret-oracle/tnsnames.ora", QSEC_READ, xsink)) {
+            return -1;
+        }
+    } else if (db && db[0] == '/' && qore_dbi_check_connect_path(ds, db, QSEC_READ, xsink)) {
         return -1;
     }
 #endif
@@ -211,7 +250,19 @@ int probe_pin_open(Datasource* ds, ExceptionSink* xsink) {
     std::string content;
 #ifdef QORE_HAS_DBI_PIN_CONNECT_PATH
     const char* db = ds->getDBName();
-    if (db && db[0] == '/') {
+    if (db && !strcmp(db, "pin-alias")) {
+        QoreDbiPinnedPath* pin = qore_dbi_pin_connect_path(ds, "/etc/secret-oracle/sqlnet.ora", QSEC_READ, xsink);
+        if (!pin) {
+            return -1;
+        }
+        qore_dbi_pinned_path_free(pin);
+    } else if (db && !strcmp(db, "pin-dir-alias")) {
+        QoreDbiPinnedPath* pin = qore_dbi_pin_connect_path(ds, "/etc/secret-oracle/", QSEC_READ, xsink);
+        if (!pin) {
+            return -1;
+        }
+        qore_dbi_pinned_path_free(pin);
+    } else if (db && db[0] == '/') {
         size_t len = strlen(db);
 #ifndef _Q_WINDOWS
         if (len > 7 && !strcmp(db + len - 7, ".dbireg")) {
@@ -329,7 +380,19 @@ int probe_pin_prior_open(Datasource* ds, ExceptionSink* xsink) {
     std::string content;
 #ifdef QORE_HAS_DBI_PIN_CONNECT_PATH
     const char* db = ds->getDBName();
-    if (db && db[0] == '/') {
+    if (db && !strcmp(db, "pin-alias")) {
+        QoreDbiPinnedPath* pin = qore_dbi_pin_connect_path(ds, "/etc/secret-oracle/sqlnet.ora", QSEC_READ, xsink);
+        if (!pin) {
+            return -1;
+        }
+        qore_dbi_pinned_path_free(pin);
+    } else if (db && !strcmp(db, "pin-dir-alias")) {
+        QoreDbiPinnedPath* pin = qore_dbi_pin_connect_path(ds, "/etc/secret-oracle/", QSEC_READ, xsink);
+        if (!pin) {
+            return -1;
+        }
+        qore_dbi_pinned_path_free(pin);
+    } else if (db && db[0] == '/') {
         ExceptionSink pin_xsink;
         pin_xsink.raiseException("DBIPINPROBE-PRIOR-ERROR", "an exception raised before the path is pinned");
         QoreDbiPinnedPath* pin = qore_dbi_pin_connect_path(ds, db, QSEC_READ, &pin_xsink);
@@ -386,6 +449,14 @@ QoreValue probe_select(Datasource* ds, const QoreString* sql, const QoreListNode
     }
     if (!strcmp(str->c_str(), "restricted_at_set")) {
         return conn->restricted_at_set < 0 ? QoreValue() : QoreValue(conn->restricted_at_set > 0);
+    }
+#endif
+#ifdef QORE_HAS_DBI_CHECK_RECONNECT
+    if (!strcmp(str->c_str(), "reconnect")) {
+        if (qore_dbi_check_reconnect(ds, xsink)) {
+            return QoreValue();
+        }
+        return true;
     }
 #endif
 #ifdef QORE_HAS_DBI_CHECK_CONNECT_ADDRESS
@@ -535,12 +606,35 @@ void probe_register(const char* name, q_dbi_open_t open, bool targets, int caps,
     DBI.registerDriver(name, methods, caps);
 }
 
+QoreValue f_msg_restricted(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef QORE_HAS_DBI_CONNECT_DENIED_MSG
+    return qore_dbi_msg_restricted();
+#else
+    return false;
+#endif
+}
+
+QoreValue f_raise_connect_denied(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef QORE_HAS_DBI_CONNECT_DENIED_MSG
+    const QoreStringNode* err = get_param_value(args, 0).get<const QoreStringNode>();
+    const QoreStringNode* rdesc = get_param_value(args, 1).get<const QoreStringNode>();
+    const QoreStringNode* fdesc = get_param_value(args, 2).get<const QoreStringNode>();
+    qore_dbi_raise_connect_denied(xsink, err->c_str(), rdesc->c_str(), fdesc->c_str());
+#endif
+    return QoreValue();
+}
+
 void dbitargetprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     ProbeNs.addBuiltinVariant(nullptr, "opens", f_opens, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "targetCalls", f_targetCalls, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "reset", f_reset, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "setFailOptions", f_set_fail_options, QCF_NO_FLAGS, QDOM_DEFAULT,
-        nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG);
+        nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "fail");
+    ProbeNs.addBuiltinVariant(nullptr, "msgRestricted", f_msg_restricted, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "raiseConnectDenied", f_raise_connect_denied, QCF_NO_FLAGS, QDOM_DEFAULT,
+        nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "err",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "restricted_desc",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "full_desc");
     probe_register("dbitargetprobe", probe_open, true, DBI_CAP_TRANSACTION_MANAGEMENT);
     // "dbitargetprobe" declaring its destination options (qore#8343)
     probe_register("dbitargetoptprobe", probe_open, true, DBI_CAP_TRANSACTION_MANAGEMENT, POM_DECLARED);

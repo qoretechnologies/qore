@@ -33,7 +33,7 @@
 %allow-weak-references
 
 %requires(reexport) DataProvider >= 3.67
-%requires RestSchemaValidator >= 2.14
+%requires RestSchemaValidator >= 2.22
 %requires(reexport) OpenApi3 >= 1.12
 %requires(reexport) RestClientIo >= 1.9
 %requires HttpClientIo >= 1.6
@@ -42,7 +42,7 @@
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.11";
     desc = "user module providing a data provider API for OpenAPI 3.0 / 3.1 schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -76,11 +76,9 @@ module OpenApi3DataProvider {
       - ex: <tt><b>pets/1/GET</b></tt>: a request for \c "/pets/1"
       - ex: <tt><b>pets/&#42;/GET</b></tt> or <tt><b>pets/{id}/GET</b></tt>: the request gives the value of the
         path parameter in its \c path field (ex: <tt>{"path": {"id": 1}}</tt>), or in the \c path_vars request
-        option; the value of the \c path field is serialized in the \c simple style (a list as its elements
-        separated by commas), or in the media type of a parameter with \c content, and every reserved character of
-        a value is escaped, so that it is one path segment; a parameter of the \c label or \c matrix style, or an
-        object value, raises \c INVALID-REQUEST there; a value in another style is given serialized in the
-        \c path_vars request option, and the request validation reads it in that style
+        option. The \c path field serializes scalars, arrays and objects in the declared \c simple, \c label or
+        \c matrix style, escaping each item before inserting delimiters. A parameter with \c content uses its media
+        type. A string in \c path_vars supplies the serialized value directly
         (see @ref openapi3_path_parameters)
 
     A request sends an \c Accept header with the media types of the operation's responses in order of preference
@@ -106,6 +104,22 @@ module OpenApi3DataProvider {
     - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"
 
     @section openapi3dataprovider_relnotes Release Notes
+
+    @subsection openapi3dataprovider_v1_11 OpenApi3DataProvider v1.11
+    - the \c path field of a request takes arrays and objects in the \c simple, \c label and \c matrix styles, and a
+      value that would give an empty path segment raises \c INVALID-REQUEST
+      (<a href="https://github.com/qoretechnologies/qore/issues/10355">issue 10355</a>)
+
+    @subsection openapi3dataprovider_v1_10 OpenApi3DataProvider v1.10
+    - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the
+      data providers of published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every
+      caller
+
+    @subsection openapi3dataprovider_v1_9 OpenApi3DataProvider v1.9
+    - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
+      @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()", skipping
+      clients the caller may not modify instead of raising \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection openapi3dataprovider_v1_8 OpenApi3DataProvider v1.8
     - a value given serialized in the \c path_vars request option is validated in the style of its path parameter (see

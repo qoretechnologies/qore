@@ -1110,6 +1110,12 @@ class DataBreakpointTest inherits QUnit::Test {
         assertTrue(boolean(select ev, $1.hits[0].new_value == final_value), sprintf("%y in %y", final_value, ev));
     }
 
+    #! writes a member of the object in the queue; the object is released when the thread has ended, at the latest
+    private static writeMember(Queue objs) {
+        object o = objs.get();
+        o.x = 5;
+    }
+
     noteGateTest() {
         if (!exists_function("dbg_arm_data_breakpoint_note_gate")) {
             testSkip("needs a debug build of the library");
@@ -1121,16 +1127,21 @@ class DataBreakpointTest inherits QUnit::Test {
 
         pgm.callFunction("new_go");
         d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "go", "path": ("x",)});
-        object o = pgm.getGlobalVariable("go");
+        # the object's class is a class of the debugged Program and has a destructor, which can only run while that
+        # Program exists: the object is given to the thread, and the thread ends before the Program is released
+        Queue objs();
+        on_exit objs.clear();
+        objs.push(pgm.getGlobalVariable("go"));
         call_function("dbg_arm_data_breakpoint_note_gate");
         on_error call_function("dbg_release_data_breakpoint_note_gate");
-        Queue written();
         # a thread of the test's Program, which no debugger debugs: it stops at the gate when the write has been
         # recorded, which is after the member is stored
-        background sub () {
-            o.x = 5;
-            written.push(gettid());
-        }();
+        int wtid = background writeMember(objs);
+        # the thread ends on every path out of the test
+        on_exit {
+            call_function("dbg_release_data_breakpoint_note_gate");
+            thread_join(wtid, 60000);
+        }
         assertTrue(call_function("dbg_wait_data_breakpoint_note_gate", 60000), "the write reached the gate");
         # a debugged thread takes the record and compares the member, which has its new value already
         pgm.callFunction("step");
@@ -1140,12 +1151,16 @@ class DataBreakpointTest inherits QUnit::Test {
         assertEq(5, ev[0].hits[0].new_value);
         assertTrue(ev[0].hits[0].foreign);
         call_function("dbg_release_data_breakpoint_note_gate");
-        int wtid = written.get(60000);
+        assertTrue(thread_join(wtid, 60000), "the writing thread has ended");
         assertEq(wtid, ev[0].hits[0].writer_tid);
         assertEq((), d.dataEvents());
         # the change is reported once
         pgm.callFunction("step");
         assertEq(1, d.foreignEvents().size());
+        # only the debugged Program still holds the object: it is destroyed when its variable is cleared
+        assertEq(0, pgm.getGlobalVariable("destroyed"));
+        pgm.callFunction("set_go");
+        assertEq(1, pgm.getGlobalVariable("destroyed"), "no other holder of the object is left");
     }
 
     #! A removal of the members of a watched object by a writer that cannot be stopped makes one record of the write for

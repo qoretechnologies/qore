@@ -1554,13 +1554,12 @@ bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const AbstractQ
     if (callee_ir->param_take_over) {
         return true;
     }
-    // the IR of the AOT compiler does not set QoreIRFunction::param_take_over: it is computed once for the callee
-    int8_t state = callee_ir->take_over_params_state.load(std::memory_order_acquire);
-    if (!state) {
-        state = qore_ir_collect_take_over_params(*callee_ir, nullptr) ? 2 : 1;
-        callee_ir->take_over_params_state.store(state, std::memory_order_release);
-    }
-    return state == 2;
+    // IR made from an AOT image does not set QoreIRFunction::param_take_over.  The answer was stored before the IR was
+    // published: the body is not read here, as the callee can be a function of another Program, which this code does
+    // not hold
+    const int8_t state = callee_ir->take_over_params_state.load(std::memory_order_acquire);
+    assert(state);
+    return state != 1;
 }
 
 //! Returns true if a parameter of a container type takes an argument of another container type of its kind, because
@@ -7801,6 +7800,14 @@ void QoreIRToLLVM::retireHandlerIRLocals(llvm::Module& module) {
     materialized_handler_locals.clear();
 }
 
+void QoreIRToLLVM::accountForOmittedHandlerCheck() {
+    // Without handlers there are no locals to publish or retire. Allow for the count, compare and branch,
+    // the call and branch back, saving and restoring the body location, and the hand-over count and PHI.
+    // A held return can instead need a variable number of slots (finalizeHandlerReturnHoldSites()).
+    size_reductions.catch_saved_max = handler_return_hold ? std::numeric_limits<size_t>::max()
+        : SizeReductions::addBound(size_reductions.catch_saved_max, 16);
+}
+
 llvm::BasicBlock* QoreIRToLLVM::beginPendingHandlerRun(llvm::Module& module, llvm::Value* saved_count) {
     llvm::Function* llvm_func = builder->GetInsertBlock()->getParent();
     auto count_fn = module.getOrInsertFunction("qore_rt_get_on_block_exit_count",
@@ -7811,7 +7818,13 @@ llvm::BasicBlock* QoreIRToLLVM::beginPendingHandlerRun(llvm::Module& module, llv
     llvm::BasicBlock* run_bb = llvm::BasicBlock::Create(ctx, "obe.pending", llvm_func);
     llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "obe.done", llvm_func);
     // a handler is pending only on the exits that an exception, a thread_exit or a return from a handler takes
-    builder->CreateCondBr(pending, run_bb, done_bb, llvm::MDBuilder(ctx).createBranchWeights(1, 1 << 20));
+    auto* check = builder->CreateCondBr(pending, run_bb, done_bb, llvm::MDBuilder(ctx).createBranchWeights(1, 1 << 20));
+    if (size_reference_mode && !obe_saved_count) {
+        // Count the original instructions in the budget, but keep the extra run block and the split at
+        // done_bb out of the big-function threshold, just like a reference-only coercion check (#8143).
+        ref_only_exception_checks.emplace_back(check);
+        ref_only_check_blocks.emplace_back(run_bb);
+    }
     builder->SetInsertPoint(run_bb);
     return done_bb;
 }
@@ -12122,26 +12135,95 @@ void QoreIRToLLVM::emitExceptionExitCatchUnwind(llvm::Module& module) {
     builder->CreateCall(helper, {target, xsink_arg});
 }
 
+// Keep the cold catch stack bookkeeping in two local functions per module (#6392). Use the existing runtime
+// entry points so that a qmod needs no new symbols. The saved depth stays in memory across a nonlocal exit
+// (keepCatchFrameSlotsInMemory() can only mark accesses in the caller).
 void QoreIRToLLVM::emitCatchScopeEnter(llvm::Module& module) {
     if (!catch_scope_count) {
         return;
     }
-
-    // CatchException is already an exceptional/cold path, so obtaining the
-    // current depth here is cheaper than burdening every normal invocation.
-    // Preserve the first depth until all scopes entered by this frame balance.
-    llvm::Value* count = builder->CreateLoad(i64_type, catch_scope_count);
-    auto depth_fn = module.getOrInsertFunction("qore_rt_catch_depth",
+    if (size_reference_mode) {
+        // Count the original per-site save of the first catch depth for the JIT budget (#6392).
+        auto* count = builder->CreateLoad(i64_type, catch_scope_count);
+        auto depth_fn = module.getOrInsertFunction("qore_rt_catch_depth",
             llvm::FunctionType::get(i64_type, {}, false));
-    llvm::Value* current_depth = builder->CreateCall(depth_fn, {});
-    llvm::Value* saved_depth = builder->CreateLoad(i64_type,
-            llvm::cast<llvm::AllocaInst>(catch_depth_saved));
-    llvm::Value* first_scope = builder->CreateICmpEQ(count,
-            llvm::ConstantInt::get(i64_type, 0));
-    builder->CreateStore(builder->CreateSelect(first_scope, current_depth,
-            saved_depth), catch_depth_saved);
-    builder->CreateStore(builder->CreateAdd(count,
-            llvm::ConstantInt::get(i64_type, 1)), catch_scope_count);
+        auto* current = builder->CreateCall(depth_fn, {});
+        auto* saved = builder->CreateLoad(i64_type, catch_depth_saved);
+        builder->CreateStore(builder->CreateSelect(builder->CreateIsNull(count), current, saved), catch_depth_saved);
+        builder->CreateStore(builder->CreateAdd(count, builder->getInt64(1)), catch_scope_count);
+        return;
+    }
+    // Eight instructions inline in place of one call.
+    size_reductions.catch_saved_max = SizeReductions::addBound(size_reductions.catch_saved_max, 7);
+    auto* enter = module.getFunction("qore.catch.enter");
+    if (!enter) {
+        enter = llvm::Function::Create(llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false),
+            llvm::GlobalValue::InternalLinkage, "qore.catch.enter", module);
+        enter->setUWTableKind(llvm::UWTableKind::Default);
+        enter->addFnAttr(llvm::Attribute::NoInline);
+        llvm::IRBuilder<> b(llvm::BasicBlock::Create(ctx, "entry", enter));
+        auto* first = llvm::BasicBlock::Create(ctx, "first", enter);
+        auto* push = llvm::BasicBlock::Create(ctx, "push", enter);
+        auto* active = b.CreateLoad(i64_type, enter->getArg(1));
+        b.CreateCondBr(b.CreateIsNull(active), first, push);
+        b.SetInsertPoint(first);
+        auto depth = module.getOrInsertFunction("qore_rt_catch_depth",
+            llvm::FunctionType::get(i64_type, {}, false));
+        b.CreateStore(b.CreateCall(depth, {}), enter->getArg(0), true);
+        b.CreateBr(push);
+        b.SetInsertPoint(push);
+        b.CreateStore(b.CreateAdd(active, b.getInt64(1)), enter->getArg(1));
+        b.CreateRetVoid();
+    }
+    builder->CreateCall(enter, {catch_depth_saved, catch_scope_count});
+}
+
+// A landing pad or exception anchor may run before this frame has entered a catch, or after it has left
+// all catches above the requested depth. Unwinding then would delete a caller's exception before its rethrow.
+static llvm::Function* qore_llvm_catch_unwind_to(llvm::Module& module) {
+    if (auto* existing = module.getFunction("qore.catch.unwind.to")) {
+        return existing;
+    }
+    auto& ctx = module.getContext();
+    auto* ptr = llvm::PointerType::getUnqual(ctx);
+    auto* i64 = llvm::Type::getInt64Ty(ctx);
+    auto* type = llvm::FunctionType::get(llvm::Type::getVoidTy(ctx), {ptr, ptr, i64, ptr}, false);
+    auto* fn = llvm::Function::Create(type, llvm::GlobalValue::InternalLinkage, "qore.catch.unwind.to", module);
+    fn->setUWTableKind(llvm::UWTableKind::Default);
+    fn->addFnAttr(llvm::Attribute::NoInline);
+    llvm::IRBuilder<> b(llvm::BasicBlock::Create(ctx, "entry", fn));
+    auto* unwind = llvm::BasicBlock::Create(ctx, "unwind", fn);
+    auto* done = llvm::BasicBlock::Create(ctx, "done", fn);
+    auto* active = b.CreateLoad(i64, fn->getArg(1));
+    auto* depth = fn->getArg(2);
+    b.CreateCondBr(b.CreateICmpUGT(active, depth), unwind, done);
+    b.SetInsertPoint(unwind);
+    auto* base = b.CreateLoad(i64, fn->getArg(0), true);
+    auto helper = module.getOrInsertFunction("qore_rt_catch_unwind",
+        llvm::FunctionType::get(llvm::Type::getVoidTy(ctx), {i64, ptr}, false));
+    b.CreateCall(helper, {b.CreateAdd(base, depth), fn->getArg(3)});
+    b.CreateStore(depth, fn->getArg(1));
+    b.CreateBr(done);
+    b.SetInsertPoint(done);
+    b.CreateRetVoid();
+    return fn;
+}
+
+void QoreIRToLLVM::emitCatchUnwindTo(llvm::Module& module, llvm::Value* depth) {
+    if (size_reference_mode) {
+        auto* base = builder->CreateLoad(i64_type, catch_depth_saved);
+        auto* active = builder->CreateLoad(i64_type, catch_scope_count);
+        auto* left = builder->CreateICmpUGT(active, depth);
+        auto* target = builder->CreateSelect(left, builder->CreateAdd(base, depth), builder->getInt64(UINT64_MAX));
+        auto unwind = module.getOrInsertFunction("qore_rt_catch_unwind",
+            llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+        builder->CreateCall(unwind, {target, xsink_arg});
+        builder->CreateStore(builder->CreateSelect(left, depth, active), catch_scope_count);
+        return;
+    }
+    // Eight instructions inline in place of one call.
+    size_reductions.catch_saved_max = SizeReductions::addBound(size_reductions.catch_saved_max, 7);
+    builder->CreateCall(qore_llvm_catch_unwind_to(module), {catch_depth_saved, catch_scope_count, depth, xsink_arg});
 }
 
 void QoreIRToLLVM::emitCatchScopeExit(unsigned count) {
@@ -36585,6 +36667,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             const auto* lp_inst = static_cast<const QoreIRLandingPadInstruction*>(inst);
             if (lp_inst->try_scope_id != 0) {
                 auto it = scope_obe_counts.find(lp_inst->try_scope_id);
+                if (!obe_saved_count && !size_reference_mode) {
+                    accountForOmittedHandlerCheck();
+                }
                 if (it != scope_obe_counts.end()) {
                     llvm::Value* saved_count = it->second;
                     // the blocks left by the exception have usually run their handlers already; the handlers run
@@ -36599,14 +36684,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         qore_ir_landing_pad_catch_returns(*current_ir_func, inst)), true);
                     retireHandlerIRLocals(module);
                     endPendingHandlerRun(done_bb);
-                    // On-block-exit handlers execute through the AST path and can modify any local variable on the
-                    // thread-local stack.  The local caches are invalidated on both paths: the instruction that
-                    // raised the exception can have left the cache of a local it assigns through the runtime empty
-                    // (a member assignment of an object whose memberNotification() throws takes the local's cached
-                    // value and stores the result in the runtime variable), so the catch block must reload it
-                    // (examples/test/qore/misc/member-notification); invalidating costs only an increment
-                    reloadAllLocalsFromRuntime(module, llvm_func);
                 }
+                // Even without handlers, the instruction that raised the exception may have left the cache of a
+                // local empty (a member assignment whose memberNotification() throws takes the cached value and
+                // stores the result in the runtime variable, see examples/test/qore/misc/member-notification).
+                reloadAllLocalsFromRuntime(module, llvm_func);
                 // the catch blocks opened in the try block that the exception left (a call in a catch block raised
                 // it, or a thread_exit) are left, after their handlers ran, as the AST interpreter leaves them: the
                 // code after the try statement and the handlers of the enclosing blocks see the exception that the
@@ -36616,15 +36698,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     auto unwind_fn = module.getOrInsertFunction("qore_rt_catch_unwind",
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
                     if (catch_scope_count) {
-                        // the frame's catch scopes are counted from the depth of the catch stack at its first one
-                        llvm::Value* base = builder->CreateLoad(i64_type, catch_depth_saved);
-                        llvm::Value* active = builder->CreateLoad(i64_type, catch_scope_count);
-                        llvm::Value* left = builder->CreateICmpUGT(active, cc->second);
-                        // without a catch scope opened in the try block, the base is not set: nothing is left
-                        llvm::Value* target = builder->CreateSelect(left, builder->CreateAdd(base, cc->second),
-                            llvm::ConstantInt::get(i64_type, UINT64_MAX));
-                        builder->CreateCall(unwind_fn, {target, xsink_arg});
-                        builder->CreateStore(builder->CreateSelect(left, cc->second, active), catch_scope_count);
+                        emitCatchUnwindTo(module, cc->second);
                     } else {
                         builder->CreateCall(unwind_fn, {cc->second, xsink_arg});
                     }
@@ -36703,19 +36777,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
                     llvm::Value* depth = llvm::ConstantInt::get(i64_type, ci->second);
                     if (catch_scope_count) {
-                        // the frame's catch scopes are counted from the depth of the catch stack at its first one;
-                        // only the scopes that the frame opened above the depth of the cleanup are closed: an
-                        // exception anchor's cleanup (emitCatchLeave()) is also reached by an exception raised before
-                        // the frame opened a catch scope (or after it closed them), when the base is not set or no
-                        // scope of the frame is open above the depth, and unwinding there would close the catch
-                        // scopes of the callers and delete their exceptions, which a rethrow in them then needs
-                        llvm::Value* base = builder->CreateLoad(i64_type, catch_depth_saved);
-                        llvm::Value* active = builder->CreateLoad(i64_type, catch_scope_count);
-                        llvm::Value* left = builder->CreateICmpUGT(active, depth);
-                        llvm::Value* target = builder->CreateSelect(left, builder->CreateAdd(base, depth),
-                            llvm::ConstantInt::get(i64_type, UINT64_MAX));
-                        builder->CreateCall(unwind_fn, {target, xsink_arg});
-                        builder->CreateStore(builder->CreateSelect(left, depth, active), catch_scope_count);
+                        emitCatchUnwindTo(module, depth);
                     } else {
                         builder->CreateCall(unwind_fn, {builder->CreateAdd(catch_depth_saved, depth), xsink_arg});
                     }
@@ -51524,11 +51586,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         // === Scope enter/exit for on_exit handler management ===
         case QoreIROpcode::ScopeEnter: {
             const auto* sinst = static_cast<const QoreIRScopeEnterInstruction*>(inst);
-            // Save the current on_block_exit handler count for this scope
-            auto obe_count_fn = module.getOrInsertFunction("qore_rt_get_on_block_exit_count",
+            // A function that cannot register a handler needs no per-try handler stack checks either (#6392).
+            // Its catch stack and exception checks are independent of handler registration.
+            if (obe_saved_count || size_reference_mode) {
+                auto obe_count_fn = module.getOrInsertFunction("qore_rt_get_on_block_exit_count",
                     llvm::FunctionType::get(i64_type, {}, false));
-            llvm::Value* count = builder->CreateCall(obe_count_fn, {});
-            scope_obe_counts[sinst->scope_id] = count;
+                scope_obe_counts[sinst->scope_id] = builder->CreateCall(obe_count_fn, {});
+            } else {
+                // A call to get the handler count.
+                size_reductions.catch_saved_max = SizeReductions::addBound(size_reductions.catch_saved_max, 1);
+            }
             // the catch scopes of the frame open at the start of the scope (#5969)
             if (catch_scope_count) {
                 scope_catch_counts[sinst->scope_id] = builder->CreateLoad(i64_type, catch_scope_count,
@@ -51549,6 +51616,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             const auto* sinst = static_cast<const QoreIRScopeExitInstruction*>(inst);
             // Execute on_block_exit handlers registered since the matching ScopeEnter
             auto it = scope_obe_counts.find(sinst->scope_id);
+            if (!obe_saved_count && !size_reference_mode) {
+                accountForOmittedHandlerCheck();
+            }
             if (it != scope_obe_counts.end() && sinst->trim) {
                 // The scope stays open: drop the handlers registered after its first keep_handlers ones without
                 // running them (they are lowered inline), and record that one of them runs; see
@@ -51645,13 +51715,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         phi->addIncoming(handed, run_end_bb);
                         values[inst->result.id] = phi;
                     }
-                    // On-block-exit handlers execute user code and can modify any local variable on the
-                    // thread-local stack.  The local caches are invalidated on both paths, as at a landing pad: this
-                    // exit is on an exception path, where the cache of a local can have been left empty by the
-                    // instruction that raised the exception (see the LandingPad case)
-                    reloadAllLocalsFromRuntime(module, llvm_func);
-                    emitExceptionCheck(module, llvm_func, inst);
                 }
+            }
+            if (!sinst->trim && !sinst->inline_lowered && (!obe_saved_count || it != scope_obe_counts.end())) {
+                // A scope exit on an exception path needs the reload even without handlers (see LandingPad).
+                reloadAllLocalsFromRuntime(module, llvm_func);
+                emitExceptionCheck(module, llvm_func, inst);
             }
             // a ScopeExit has a result only if it is one past the inline cap outside the cleanups of a return
             // statement: whether its handlers handed a value over (#6552); false if it ran no handler

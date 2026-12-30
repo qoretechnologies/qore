@@ -1,6 +1,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
-/** HttpCallWithMethodRequestDataType.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
+/* HttpCallWithMethodRequestDataType.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -48,6 +48,7 @@ public class HttpClientCallWithMethodRequestDataType inherits HashDataType {
                 "display_name": "HTTP headers",
                 "type": AutoHashOrNothingType,
                 "desc": "Any headers to include in the request",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
         };
     }

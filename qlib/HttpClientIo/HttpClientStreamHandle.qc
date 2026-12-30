@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file HttpClientStreamHandle.qc Abstract base for HTTP client stream handles
 
-/** HttpClientStreamHandle.qc Copyright 2026 Qore Technologies, s.r.o.
+/* HttpClientStreamHandle.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -2203,8 +2203,9 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
 
     #! Cancels the request
     /** @note Safe to call from any thread, including a poll operation's \c continuePoll()
-        running on an async I/O controller worker.  The protocol-level reset is only queued
-        off the I/O thread; the controller's next cycle writes it to the wire.
+        running on an async I/O controller worker.  Off the I/O thread the protocol-level reset is queued for it,
+        and the controller's next cycle writes it to the wire; with HTTP/3 the call also waits until the I/O thread
+        has taken the reset, unless the calling thread runs a \c continuePoll() for the controller.
 
         A cancellation of the calling thread does not stop this method: it is often called when an exception, such as
         \c THREAD-CANCELLED, ends the use of the stream, and the peer must get the reset then as well (qore#9738)
@@ -2967,6 +2968,23 @@ while (exists (auto item = q.get())) {
     */
     int getLastDataUs() {
         return 0;
+    }
+
+    #! Returns @ref True if the stream had no data to read for the idle period (qore#10349)
+    /** Data that has arrived and was not read yet, because the I/O thread of the connection is late, does not count as
+        idle time: if this can only be told after one more read, the method requests that in the I/O thread of the
+        connection and returns @ref False; call it again after a short time.  Does not wait.
+
+        The base class goes by the time of @ref getLastDataUs() alone.
+
+        @param since_us the monotonic time in microseconds of the last activity known to the caller (same clock as
+        @ref Qore::clock_get_monotonic_us()); a later time of the last data of the stream takes its place
+        @param idle_us the idle period in microseconds
+
+        @since HttpClientIo 1.44
+    */
+    bool isIdle(int since_us, int idle_us) {
+        return clock_get_monotonic_us() - max(since_us, getLastDataUs()) >= idle_us;
     }
 
     #! Send a QUIC DATAGRAM frame on this stream's datagram channel (RFC 9221/9297)

@@ -148,7 +148,11 @@ class LateShipmentAgentExampleTest inherits QUnit::Test {
         }
         assertEq(calls.size(), rv.results.size());
         return rv;
+%else
+        return {};
 %endif
+%else
+        return {};
 %endif
     }
 

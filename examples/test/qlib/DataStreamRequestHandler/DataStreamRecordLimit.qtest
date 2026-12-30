@@ -257,7 +257,7 @@ public class DataStreamRecordLimitTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             # the server can answer and end the request before it has all of it
         }
-        string body = "";
+        binary body = binary();
         while (True) {
             auto data = stream.readData(Guard);
             if (!exists data) {
@@ -265,16 +265,21 @@ public class DataStreamRecordLimitTest inherits QUnit::Test {
             }
             if (data.typeCode() == NT_HASH) {
                 if (exists data.data) {
-                    body += data.data.typeCode() == NT_BINARY ? data.data.toString("utf8") : data.data;
+                    body += data.data.typeCode() == NT_BINARY ? data.data : binary(data.data);
                 }
                 if (data.end_stream || data.error) {
                     break;
                 }
             } else {
-                body += data.typeCode() == NT_BINARY ? data.toString("utf8") : data;
+                body += data.typeCode() == NT_BINARY ? data : binary(data);
             }
         }
-        return {"code": stream.getResponse().status_code, "body": body};
+        # A Connect frame header contains a binary length, which is not UTF-8.
+        if (connect && body.size() >= 5 && body[0] == CONNECT_FLAG_END_STREAM) {
+            assertEq(body.size(), connect_next_frame_size(body));
+            return {"code": stream.getResponse().status_code, "body": connect_get_end_error(body.substr(5))};
+        }
+        return {"code": stream.getResponse().status_code, "body": body.toString("utf8")};
     }
 
     private limitTest(string version, string received, bool connect) {
@@ -297,13 +302,13 @@ public class DataStreamRecordLimitTest inherits QUnit::Test {
             assertChecked(3, "yaml", label);
 
             r = upload(mgr, url, connect, encoding, (good, large));
-            assertEq(413, r.code, label + ": a record that is too large");
+            assertEq(connect ? 200 : 413, r.code, label + ": a record that is too large");
             assertRegex("DATASTREAM-RECORD-SIZE-ERROR", r.body, label);
             assertRegex("maximum of 10000 bytes", r.body, label);
             assertTrue(events.get(Guard).size() <= 1, label + ": the handler does not get it");
 
             r = upload(mgr, url, connect, encoding, (make_yaml({"a": "refused"}),));
-            assertEq(connect ? 500 : 409, r.code, label + ": a record that is not accepted");
+            assertEq(connect ? 200 : 409, r.code, label + ": a record that is not accepted");
             assertRegex("TEST-REFUSED", r.body, label);
             assertEq((), events.get(Guard), label);
             LimitedStream::checked.clear();
@@ -312,7 +317,7 @@ public class DataStreamRecordLimitTest inherits QUnit::Test {
             foreach hash<auto> i in (({"text": "check raises", "err": "raised by checkRecord\\(\\)"},
                     {"text": "handler raises", "err": "YAML-PARSER-ERROR"})) {
                 r = upload(mgr, url, connect, encoding, (good, make_yaml(i.text)));
-                assertEq(connect ? 500 : 409, r.code, label + ": " + i.text);
+                assertEq(connect ? 200 : 409, r.code, label + ": " + i.text);
                 assertRegex(i.err, r.body, label + ": " + i.text);
                 assertTrue(events.get(Guard).size() <= 1, label + ": " + i.text);
             }
@@ -321,7 +326,7 @@ public class DataStreamRecordLimitTest inherits QUnit::Test {
                 # alone, and after a record that can be read
                 foreach list<string> records in (((i.value.text,), (good, i.value.text))) {
                     r = upload(mgr, url, connect, encoding, records);
-                    assertEq(400, r.code, sprintf("%s: %s: record %d", label, i.key, records.size()));
+                    assertEq(connect ? 200 : 400, r.code, sprintf("%s: %s: record %d", label, i.key, records.size()));
                     assertRegex(i.value.err, r.body, label + ": " + i.key);
                     assertTrue(events.get(Guard).size() < records.size(), label + ": the handler does not get it");
                 }
@@ -331,7 +336,7 @@ public class DataStreamRecordLimitTest inherits QUnit::Test {
 
         # records that are said to be compressed, but are not
         hash<auto> r = upload(mgr, url, connect, "gzip", (good,), "up", True);
-        assertEq(400, r.code, "not compressed");
+        assertEq(connect ? 200 : 400, r.code, "not compressed");
         assertEq((), events.get(Guard), "not compressed");
         LimitedStream::checked.clear();
 %ifndef NoJson
@@ -529,7 +534,7 @@ public class DataStreamRecordLimitTest inherits QUnit::Test {
                     if (i.limit) {
                         r = upload(mgr, target, connect, encoding, (make_yaml(strmul("x", size - extra + 1)),),
                             "default");
-                        assertEq(413, r.code, label + ": one byte more");
+                        assertEq(connect ? 200 : 413, r.code, label + ": one byte more");
                         assertRegex("maximum of " + i.limit + " bytes", r.body, label);
                         assertEq((), events.get(Guard), label);
                     }

@@ -35,6 +35,18 @@
           "source": "Read/write timeout in milliseconds",
           "message": "Lese-/Schreib-Zeitlimit in Millisekunden"
         },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.desc": {
+          "source": "Maximum size in bytes of a Memcached response body (and cumulative multi-get/stats total); 0 disables the limit",
+          "message": "Maximale Größe des Antworttexts von Memcached in Bytes (und der Gesamtsumme bei multi-get/stats); 0 hebt die Begrenzung auf"
+        },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
+          "source": "Maximum response size",
+          "message": "Maximale Antwortgröße"
+        },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
+          "source": "Maximum response body size in bytes (0 = no limit)",
+          "message": "Maximale Größe des Antworttexts in Bytes (0 = keine Begrenzung)"
+        },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.short_desc": {
           "source": "Connection to a memcached server",
           "message": "Verbindung zu einem Memcached-Server"

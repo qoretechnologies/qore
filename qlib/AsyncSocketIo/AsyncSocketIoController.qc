@@ -314,10 +314,17 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         to deliver a completion (a lost-completion bug), the caller is still
         freed instead of blocking forever.  When the safety timeout fires the
         (possibly orphaned) operation is canceled and @ref False is returned.
+        @param started called once in the calling thread, after the wait's operation was submitted and before the
+        thread waits, with code that ends the wait; an exception raised by \a started cancels the operation and is
+        raised to the caller; it must not wait, as the wait's time limit runs already. Any thread can call the code
+        that it is given, any number of times, also before the thread waits; the wait then returns @ref False at once,
+        unless the notifier was signaled. A call after the wait has no effect. The end of the wait's operation needs a
+        callback worker of the controller, so a callback that waits for the calling thread ends the wait in this way
+        first (since AsyncSocketIo 3.7)
 
         @return @ref True if the notifier was signaled within the timeout, @ref False
         if the wait timed out (either the controller's \a to timeout or, when
-        given, the explicit \a queue_safety_timeout)
+        given, the explicit \a queue_safety_timeout) or was ended by the code given to \a started
 
         @throw ASYNC-IO-ERROR the calling thread runs the
         @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" method of a poll operation of the
@@ -326,7 +333,8 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         controller runs one such method at a time, so the wait could not end before its time limit; the operation
         returns a poll request for the notifier instead of waiting for it
     */
-    bool waitForNotifier(EventNotifier notifier, timeout to = 30s, *timeout queue_safety_timeout) {
+    bool waitForNotifier(EventNotifier notifier, timeout to = 30s, *timeout queue_safety_timeout,
+            *code<nothing(code<nothing()>)> started) {
         # the wait's operation is written in Qore, and the controller runs the continuePoll() methods of such operations
         # one at a time: a wait in one of them would hold every operation of the controller until its limit (qore#9096)
         if (Qore::AsyncIoController::onGlobalIoExecutionPath()) {
@@ -346,6 +354,15 @@ public class AsyncSocketIoController inherits LoggerWrapper {
             "owner": owner,
             "to": to,
         });
+        # True once the code given to started() was called
+        bool ended = False;
+        if (started) {
+            on_error cancelByOwner(owner);
+            started(sub () {
+                ended = True;
+                q.push(<SocketPollResultInfo>{});
+            });
+        }
         # Pull the completion result (the controller pushes it on goal-reached,
         # timeout, cancellation, or error).  By default use Queue::get() with no
         # timeout — the controller is the authority on timing; an additional
@@ -378,6 +395,10 @@ public class AsyncSocketIoController inherits LoggerWrapper {
             }
         } else {
             q.get();
+        }
+        if (ended && !op.goalReached()) {
+            cancelByOwner(owner);
+            return False;
         }
 %ifdef HAVE_LIBRARY_DEBUGGING
         if (to >= 0ms) {
@@ -503,6 +524,19 @@ public class AsyncSocketIoController inherits LoggerWrapper {
     */
     flushCallbacks() {
         Qore::AsyncIoController::flushCallbacks();
+    }
+
+    #! Waits for the callbacks of the host, and for those of sandboxed code with one of the given owners
+    /** For the end of an object of the host: a callback of a sandbox that has nothing to do with the object and can
+        take any time is not waited for; see
+        @ref Qore::AsyncIoController::flushHostCallbacks() "AsyncIoController::flushHostCallbacks()"
+
+        @param owners the owner identifiers of the operations and timers of the object
+
+        @since %AsyncSocketIo 3.11
+    */
+    flushHostCallbacks(*softlist<string> owners) {
+        Qore::AsyncIoController::flushHostCallbacks(owners: owners);
     }
 
     #! Waits for in-flight callbacks tagged with @a owner to drain

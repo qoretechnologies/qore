@@ -452,6 +452,34 @@ This means external modules get QM metadata automatically just by using the exis
 The `qore-extract-qm-metadata` script (installed to `$PREFIX/bin/`) performs the
 actual extraction using `QoreApiMetadata::fromSourceFile()`.
 
+### Documentation Comments in QM/QC Sources
+
+`AstMetadataExtractor::findDocComment()` associates a comment with a declaration, for namespaces, for all types and for
+their methods, members, class constants, fields and enum values. It takes the comments and their positions from
+`AstTree::getComments()`, and not the `docComment` of the astparser symbols, which ends at a blank line and contains a
+comment at the end of the previous line. The rules are those of `qdx`
+(`Qdx::AstProcessor::getDocCommentsBeforeLine()`), so that the metadata and the generated documentation have the same
+text:
+
+- all `#!` and `/** */` comments before the declaration count, also with blank lines, `#` comments and parse
+  directives between them;
+- code or a plain block comment ends the search, so a comment describes one declaration, and a comment at the end of a
+  line of code (`#!<`) is not used;
+- only the first declaration on a line gets the comment above the line;
+- unlike `qdx`, comments about another subject (`@file`, `@mainpage`, `@name`, `@{` and similar) and `@cond` markers
+  are not part of a description, and a block comment directly before a declaration on its line is.
+
+A comment above a namespace is the description of the namespace, never of the first declaration in it; put the comment
+of a class directly above the class. With several openings under one comment, the outermost namespace has it, and the
+comment of `namespace P::Q {` describes `Q`. The different texts of a namespace that is declared more than once, in one
+file or in several, are joined in the order of the declarations, as Doxygen also uses all of them. Texts are compared as
+a whole, so a paragraph that is in two different texts stays in both; `AstFilesExtractor` keeps the texts for the files
+that `fromRuntimeWithDocs()` merges. The namespace tree contains all enclosing namespaces of a namespace, whether they
+have descriptions and declarations of their own or not.
+
+`source_line` is zero-based for functions and methods. `SymbolMerger` sets it on a method from reflection only when the
+method has one variant in the source.
+
 ### QLS Discovery
 
 `QppDocIndex::buildFromDirectory()` recursively scans the metadata directory and

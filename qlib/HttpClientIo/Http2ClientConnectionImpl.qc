@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file Http2ClientConnectionImpl.qc HTTP/2 client connection implementation
 
-/** Http2ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
+/* Http2ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -377,6 +377,15 @@ public class Http2ClientConnection inherits HttpClientConnection {
         poll_op.registerStreamListener(stream_id, listener);
     }
 
+    #! Removes the listener of a stream; see @ref HttpClientConnectionView::removeStreamListener()
+    /** @param stream_id the HTTP/2 stream ID
+
+        @since HttpClientIo 1.47
+    */
+    removeStreamListener(int stream_id) {
+        poll_op.removeStreamListener(stream_id);
+    }
+
     #! Records on the stream's frame state that the application sends its WebSocket close frame itself
     /** See
         @ref Qore::Http2ClientPollOperationBase::markFrameStateCloseSent() "Http2ClientPollOperationBase::markFrameStateCloseSent()"
@@ -422,6 +431,27 @@ public class Http2ClientConnection inherits HttpClientConnection {
     #! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on a stream, or 0
     int getStreamLastDataUs(int stream_id) {
         return poll_op.getStreamLastDataUs(stream_id);
+    }
+
+    #! Returns @ref True if a stream had no data to read for the idle period
+    /** @see HttpClientStreamHandle::isIdle()
+    */
+    bool isStreamIdle(int stream_id, int since_us, int idle_us) {
+        *bool rv = poll_op.isStreamIdle(stream_id, since_us, idle_us);
+        if (exists rv) {
+            return rv;
+        }
+        *AsyncSocketIoController ctl;
+        {
+            AutoLock al(lock);
+            ctl = controller_ref;
+        }
+        # without a controller, nothing reads the connection's data
+        if (!ctl) {
+            return True;
+        }
+        ctl.wakeSocket(sock: getSocketIntern());
+        return False;
     }
 
     #! Submits a request with streaming support (HTTP/2-specific)

@@ -89,6 +89,44 @@ class GrpcEchoHandler inherits Connect::ConnectHandler {
             }, new Connect::JsonConnectCodec(), NOTHING, give_handler ? self : NOTHING);
     }
 }
+
+# Exact subclass pattern documented in Connect.qm (@section connect_grpc_interop)
+class DualConnectGrpcHandler inherits Connect::ConnectHandler {
+    private {
+        Connect::AbstractConnectCodec grpc_codec;
+    }
+
+    constructor(Connect::AbstractConnectCodec grpc_codec) : Connect::ConnectHandler() {
+        self.grpc_codec = grpc_codec;
+        addCodec(grpc_codec);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s,
+            hash<auto> cx, hash<auto> hdr, *data body) {
+        bool is_grpc = Connect::GrpcDetection::isGrpcRequest(hdr);
+        bool is_grpc_web = Connect::GrpcDetection::isGrpcWebRequest(hdr);
+        if (hdr.method == "POST" && (is_grpc || is_grpc_web)) {
+            string path = (hdr.path ?? "").split("?")[0];
+            if (path[0] == "/") {
+                path = path.substr(1);
+            }
+            *hash<Connect::ConnectServerMethodInfo> mi = getMethodRegistry(){path};
+            if (!mi) {
+                return <HttpResponseInfo>{
+                    "code": 404,
+                    "body": sprintf("unknown method: %s", path),
+                    "hdr": {"Content-Type": "text/plain"},
+                };
+            }
+            return is_grpc_web
+                ? Connect::GrpcProtocolAdapter::handleGrpcWebRequest(
+                    s, cx, hdr, body, mi, grpc_codec, NOTHING, self)
+                : Connect::GrpcProtocolAdapter::handleGrpcRequest(
+                    s, cx, hdr, body, mi, grpc_codec, NOTHING, self);
+        }
+        return Connect::ConnectHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
 %endif
 
 class ConnectGrpcTest inherits QUnit::Test {
@@ -115,6 +153,8 @@ class ConnectGrpcTest inherits QUnit::Test {
             \testGrpcFramingValidation());
         addTestCase("a gRPC response that the client does not take is bounded by the minimum send rate (qore#7280)",
             \testGrpcSendMinRate());
+        addTestCase("documented DualConnectGrpcHandler subclass example (qore#9893)",
+            \testDualConnectGrpcHandlerExample());
         set_return_value(main());
     }
 
@@ -234,15 +274,15 @@ class ConnectGrpcTest inherits QUnit::Test {
     }
 
     testGrpcErrorCodeMapping() {
-        # Verify ConnectErrorToHttpStatus matches gRPC conventions
-        assertEq(408, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_CANCELED},
-            "canceled -> 408");
+        # Verify ConnectErrorToHttpStatus for unary responses
+        assertEq(499, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_CANCELED},
+            "canceled -> 499");
         assertEq(500, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_UNKNOWN},
             "unknown -> 500");
         assertEq(400, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_INVALID_ARGUMENT},
             "invalid_argument -> 400");
-        assertEq(408, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_DEADLINE_EXCEEDED},
-            "deadline_exceeded -> 408");
+        assertEq(504, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_DEADLINE_EXCEEDED},
+            "deadline_exceeded -> 504");
         assertEq(404, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_NOT_FOUND},
             "not_found -> 404");
         assertEq(409, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_ALREADY_EXISTS},
@@ -251,8 +291,8 @@ class ConnectGrpcTest inherits QUnit::Test {
             "permission_denied -> 403");
         assertEq(429, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_RESOURCE_EXHAUSTED},
             "resource_exhausted -> 429");
-        assertEq(412, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_FAILED_PRECONDITION},
-            "failed_precondition -> 412");
+        assertEq(400, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_FAILED_PRECONDITION},
+            "failed_precondition -> 400");
         assertEq(409, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_ABORTED},
             "aborted -> 409");
         assertEq(400, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_OUT_OF_RANGE},
@@ -268,31 +308,23 @@ class ConnectGrpcTest inherits QUnit::Test {
         assertEq(401, Connect::ConnectErrorToHttpStatus{Connect::CONNECT_ERROR_UNAUTHENTICATED},
             "unauthenticated -> 401");
 
-        # Verify HttpStatusToConnectError reverse mapping
-        assertEq(Connect::CONNECT_ERROR_INVALID_ARGUMENT,
-            Connect::HttpStatusToConnectError{400}, "400 -> invalid_argument");
-        assertEq(Connect::CONNECT_ERROR_UNAUTHENTICATED,
-            Connect::HttpStatusToConnectError{401}, "401 -> unauthenticated");
-        assertEq(Connect::CONNECT_ERROR_PERMISSION_DENIED,
-            Connect::HttpStatusToConnectError{403}, "403 -> permission_denied");
-        assertEq(Connect::CONNECT_ERROR_NOT_FOUND,
-            Connect::HttpStatusToConnectError{404}, "404 -> not_found");
-        assertEq(Connect::CONNECT_ERROR_DEADLINE_EXCEEDED,
-            Connect::HttpStatusToConnectError{408}, "408 -> deadline_exceeded");
-        assertEq(Connect::CONNECT_ERROR_ABORTED,
-            Connect::HttpStatusToConnectError{409}, "409 -> aborted");
-        assertEq(Connect::CONNECT_ERROR_FAILED_PRECONDITION,
-            Connect::HttpStatusToConnectError{412}, "412 -> failed_precondition");
-        assertEq(Connect::CONNECT_ERROR_RESOURCE_EXHAUSTED,
-            Connect::HttpStatusToConnectError{429}, "429 -> resource_exhausted");
-        assertEq(Connect::CONNECT_ERROR_CANCELED,
-            Connect::HttpStatusToConnectError{499}, "499 -> canceled");
-        assertEq(Connect::CONNECT_ERROR_INTERNAL,
-            Connect::HttpStatusToConnectError{500}, "500 -> internal");
-        assertEq(Connect::CONNECT_ERROR_UNIMPLEMENTED,
-            Connect::HttpStatusToConnectError{501}, "501 -> unimplemented");
-        assertEq(Connect::CONNECT_ERROR_UNAVAILABLE,
-            Connect::HttpStatusToConnectError{503}, "503 -> unavailable");
+        # Status inference is deliberately not the inverse of the unary error table.
+        assertEq(8, Connect::HttpStatusToConnectError.size());
+        foreach hash<auto> row in (
+            {"status": 400, "code": "internal"},
+            {"status": 401, "code": "unauthenticated"},
+            {"status": 403, "code": "permission_denied"},
+            {"status": 404, "code": "unimplemented"},
+            {"status": 429, "code": "unavailable"},
+            {"status": 502, "code": "unavailable"},
+            {"status": 503, "code": "unavailable"},
+            {"status": 504, "code": "unavailable"},
+        ) {
+            assertEq(row.code, Connect::ConnectError::errorForHttpStatus(row.status), string(row.status));
+        }
+        foreach int status in (203, 302, 408, 409, 412, 499, 500, 501, 599) {
+            assertEq("unknown", Connect::ConnectError::errorForHttpStatus(status), string(status));
+        }
 
         # All 16 error codes must have a mapping
         assertEq(16, Connect::ConnectErrorToHttpStatus.size(),
@@ -857,6 +889,57 @@ class ConnectGrpcTest inherits QUnit::Test {
         # (enhanced when grpc module becomes available)
         assertTrue(True, "grpc module loaded successfully");
     }
+
+    testDualConnectGrpcHandlerExample() {
+        DualConnectGrpcHandler handler(new Connect::JsonConnectCodec());
+        handler.registerUnary("Demo", "Echo", auto sub (auto req, hash<auto> metadata) {
+            return {"echo": req.msg};
+        });
+        HttpServer::HttpServer server(<HttpServer::HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelFatal()),
+        });
+        server.setDefaultHandler("dual", handler);
+        int p = server.addListener(<HttpServer::HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit server.stop();
+
+        HTTPClient client({"url": "http://127.0.0.1:" + p});
+
+        # 1. gRPC-Web POST is dispatched by the subclass to GrpcProtocolAdapter
+        binary grpc_body = Connect::ConnectHelper::frameMessage(binary('{"msg":"hi-grpc"}'));
+        hash<auto> resp = client.send(grpc_body, "POST", "/Demo/Echo",
+            {"Content-Type": "application/grpc-web+json"}, False);
+        assertEq(200, resp.status_code);
+        list<string> trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 0", trailers[0]);
+
+        # 2. Connect POST is handled by ConnectHandler::handleRequest()
+        resp = client.send(binary('{"msg":"hi-connect"}'), "POST", "/Demo/Echo",
+            {"Content-Type": "application/json", "Connect-Protocol-Version": "1"}, False);
+        assertEq(200, resp.status_code);
+        assertTrue(resp.body.toString("utf-8") =~ /hi-connect/);
+
+        # 3. Non-POST with gRPC Content-Type falls through to ConnectHandler -> 405
+        int st = 0;
+        try {
+            resp = client.send(NOTHING, "GET", "/Demo/Echo",
+                {"Content-Type": "application/grpc-web+json"}, False);
+            st = resp.status_code;
+        } catch (hash<ExceptionInfo> ex) {
+            st = ex.arg.status_code ?? 0;
+        }
+        assertEq(405, st, "non-POST gRPC request falls through to 405");
+
+        # 4. Unknown method for gRPC-Web POST -> 404
+        st = 0;
+        try {
+            resp = client.send(grpc_body, "POST", "/Demo/Unknown",
+                {"Content-Type": "application/grpc-web+json"}, False);
+            st = resp.status_code;
+        } catch (hash<ExceptionInfo> ex) {
+            st = ex.arg.status_code ?? 0;
+        }
+        assertEq(404, st, "unknown method returns 404");
+    }
 %else
     #! Skips a case that needs the grpc module
     private skipWithoutGrpc() {
@@ -900,6 +983,10 @@ class ConnectGrpcTest inherits QUnit::Test {
     }
 
     testGrpcSendMinRate() {
+        skipWithoutGrpc();
+    }
+
+    testDualConnectGrpcHandlerExample() {
         skipWithoutGrpc();
     }
 %endif

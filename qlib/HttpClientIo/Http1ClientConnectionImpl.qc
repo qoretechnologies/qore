@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file Http1ClientConnectionImpl.qc HTTP/1.1 client connection implementation
 
-/** Http1ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
+/* Http1ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -439,6 +439,27 @@ public class Http1ClientConnection inherits HttpClientConnection {
     #! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on a stream, or 0
     int getStreamLastDataUs(int stream_id) {
         return poll_op.getStreamLastDataUs(stream_id);
+    }
+
+    #! Returns @ref True if a stream had no data to read for the idle period
+    /** @see HttpClientStreamHandle::isIdle()
+    */
+    bool isStreamIdle(int stream_id, int since_us, int idle_us) {
+        *bool rv = poll_op.isStreamIdle(stream_id, since_us, idle_us);
+        if (exists rv) {
+            return rv;
+        }
+        *AsyncSocketIoController ctl;
+        {
+            AutoLock al(lock);
+            ctl = controller_ref;
+        }
+        # without a controller, nothing reads the connection's data
+        if (!ctl) {
+            return True;
+        }
+        ctl.wakeSocket(sock: getSocketIntern());
+        return False;
     }
 
     #! Submits an SSE request with Queue-based parsed event delivery

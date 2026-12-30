@@ -731,7 +731,7 @@ The same happens with a type that is created with a plain hash of fields, withou
 
 The damage: the type ends up with the right name but **zero registered fields**. If it is the request type of an action, the action cannot work: an application passes the option values to a request type with fields only (a type without fields gets the value of the option `data`), so none of them is sent. A test that calls `doRequest()` with the values does not find this, as the data still flows there (the request body is just a JSON hash). Every UI that introspects the type schema sees a generic empty hash. Lists of these types render with `element_type: "hash"` instead of the structured form. `getActionOptionFromFields(MyType::Fields)` happens to work because it reads from the const directly, not from the type instance — masking the problem further.
 
-`examples/test/qlib/DataProvider/ActionRequestFields.qtest` searches the sources of all modules for both forms and checks the request types of the actions for fields, except for those whose data provider cannot be created without a server or a login; `InvoicingAppRequests.qtest` shows how to test actions with their options as an application passes them.
+`examples/test/qlib/DataProvider/ActionRequestFields.qtest` searches the sources of all modules for both forms and checks the request types of the actions for fields, except for those whose data provider cannot be created without a server or a login; `InvoicingAppRequests.qc` shows how to test actions with their options as an application passes them.
 
 **Correct** — both styles work:
 
@@ -1095,23 +1095,33 @@ Some APIs send minimal webhook payloads containing only an object ID or resource
 ```qore
 public class MyEventProvider inherits MyDataProviderBase, DelayedObservable {
     private {
-        *hash<auto> webhook_info;
-        *string webhook_id;
+        # the webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
-    observersReady() {
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-        });
+    destructor() {
+        stopEventsIntern(True);
+    }
 
-        # Register webhook with external API
-        hash<auto> response = doPost("/webhooks", {
-            "url": webhook_info.url,
-            "event": "item.created",
-        });
-        webhook_id = response.id;
+    # Starts the trigger; it can be stopped or deleted at any time, also while the service makes the webhook, so
+    # what the steps need is in local variables
+    observersReady() {
+        DataProvider::WebhookTriggerState started = state;
+        auto client = rest;
+        started.startWebhook({"method": "POST"}, \handleWebhookEvent(),
+            # what the error of a registration must not have
+            DataProvider::WebhookDelivery::getClientCredentials(client),
+            # registers the webhook with the external API
+            string sub (string url) {
+                return DataProvider::WebhookDelivery::getRegistrationId(client.restPost("/webhooks", {
+                    "url": url,
+                    "event": "item.created",
+                }).body);
+            }, sub (string id) { MyEventProvider::deleteWebhook(client, id); }, getLogger(), self.className());
+    }
+
+    stopEvents() {
+        stopEventsIntern();
     }
 
     private handleWebhookEvent(hash<auto> payload) {
@@ -1131,21 +1141,26 @@ public class MyEventProvider inherits MyDataProviderBase, DelayedObservable {
         notifyObservers(getEventType(), full_record);
     }
 
-    private stopEventsIntern() {
-        # Delete webhook from remote API
-        if (webhook_id) {
-            try {
-                doDelete("/webhooks/" + webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "error deleting webhook: %s", get_exception_string(ex));
-            }
-            remove webhook_id;
-        }
+    # Deletes the webhook at the external API and then the local endpoint; nothing that can fail comes before
+    # stopWebhook()
+    private stopEventsIntern(bool last = False) {
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        # read before getLogger(): the trigger can be deleted meanwhile
+        string name = self.className();
+        stopping.stopWebhook(sub (string id) { MyEventProvider::deleteWebhook(client, id); }, last, getLogger(), name);
+    }
 
-        # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
+    private static deleteWebhook(auto client, string id) {
+        try {
+            client.restDel("/webhooks/" + encode_url(id, True));
+        } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the thread was cancelled, or a limit of a sandbox was reached: the state keeps the webhook for the
+                # next stop
+                rethrow;
+            }
+            # log it with http_get_masked_exception_string(ex)
         }
     }
 }
@@ -1166,6 +1181,31 @@ private hash<auto> fetchResourceData(string resource_url) {
 
 **Reference implementation:** `ShipStationBaseEventDataProvider.qc` — receives only a `resource_url` in the webhook payload, fetches the full order/shipment via REST, then notifies observers with the enriched data.
 
+**With a queue for deliveries:** an infrastructure can store a delivery, answer the service at once, and process the delivery later. A trigger that reads from the service gives it the parts of its callback in the `delivery_queue` key beside `callback`, which stays for the others (see `DataProviderWebhook::createWebhook()`):
+
+```qore
+started.startWebhook({
+    "method": "POST",
+    "delivery_queue": {
+        # before the answer, without a request: NOTHING, or the reason why the delivery is refused
+        "accept": *string sub (auto payload) { return checkDelivery(payload); },
+        # later, maybe more than once: no event, no thread, and an empty value rather than NOTHING if there is no event
+        "read": auto sub (auto payload) { return readDelivery(payload); },
+        # in the order of the deliveries
+        "process": sub (auto payload, auto record) { notifyObservers(getEventType(), record); },
+    },
+}, \handleWebhookEvent(), ...);
+```
+
+- give each request the options of one `WebhookReadLimit` object, and turn off retries of the client that wait with `DataProviderRetryUtil::runWithoutRetries()`
+- ask for the answer as it is (`error_passthru`, `allow_any_response`), and hand an error with its `status_code` to `WebhookDelivery::throwReadError()`, which decides if the delivery is read again
+- no part has an address, a value of the delivery or an answer in its error, but the ID of a record can be there: a person needs it to look for the record
+- a list with several pages can need more than the time of one read: keep the pages that arrived for the next try, and raise `WEBHOOK-READ-ERROR` with a clear text if several tries in a row get no further
+- a cancelled thread and a used up limit of a sandbox (`WebhookDelivery::isStop()`) go out of each part as they are
+- use `id_header` or `id_path` only if the service sends a delivery again with the same ID and never uses an ID twice
+
+**Reference implementations:** `ShipStationBaseEventDataProvider.qc`, `JotformWebhookEventDataProvider.qc`, `WooCommerceCustomActionEventDataProvider.qc` (signed deliveries).
+
 ### Signed Webhooks
 
 A service that signs its deliveries in a request header covers the bytes that it sent, so the callback needs that header and the unparsed body. Without `signature_headers`, the callback gets only the parsed body, and no signature can be checked.
@@ -1183,7 +1223,10 @@ webhook_info = DataProvider::DataProviderWebhook::createWebhook({
 
 The callback then gets `{"hdr": {<the named headers, in lower case>}, "body": <the bytes>}` once for each request:
 
-- verify the signature with `WebhookSignature::verify()` before the body is parsed, and drop a delivery that has no signature, no raw body, or a wrong signature
+- verify the signature before the body is parsed, and drop a delivery that has no signature, no raw body, or a wrong signature: `WebhookDelivery::getSignedJson()` does this for a service that signs the body with a shared secret, and returns the parsed object or the reason for the log; use `WebhookSignature::verify()` directly only for another form (ex: a signature that covers a time too)
+- make a new secret for each webhook with `WebhookDelivery::makeSecret()` if the service takes one
+- if the service does not sign but sends back a secret, compare it with `WebhookDelivery::getJsonWithSecret()` (a header) or `WebhookDelivery::isSecret()` (a field of the body), and keep it out of the event and the log
+- if the service offers neither, say so in the `desc` of the trigger; the address of the webhook, which is random and new at each start, is then the only protection, so take as little as possible from a delivery and read the data from the service (ex: `ShipStationBaseEventDataProvider.qc`)
 - drop a delivery if there is no secret yet; a delivery that cannot be verified is not an event
 - log why a delivery is dropped, without the signature and the body
 - an infrastructure that does not know the key delivers the parsed body as before; the callback finds no raw body and drops it
@@ -1192,7 +1235,7 @@ The infrastructure decides which headers it hands over: it can have a fixed list
 
 A field `action` in the message of a service is the service's own data. An infrastructure that serves webhooks with a `RestHandler` must return `False` in `RestHandler::usesActionArgument()`; the handler takes the field as the name of a REST method otherwise.
 
-**Reference implementation:** `GitHubBaseEventDataProvider.qc`; the test `examples/test/qlib/DataProvider/SignedWebhooks.qtest` covers all modules with such a trigger.
+**Reference implementations:** `LinearBaseEventDataProvider.qc` (with `WebhookDelivery`) and `GitHubBaseEventDataProvider.qc`. Add a trigger that uses `WebhookDelivery` to the table of `examples/test/qlib/DataProvider/WebhookDelivery.qtest`; `SignedWebhooks.qtest` there covers the triggers that verify in their own code.
 
 ---
 

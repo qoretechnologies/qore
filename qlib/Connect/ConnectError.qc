@@ -83,15 +83,15 @@ public const CONNECT_ERROR_UNAUTHENTICATED = "unauthenticated";
 
 #! Maps Connect error codes to HTTP status codes (for unary error responses)
 public const ConnectErrorToHttpStatus = {
-    CONNECT_ERROR_CANCELED: 408,
+    CONNECT_ERROR_CANCELED: 499,
     CONNECT_ERROR_UNKNOWN: 500,
     CONNECT_ERROR_INVALID_ARGUMENT: 400,
-    CONNECT_ERROR_DEADLINE_EXCEEDED: 408,
+    CONNECT_ERROR_DEADLINE_EXCEEDED: 504,
     CONNECT_ERROR_NOT_FOUND: 404,
     CONNECT_ERROR_ALREADY_EXISTS: 409,
     CONNECT_ERROR_PERMISSION_DENIED: 403,
     CONNECT_ERROR_RESOURCE_EXHAUSTED: 429,
-    CONNECT_ERROR_FAILED_PRECONDITION: 412,
+    CONNECT_ERROR_FAILED_PRECONDITION: 400,
     CONNECT_ERROR_ABORTED: 409,
     CONNECT_ERROR_OUT_OF_RANGE: 400,
     CONNECT_ERROR_UNIMPLEMENTED: 501,
@@ -103,18 +103,14 @@ public const ConnectErrorToHttpStatus = {
 
 #! Maps HTTP status codes to Connect error codes (for client-side inference)
 public const HttpStatusToConnectError = {
-    400: CONNECT_ERROR_INVALID_ARGUMENT,
+    400: CONNECT_ERROR_INTERNAL,
     401: CONNECT_ERROR_UNAUTHENTICATED,
     403: CONNECT_ERROR_PERMISSION_DENIED,
-    404: CONNECT_ERROR_NOT_FOUND,
-    408: CONNECT_ERROR_DEADLINE_EXCEEDED,
-    409: CONNECT_ERROR_ABORTED,
-    412: CONNECT_ERROR_FAILED_PRECONDITION,
-    429: CONNECT_ERROR_RESOURCE_EXHAUSTED,
-    499: CONNECT_ERROR_CANCELED,
-    500: CONNECT_ERROR_INTERNAL,
-    501: CONNECT_ERROR_UNIMPLEMENTED,
+    404: CONNECT_ERROR_UNIMPLEMENTED,
+    429: CONNECT_ERROR_UNAVAILABLE,
+    502: CONNECT_ERROR_UNAVAILABLE,
     503: CONNECT_ERROR_UNAVAILABLE,
+    504: CONNECT_ERROR_UNAVAILABLE,
 };
 
 #! Connect error utility class
@@ -169,6 +165,32 @@ public class ConnectError {
     static string errorForHttpStatus(int status) {
         return HttpStatusToConnectError{status} ?? CONNECT_ERROR_UNKNOWN;
     }
+}
+
+#! The error of a complete unary or datagram response, if the server refused the call
+*hash<ConnectErrorInfo> sub connect_response_error(hash<auto> response) {
+    int status = response.status_code ?? 200;
+    if (status == 200) {
+        return NOTHING;
+    }
+    if (response.body) {
+        try {
+            hash<ConnectErrorInfo> err = ConnectError::parseError(response.body.typeCode() == NT_BINARY
+                ? response.body.toString("utf-8") : response.body);
+            if (ConnectErrorToHttpStatus.hasKey(err.code)) {
+                return err;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
+            # A malformed response cannot hide the refusal.
+        }
+    }
+    return <ConnectErrorInfo>{
+        "code": ConnectError::errorForHttpStatus(status),
+        "message": sprintf("HTTP %d", status),
+    };
 }
 
 } # namespace Connect

@@ -334,9 +334,15 @@ public hashdecl McpToolCallResult {
     client.close();
     @endcode
 */
-public class McpClient {
+public class McpClient inherits HttpClientIo::AbstractOwnedObjects {
 
     private:internal {
+        #! the identity of the object that the connections belong to
+        /** A copy has the members of the original, also this one, but another identity, whichever class's \c copy()
+            method refuses it or fails: its destructor leaves the connections of the original open (qore#10009)
+        */
+        *string holder_id;
+
         #! the proof that the code that created the client passed the caller check of a connection manager
         /** The constructor creates the first manager, and close() creates it again: the code that created the client
             decides, so a client that the host creates and lends to restricted code keeps working for it, only for the
@@ -500,6 +506,15 @@ public class McpClient {
         #! Listener lock
         Mutex listener_lck();
 
+        #! Runs the callbacks for notifications on the threads of the application that created this client
+        AsyncSocketIo::ApplicationDelivery app_delivery();
+
+        #! Protects owned_listener; never taken with another lock of this class held
+        Mutex owned_listener_lck();
+
+        #! The parameters of @ref makeOwned() and what it made; see makeListener()
+        *hash<auto> owned_listener;
+
         #! Pending requests waiting for responses
         hash<string, hash<auto>> pending_requests;
 
@@ -613,6 +628,7 @@ public class McpClient {
         value
     */
     constructor(string url, *hash<auto> opts) {
+        holder_id = get_object_unique_hash(self);
         # the TLS client options of the caller, checked (qore#9124)
         hash<auto> tls = HttpClientIo::http_client_tls_client_options(opts);
         if (exists opts.proxy && (opts.proxy.typeCode() != NT_STRING || opts.proxy.val())) {
@@ -731,8 +747,26 @@ public class McpClient {
         logDebug("McpClient created for URL: %s", http_mask_url(get_masked_url(url)));
     }
 
+    #! A client cannot be copied: its connections belong to it alone (qore#10009)
+    /** To get another client with connections of its own, create one with the same arguments
+
+        @throw COPY-ERROR always
+
+        @note The destructor of a subclass also runs for the refused copy, which has the members of the original
+
+        @since McpClient 1.10
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied, as its connections belong to it alone: create another one",
+            self.className());
+    }
+
     #! Destructor - closes the connection
     destructor() {
+        # not for a copy that was refused
+        if (holder_id != get_object_unique_hash(self)) {
+            return;
+        }
         *code<nothing()> closer;
         try {
             closer = mgr.getCloser();
@@ -743,7 +777,7 @@ public class McpClient {
                 rethrow;
             }
         }
-        closeIntern(closer, False);
+        closeIntern(closer);
     }
 
     #! Returns the server URL
@@ -1899,11 +1933,7 @@ public class McpClient {
         HttpClientStreamingIo::SseObservable obs;
         object observer;
         try {
-            obs = new HttpClientStreamingIo::SseObservable(mgr, url, "POST", url_path,
-                getModernHeaders("subscriptions/listen", request.params), body,
-                {"serialization": "none"});
-            observer = new McpClientSseObserver(self);
-            obs.registerObserver(observer);
+            (obs, observer) = makeListener("POST", getModernHeaders("subscriptions/listen", request.params), body);
             obs.observersReady();
         } catch (hash<ExceptionInfo> ex) {
             logDebug("subscriptions/listen failed: %s", log_get_masked_exception_summary(ex));
@@ -1971,11 +2001,7 @@ public class McpClient {
         HttpClientStreamingIo::SseObservable obs;
         object observer;
         try {
-            obs = new HttpClientStreamingIo::SseObservable(mgr, url, "GET",
-                url_path, headers, NOTHING, {"serialization": "none"});
-            # Adapter: translate SseObservable events to McpClient callbacks
-            observer = new McpClientSseObserver(self);
-            obs.registerObserver(observer);
+            (obs, observer) = makeListener("GET", headers);
             obs.observersReady();
         } catch (hash<ExceptionInfo> ex) {
             logDebug("Listener start failed: %s", log_get_masked_exception_summary(ex));
@@ -1990,6 +2016,35 @@ public class McpClient {
             listener_started = True;
         }
         return True;
+    }
+
+    #! Makes the observable of a notification stream and its observer, as code of the owner of this client
+    /** The notifications belong to the owner of the client, also when sandboxed code that the client is lent to starts
+        the stream: they go on when that code is stopped.  The stream is opened with the rights of the caller
+    */
+    private:internal list<auto> makeListener(string method, hash<auto> headers, *string body) {
+        AutoLock al(owned_listener_lck);
+        owned_listener = {
+            "method": method,
+            "headers": headers,
+            "body": body,
+        };
+        on_exit remove owned_listener;
+        makeForOwner("listener");
+        return (owned_listener.obs, owned_listener.observer);
+    }
+
+    #! See makeListener()
+    private nothing makeOwned(string what) {
+        HttpClientStreamingIo::SseObservable obs(mgr, url, owned_listener.method, url_path, owned_listener.headers,
+            owned_listener.body, {"serialization": "none", "delivery": app_delivery});
+        # Adapter: translate SseObservable events to McpClient callbacks
+        McpClientSseObserver observer(self);
+        obs.registerObserver(observer);
+        owned_listener += {
+            "obs": obs,
+            "observer": observer,
+        };
     }
 
     #! Stops the notification listener
@@ -2060,21 +2115,21 @@ public class McpClient {
     /** The client can be initialized again after this call
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
-        manager, such as code that the client is lent to; the client is not changed then
+        manager, such as code that the client is lent to, or may not make a new one; the client is not changed then
     */
     close() {
         # first, so that a refusal changes nothing: the session is that of the code that owns the client (qore#9899)
         # the closure does not keep the manager, which the close() of another thread can replace meanwhile
         HttpClientIo::HttpClientConnectionManager current = mgr;
         code<nothing()> closer = current.getCloser();
-        closeIntern(closer, True);
+        closeIntern(closer, createConnectionManager());
     }
 
     #! Ends the session, closes the connections, and makes the client ready to be used again
     /** @param closer closes the connections of the manager; nothing if the calling code may not close them
-        @param reopen True if the client can be used again, False if it is destroyed
+        @param new_mgr the manager for the next requests; nothing if the client is destroyed
     */
-    private:internal closeIntern(*code<nothing()> closer, bool reopen) {
+    private:internal closeIntern(*code<nothing()> closer, *HttpClientIo::HttpClientConnectionManager new_mgr) {
         # Cancel any in-flight requests before closing connections
         cancelInflightRequests();
 
@@ -2118,12 +2173,11 @@ public class McpClient {
             on_exit endpoint_lck.unlock();
             sse_post_endpoint = NOTHING;
         }
+        if (new_mgr) {
+            mgr = new_mgr;
+        }
         if (closer) {
             closer();
-        }
-        if (reopen) {
-            # Recreate the manager so the client can be reused after close
-            mgr = createConnectionManager();
         }
 
         logDebug("MCP client closed");

@@ -301,8 +301,9 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
             SignatureSeparator);
         *string timestamp = parts{SignatureTimestampKey}[0];
         *list<string> signatures = parts{SignatureSchemeKey};
-        if (!timestamp.val() || !signatures) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header has no %y and %y values",
+        # the time is a count of seconds; a number that is too long for one is no time
+        if (!timestamp.val() || timestamp !~ /^[0-9]{1,11}$/ || !signatures) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header has no valid %y and %y values",
                 self.className(), SignatureHeader, SignatureTimestampKey, SignatureSchemeKey);
             return;
         }
@@ -363,6 +364,19 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
                 return i.value.toString();
             }
         }
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

@@ -1,0 +1,212 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires HttpServer
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%requires json
+%requires yaml
+
+%exec-class CommandLineToolValuesTest
+
+#! Answers a login for the Salesforce tool and gives back the body of any other request
+class ToolValuesHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the URL of the server
+        string origin;
+        #! the bodies of the requests
+        Queue bodies();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path =~ /login/) {
+            return makeResponse(200, make_json({
+                "access_token": "invented",
+                "token_type": "Bearer",
+                "instance_url": origin,
+                "id": origin + "/id/org/user",
+            }), {"Content-Type": "application/json"});
+        }
+        if (cx.raw_path =~ /versions|\/services\/data\/?$/) {
+            return makeResponse(200, make_json(({"version": "60.0", "url": "/services/data/v60.0", "label": "x"},)),
+                {"Content-Type": "application/json"});
+        }
+        if (hdr.method == "POST") {
+            bodies.push(body ? parse_json(string(body)) : NOTHING);
+        }
+        return makeResponse(200, "{}", {"Content-Type": "application/json"});
+    }
+}
+
+#! The command-line tools read the values that their user gives on the command line in every form
+/** The server is on the loopback address, the logins are invented, the expression is a constant sum, and the file that
+    is read is made by the test
+*/
+public class CommandLineToolValuesTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+        HttpServer server;
+        ToolValuesHandler handler;
+        string bin = normalize_dir(get_script_dir() + "/../../../../bin");
+
+        const Path = "/data";
+    }
+
+    constructor() : Test("CommandLineToolValuesTest", "1.0") {
+        addTestCase("rest", \restTest());
+        addTestCase("saprest", \saprestTest());
+        addTestCase("sfrest", \sfrestTest());
+        addTestCase("sqlutil", \sqlutilTest());
+        addTestCase("qdp", \qdpTest());
+        addTestCase("qdiff", \qdiffTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("tool-values-");
+        write("value.txt", "text from the file");
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        handler = new ToolValuesHandler();
+        server.setDefaultHandler("tools", handler);
+        handler.origin = sprintf("http://127.0.0.1:%d", server.addListener(
+            <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+        delete tmp;
+    }
+
+    private write(string name, string text) {
+        File f();
+        f.open2(tmp.path + "/" + name, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(text);
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+
+    #! Runs a tool and returns its exit code and output
+    private hash<auto> run(string tool, list<string> args) {
+        int rc;
+        string out = backquote(sprintf("env QORE_CONNECTION_PROVIDERS=%s %s -b --enable-debug %s %s 2>%s",
+            quote(tool == "sfrest" ? tmp.path + "/ToolValuesConnections.qm" : ""),
+            quote(TestInterpreter::qore_interpreter()),
+            quote(bin + "/" + tool), (map quote($1), args).join(" "), quote(tmp.path + "/err")), \rc);
+        return {"rc": rc, "out": out, "err": ReadOnlyFile::readTextFile(tmp.path + "/err")};
+    }
+
+    #! the texts and their values
+    private hash<string, auto> getValues() {
+        return {
+            "a=1,b=(x,2)": {"a": 1, "b": ("x", 2)},
+            "{a=%STR=y}": {"a": "%STR=y"},
+            "%EVAL={'a': 1 + 2}": {"a": 3},
+            "a=$<" + tmp.path + "/value.txt>": {"a": "text from the file"},
+        };
+    }
+
+    private checkBodies(string tool, list<string> args, *list<string> after) {
+        foreach hash<auto> i in (getValues().pairIterator()) {
+            if (i.key =~ /STR/) {
+                continue;
+            }
+            hash<auto> r = run(tool, args + (i.key,) + (after ?? ()));
+            assertEq(0, r.rc, tool + " " + i.key + ": " + r.out + r.err);
+            assertEq(1, handler.bodies.size(), tool + " " + i.key);
+            if (handler.bodies.size() == 1) {
+                assertEq(i.value, handler.bodies.get(), tool + " " + i.key);
+            }
+            handler.bodies.clear();
+        }
+    }
+
+    restTest() {
+        checkBodies("rest", ("-C", "-A", "1.1", "-S", "json", "POST", handler.origin + Path));
+        # the YAML form of the tool
+        hash<auto> r = run("rest", ("-C", "-A", "1.1", "-S", "json", "POST", handler.origin + Path, "a: [1, 2]"));
+        assertEq(0, r.rc, r.err);
+        assertEq({"a": (1, 2)}, handler.bodies.get());
+    }
+
+    saprestTest() {
+        checkBodies("saprest", ("-S", "json", "--apikey=invented", "POST", handler.origin + Path));
+    }
+
+    sfrestTest() {
+        # the connection is given by a module of the test: its login goes to the test's server
+        write("ToolValuesConnections.qm", sprintf("%%modern
+%%requires %s/qlib/SalesforceRestClient.qm
+module ToolValuesConnections { version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"https://qore.org\"; }
+public namespace ToolValuesConnections {
+public ConnectionProvider::AbstractConnection sub get_mod_connection(string name) {
+    if (name != \"sf\") {
+        throw \"CONNECTION-ERROR\", name;
+    }
+    return new SalesforceRestConnection(name, \"test\", %y, {}, {
+        \"oauth2_grant_type\": \"password\", \"oauth2_client_id\": \"i\", \"oauth2_client_secret\": \"i\",
+        \"username\": \"i\", \"password\": \"i\", \"oauth2_token_url\": %y,
+    });
+}
+public *hash<auto> sub get_mod_connections() {}
+}
+", normalize_dir(bin + "/.."), "sfrests" + handler.origin.substr(4), handler.origin + "/login"));
+        checkBodies("sfrest", ("-S", "json", "--connection=sf", "POST", "data"));
+    }
+
+    sqlutilTest() {
+        try {
+            load_module("sqlite3");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("the sqlite3 driver is not available: " + ex.err);
+        }
+        string file = tmp.path + "/tool.db";
+        {
+            Datasource ds("sqlite3", NOTHING, NOTHING, file);
+            on_exit ds.close();
+            ds.exec("create table t (id integer, name varchar(20))");
+            ds.exec("insert into t values (1, 'one')");
+            ds.exec("insert into t values (3, 'three')");
+            ds.commit();
+        }
+        foreach hash<auto> i in ({"where=(id=1)": "one", "%EVAL={'where': {'id': 1 + 2}}": "three"}.pairIterator()) {
+            hash<auto> r = run("sqlutil", ("sqlite3:@" + file, "--export=t", "--select=" + i.key));
+            assertEq(0, r.rc, r.out + r.err);
+            assertRegex("name: \"?" + i.value + "\\b", r.out, i.key);
+            assertEq(1, (r.out =~ x/(name:)/g).size(), i.key);
+        }
+    }
+
+    qdpTest() {
+        write("data.csv", "name,age\nJohn,30\nJane,25\n");
+        string provider = sprintf("csvread{path=\"%s\",header_names=true,header_lines=1}", tmp.path + "/data.csv");
+        foreach string text in ("name=John", "%EVAL={'name': 'Jo' + 'hn'}") {
+            hash<auto> r = run("qdp", ("-m", "CsvUtil", "-Y", provider, "search", text));
+            assertEq(0, r.rc, r.err);
+            assertEq(("John",), map $1.name, cast<list>(parse_yaml(r.out)), text);
+        }
+    }
+
+    #! the text that this tool reads is the content of a file: plain values only
+    qdiffTest() {
+        write("one", "%STR=x");
+        write("two", "\"x\"");
+        hash<auto> r = run("qdiff", ("-D", "-C", tmp.path + "/one", tmp.path + "/two"));
+        assertEq(0, r.rc, r.out + r.err);
+        write("two", "%EVAL='x'");
+        r = run("qdiff", ("-D", "-C", tmp.path + "/one", tmp.path + "/two"));
+        assertEq(1, r.rc, r.out + r.err);
+        assertRegex("EVAL", r.out, r.err);
+    }
+}

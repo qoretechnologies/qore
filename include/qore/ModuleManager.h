@@ -145,7 +145,11 @@
     qore_call_reference_set_values_visitor() with its feature macro QORE_HAVE_CALL_REFERENCE_VALUE_CHECK, with which a
     module names the values that its call references hold for the registration checks;
     QoreCheckedValueHolder, whose method check() is exported, with its feature macro _QORE_HAS_CHECKED_VALUE_HOLDER,
-    which reads an element of a list or a member of a hash with a check of its type (#9759)
+    which reads an element of a list or a member of a hash with a check of its type (#9759);
+    qore_sandbox_member_ids() with its feature macro QORE_HAVE_SANDBOX_MEMBER_IDS, which gives a module a number for
+    each sandbox that governs the calling code;
+    qore_program_lost_sandbox() with its feature macro _QORE_HAS_PROGRAM_LOST_SANDBOX, which tells if a
+    Program lost its own sandbox manager or its creator's
 */
 #define QORE_MODULE_API_MINOR 4
 

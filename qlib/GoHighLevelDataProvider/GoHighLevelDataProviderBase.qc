@@ -576,6 +576,11 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
     static string formatDateTimeGHL(date dt) {
         return format_date("YYYY-MM-DDTHH:mm:SS", gmtime(dt)) + "Z";
     }
+
+    #! Returns a date as the number of milliseconds since 1970-01-01Z, as the GoHighLevel API takes it in filters
+    static int getEpochMilliseconds(date dt) {
+        return get_epoch_seconds(dt) * 1000 + get_milliseconds(dt);
+    }
 }
 
 } # namespace GoHighLevelDataProvider

@@ -40,6 +40,7 @@
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreFormatBounds.h"
+#include "qore/intern/QoreFormatPublicMembers.h"
 #include "qore/intern/QoreHttpFieldName.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreObjectIntern.h"
@@ -1289,6 +1290,21 @@ QoreStringNode* q_vsprintf(const QoreListNode* params, int field, int offset, Ex
 }
 
 thread_local constinit QoreFormatBoundsHelper* QoreFormatBoundsHelper::graph = nullptr;
+
+// set while objects are formatted with their public members only in this thread
+static thread_local constinit bool format_public_members = false;
+
+QoreFormatPublicMembersHelper::QoreFormatPublicMembersHelper() : previous(format_public_members) {
+    format_public_members = true;
+}
+
+QoreFormatPublicMembersHelper::~QoreFormatPublicMembersHelper() {
+    format_public_members = previous;
+}
+
+bool QoreFormatPublicMembersHelper::active() {
+    return format_public_members;
+}
 
 QoreFormatBoundsHelper::~QoreFormatBoundsHelper() {
     if (entered) {
@@ -3209,6 +3225,52 @@ static int q_check_http_trailer_name(const char* name, size_t name_len, const ch
         }
     }
     return 0;
+}
+
+bool q_http_is_proxy_authorization(const char* name, size_t name_len) {
+    return q_http_field_name_folds_to(name, name_len, "proxy-authorization");
+}
+
+bool q_http_caller_field_not_sent(const char* name, size_t name_len, QoreHttpHop hop) {
+    assert(name || !name_len);
+    if (hop == QoreHttpHop::Proxy || !q_http_is_proxy_authorization(name, name_len)) {
+        return false;
+    }
+    printd(5, "q_http_caller_field_not_sent() the caller's field '%s' is not sent to a server that is not a proxy\n",
+        name);
+    return true;
+}
+
+QoreHashNode* q_http_caller_fields_for(const QoreHashNode* headers, QoreHttpHop hop, ExceptionSink* xsink) {
+    if (!headers || hop == QoreHttpHop::Proxy) {
+        return nullptr;
+    }
+    bool found = false;
+    {
+        ConstHashIterator hi(headers);
+        while (hi.next()) {
+            if (q_http_caller_field_not_sent(hi.getKey(), strlen(hi.getKey()), hop)) {
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found) {
+        return nullptr;
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    ConstHashIterator hi(headers);
+    while (hi.next()) {
+        const char* key = hi.getKey();
+        if (q_http_is_proxy_authorization(key, strlen(key))) {
+            continue;
+        }
+        rv->setKeyValue(key, hi.get().refSelf(), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+    }
+    return rv.release();
 }
 
 int q_check_http_trailer_field(const char* name, size_t name_len, const char* value, size_t value_len,

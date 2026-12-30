@@ -3,6 +3,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires CommandLineValues
 %requires QUnit
 %requires FsUtil
 
@@ -38,7 +39,7 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
         addTestCase("quoted text stays text", \quotedText());
         addTestCase("nesting depth", \depth());
         addTestCase("another encoding", \encoding());
-        addTestCase("parse_to_qore_value() is unchanged", \commandLine());
+        addTestCase("the forms of a command line are read by CommandLineValues", \commandLine());
         addTestCase("the feature define", \featureDefine());
         addTestCase("the errors: codes, arguments and text", \errorText());
         set_return_value(main());
@@ -131,10 +132,10 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
             assertRegex("^a placeholder of an unknown type is not accepted", ex.desc);
             assertEq(-1, ex.desc.find("q9695usertype"));
         }
-        # the same forms read the files with parse_to_qore_value(): each case above names a form that reads them
-        assertEq("file-contents", parse_to_qore_value("$<" + text_file + ">"));
-        assertEq({"a": {"b": {"from": "file"}}}, parse_to_qore_value("a=(b=$json<" + json_file + ">)"));
-        assertEq((1, "file-contents"), parse_to_qore_value("(1, $<" + text_file + ">)"));
+        # the same forms read the files with evaluate_command_line_value(): each case above names a form that reads them
+        assertEq("file-contents", evaluate_command_line_value("$<" + text_file + ">"));
+        assertEq({"a": {"b": {"from": "file"}}}, evaluate_command_line_value("a=(b=$json<" + json_file + ">)"));
+        assertEq((1, "file-contents"), evaluate_command_line_value("(1, $<" + text_file + ">)"));
     }
 
     evalForms() {
@@ -170,13 +171,13 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
         foreach string text in (unclosed) {
             assertThrows("LITERAL-VALUE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
         }
-        # negative: parse_to_qore_value() evaluates such a rest, and reads one with no %EVAL= as a string
-        assertEq(42, parse_to_qore_value("(%EVAL=6*7"));
+        # negative: evaluate_command_line_value() evaluates such a rest, and one with no %EVAL= is read as a string
+        assertEq(42, evaluate_command_line_value("(%EVAL=6*7"));
         assertEq("1, (%EVAL=6*7)", parse_to_qore_literal_value("(1, (%EVAL=6*7)"));
-        # parse_to_qore_value() evaluates it where it starts a level
-        assertEq(2, parse_to_qore_value("%EVAL=1+1"));
-        assertEq((2,), parse_to_qore_value("(%EVAL=1+1,)"));
-        assertEq({"a": {"b": 2}}, parse_to_qore_value("a=(b=(%EVAL=1+1))"));
+        # evaluate_command_line_value() evaluates it where it starts a level
+        assertEq(2, evaluate_command_line_value("%EVAL=1+1"));
+        assertEq((2,), evaluate_command_line_value("(%EVAL=1+1,)"));
+        assertEq({"a": {"b": 2}}, evaluate_command_line_value("a=(b=(%EVAL=1+1))"));
     }
 
     errorText() {
@@ -251,6 +252,11 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
             (strmul("(", 101) + "1,2" + strmul(")", 101)));
         assertThrows("LITERAL-VALUE-ERROR", "nested more than 100 levels deep", \parse_to_qore_literal_value(),
             ("a=" + strmul("{b=", 101) + "1" + strmul("}", 101)));
+        # brackets in a placeholder inside brackets, which are scanned separately, count too
+        assertThrows("LITERAL-VALUE-ERROR", \parse_to_qore_literal_value(),
+            ("[$hexdata<" + strmul("[", 100) + "1" + strmul("]", 100) + ">]",));
+        assertThrows("PARSE-HEX-ERROR", \parse_to_qore_literal_value(),
+            ("[$hexdata<" + strmul("[", 99) + "1" + strmul("]", 99) + ">]",));
         # a very deep text raises the error at once, without reading it level by level
         date start = now_us();
         assertThrows("LITERAL-VALUE-ERROR", "nested more than 100 levels deep", \parse_to_qore_literal_value(),
@@ -269,10 +275,22 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
     }
 
     commandLine() {
-        assertEq(2, parse_to_qore_value("%EVAL=1+1"));
-        assertEq("file-contents", parse_to_qore_value("$<" + text_file + ">"));
-        assertEq({"from": "file"}, parse_to_qore_value("$json<" + json_file + ">"));
-        assertEq(<0a0b>, parse_to_qore_value("$hexdata<0a0b>"));
+        assertEq(2, evaluate_command_line_value("%EVAL=1+1"));
+        assertEq("file-contents", evaluate_command_line_value("$<" + text_file + ">"));
+        assertEq({"from": "file"}, evaluate_command_line_value("$json<" + json_file + ">"));
+        assertEq(<0a0b>, evaluate_command_line_value("$hexdata<0a0b>"));
+        # no limit of the nesting depth on a command line, as before
+        assertEq((1, 2), evaluate_command_line_value(strmul("(", 101) + "1,2" + strmul(")", 101)));
+        # both public names of the reader of plain values are the same reader
+        foreach string text in ("%EVAL=1+1", "$<" + text_file + ">", strmul("(", 101) + "1,2" + strmul(")", 101)) {
+            hash<ExceptionInfo> ex = catchError(text);
+            try {
+                parse_to_qore_value(text);
+                fail(text);
+            } catch (hash<ExceptionInfo> ex1) {
+                assertEq((ex.err, ex.desc, ex.arg), (ex1.err, ex1.desc, ex1.arg), text);
+            }
+        }
     }
 
     featureDefine() {

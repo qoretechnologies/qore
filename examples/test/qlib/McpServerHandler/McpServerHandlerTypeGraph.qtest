@@ -77,6 +77,21 @@ class WildcardMcpServerHandler inherits McpServerHandler {
     }
 }
 
+#! a hashdecl that refers to itself (qore#10289)
+hashdecl McpTreeNode {
+    string name = "";
+    *hash<McpTreeNode> left;
+    *hash<McpTreeNode> right;
+    list<hash<McpTreeNode>> nodes = ();
+    *hash<McpTreeOwner> owner;
+}
+
+#! a hashdecl that refers to another one that refers to it
+hashdecl McpTreeOwner {
+    int id = 0;
+    *hash<McpTreeNode> root;
+}
+
 #! Tests that building a tool's input schema is bounded in time and memory
 /** A tool's input type is traversed as a graph of live type objects, not a tree: a type object reachable from more
     than one parent must be described once, not once per path to it, otherwise building the schema is exponential
@@ -100,6 +115,7 @@ public class McpServerHandlerTypeGraphTest inherits QUnit::Test {
         addTestCase("self-referencing input types terminate", \cyclicSchemaTest());
         addTestCase("recursive input types are described once in $defs", \recursiveDefinitionsTest());
         addTestCase("a recursive type description is described once in $defs", \recursiveTypeInfoTest());
+        addTestCase("a hashdecl that refers to itself is described once in $defs", \hashdeclTest());
         addTestCase("a schema with definitions is shaped for Gemini without references", \geminiShapeTest());
         addTestCase("a type description with a type table is described with its definitions",
             \typeGraphInfoTest());
@@ -238,6 +254,34 @@ public class McpServerHandlerTypeGraphTest inherits QUnit::Test {
         assertLe(9 * 2 + 3 * 8 + 2 + 1, countSchemas(schema), "the schema grows with the graph");
         assertEq("#/$defs/level7", schema.properties.a."$ref");
         assertEq("#/$defs/level8", schema."$defs".level0.properties.top."$ref");
+    }
+
+    #! The type of a member of a hashdecl is a new object each time that it is read, but it is one type (qore#10289)
+    hashdeclTest() {
+        TypeGraphMcpServerHandler handler(getLogger(), getSharedSubtypeDag(1), getCyclicType());
+        HashDeclDataType type(new TypedHash("McpTreeNode"));
+        handler.addTool("hashdecl-tool", type);
+        *hash<auto> schema = handler.getToolInputSchema("hashdecl-tool");
+        assertEq("object", schema.type, "the input schema is an object");
+        assertEq(("left", "name", "nodes", "owner", "right"), sort(keys schema.properties));
+        assertEq("string", schema.properties.name.type);
+        # hash<McpTreeNode>, *hash<McpTreeNode> and *hash<McpTreeOwner>
+        assertEq(3, schema."$defs".size(), sprintf("%y", keys schema."$defs"));
+        assertEq(schema.properties.left."$ref", schema.properties.right."$ref", "one definition for both");
+        hash<auto> left = resolve(schema, schema.properties.left);
+        assertEq(schema.properties.left."$ref", left.properties.left."$ref", "the definition refers to itself");
+        hash<auto> owner = resolve(schema, schema.properties.owner);
+        assertEq("integer", owner.properties.id.type);
+        assertEq(schema.properties.left."$ref", owner.properties.root."$ref", "types that refer to each other");
+        assertEq(("left", "name", "nodes", "owner", "right"),
+            sort(keys resolve(schema, schema.properties.nodes.items).properties));
+
+        # the same schema as for the description of the type
+        hash<DataTypeGraphInfo> graph = type.getInfoGraph();
+        hash<DataTypeInfo> info = graph.type;
+        info.type_graph = graph.types;
+        handler.addToolWithTypeInfo("hashdecl-info-tool", info);
+        assertEq(schema, handler.getToolInputSchema("hashdecl-info-tool"));
     }
 
     #! Gemini's schema has no references: the definitions are expanded and a recursion is sent as JSON text

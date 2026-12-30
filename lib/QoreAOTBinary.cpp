@@ -1559,6 +1559,11 @@ static void qore_aot_bind_default_function_call_variant(FunctionCallNode* fcn, c
     // qore_aot_bind_constructor_variant())
     bool content_dependent = false;
     const QoreFunction* func = fe->getFunction();
+    // only a builtin variant is bound: the search would resolve the signatures of user variants, which the loader
+    // resolves once the declarations that they can name are committed (QoreFunction::resolveLoadedSignatures())
+    if (!func->hasBuiltin()) {
+        return;
+    }
     const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, nullptr, false, nullptr, nullptr,
         nullptr, nullptr, &content_dependent);
     if (xsink) {
@@ -1591,6 +1596,11 @@ static void qore_aot_bind_default_static_method_call_variant(StaticMethodCallNod
     // qore_aot_bind_constructor_variant())
     bool content_dependent = false;
     const QoreFunction* func = qore_method_private::get(*m)->getFunction();
+    // only a builtin variant is bound, its own or one of a parent class (see
+    // qore_aot_bind_default_function_call_variant())
+    if (!func->hasBuiltin() && func->hasOnlyOwnVariants()) {
+        return;
+    }
     const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, nullptr, false, nullptr, nullptr,
         nullptr, nullptr, &content_dependent);
     if (xsink) {
@@ -18016,8 +18026,16 @@ bool QoreAOTBinaryDeserializer::openAndDeserializeShells(QoreProgram* in_pgm,
     return deserializeShellsFromOpenReader(error);
 }
 
+static ExceptionSink* qore_aot_load_parse_sink(QoreProgram* pgm);
+
 bool QoreAOTBinaryDeserializer::deserializeShellsFromOpenReader(std::string& error) {
     type_stack_refusals = qore_get_type_stack_refusals();
+    // the state of the parse sink before anything of the binary is resolved: each resolving step of the load can make
+    // a parameterized form of a declaration, which initializes the declaration and raises its error in the sink
+    {
+        ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
+        load_sink_clean = !sink || !*sink;
+    }
     // Native images have canonical semantics, including AST metadata reconstructed during a legacy parse.
     LexicalParsePolicyHelper semantic_scope{LexicalSemanticPolicy()};
     if (!checkAOTFeatureCompatibility(reader, error)) {
@@ -18192,7 +18210,9 @@ bool QoreAOTBinaryDeserializer::resolveTypesAndMembers(std::string& error) {
     if (!rebuildRootIndexes(error, IndexPhase::Functions)) {
         return false;
     }
-    return resolveStaticMembersPhase(error)
+    // the types of the functions, before any expression that can read them is read
+    return resolveLoadedFunctionTypes(error)
+        && resolveStaticMembersPhase(error)
         && resolveMembers(error);
 }
 
@@ -18577,6 +18597,17 @@ bool QoreAOTBinaryDeserializer::finalizePostIndex(std::string& error) {
         return false;
     }
 
+    // the signatures of the plain functions name declarations of the module and of its dependencies, which are all
+    // committed and indexed here, and their default values are set
+    if (!resolveLoadedFunctionSignatures(error)) {
+        return false;
+    }
+
+    // the hashdecls with their parents, which can be in a dependency or in another binary of the batch
+    if (!initializeLoadedHashDecls(error)) {
+        return false;
+    }
+
     // the declarations would keep a type that accepts no value
     if (type_stack_refusals != qore_get_type_stack_refusals()) {
         error = "there is not enough stack left in this thread for the types of the code";
@@ -18586,6 +18617,76 @@ bool QoreAOTBinaryDeserializer::finalizePostIndex(std::string& error) {
     printd(2, "AOT: deserialized namespace tree: %d namespaces, %d classes\n",
         static_cast<int>(ns_list.size()), static_cast<int>(class_list.size()));
 
+    return true;
+}
+
+//! the parse sink of the Program that the binary is loaded into, which the loader's resolution raises its errors in
+static ExceptionSink* qore_aot_load_parse_sink(QoreProgram* pgm) {
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    return pp->parseSink ? pp->parseSink : pp->pendingParseSink;
+}
+
+//! appends to \a error the reason that the loader's resolution raised in the Program's parse sink and takes it from
+//! there; a sink that held an exception before the resolution is left as it is (qore#7553); the first exception raised
+//! in the sink is taken: with two faults in one load, the reason can belong to the other declaration
+static void qore_aot_add_load_parse_error(QoreProgram* pgm, bool sink_clean, std::string& error) {
+    // the sink is read again: an error makes a new pending parse sink in a Program that had none
+    ExceptionSink* sink = qore_aot_load_parse_sink(pgm);
+    if (sink_clean && sink && *sink) {
+        error += ": ";
+        error += qoreAOTExceptionText(*sink);
+    }
+}
+
+//! the error of a plain function of the binary whose signature cannot be resolved
+static void qore_aot_function_signature_error(QoreProgram* pgm, QoreFunction* func, qore_ns_private* ns,
+        bool sink_clean, std::string& error) {
+    std::string path;
+    ns->getPath(path);
+    if (!path.empty()) {
+        path += "::";
+    }
+    error = "the signature of function '" + path + func->getName() + "()' cannot be resolved";
+    qore_aot_add_load_parse_error(pgm, sink_clean, error);
+}
+
+bool QoreAOTBinaryDeserializer::resolveLoadedFunctionTypes(std::string& error) {
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
+    for (auto& i : loaded_functions) {
+        if (i.first->resolveLoadedTypes(i.second)) {
+            qore_aot_function_signature_error(pgm, i.first, i.second, load_sink_clean, error);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool QoreAOTBinaryDeserializer::resolveLoadedFunctionSignatures(std::string& error) {
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
+    std::vector<std::pair<QoreFunction*, qore_ns_private*>> functions;
+    functions.swap(loaded_functions);
+    for (auto& i : functions) {
+        if (i.first->resolveLoadedSignatures(i.second)) {
+            qore_aot_function_signature_error(pgm, i.first, i.second, load_sink_clean, error);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool QoreAOTBinaryDeserializer::initializeLoadedHashDecls(std::string& error) {
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
+    std::vector<TypedHashDecl*> hashdecls;
+    hashdecls.swap(loaded_hashdecls);
+    for (TypedHashDecl* hd : hashdecls) {
+        // a hashdecl that a parameterized form made from it initialized earlier in the load keeps its result
+        typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
+        if (hdp->parseInit() || hdp->parseInitFailed()) {
+            error = "hashdecl '" + std::string(hd->getName()) + "' cannot be initialized";
+            qore_aot_add_load_parse_error(pgm, load_sink_clean, error);
+            return false;
+        }
+    }
     return true;
 }
 
@@ -18732,6 +18833,8 @@ void QoreAOTBinaryMultiDeserializer::rebuildRootIndexesOnce() {
 }
 
 bool QoreAOTBinaryDeserializer::resolveAll(std::string& error) {
+    // the loader resolves the signatures of the binary's functions and methods
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
     return resolveTypesAndMembers(error)
         && rebuildBaseClassSmlPhase(error)
         && importInheritedMembersPhase(error)
@@ -20944,6 +21047,10 @@ bool QoreAOTBinaryDeserializer::deserializeHashDecls(std::string& error) {
         }
 
         pending_hashdecl_members.push_back({hd, std::move(members)});
+        loaded_hashdecls.push_back(hd);
+#ifdef DEBUG
+        hdp->setAOTLoadInit();
+#endif
 
         // Store for parent resolution pass
         hashdecl_list.push_back({hd, parent_path ? parent_path : ""});
@@ -22172,6 +22279,10 @@ static bool readAndSetupVariantSignature(
         std::move(param_names), std::move(param_types), std::move(param_defaults),
         sig_has_ellipsis, classTypeInfo, reader.getLabel(),
         sig_first_line, sig_last_line, std::move(param_flags));
+#ifdef DEBUG
+    // the signature of a function or method: resolved by the loader (QoreAOTLoadSignatureResolveHelper)
+    sig->setAOTLoadResolve();
+#endif
 
     if (time_on_sub) {
         g_aot_dm_sig_setup_us += now_us_fn() - t_setup0;
@@ -22342,11 +22453,16 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
             }
         }
 
-        // Commit all pending variants to the committed list
-        func->parseCommit();
+        // Commit all pending variants to the committed list; their signatures are resolved in the function's
+        // namespace: their types once the functions of all binaries of the load are read and indexed
+        // (resolveLoadedFunctionTypes()), before anything reads them, then the rest of them in the last phase of the
+        // load (resolveLoadedFunctionSignatures()), so before another Program can import the function
+        // (QoreFunction::refImportedDecls() reads them)
+        func->parseCommitLoaded();
 
         // Add function to namespace
         ns_list[ns_idx]->func_list.add(func, ns_list[ns_idx]);
+        loaded_functions.emplace_back(func, ns_list[ns_idx]);
         if (func->hasUserPublic()) {
             ns_list[ns_idx]->markMayHaveUserExports();
         }

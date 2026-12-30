@@ -2879,6 +2879,30 @@
           "source": "Poll for new contacts created in Freshsales",
           "message": "輪詢在 Freshsales 中建立的新聯絡人"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "輪詢間隔(秒,最少 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.display_name": {
           "source": "New deal event",
           "message": "新交易事件"
@@ -2890,6 +2914,30 @@
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.desc": {
           "source": "Poll for new deals created in Freshsales",
           "message": "輪詢在 Freshsales 中建立的新交易"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "輪詢間隔(秒,最少 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.display_name": {
           "source": "New account event",
@@ -2903,6 +2951,30 @@
           "source": "Poll for new accounts created in Freshsales",
           "message": "輪詢在 Freshsales 中建立的新帳戶"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "輪詢間隔(秒,最少 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.display_name": {
           "source": "New task event",
           "message": "新任務事件"
@@ -2915,6 +2987,30 @@
           "source": "Poll for new tasks created in Freshsales",
           "message": "輪詢在 Freshsales 中建立的新任務"
         },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "輪詢間隔(秒,最少 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
+        },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment event",
           "message": "新預約事件"
@@ -2926,6 +3022,30 @@
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.desc": {
           "source": "Poll for new appointments created in Freshsales",
           "message": "輪詢在 Freshsales 中建立的新預約"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "輪詢間隔(秒,最少 60)"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
+        },
+        "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         }
       }
     }

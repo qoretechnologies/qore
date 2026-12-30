@@ -1,0 +1,254 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Tests for the header parameters of requests whose body is read before or after the dispatch to the REST class
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestHandler
+%requires OpenApi3
+%requires HttpClientIo
+%requires json
+%requires ../../TestCertificates.qm
+
+%exec-class RestHandlerLateBodyHeadersTest
+
+#! Returns the fields of the request whose names begin with "x-" with their types, and the message body
+class EchoRestClass inherits AbstractRestClass {
+    private {
+        string class_name;
+    }
+
+    constructor(string class_name) {
+        self.class_name = class_name;
+    }
+
+    string name() {
+        return class_name;
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {
+            "fields": (map {$1.key: sprintf("%s %y", $1.value.type(), $1.value)},
+                http_get_fields(cx.hdr).pairIterator(), $1.key =~ /^x-/i) ?? {},
+            "body": cx.body,
+        });
+    }
+}
+
+#! Changes fields of the request before it handles it
+class ChangeRestClass inherits EchoRestClass {
+    constructor() : EchoRestClass("change") {
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        hash<auto> changes = {"content-type": MimeTypeJson, "x-low-integer": "6"};
+        return EchoRestClass::handleRequest(listener, rh, s, cl, mn, cx + {
+            "hdr": cx.hdr + changes + {"headers": cx.hdr.headers + changes},
+        }, args);
+    }
+}
+
+class RestHandlerLateBodyHeadersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+
+        #! For each header parameter: its declaration, the text of the field, and its value
+        const Fields = {
+            "Object": ({"content": {"application/json": {"schema": {"type": "object"}}}}, "{\"a\": 1}", {"a": 1}),
+            "List": ({"content": {"application/json": {"schema": {"type": "array"}}}}, "[1, 2]", (1, 2)),
+            "Number": ({"content": {"application/json": {"schema": {"type": "integer"}}}}, "5", 5),
+            "Text": ({"content": {"application/json": {"schema": {"type": "string"}}}}, "\"abc\"", "abc"),
+            "Digit": ({"content": {"application/json": {"schema": {"type": "string"}}}}, "\"5\"", "5"),
+            "Integer": ({"schema": {"type": "integer"}}, "5", 5),
+            "Date": ({"schema": {"type": "string", "format": "date"}}, "2024-01-02", 2024-01-02),
+            "Strings": ({"schema": {"type": "array", "items": {"type": "string"}}}, "a, b", ("a", "b")),
+            "Properties": ({"schema": {"type": "object", "properties": {"R": {"type": "integer"}}}}, "R,1", {"R": 1}),
+        };
+
+        #! For each way of sending the body: the protocol, whether the length of the body is given, and more fields
+        /** A body with a DataStream-Content-Type field, and a chunked body, are read after the dispatch
+        */
+        const Ways = {
+            "HTTP/1.1 with a length": ("h1", True, {}),
+            "HTTP/1.1 chunked": ("h1", False, {}),
+            "HTTP/1.1 DataStream with a length": ("h1", True, {"DataStream-Content-Type": "text/x-yaml"}),
+            "HTTP/2 with a length": ("h2", True, {}),
+            "HTTP/2 DataStream without a length": ("h2", False, {"DataStream-Content-Type": "text/x-yaml"}),
+        };
+
+        const Body = "{\"b\": 2}";
+    }
+
+    constructor() : Test("RestHandlerLateBodyHeadersTest", "1.0", \ARGV) {
+        foreach hash<auto> way in (Ways.pairIterator()) {
+            foreach string prefix in ("X-Cap-", "x-low-") {
+                foreach hash<auto> field in (Fields.pairIterator()) {
+                    addTestCase(sprintf("%s: %s%s", way.key, prefix, field.key), \fieldTest(),
+                        (way.value, prefix + field.key, field.value[1], field.value[2]));
+                }
+            }
+            addTestCase(way.key + ": default", \defaultTest(), (way.value, "/echo", "x-default", 7));
+            addTestCase(way.key + ": default of a document", \defaultTest(),
+                (way.value, "/default", "x-default-object", {"c": 3}));
+            addTestCase(way.key + ": body that the schema refuses", \refusedBodyTest(), (way.value,));
+            addTestCase(way.key + ": two requests", \twoRequestsTest(), (way.value,));
+        }
+        addTestCase("fields changed before the body is read", \changedFieldsTest());
+
+        RestHandler rest(NOTHING, getSchema());
+        map rest.addClass(new EchoRestClass($1)), ("echo", "default");
+        rest.addClass(new ChangeRestClass());
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelFatal()),
+        });
+        on_exit server.stop();
+        server.setDefaultHandler("rest", rest);
+        url = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port);
+        server.waitForAsyncIo();
+        set_return_value(main());
+    }
+
+    #! The handler gets the same value whenever the body is read
+    fieldTest(list<auto> way, string name, string text, auto value) {
+        HttpClientConnectionManager mgr = getManager(way);
+        on_exit mgr.closeAll();
+        hash<auto> response = send(mgr, way, "/echo", {name: text});
+        assertEq(200, response.status_code, "status");
+        hash<auto> body = parse_json(response.body);
+        assertEq(sprintf("%s %y", value.type(), value), body.fields{name.lwr()}, "value");
+        assertEq({"b": 2}, body.body, "body");
+    }
+
+    #! A header parameter that is not given has its default, and no other one is there
+    defaultTest(list<auto> way, string path, string name, auto value) {
+        HttpClientConnectionManager mgr = getManager(way);
+        on_exit mgr.closeAll();
+        hash<auto> response = send(mgr, way, path, {});
+        assertEq(200, response.status_code, "status");
+        hash<auto> fields = parse_json(response.body).fields;
+        assertEq({name: sprintf("%s %y", value.type(), value)}, map {$1.key.lwr(): $1.value}, fields.pairIterator(),
+            "fields");
+    }
+
+    #! The message body is validated whenever it is read
+    refusedBodyTest(list<auto> way) {
+        HttpClientConnectionManager mgr = getManager(way);
+        on_exit mgr.closeAll();
+        hash<auto> response = send(mgr, way, "/echo", {"x-low-integer": "5"}, "{\"b\": \"x\"}");
+        assertEq(400, response.status_code, "status");
+        assertRegex("SCHEMA-VALIDATION-ERROR", response.body, "error");
+    }
+
+    #! A request does not get a field of an earlier one on its connection, whether that was handled or refused
+    twoRequestsTest(list<auto> way) {
+        HttpClientConnectionManager mgr = getManager(way);
+        on_exit mgr.closeAll();
+        foreach string body in (Body, "{\"b\": \"x\"}") {
+            hash<auto> first = send(mgr, way, "/echo", {"x-low-integer": "5"}, body);
+            assertEq(body == Body ? 200 : 400, first.status_code, "first status");
+            hash<auto> second = send(mgr, way, "/echo", {});
+            assertEq(200, second.status_code, "second status");
+            assertNothing(parse_json(second.body).fields."x-low-integer", "second field");
+        }
+    }
+
+    #! A field that a REST class changes before the body is read has the value that the class gave it
+    changedFieldsTest() {
+        list<auto> way = Ways."HTTP/1.1 chunked";
+        HttpClientConnectionManager mgr = getManager(way);
+        on_exit mgr.closeAll();
+        hash<auto> response = send(mgr, way, "/change", {
+            "Content-Type": "application/x-other", "x-low-integer": "5", "x-low-object": "{\"a\": 1}",
+        });
+        assertEq(200, response.status_code, "status");
+        hash<auto> body = parse_json(response.body);
+        assertEq({"b": 2}, body.body, "body");
+        assertEq("string \"6\"", body.fields."x-low-integer", "changed field");
+        assertEq(sprintf("hash %y", {"a": 1}), body.fields."x-low-object", "other field");
+    }
+
+    private static OpenApi3Schema getSchema() {
+        list<hash<auto>> parameters = ();
+        foreach string prefix in ("X-Cap-", "x-low-") {
+            parameters += map {"name": prefix + $1.key, "in": "header"} + $1.value[0], Fields.pairIterator();
+        }
+        parameters += {"name": "X-Default", "in": "header", "schema": {"type": "integer", "default": 7}};
+        hash<auto> document = {
+            "name": "X-Default-Object", "in": "header",
+            "content": {"application/json": {"schema": {"type": "object", "default": {"c": 3}}}},
+        };
+        hash<auto> operation = {
+            "requestBody": {"content": {"application/json": {"schema": {
+                "type": "object", "properties": {"b": {"type": "integer"}},
+            }}}},
+            "responses": {
+                "200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object"}}}},
+            },
+        };
+        return new OpenApi3Schema("", {
+            "openapi": "3.0.3",
+            "info": {"title": "header parameters", "version": "1"},
+            "paths": {
+                "/echo": {"post": operation + {"parameters": parameters}},
+                "/change": {"post": operation + {"parameters": parameters}},
+                "/default": {"post": operation + {"parameters": (document,)}},
+            },
+        });
+    }
+
+    private static HttpClientConnectionManager getManager(list<auto> way) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": way[0],
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+    }
+
+    #! Sends a request in the given way and returns the status and the body of the response
+    private hash<auto> send(HttpClientConnectionManager mgr, list<auto> way, string path, hash<auto> fields,
+            string body = Body) {
+        hash<auto> hdr = {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson} + way[2] + fields;
+        if (way[1]) {
+            hash<auto> response = mgr.request(url, "POST", path, hdr, body, 30s);
+            return {"status_code": response.status_code, "body": response.body};
+        }
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming("POST", path, hdr, True);
+        stream.sendData(body.substr(0, 3), False);
+        stream.sendData(body.substr(3), True);
+        string text = "";
+        date limit = now_us() + 30s;
+        while (True) {
+            if (now_us() > limit) {
+                throw "TEST-ERROR", "no complete response in 30 seconds";
+            }
+            auto chunk = stream.readData(5s);
+            if (chunk.typeCode() == NT_HASH) {
+                if (chunk.error) {
+                    throw "TEST-ERROR", sprintf("stream error: %y", chunk);
+                }
+                if (chunk.end_stream) {
+                    break;
+                }
+            } else if (exists chunk) {
+                text += chunk.typeCode() == NT_BINARY ? chunk.toString("UTF-8") : chunk;
+            }
+        }
+        return {"status_code": stream.getResponse().status_code, "body": text};
+    }
+}

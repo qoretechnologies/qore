@@ -3787,15 +3787,17 @@ SocketQuicSendResponsePollOperation::SocketQuicSendResponsePollOperation(
         if (body_type == NT_BINARY) {
             const BinaryNode* b = static_cast<const BinaryNode*>(body);
             if (b->size()) {
-                body_ = new BinaryNode;
-                body_->append(b->getPtr(), b->size());
+                SimpleRefHolder<BinaryNode> tmp(new BinaryNode);
+                tmp->append(b->getPtr(), b->size());
+                body_ = tmp.release();
             }
         } else if (body_type == NT_STRING) {
             // note: safe; body is a node: qpp or materializeDataBodyNode() makes a node of an inline short string
             const QoreStringNode* str = static_cast<const QoreStringNode*>(body);
             if (str->size()) {
-                body_ = new BinaryNode;
-                body_->append(str->c_str(), str->size());
+                SimpleRefHolder<BinaryNode> tmp(new BinaryNode);
+                tmp->append(str->c_str(), str->size());
+                body_ = tmp.release();
             }
         }
     }
@@ -4480,9 +4482,12 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
 
                     // Stream FD is readable — do non-blocking read
                     SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
-                    chunk->preallocate(chunk_size);
-                    int64 count = input_stream->readNonBlock(
-                        const_cast<void*>(chunk->getPtr()), chunk_size, xsink);
+                    if (chunk->preallocate(chunk_size, xsink)) {
+                        cancel_stream();
+                        return nullptr;
+                    }
+                    int64 count = input_stream->checkCount(input_stream->readNonBlock(
+                        const_cast<void*>(chunk->getPtr()), chunk_size, xsink), chunk_size, xsink);
                     if (*xsink) {
                         cancel_stream();
                         return nullptr;

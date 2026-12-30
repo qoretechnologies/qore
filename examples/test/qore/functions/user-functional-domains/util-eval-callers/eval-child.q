@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # the child process of util-eval-callers.qtest: code restricted from embedded logic gives strings with %EVAL= to
 # Util::parse_to_qore_value() directly and through the qlib modules that parse its strings, and uses a connection whose
-# option string with %EVAL= its unrestricted creator gave (qore#6954)
+# option string its unrestricted creator gave (qore#6954)
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -76,14 +76,14 @@ string file = ARGV[1];
 # a connection that its unrestricted creator configures with an option string that it fixes: parsed when the
 # connection is created, by its creator, then lent to the restricted Program
 RestClient::RestConnection conn("q6954", "q6954", "http://127.0.0.1:1", {},
-    {"headers": "%EVAL={\"X-Q6954\": \"creator\"}"});
+    {"headers": "X-Q6954=creator"});
 
 Program p(PO_NEW_STYLE | PO_NO_EMBEDDED_LOGIC);
 p.setExecMode(Modes{mode});
 p.parse(Code, "restricted");
 list<string> out = map $1 + "=" + p.callFunction("t", $1, {"file": file, "conn": conn}), Checks;
 
-# the unrestricted code of the host evaluates the expressions
+# the same for the unrestricted code of the host: the forms are read by CommandLineValues only
 Program u(PO_NEW_STYLE);
 u.setExecMode(Modes{mode});
 u.parse(Code, "unrestricted");

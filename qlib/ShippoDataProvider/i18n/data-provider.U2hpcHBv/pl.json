@@ -2876,8 +2876,32 @@
           "message": "Uruchom, gdy zostanie utworzona nowa paczka"
         },
         "app.U2hpcHBv.action.bmV3LXBhcmNlbA.desc": {
-          "source": "Fires when a new parcel is detected in Shippo via polling. Provides parcel details including dimensions and weight.",
-          "message": "Uruchamiane po wykryciu nowej paczki w Shippo przez sondowanie. Dostarcza szczegóły paczki, w tym wymiary i wagę."
+          "source": "Fires when a new parcel is detected in Shippo via polling. Provides parcel details including dimensions and weight. At most 10,000 parcels can be watched.",
+          "message": "Uruchamiane po wykryciu nowej paczki w Shippo przez sondowanie. Dostarcza szczegóły paczki, w tym wymiary i wagę. Można obserwować najwyżej 10 000 paczek."
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "Wykrywaj tylko rekordy utworzone od tej daty"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone od tej daty i godziny"
         },
         "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.display_name": {
           "source": "New shipment",
@@ -2891,6 +2915,30 @@
           "source": "Fires when a new shipment is detected in Shippo via polling. Provides shipment details including addresses, parcels, and available rates.",
           "message": "Uruchamiane po wykryciu nowej przesyłki w Shippo przez sondowanie. Dostarcza szczegóły przesyłki, w tym adresy, paczki i dostępne stawki."
         },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "Wykrywaj tylko rekordy utworzone od tej daty"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone od tej daty i godziny"
+        },
         "app.U2hpcHBv.action.bmV3LWxhYmVs.display_name": {
           "source": "New shipping label",
           "message": "Nowa etykieta wysyłkowa"
@@ -2903,6 +2951,30 @@
           "source": "Fires when a new shipping label (transaction) is detected in Shippo via polling. Provides label details including tracking number and label URL.",
           "message": "Uruchamiane po wykryciu nowej etykiety wysyłkowej (transakcji) w Shippo przez sondowanie. Dostarcza szczegóły etykiety, w tym numer śledzenia i adres URL etykiety."
         },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "Wykrywaj tylko rekordy utworzone od tej daty"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone od tej daty i godziny"
+        },
         "app.U2hpcHBv.action.bmV3LW9yZGVy.display_name": {
           "source": "New order",
           "message": "Nowe zamówienie"
@@ -2912,8 +2984,32 @@
           "message": "Uruchom po utworzeniu nowego zamówienia"
         },
         "app.U2hpcHBv.action.bmV3LW9yZGVy.desc": {
-          "source": "Fires when a new order is detected in Shippo via polling. Provides order details including shipping address, line items, and order status.",
-          "message": "Uruchamiane po wykryciu nowego zamówienia w Shippo przez sondowanie. Dostarcza szczegóły zamówienia, w tym adres wysyłki, pozycje i status zamówienia."
+          "source": "Fires when a new order is detected in Shippo via polling. Provides order details including shipping address, line items, and order status. Orders are found by the time when they were placed; an order that is added later with an earlier time is not reported.",
+          "message": "Uruchamiane po wykryciu nowego zamówienia w Shippo przez sondowanie. Dostarcza szczegóły zamówienia, w tym adres wysyłki, pozycje i status zamówienia. Zamówienia są wyszukiwane według czasu ich złożenia; zamówienie dodane później z wcześniejszym czasem nie jest zgłaszane."
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Jak często sprawdzać nowe rekordy (sekundy)"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Interwał odpytywania w sekundach (minimum 30)"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data rozpoczęcia"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "Wykrywaj tylko rekordy utworzone od tej daty"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "Wykrywaj tylko rekordy utworzone od tej daty i godziny"
         }
       }
     }

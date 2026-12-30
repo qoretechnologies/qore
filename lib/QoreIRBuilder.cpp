@@ -2364,7 +2364,13 @@ QoreIRSwitchRegexMatchInstruction* QoreIRBuilder::createSwitchRegexMatch(const C
     QoreRegex* cloned_re = nullptr;
     if (re) {
         ExceptionSink xsink;
-        cloned_re = new QoreRegex(re->getPatternCStr(), re->getOptions(), &xsink);
+        if (re->hasPatternCache()) {
+            const std::string& pat = re->getPatternString();
+            QoreString pat_str(pat.data(), pat.size(), QCS_UTF8);
+            cloned_re = new QoreRegex(pat_str, re->getOptions(), &xsink);
+        } else {
+            cloned_re = new QoreRegex(re->getPatternCStr(), re->getOptions(), &xsink);
+        }
         if (xsink) {
             // the function is not lowered and runs in the AST interpreter, which reports any error itself
             xsink.clear();

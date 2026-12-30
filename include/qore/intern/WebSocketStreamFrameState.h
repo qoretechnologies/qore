@@ -82,7 +82,10 @@ class QueueItemConsumeHook;
 
     Thread safety:
     - feedData(), processPending(), and all state accessors are intended
-      to run on the I/O thread only.  They are NOT re-entrant.
+      to run on the I/O thread only.  They are NOT re-entrant.  A caller
+      that feeds the last data of a stream on another thread excludes the
+      I/O thread with the lock of its registration; debug builds assert
+      that no call of feedData() starts before the last one has ended.
     - msg_queue is a thread-safe Qore Queue; the consumer drains it from
       any thread.
     - The send callback is invoked synchronously from feedData()/
@@ -144,6 +147,14 @@ public:
                 (useful for dispatch-notification counters)
     */
     DLLLOCAL int feedData(const void* data, size_t len);
+
+    //! Ends the sending: control frames received from now on are not answered
+    /** Called before the data left of a stream whose connection has ended is decoded: the messages are still pushed to
+        msg_queue.  Subject to the same exclusion as feedData().
+    */
+    DLLLOCAL void endSending() {
+        send_cb = nullptr;
+    }
 
     //! Returns and clears the messages-pushed counter
     /** For integration with AsyncIoController's `getAndClearItemsPushed()`
@@ -224,6 +235,26 @@ public:
     */
     DLLLOCAL bool pushCloseSentinel(bool after_data = false);
 
+    //! Records, for the tests, that the peer ended the stream while decoding waits for the handler to take a message
+    /** For a transport that keeps the frame state registered without pushCloseSentinel() then, and ends the stream
+        once decoding goes on (HTTP/2); counted once per stream, as by pushCloseSentinel() with \a after_data
+    */
+    DLLLOCAL void noteEndWhileWaiting() {
+#ifdef DEBUG
+        countEndNoted();
+#endif
+    }
+
+    //! Records, for the tests, that the transport pushed the end of the stream to the queue itself
+    /** For a transport that ends the stream without pushCloseSentinel() (HTTP/2); counted once per stream, as by
+        pushCloseSentinel()
+    */
+    DLLLOCAL void noteEndPushed() {
+#ifdef DEBUG
+        countEnded();
+#endif
+    }
+
     //! Makes the hash of a message as it is pushed to the queue
     /** @param payload its reference is taken, also on an error
 
@@ -276,8 +307,8 @@ public:
         Once decoding has stopped, it goes on when fewer than half of @p max_waiting messages wait, so that the I/O
         thread is not woken for each message taken.
 
-        @param max_waiting the window of the stream divided by WaitingMessageCost, the cost that a waiting message counts
-        with
+        @param max_waiting the window of the stream divided by WaitingMessageCost, the cost that a waiting message
+        counts with
         @param resume_listener told when the queue has room again; registered with the queue until the frame state
         is destroyed
     */
@@ -320,8 +351,20 @@ private:
     size_t max_waiting = 0;
     //! set while decoding waits for the handler to take a message
     bool paused = false;
+#ifdef DEBUG
+    //! counts the end noted while decoding waits, once per stream (dbg_ws_frame_state_stats())
+    DLLLOCAL void countEndNoted();
+    //! counts the end of the stream reported to the handler, once per stream (dbg_ws_frame_state_stats())
+    DLLLOCAL void countEnded();
+#endif
     //! set when the peer has ended the stream while decoding waited: the end is pushed after the frames that wait
     bool end_pending = false;
+#ifdef DEBUG
+    //! true once an end noted while decoding waits was counted for the tests
+    bool end_noted = false;
+    //! true once the end of the stream was counted for the tests
+    bool end_counted = false;
+#endif
     //! set when the NOTHING sentinel was pushed
     bool ended = false;
     //! the bytes of the frame being handled, as it was in the decoder (for pushMessage())
@@ -365,6 +408,11 @@ private:
     bool close_sent = false;      //!< true once sendClose() has been called
     bool error_state = false;
     std::string error_msg;
+
+#ifdef DEBUG
+    //! set while a thread is in feedData()
+    std::atomic<bool> dbg_feeding{false};
+#endif
 
     //! Drains any complete frames from the decoder and dispatches them
     DLLLOCAL int processFrames();

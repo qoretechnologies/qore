@@ -16,6 +16,8 @@
 %requires UnstructuredRestClient
 %requires UnstructuredDataProvider
 %requires AsyncApiDataProvider
+%requires MailgunRestClient
+%requires MailgunDataProvider
 
 %exec-class LentProviderClientSettersTest
 
@@ -102,6 +104,23 @@ class TestWsProvider inherits WebSocketClient::WebSocketClientDataProviderBase {
     }
 }
 
+class TestMailgunProvider inherits MailgunDataProvider::MailgunDataProviderBase {
+    constructor(object rest) : MailgunDataProviderBase(cast<MailgunRestClient::MailgunRestClientIo>(rest)) {
+    }
+
+    object current() {
+        return rest;
+    }
+
+    string getName() {
+        return "m";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "m", "type": "TestMailgunProvider"};
+    }
+}
+
 class TestTransport inherits AsyncApiDataProvider::AbstractAsyncApiTransport {
     send(string channel, auto msg, *hash<auto> headers) {
     }
@@ -142,6 +161,8 @@ object sub make_client(string kind) {
             return new TestTransport();
         case "ws":
             return new TestWsClient();
+        case "mailgun":
+            return new MailgunRestClient::MailgunRestClientIo({"apikey": "k", "url": "http://127.0.0.1:1"});
     }
     return new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"});
 }
@@ -157,6 +178,8 @@ object sub make_provider(string kind) {
             return new TestUnstructuredProvider(client);
         case "asyncapi":
             return new TestAsyncApiProvider(client);
+        case "mailgun":
+            return new TestMailgunProvider(client);
     }
     # the provider hands the observers of its client over to the new client
     cast<DataProvider::Observable>(client).registerObserver(new TestObserver());
@@ -170,6 +193,15 @@ string sub set_client(object provider, string method, object client) {
         return ex.err;
     }
     return provider.current() === client ? "set" : "not set";
+}
+
+string sub set_signing_key(object provider, string key) {
+    try {
+        cast<MailgunDataProvider::MailgunDataProviderBase>(provider).setWebhookSigningKey(key);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return provider.getWebhookSigningKey();
 }
 
 # a provider of the calling code
@@ -187,6 +219,8 @@ const BorrowerHeader = "%modern
 %requires UnstructuredRestClient
 %requires UnstructuredDataProvider
 %requires AsyncApiDataProvider
+%requires MailgunRestClient
+%requires MailgunDataProvider
 ";
 
 class LentProviderClientSettersTest inherits QUnit::Test {
@@ -197,12 +231,14 @@ class LentProviderClientSettersTest inherits QUnit::Test {
             "unstructured": ("setPlatformClient",),
             "asyncapi": ("setTransport",),
             "ws": ("updateConnectionObjects",),
+            "mailgun": ("updateConnectionObjects",),
         };
     }
 
     constructor() : QUnit::Test("LentProviderClientSetters", "1.0", \ARGV) {
         addTestCase("borrowers", \borrowerTest());
         addTestCase("owners", \ownerTest());
+        addTestCase("the webhook signing key of Mailgun", \signingKeyTest());
         set_return_value(main());
     }
 
@@ -237,6 +273,21 @@ class LentProviderClientSettersTest inherits QUnit::Test {
                     }
                 }
             }
+        }
+    }
+
+    #! The key verifies the events of all users of a provider, so only its owner sets it
+    signingKeyTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            string label = sprintf("uncontrolled: %y", uncontrolled);
+            object provider = host.callFunction("make_provider", "mailgun");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("set_signing_key", provider, "other"), label);
+            assertEq("k", provider.getWebhookSigningKey(), label);
+            assertEq("own", host.callFunction("set_signing_key", provider, "own"), label);
+            assertEq("own", tenant.callFunction("set_signing_key", tenant.callFunction("make_provider", "mailgun"),
+                "own"), label);
         }
     }
 

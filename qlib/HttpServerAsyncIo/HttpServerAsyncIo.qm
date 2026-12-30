@@ -29,8 +29,8 @@
 %allow-weak-references
 
 %requires Logger >= 1.12
-%requires HttpServerUtil >= 1.25
-%requires AsyncSocketIo
+%requires HttpServerUtil >= 1.26
+%requires AsyncSocketIo >= 3.11
 %requires WebSocketUtil >= 1.6
 # the controller checks whether a subclass reimplements its log() (see the HttpAsyncSocketIoController constructor and its own_log member)
 %requires reflection
@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.20";
+    version = "1.24";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -230,6 +230,19 @@ module HttpServerAsyncIo {
     - A request above the limit waits, and is handled when another request of the connection ends; the requests get the
       free places in the order in which they arrived.  No error is sent.  A request whose stream the client ends while
       it waits is not handled.
+    - A WebSocket counts while messages of its client are processed, also after the end of its stream.  Its messages
+      never wait for a place, so that WebSockets can take the connection above the limit, by one thread for each
+      WebSocket that was open; requests then wait until the number is below the limit again, but one request at a time
+      is handled in any case, unless it opens a WebSocket.  The threads that report the end of a WebSocket to its
+      handler are not counted.
+    - A WebSocket whose client sends without a pause does not keep its thread: after 100 ms the messages that still wait
+      go behind the other work that waits for a thread of the handler pool.  A single message is never interrupted.  If
+      the pool takes no work, as when it stops, the thread goes on with the messages.
+    - An event stream counts while the callback that makes the message of its heartbeat waits for a thread or runs (see
+      @ref HttpServerAsyncIo::AbstractSseConnection::setHeartbeatMessageCallback()
+      "AbstractSseConnection::setHeartbeatMessageCallback()").  The callback is called only if a place is free; if not,
+      the stream sends its fixed heartbeat message.  It must not wait for another request of the same connection, which
+      can wait for a place itself.
     - When the server stops, the requests that wait are still started until the drain ends (see
       @ref HttpServer::HttpServer::stop()).  The stream of one that is not handled is then reset with
       \c REFUSED_STREAM (HTTP/2) or \c H3_REQUEST_REJECTED (HTTP/3), which tells the client that it can send the
@@ -257,10 +270,84 @@ module HttpServerAsyncIo {
 
     @par All connections together
     The limit is one for each connection.  The option \c max_handler_threads limits the threads of all connections;
-    set \c max_connection_handler_threads to a lower value than that, or one connection can take every thread.  It does
-    not limit the threads that read the bodies of answers.
+    set \c max_connection_handler_threads to a lower value than that, or one connection can take every thread; its
+    WebSockets can take it above the limit.  It does not limit the threads that read the bodies of answers.
+
+    @par Requests and bodies that wait
+    A request waits in one place at a time: first in its connection, if this has a limit and all its places are taken,
+    and then in the queue of the handler threads, if \c max_handler_threads is set.  It counts for
+    \c max_waiting_requests only in the queue.  These limits apply together:
+
+    |!What|!Limit|!For|!Above the limit
+    |Open streams|100|each HTTP/2 or HTTP/3 connection|the client waits
+    |Requests that have a handler thread, wait in the queue for one, or have an answer whose body a thread reads| \
+        \c max_connection_handler_threads, 128 by default|each HTTP/2 or HTTP/3 connection|the next \
+        requests wait in the connection
+    |Requests that wait in the queue for a thread|\c max_waiting_requests, by default 16 for each handler thread and \
+        at least 1024; none without \c max_handler_threads|all connections|503 (Service Unavailable) with \
+        \c Retry-After, before the authentication
+    |Bodies collected before a thread has the request|16 MiB|each HTTP/2 or HTTP/3 connection|a thread reads the rest
+    |Bodies read before a thread has the request, but for those that arrive with the header|64 MiB|all HTTP/1.x \
+        connections|a thread reads the body, after the authentication
+
+    The number of connections has no limit of its own: that of HTTP/1.x and HTTP/2 connections is bounded by the file
+    descriptors of the process or by a proxy, and that of HTTP/3 connections is 10,000 for each UDP socket of a listener.
+    So the requests that wait in their connections, and their bodies, are bounded for each connection only.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_24 Version 1.24
+    - stopping a server or a listener no longer waits for unrelated callbacks of sandboxed code
+
+    @subsection httpserverasyncio_v1_23_1 Version 1.23.1
+    - an HTTP/1.1 WebSocket is closed with the code 1011 if messages are left when the thread that processes them as the
+      connection starts is canceled; before, they waited for the next message
+    - the server log has an entry for a message that fails at the end of an HTTP/1.1 WebSocket connection
+
+    @subsection httpserverasyncio_v1_23 Version 1.23
+    - internal changes in resuming HTTP/2 and HTTP/3 requests
+    - an exception of the code that processes a message of an HTTP/1.1 WebSocket closes the connection with the code
+      1011, and the messages that wait are not processed
+      (<a href="https://github.com/qoretechnologies/qore/issues/10424">issue 10424</a>)
+
+    @subsection httpserverasyncio_v1_22 Version 1.22
+    - added @ref HttpServerAsyncIo::HttpAsyncSocketIoController::submitStreamMessages() "submitStreamMessages()", with
+      which the server has the messages of an HTTP/2 or HTTP/3 WebSocket processed on the handler pool; they count
+      among the handler threads of their connection (see @ref httpserverasyncio_connection_threads)
+    - the thread that processes the messages of an HTTP/1.1 WebSocket is given back after 100 ms if more messages wait;
+      they go behind the other work that waits for a thread of the handler pool
+    - the callback that makes the message of a heartbeat of an event stream
+      (@ref HttpServerAsyncIo::AbstractSseConnection::setHeartbeatMessageCallback() "setHeartbeatMessageCallback()")
+      runs on the handler pool; if it does not return in time, the stream sends its fixed message
+    - more of the internal cleanup that takes a lock completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
+    - the HTTP/1.x request bodies that the I/O thread reads before a handler thread takes the request use at most 64 MiB
+      together; while there is no room for another one, the handler thread reads it, after the authentication
+    - added @ref HttpServerAsyncIo::HttpAsyncSocketIoController::getPendingBodySize()
+      "HttpAsyncSocketIoController::getPendingBodySize()"
+    - if the number of handler threads has a maximum, the number of requests that wait for one has a limit (the
+      \c max_waiting_requests option of the controller); another request is answered with 503 (Service Unavailable) and
+      \c Retry-After; see @ref HttpServerAsyncIo::HttpAsyncSocketIoController::getWaitingRequestInfo()
+      "HttpAsyncSocketIoController::getWaitingRequestInfo()"
+    - an HTTP/2 request with a small body that waits for a handler thread does not stop the other requests of its
+      connection any more
+    - an HTTP/1.x connection is closed after an answer of
+      @ref HttpServerAsyncIo::HttpAsyncTarget::tryInlineRequest() "HttpAsyncTarget::tryInlineRequest()" or
+      @ref HttpServerAsyncIo::HttpAsyncTarget::prepareHttpRequest() "HttpAsyncTarget::prepareHttpRequest()" to a
+      request whose body was not read
+    - added \c open_body_queue and \c cancel_body_queue to HTTP/2 \c header_info (with controller option
+      \c max_body_queue_size, default 64) so handlers (including sandboxed handlers of a registered server) can obtain
+      and cancel a server-owned bounded @ref Qore::Thread::Queue "Queue" for streaming request bodies, ended with
+      \c HTTP2-REQUEST-ENDED when the request ends, and ensured resuming multiplexed reading runs with the server's own
+      authority so a sandboxed handler does not resubmit the connection operation under its own sandbox
+      (<a href="https://github.com/qoretechnologies/qore/issues/9767">issue 9767</a>)
+    - the close frame of an HTTP/1.1 WebSocket client is answered also if the handler, or an object that the code of a
+      message uses, is deleted while a message before it is processed; before, the connection stayed open until the
+      client gave up
+
+    @subsection httpserverasyncio_v1_21 Version 1.21
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection httpserverasyncio_v1_20 Version 1.20
     - the poll operations refuse the listener of an HTTP/2 stream and the controller and target of a completion with a
@@ -422,6 +509,24 @@ public namespace HttpServerAsyncIo {
     */
     public const SseClientOverflowErr = "SSE-CLIENT-OVERFLOW";
 
+    #! The requests that wait for a thread of the handler pool
+    /** @see @ref HttpAsyncSocketIoController::getWaitingRequestInfo()
+
+        @since HttpServerAsyncIo 1.22
+    */
+    public hashdecl HttpWaitingRequestInfo {
+        #! The most requests that wait
+        int max_waiting;
+
+        #! The number of requests that wait
+        int waiting;
+
+        #! The entries of the pool's queue for requests
+        /** Also those of requests whose client is gone, until a thread skips them; at most 4 times \c max_waiting
+        */
+        int queue_entries;
+    }
+
     #! Result info for HTTP request callbacks
     public hashdecl HttpRequestResultInfo {
         #! An object that the controller keeps until it has handed the response to its I/O
@@ -486,6 +591,9 @@ public namespace HttpServerAsyncIo {
 
         #! Response headers (for HTTP/2 responses sent through h2op)
         *hash<auto> hdr;
+
+        #! Suppress ERROR logging if sending this response fails due to peer close (EPIPE/ECONNRESET) (qore#10277)
+        bool suppress_send_error_log = False;
 
         #! Response body (for HTTP/2 responses sent through h2op)
         *data body;
@@ -574,6 +682,22 @@ public namespace HttpServerAsyncIo {
         - \c headers_end_stream: \c True if END_STREAM was on the HEADERS frame (e.g., GET with
           no body); when \c True, \c body_streaming is \c False and there is no body to read
         - \c io_wake: a code closure to call after queuing outgoing data to wake the I/O thread
+        - \c open_body_queue: only present in \c body_streaming mode — a closure \c code<Queue(*int)> that returns a
+          server-owned @ref Qore::Thread::Queue "Queue" registered on the stream and resumes reading with the server's
+          own authority (works for sandboxed handlers of a registered server; qore#9767).  For sandboxed callers,
+          \c max_size is ignored and the controller's pre-created bounded Queue (\c max_body_queue_size, default 64
+          chunks) is returned so HTTP/2 stream flow-control backpressure bounds memory without blocking the I/O thread
+          even when \c max_request_body_size is 0; trusted callers may pass a custom \c max_size on the first call.
+          Repeated calls for the same request always return the same Queue regardless of \c max_size.  The queue
+          handed out by \c open_body_queue is ended with \c HTTP2-REQUEST-ENDED when the request ends, so callers must
+          not continue reading it after the handler returns (a session reading a \c body_streaming request routed via
+          \c register_persistent_queue must call \c cancel_body_queue itself if it abandons the queue)
+        - \c cancel_body_queue: only present in \c body_streaming mode — a closure \c code<nothing(string, string)>
+          that ends the Queue handed out by \c open_body_queue for this request (whether the controller's default
+          Queue or a trusted caller's custom-sized Queue) with the given error and description using the server's own
+          authority, allowing sandboxed handlers to cancel an in-flight body read without calling \c Queue::setError()
+          directly on a registered Queue (qore#9767); it has no effect on a Queue registered directly via
+          \c register_body_queue
         - \c register_body_queue: only present in \c body_streaming mode — a closure that takes an
           unlimited @ref Qore::Thread::Queue "Queue" and connects it to the I/O thread's stream reader; the
           I/O thread pushes one binary value per inbound DATA chunk, and ends the body with either

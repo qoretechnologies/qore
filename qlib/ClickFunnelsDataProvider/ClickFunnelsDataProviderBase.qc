@@ -536,7 +536,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
             list<auto> courses = fetchAllPages(getWorkspacePath("courses"), NOTHING,
                 DefaultPageSize);
             foreach hash<auto> course in (courses) {
-                string display_name = course.name ?? sprintf("Course %d", course.id);
+                string display_name = course.title ?? course.name ?? sprintf("Course %d", course.id);
                 rv += <AllowedValueInfo>{
                     "display_name": display_name,
                     "short_desc": "",
@@ -629,8 +629,9 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
                     DefaultPageSize);
                 foreach hash<auto> enrollment in (enrollments) {
                     string display_name = sprintf("Enrollment %d", enrollment.id);
-                    if (course.name.val()) {
-                        display_name = sprintf("%s - %s", course.name, display_name);
+                    *string course_name = course.title ?? course.name;
+                    if (course_name.val()) {
+                        display_name = sprintf("%s - %s", course_name, display_name);
                     }
                     rv += <AllowedValueInfo>{
                         "display_name": display_name,
@@ -648,6 +649,19 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
     #! Formats a date for ClickFunnels API parameters (ISO 8601)
     static string formatDateTime(date dt) {
         return dt.format("YYYY-MM-DDTHH:mm:SS.msZ");
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 

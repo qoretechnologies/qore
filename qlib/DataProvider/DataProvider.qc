@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file DataProvider.qc module for data access and introspection
 
-/** DataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* DataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -2081,6 +2081,8 @@ class MyProvider {
         Numbers are binary floating-point values with a larger precision, not decimal values, so a number
         literal such as \c 1.19n is itself the binary value nearest to the decimal value.
 
+        See @ref dpql_number_float "Numbers and Floats" for arithmetic in expressions.
+
         @param f the float to convert
 
         @return the number for the float's 15 significant digits; NaN and infinity are converted as with
@@ -2139,6 +2141,59 @@ string text = DataProvider::getFloatText(123456789.12);
         }
         # 17 significant digits are enough for every float
         return sprintf("%.17g", f);
+    }
+
+    #! Returns True if a text is a decimal number with its separators where the given number format puts them
+    /** @ref Qore::parse_number() "parse_number()" and the functions like it remove every thousands separator, wherever
+        it is, and stop at the first character that they cannot use, so with the format \c ".," the text \c "1.5" gives
+        15, and \c "1,2,3" gives 1.2.  This method returns @ref False "False" for both.
+
+        @param text the text; there can be white space around the number
+        @param format the number format: the thousands separator, optionally followed by the decimal separator (default:
+        \c ".") and characters that are ignored here (ex: \c ".," or \c ".,2")
+
+        @return @ref True "True" if the text has decimal digits with an optional sign, fraction and exponent and
+        nothing else; if there are thousands separators, the last group before the decimal separator must have three
+        digits and every other group one to three (ex: \c "1.234.567,89" with \c ".," and \c "12,34,567.89" with
+        \c ",."); there can be none in the fraction or in the exponent
+
+        @note A point is refused if it is none of the separators (ex: \c "1.5" with the format \c " ,"), also by the
+        soft numeric types; the \c float and \c number fields of the readers in @ref csvutilintro "CsvUtil" and
+        @ref fixedlengthutilintro "FixedLengthUtil" take such a text as a number with a decimal point
+
+        @par Example:
+        @code{.py}
+bool ok = DataProvider::isFormattedNumber("1.234,5", ".,");
+# ok == True
+        @endcode
+
+        @since DataProvider 3.69
+    */
+    static bool isFormattedNumber(string text, string format) {
+        string decimal = format.length() > 1 ? format[1] : ".";
+        # a character that is in no number stands for the thousands separator in the regular expression
+        if (text.find("\001") >= 0) {
+            return False;
+        }
+        if (format.length()) {
+            string thousands = format[0];
+            if (thousands == " " || thousands == "\t") {
+                # any white space can be around the number; trim() would remove zero bytes, too
+                text =~ s/^\s+|\s+$//g;
+            }
+            text = replace(text, thousands, "\001");
+        }
+        if (decimal != ".") {
+            if (text.find(".") >= 0) {
+                return False;
+            }
+            text = replace(text, decimal, ".");
+        }
+        if (text !~ /^\s*[-+]?([0-9][0-9\x01]*(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?\s*$/) {
+            return False;
+        }
+        # the last group of digits before the decimal separator has three digits, and the others have one to three
+        return text.find("\001") < 0 || text =~ /^\s*[-+]?([0-9]{1,3}\x01)+[0-9]{3}([.eE\s]|$)/;
     }
 
     #! Returns the text of a float for a query or a filter that compares it with a decimal number
@@ -2541,12 +2596,15 @@ string dpql = DataProvider::serializeDpqlExpression(exp);
         @ref DataProviderExpression with all nested nodes typed.
 
         @param h the untyped expression hash; must contain an \c exp string key
+        @param max_places the number of places that the caller accepts, if lower than @ref DpqlMaxPlaces (see
+        @ref dpql_places_lower)
+
         @return the typed DataProviderExpression
 
         @throw EXPRESSION-DESERIALIZE-ERROR if \c exp is missing or not a string
         @throw EXPRESSION-ARG-ERROR if an argument hash has an unrecognized format
         @throw EXPRESSION-DESERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.51)
+        (since %DataProvider 3.51), or more places than allowed (since %DataProvider 3.71)
 
         @par Example:
         @code{.py}
@@ -2559,9 +2617,10 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         @endcode
 
         @since DataProvider 3.3
+        @since %DataProvider 3.71 \a max_places
     */
-    static hash<DataProviderExpression> deserializeExpressionFromJson(hash<auto> h) {
-        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", h);
+    static hash<DataProviderExpression> deserializeExpressionFromJson(hash<auto> h, *int max_places) {
+        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", h, max_places);
         return DataProvider::deserializeExpressionIntern(h);
     }
 
@@ -2591,16 +2650,20 @@ hash<DataProviderExpression> exp = DataProvider::deserializeExpressionFromJson(j
         - Unknown hash: throws \c EXPRESSION-ARG-ERROR
 
         @param arg the argument to deserialize
+        @param max_places the number of places that the caller accepts, if lower than @ref DpqlMaxPlaces (see
+        @ref dpql_places_lower)
+
         @return the typed argument
 
         @throw EXPRESSION-ARG-ERROR if a hash argument has an unrecognized format
         @throw EXPRESSION-DESERIALIZE-ERROR the argument has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.51)
+        (since %DataProvider 3.51), or more places than allowed (since %DataProvider 3.71)
 
         @since DataProvider 3.3
+        @since %DataProvider 3.71 \a max_places
     */
-    static auto deserializeExpressionArgFromJson(auto arg) {
-        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", arg);
+    static auto deserializeExpressionArgFromJson(auto arg, *int max_places) {
+        DpqlParser::checkLevels("EXPRESSION-DESERIALIZE-ERROR", arg, max_places);
         return DataProvider::deserializeExpressionArgIntern(arg);
     }
 
@@ -3128,8 +3191,21 @@ if (errors) {
     #! Converts an info hash with objects to a hash with string descriptions instead of the objects
     /** @param info0 the raw info with objects describing the types
         @param with_type_info if @ref True then more type information will be returned in the response
+
+        With \a with_type_info, each type is described completely, as
+        @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()" gives it, except a
+        type that needs too many type descriptions: it has a shortened description, with
+        @ref DataProvider::DataTypeInfo::shortened "shortened" set, and the other types are described all the same.
+        getInfo() for that type alone raises \c DATA-TYPE-INFO-ERROR if the type needs more than getInfo() can make.
+
+        At most 20000 type descriptions are made for one answer, also counting those made for a type whose description
+        is then shortened, and one more for each type.  A type can have half of those that are left, so large types
+        can be shortened, and which ones depends on their size and order.  A type that refers to no other type is
+        always complete.
     */
     static hash<auto> getInfoAsData(hash<auto> info0, *bool with_type_info) {
+        # the number of type descriptions that can still be made for this answer
+        int left = Priv::MaxAnswerTypes;
         # strip types
         hash info = info0;
         foreach hash<auto> i0 in (info.pairIterator()) {
@@ -3141,9 +3217,12 @@ if (errors) {
                         i0.value.pairIterator(),
                         $1.value.type;
                     if (with_type_info) {
-                        map info{i0.key}{$1.key}.type_info = (map $1.getInfo(), $1.value.type),
-                            i0.value.pairIterator(),
-                            $1.value.type;
+                        foreach hash<auto> i1 in (i0.value.pairIterator()) {
+                            if (i1.value.type) {
+                                info{i0.key}{i1.key}.type_info
+                                    = DataProvider::getAnswerTypeInfo(i1.value.type, \left);
+                            }
+                        }
                     }
                 } else if (i0.key == "expressions") {
                     foreach hash<auto> i1 in (i0.value.pairIterator()) {
@@ -3153,17 +3232,40 @@ if (errors) {
                         ), i1.value.args;
                         info{i0.key}{i1.key}.return_type = i1.value.return_type.getName();
                         if (with_type_info) {
-                            info{i0.key}{i1.key}.arg_type_info = map (
-                                "type_code": SignatureTypeCodeMap{$1.type_code},
-                                "type": $1.type.getInfo(),
-                            ), i1.value.args;
-                            info{i0.key}{i1.key}.return_type_info = i1.value.return_type.getInfo();
+                            *list<hash<auto>> arg_info;
+                            if (exists i1.value.args) {
+                                arg_info = ();
+                                foreach hash<auto> arg in (i1.value.args) {
+                                    push arg_info, {
+                                        "type_code": SignatureTypeCodeMap{arg.type_code},
+                                        "type": Priv::get_answer_type_info(arg.type, \left),
+                                    };
+                                }
+                            }
+                            info{i0.key}{i1.key}.arg_type_info = arg_info;
+                            info{i0.key}{i1.key}.return_type_info
+                                = Priv::get_answer_type_info(i1.value.return_type, \left);
                         }
                     }
                 }
             }
         }
         return info;
+    }
+
+    #! Returns the description of the type of an option, event or message, or a list for a list of types
+    /** @param types the type or a list of types
+        @param left the number of type descriptions that can still be made for the answer
+    */
+    private:internal static auto getAnswerTypeInfo(auto types, reference<int> left) {
+        if (types.typeCode() != NT_LIST) {
+            return Priv::get_answer_type_info(types, \left);
+        }
+        list<hash<DataTypeInfo>> rv = ();
+        foreach AbstractDataProviderType type in (types) {
+            push rv, Priv::get_answer_type_info(type, \left);
+        }
+        return rv;
     }
 
     #! Returns data provider info with its types described by plain data

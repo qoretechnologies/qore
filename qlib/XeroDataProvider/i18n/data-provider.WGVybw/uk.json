@@ -50955,6 +50955,30 @@
           "source": "Fires for each contact created or changed in the organisation.\n\nXero positions a contact by `UpdatedDateUTC` and offers no \"created since\" filter, so a contact edited later fires this again. The event carries the contact record Xero returns.",
           "message": "Спрацьовує для кожного створеного або зміненого контакту в організації.\n\nXero позиціонує контакт за `UpdatedDateUTC` і не пропонує фільтра «створено після», тому контакт, відредагований пізніше, знову викличе цю подію. Подія містить запис контакту, який повертає Xero."
         },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Як часто виконувати опитування, у секундах"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Як часто опитувати Xero, у секундах (мінімум 60).\n\nXero дозволяє 60 викликів на хвилину та 5000 на день для кожної організації; мінімум захищає ці обмеження."
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Доставляти записи, змінені в цей час або пізніше"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Доставляти записи, змінені в цей час або пізніше.\n\nБез цього значення доставляються лише записи, змінені після запуску події."
+        },
         "app.WGVybw.action.bmV3X2JpbGw.display_name": {
           "source": "New bill",
           "message": "Новий рахунок постачальника"
@@ -50966,6 +50990,30 @@
         "app.WGVybw.action.bmV3X2JpbGw.desc": {
           "source": "Fires for each bill created or changed.\n\nA bill is an invoice of type `ACCPAY`, which is the filter this event applies; a sales invoice (`ACCREC`) does not fire it. The event carries the invoice record Xero returns.",
           "message": "Спрацьовує для кожного створеного або зміненого рахунка постачальника.\n\nРахунок постачальника — це рахунок-фактура типу `ACCPAY`, і саме цей фільтр застосовує ця подія; рахунок-фактура на продаж (`ACCREC`) її не викликає. Подія містить запис рахунка-фактури, який повертає Xero."
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Як часто виконувати опитування, у секундах"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Як часто опитувати Xero, у секундах (мінімум 60).\n\nXero дозволяє 60 викликів на хвилину та 5000 на день для кожної організації; мінімум захищає ці обмеження."
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Доставляти записи, змінені в цей час або пізніше"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Доставляти записи, змінені в цей час або пізніше.\n\nБез цього значення доставляються лише записи, змінені після запуску події."
         },
         "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.display_name": {
           "source": "New credit note",
@@ -50979,6 +51027,30 @@
           "source": "Fires for each credit note created or changed.\n\nThe event carries the credit note record Xero returns. The application this module replaces polled credit notes without exporting any way to list or read one; **Find Credit Notes** exists so that this event has a counterpart.",
           "message": "Спрацьовує для кожної створеної або зміненої кредитової авізо.\n\nПодія містить запис кредитової авізо, який повертає Xero. Застосунок, який замінює цей модуль, опитував кредитові авізо без можливості отримати список або прочитати їх; дія **Find Credit Notes** існує для того, щоб ця подія мала відповідник."
         },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Як часто виконувати опитування, у секундах"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Як часто опитувати Xero, у секундах (мінімум 60).\n\nXero дозволяє 60 викликів на хвилину та 5000 на день для кожної організації; мінімум захищає ці обмеження."
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Доставляти записи, змінені в цей час або пізніше"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Доставляти записи, змінені в цей час або пізніше.\n\nБез цього значення доставляються лише записи, змінені після запуску події."
+        },
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.display_name": {
           "source": "New bank transaction",
           "message": "Нова банківська транзакція"
@@ -50990,6 +51062,30 @@
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.desc": {
           "source": "Fires for each bank transaction created or changed - money spent or received against a bank account.\n\nThe event carries the bank transaction record Xero returns.",
           "message": "Спрацьовує для кожної створеної або зміненої банківської транзакції — витрачених або отриманих коштів на банківському рахунку.\n\nПодія містить запис банківської транзакції, який повертає Xero."
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Як часто виконувати опитування, у секундах"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Як часто опитувати Xero, у секундах (мінімум 60).\n\nXero дозволяє 60 викликів на хвилину та 5000 на день для кожної організації; мінімум захищає ці обмеження."
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Доставляти записи, змінені в цей час або пізніше"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Доставляти записи, змінені в цей час або пізніше.\n\nБез цього значення доставляються лише записи, змінені після запуску події."
         },
         "app.WGVybw.action.bmV3X3BheW1lbnQ.display_name": {
           "source": "New payment",
@@ -51003,6 +51099,30 @@
           "source": "Fires for each payment created or changed against an invoice or a credit note.\n\nThe event carries the payment record Xero returns.",
           "message": "Спрацьовує для кожного платежу, створеного або зміненого щодо рахунка-фактури чи кредитової авізо.\n\nПодія містить запис платежу, який повертає Xero."
         },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Як часто виконувати опитування, у секундах"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Як часто опитувати Xero, у секундах (мінімум 60).\n\nXero дозволяє 60 викликів на хвилину та 5000 на день для кожної організації; мінімум захищає ці обмеження."
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Доставляти записи, змінені в цей час або пізніше"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Доставляти записи, змінені в цей час або пізніше.\n\nБез цього значення доставляються лише записи, змінені після запуску події."
+        },
         "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.display_name": {
           "source": "New purchase order",
           "message": "Нове замовлення на купівлю"
@@ -51015,6 +51135,30 @@
           "source": "Fires for each purchase order created or changed.\n\nThe event carries the purchase order record Xero returns.",
           "message": "Спрацьовує для кожного створеного або зміненого замовлення на купівлю.\n\nПодія містить запис замовлення на купівлю, який повертає Xero."
         },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Як часто виконувати опитування, у секундах"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Як часто опитувати Xero, у секундах (мінімум 60).\n\nXero дозволяє 60 викликів на хвилину та 5000 на день для кожної організації; мінімум захищає ці обмеження."
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Доставляти записи, змінені в цей час або пізніше"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Доставляти записи, змінені в цей час або пізніше.\n\nБез цього значення доставляються лише записи, змінені після запуску події."
+        },
         "app.WGVybw.action.bmV3X2VtcGxveWVl.display_name": {
           "source": "New employee",
           "message": "Новий працівник"
@@ -51026,6 +51170,30 @@
         "app.WGVybw.action.bmV3X2VtcGxveWVl.desc": {
           "source": "Fires for each employee added to the organisation's payroll or changed.\n\n**Which payroll API is polled comes from the connection's `payroll_region`**: Australia is served at `payroll.xro/1.0` and New Zealand and the United Kingdom at `payroll.xro/2.0`. A connection with no region set reports that rather than guessing one.\n\nThe application this module replaces polled employees through the **accounting** API, where they do not exist, so this event never fired at all.",
           "message": "Спрацьовує для кожного співробітника, доданого або зміненого в системі розрахунку зарплати організації.\n\n**Те, який API нарахування заробітної плати опитується, визначається параметром підключення `payroll_region`**: Австралія обслуговується на `payroll.xro/1.0`, а Нова Зеландія та Велика Британія — на `payroll.xro/2.0`. Підключення без зазначеного регіону повідомляє про це замість спроби вгадати регіон.\n\nЗастосунок, який замінює цей модуль, опитував співробітників через API **accounting**, де вони відсутні, тому ця подія взагалі не спрацьовувала."
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Як часто виконувати опитування, у секундах"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Як часто опитувати Xero, у секундах (мінімум 60).\n\nXero дозволяє 60 викликів на хвилину та 5000 на день для кожної організації; мінімум захищає ці обмеження."
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Від"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Доставляти записи, змінені в цей час або пізніше"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Доставляти записи, змінені в цей час або пізніше.\n\nБез цього значення доставляються лише записи, змінені після запуску події."
         }
       }
     }

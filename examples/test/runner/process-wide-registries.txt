@@ -7,9 +7,10 @@ gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::callerAppId
 gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::cancelRestriction
 getter frozen-on-publish+code lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::getLogger async-io-controller-logger
 gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::submit
+gate - lib/CallReferenceNode.cpp ExceptionOriginCallReference::dispatchValue
 gate - lib/CallReferenceNode.cpp qore_bind_sandbox_call_intern
+gate - lib/CallReferenceNode.cpp qore_check_capability_creation
 gate - lib/CallReferenceNode.cpp qore_create_system_thread_call
-gate - lib/CallReferenceNode.cpp qore_create_trusted_build_call
 gate - lib/ConstantList.cpp ConstantInitProgramHelper::readerIsRestricted  # decides only whether the read of a constant may run its initializer in another Program, which error the reader gets and whether a failure is kept for later reads
 gate - lib/ExceptionSink.cpp qore_code_origin_sandboxed
 gate - lib/Function.cpp check_sandbox_restricted_builtin
@@ -52,24 +53,17 @@ getter handed-out-live:f lib/QoreLazyShared.cpp QoreLazySharedMap::get lazy-shar
 entry handed-out-live:f lib/QoreLazyShared.cpp QoreLazySharedValue::setPublicationClasses lazy-shared
 getter handed-out-live:c+code lib/QoreLib.cpp qore_get_app_registry app-registry
 getter handed-out-live:c+code lib/QoreLib.cpp qore_get_module_option module-options
-gate - lib/QoreObject.cpp qore_caller_may_share_objects
 gate - lib/QoreObject.cpp qore_object_private::checkOpenSharedUpdateScope
-gate - lib/QoreObject.cpp qore_object_private::checkSharedCallback
-gate - lib/QoreObject.cpp qore_object_private::checkSharedCopy
-gate - lib/QoreObject.cpp qore_object_private::checkSharedMethodChange
-gate - lib/QoreObject.cpp qore_object_private::checkSharedOwnerChange
-gate - lib/QoreObject.cpp qore_object_private::checkSharedSubmitChange
-gate - lib/QoreObject.cpp qore_object_private::checkSharedUpdateChange
-gate - lib/QoreObject.cpp qore_object_private::checkSharedRuleIntern
 gate - lib/QoreObject.cpp qore_object_private::raiseRegisteredChangeError
 gate - lib/QoreObject.cpp qore_object_private::registeredCallerDecision
 gate - lib/QoreObject.cpp qore_object_private::shareChecked
+gate - lib/QoreObject.cpp qore_shared_object_caller_desc  # decides only which text a SHARED-OBJECT-ERROR message has (qore#9015)
 gate - lib/QoreProgram.cpp qore_program_private::importClass
 gate - lib/QoreProgram.cpp qore_program_private::markSandboxedParse
 gate - lib/QoreProgram.cpp qore_program_private::qore_program_private
 gate - lib/QoreProgram.cpp qore_program_private_base::restrictForCreator
 entry never-handed-out+code lib/QoreProgram.cpp qore_register_exit_hook
-gate - lib/QoreReflection.cpp QoreReflectionCaller::canSeeClass  # decides only whether the export boundary of a class that its Program released applies (qore#9252)
+gate - lib/QoreReflection.cpp QoreReflectionCaller::canSeeClassImpl  # decides only whether the export boundary of a class that its Program released applies (qore#9252)
 gate - lib/QoreReflection.cpp QoreReflectionCaller::QoreReflectionCaller
 gate - lib/QoreSerializable.cpp QoreSerializationCaller::chainSandboxed
 gate - lib/QoreSerializable.cpp QoreSerializationCaller::decideReceiverCaller
@@ -126,6 +120,7 @@ gate - lib/thread.cpp qore_builtin_caller_is_library_code
 gate - lib/thread.cpp qore_builtin_caller_is_restricted
 gate - lib/thread.cpp qore_caller_cache_program
 gate - lib/thread.cpp qore_caller_created_object
+gate - lib/thread.cpp qore_caller_is_restricted_for_shared_objects
 gate - lib/thread.cpp qore_caller_is_restricted_or_untrusted
 gate - lib/thread.cpp qore_caller_is_untrusted_module_loader
 gate - lib/thread.cpp qore_caller_may_receive_host_secrets
@@ -138,7 +133,9 @@ gate - lib/thread.cpp qore_caller_tenant_isolated
 gate - lib/thread.cpp qore_calling_code_is_restricted
 gate - lib/thread.cpp qore_check_process_control
 gate - lib/thread.cpp qore_creation_records_provenance
+gate - lib/thread.cpp qore_current_frame_domain_restricted_pgm_id  # records the creator Program of an object made by a domain-restricted frame (qore#9015)
 gate - lib/thread.cpp qore_dbg_caller_code_mark_state
+gate - lib/thread.cpp qore_dbi_msg_restricted  # decides only whether the text of a database connection error names the values of the connection (qore#10174)
 gate - lib/thread.cpp qore_get_sandbox_visibility_intern
 gate - lib/thread.cpp qore_granted_caller_is_sandboxed
 gate - lib/thread.cpp qore_host_registry_refused  # a call that a Program lends for a sandboxed caller answers as that caller
@@ -205,6 +202,8 @@ entry never-handed-out+code qlib/AftershipDataProvider/AftershipDataProvider.qc 
 entry never-handed-out+code qlib/AnthropicDataProvider/AnthropicDataProvider.qc AnthropicDataProvider::registerChild
 getter frozen-on-publish qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::getRequestTypeImpl rest-schema-types
 entry frozen-on-publish qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::prepareCachedType rest-schema-types
+gate - qlib/AsyncSocketIo/ApplicationDelivery.qc ApplicationDelivery::submitDetached  # refuses sandboxed code; no value of a caller is kept
+gate - qlib/AsyncSocketIo/ApplicationDelivery.qc DeliveryPools::open  # decides which thread pool delivers the events of the caller; the registry holds no value of a caller
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::constructor
 gate - qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::copy
 getter frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::getLogger
@@ -226,6 +225,7 @@ entry never-handed-out+code qlib/CdsRestDataProvider/BcRestDataProvider.qc BcRes
 entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::registerChild
 entry never-handed-out+code qlib/CohereDataProvider/CohereDataProvider.qc CohereDataProvider::registerChild
+gate - qlib/CommandLineValues.qm check_tool_caller  # restricted code may not evaluate a command line or read its files
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::methodIsRestricted
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerBidiStream
@@ -305,6 +305,7 @@ helper - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType:
 helper - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::freezeHeldList
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::get
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getFromGraph
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::needsImmutableTypeBuild  # decides only whether the build of a type runs in a scope of its own, whose types are never published
 gate - qlib/DataProvider/AbstractDataProviderType.qc get_data_type
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::addOptions data-provider-options
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkNotRestricted
@@ -515,6 +516,7 @@ helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState:
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterSharedValue
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::publish
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::openFactoryScope
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::runImmutableTypeBuild  # opens the scope in which only the build that creates a type completes it; publication stays refused
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::runTenantTypeBuild
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::attachPathEntry
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkChange
@@ -561,7 +563,6 @@ entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProv
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getFreeFormInfo data-provider-type-cache  # residual: an object of another class than the type classes in the information is registered, not frozen
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getInfo data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getType data-provider-type-cache
-helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getTypeChildren
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getTypeEx data-provider-type-cache
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lock data-provider-type-cache  # stores no object: a lock
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lockAll data-provider-type-cache  # stores no object: a lock
@@ -573,6 +574,7 @@ entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProv
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setType data-provider-type-cache
 share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::shareEntry data-provider-type-cache
 helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntryPrivate::checkSharedCopy
+helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeFieldTable::addFields
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addField data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addFieldIntern data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addOrReplaceField data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
@@ -673,6 +675,7 @@ gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionMana
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAsyncRaceStepHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAttemptFailedHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetBeforeAcquireHook
+entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetCloseRecordedHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetCreationClaimedHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleCreationHook
 entry data-only qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleSlotWaitMs http-client-single-slot-wait
@@ -686,6 +689,10 @@ gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::hasC
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::restricted  # if the creator was restricted code (qore#9992)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerScope::constructor  # only library code in a trusted build says for whom it makes a client (qore#9899)
 gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::submitRest  # follow-up listener tasks run in the kept notification's call context without inheriting the caller's expired time budget (qore#10114)
+gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::makeCalls  # decides only which worker calls a listener of sandboxed code
+gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::handOver  # decides only which worker makes the call that is left when a listener of the other side was registered
+gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::isForOwner  # if library code registers a listener for the owner of a lent object: only it can be in the scope of an owner without a caller
+gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::set  # a listener of sandboxed code gets a call that is governed by its sandbox
 gate - qlib/HttpClientIo/HttpClientResponseStream.qc HttpClientResponseStream::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeReadyCheckHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeSubmitHook
@@ -712,6 +719,8 @@ entry frozen-on-publish+code qlib/HttpServer.qm HttpServer::restoreControllerLog
 unchecked frozen-on-publish+code qlib/HttpServer.qm HttpServer::setControllerLogger AsyncSocketIoController  # records its entry only after AsyncSocketIoController::trySetControllerLogger() set (published) the logger on the controller (qore#8245)
 gate - qlib/HttpServer.qm StopThreads::start  # decides only whose thread stops a server or a listener: that of the module, or that of the caller (qore#10329)
 gate - qlib/HttpServer.qm http_owner_rules_apply  # the owner rules of restricted and tenant code, for HttpListenerHandlerView::checkAnyOwner() and the request sockets
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::cancelServerBodyQueue  # decides only whether the server ends its own body queue directly or through its system-policy call (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::constructor  # creates the calls that keep the server's own authority only if trusted code creates the controller (qore#9767)
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetAcceptHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetConnectionSubmitHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetConnectionUpdateHook
@@ -725,11 +734,20 @@ entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.q
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetLingeringCloseHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetRequestPlaceHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetRunningDispatchEndHook
+entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetServerResumeDrainHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStopPhaseHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetPoolStopDoneHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStreamsClosedHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStopSubmitWaitHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetSubmissionRefusedHook
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::ensureServerResumeNotifier  # starts the notifier of the server only outside of a sandbox (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::handleConnectionResult  # gives a request to handleHttp2RequestReady(), and checks nothing itself (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::handleHttp2RequestReady  # whether the connection is sandboxed; the check is made for the server's own body queue, which no registry holds (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::handleHttp3Request  # whether the connection is sandboxed: decides only with whose authority its reading resumes (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::registerServerBodyQueue  # decides only whether the server registers its own body queue directly or through its system-policy call (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::resumeMultiplexedReadingWithServerAuthority  # decides only with whose authority the reading of a connection resumes (qore#9767)
+unchecked never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpTargetRegistry::add  # internal registry (private:internal members in namespace Priv); callbacks hold their controller weakly and ignore exceptions (qore#8116)
+unchecked never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpTargetRegistry::del  # internal registry (private:internal members in namespace Priv); callbacks hold their controller weakly and ignore exceptions (qore#8116)
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::claimHostDispatch
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::filtersRequestsFor
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::getRequestFilterOptionsFor
@@ -762,10 +780,13 @@ gate - qlib/Mapper.qm Mapper::getInputFromHashIntern
 gate - qlib/Mapper.qm Mapper::getOutputFromHashIntern
 gate - qlib/Mapper.qm Mapper::getOutputType
 gate - qlib/Mapper.qm Mapper::runTenantTypeBuild
+entry data-only qlib/Mime.qm MimeScanCounter::start
+entry data-only qlib/Mime.qm MimeScanCounter::stop
 entry never-handed-out+code qlib/MistralDataProvider/MistralDataProvider.qc MistralDataProvider::registerChild
 entry never-handed-out+code qlib/OllamaDataProvider/OllamaDataProvider.qc OllamaDataProvider::registerChild
 entry never-handed-out+code qlib/OneDriveDataProvider/OneDriveDataProvider.qc OneDriveDataProvider::registerChild
 entry never-handed-out+code qlib/OpenAiDataProvider/OpenAiDataProvider.qc OpenAiDataProvider::registerChild
+gate - qlib/OpenApi3.qm OpenApi3Schema::getResponseDataType  # decides only whether the copy of a type is made in a scope of its own, whose types are never published
 entry frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::constructor rest-schema-types
 entry frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::copy rest-schema-types
 getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRecordTypeImpl rest-schema-types
@@ -936,8 +957,12 @@ getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaObject::g
 entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaObject::replaceType rest-schema-types  # stores no object: refuses published schemas (checkNotPublished()) and delegates unpublished shared schemas to runTypeBuild()
 gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::buildsTenantTypes
 getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getBuiltDataType rest-schema-types
+gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getCallerTypes  # returns to the schema's own build the types that the caller built earlier, kept in the caller's per-Program cache; they are never published, and trusted code that may publish gets none
+gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getCallerTypesKey  # decides only under which key the types that a caller built, which are never published, are kept in the caller's per-Program cache, or that they are not kept
 getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
+gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runCallerBuild  # decides only whether the build of a type runs in a scope of its own, whose types are never published
 entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild rest-schema-types
+entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runTypeBuildIntern rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::registerChild
@@ -985,6 +1010,7 @@ getter frozen-on-publish qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc 
 getter frozen-on-publish qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getRequestTypeImpl rest-schema-types
 getter frozen-on-publish qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getResponseTypeImpl rest-schema-types
 entry frozen-on-publish qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::prepareCachedType rest-schema-types
+gate - qlib/TableauRestClient.qm TableauSessions::getCallerOwner  # decides only who can use a session that a client gets by signing in
 entry never-handed-out+code qlib/TallyDataProvider/TallyDataProvider.qc TallyDataProvider::registerChild
 entry never-handed-out+code qlib/TogetherDataProvider/TogetherDataProvider.qc TogetherDataProvider::registerChild
 gate - qlib/UnstructuredRestClient.qm UnstructuredRestClientIo::useTransformProof
@@ -1004,6 +1030,11 @@ gate - qlib/VoyageRestClient.qm VoyageReranker::getRateLimiter
 getter handed-out-live:f qlib/VoyageRestClient.qm VoyageRestClientBase::getSharedClient
 entry handed-out-live:f qlib/VoyageRestClient.qm VoyageRestClientBase::getSharedClientCount
 gate - qlib/VoyageRestClient.qm VoyageRestConnection::startPollConnect
+gate - qlib/WebSocketClient.qm WebSocketClient::connectIntern  # through runInitialDrain(): the owner of a lent client gets its first frames
+gate - qlib/WebSocketClient.qm WebSocketClient::noteCallLimit  # decides whose time limit ends the connection; the call context stays with this connection
+gate - qlib/WebSocketClient.qm WebSocketClient::runInitialDrain  # leaves the first frames of a lent client to the owner's delivery; no value of a caller is kept
+gate - qlib/WebSocketClient.qm WebSocketClient::startEventLoop  # through runInitialDrain(): the owner of a lent client gets its first frames
+gate - qlib/WebSocketClient.qm WebSocketClientWaitForMessageDataProvider::copy  # refuses a copy by code that a sandbox restricts
 gate - qlib/WebSocketClient.qm WebSocketConnectionObject::startPollConnect
 gate - qlib/WebSocketHandler.qm WebSocketHandler::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 getter handed-out-live:f+code qlib/YamlTagHandler.qm GlobalTagRegistryHolder::get yaml-tag-handlers

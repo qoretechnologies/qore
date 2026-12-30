@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires ../../../TestConnectionCount.qm
+%requires FsUtil
 %requires QUnit
 %requires ../../../TestCertificates.qm
 %requires ../../../RawHttp2TestClient.qm
@@ -43,6 +44,7 @@ class StreamClaimAbortTest inherits QUnit::Test {
         addTestCase("a send from an InputStream canceled by another thread", \sendFromInputStreamTest());
         addTestCase("a receive to an OutputStream canceled by another thread", \recvToOutputStreamTest());
         addTestCase("an HTTP/2 streamed response", \http2StreamTest());
+        addTestCase("an HTTP/2 streamed response without memory for a part", \http2MemoryTest());
         set_return_value(main());
     }
 
@@ -130,10 +132,64 @@ class StreamClaimAbortTest inherits QUnit::Test {
 
     http2StreamTest() {
         Socket ls();
+        prepareTls(ls);
+        Queue accepted = acceptHttp2(ls);
+        # a stream window of 0: the client takes nothing of the body, and the response waits for credit
+        RawHttp2Client c(ls.getPort(), True, 0);
+        on_exit c.close();
+        c.get("/");
+        hash<auto> h = accepted.get(60s);
+        assertEq(NOTHING, h.err, "the server reads the request");
+        Socket s = h.sock;
+        on_exit s.close();
+        InputStream is = new BinaryInputStream(binary(strmul("x", 1024 * 1024)));
+        AbstractPollOperation op = s.startPollSendHttp2StreamingResponse(h.stream_id, 200, NOTHING, is);
+        abortAfterClaim(s, op);
+        checkInputStream(is);
+    }
+
+    http2MemoryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        Socket ls();
+        prepareTls(ls);
+        Queue accepted = acceptHttp2(ls);
+        RawHttp2Client c(ls.getPort(), True);
+        on_exit c.close();
+        c.get("/");
+        hash<auto> h = accepted.get(60s);
+        assertEq(NOTHING, h.err, "the server reads the request");
+        Socket s = h.sock;
+        on_exit s.close();
+        # a stream with a descriptor
+        TmpFile tmp();
+        tmp.file.write("abc");
+        tmp.file.sync();
+        InputStream is = new FileInputStream(tmp.path);
+        AbstractPollOperation op = s.startPollSendHttp2StreamingResponse(h.stream_id, 200, NOTHING, is, 1000000);
+        {
+            call_function("dbg_fail_binary_reserve_over", 900000);
+            on_exit call_function("dbg_fail_binary_reserve_over", 0);
+            assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+            });
+        }
+        assertEq("ok", streamResult(sub () { is.reassignThread(); }), "this thread takes the stream");
+        assertEq(binary("abc"), is.read(10), "nothing was taken from the stream");
+    }
+
+    private prepareTls(Socket ls) {
         ls.setCertificate(new SSLCertificate(TestCertificates::CertPem));
         ls.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
         ls.bind("127.0.0.1:0");
         ls.listen();
+    }
+
+    #! Accepts a connection in another thread, and reads an HTTP/2 request from it
+    private Queue acceptHttp2(Socket ls) {
         Queue accepted();
         background sub () {
             try {
@@ -155,18 +211,7 @@ class StreamClaimAbortTest inherits QUnit::Test {
                 accepted.push({"err": sprintf("%s: %s", ex.err, ex.desc)});
             }
         }();
-        # a stream window of 0: the client takes nothing of the body, and the response waits for credit
-        RawHttp2Client c(ls.getPort(), True, 0);
-        on_exit c.close();
-        c.get("/");
-        hash<auto> h = accepted.get(60s);
-        assertEq(NOTHING, h.err, "the server reads the request");
-        Socket s = h.sock;
-        on_exit s.close();
-        InputStream is = new BinaryInputStream(binary(strmul("x", 1024 * 1024)));
-        AbstractPollOperation op = s.startPollSendHttp2StreamingResponse(h.stream_id, 200, NOTHING, is);
-        abortAfterClaim(s, op);
-        checkInputStream(is);
+        return accepted;
     }
 
     #! Submits @p op to the controller, waits until its I/O thread made the step that assigned its stream and the

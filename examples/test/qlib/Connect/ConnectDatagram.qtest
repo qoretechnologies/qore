@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 datagram delivery and refusal on a local QUIC listener
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -53,11 +54,33 @@
 
 %exec-class ConnectDatagramTest
 
+class DatagramObserver inherits Observer {
+    public {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events.push({"event": event_id, "err": data_.err});
+    }
+}
+
 #! Refuses the messages that say so
 class CheckingHandler inherits Connect::ConnectHandler {
     public {
         #! the messages that were refused
         Queue refused();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s,
+            hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /^\/?Refuse\//) {
+            # Return a code different from the one inferred from the status.
+            return <HttpResponseInfo>{"code": (hdr.path =~ x/([0-9]+)/)[0].toInt(),
+                "hdr": {"Content-Type": "application/json"},
+                "body": hdr.path =~ /Invalid/ ? '{"code":"bogus"}'
+                    : '{"code":"permission_denied","message":"denied"}'};
+        }
+        return ConnectHandler::handleRequest(listener, s, cx, hdr, body);
     }
 
     private nothing checkMessage(binary data, string codec) {
@@ -160,6 +183,13 @@ l50Xb2GWQesIt9k5jF5IOw==
 %ifndef NoHttpClientIo
 %ifndef NoHttpServerAsyncIo
         # ---- Integration tests (require HTTP/3 via HttpClientIo + HttpServerAsyncIo) ----
+        foreach list row in (("Refuse", "s404", "permission_denied"), ("Refuse", "s415", "permission_denied"),
+                ("Refuse", "s500", "permission_denied"), ("Refuse", "Invalid503", "unavailable"),
+                ("Telemetry", "NoSuchMethod", "unimplemented")) {
+            addTestCase("H3 refused datagram " + row[1], \refusedCall(), (row, False));
+            addTestCase("H3 refused bidi channel " + row[1], \refusedCall(), (row, True));
+        }
+        addTestCase("H3 refused datagram event channel", \refusedEvents());
         addTestCase("H3 fire-and-forget datagram", \testH3FireAndForget());
         addTestCase("H3 datagram bidi exchange", \testH3DatagramBidi());
         addTestCase("H3 datagram bidi empty/null messages", \testH3DatagramNullMessage());
@@ -712,6 +742,9 @@ l50Xb2GWQesIt9k5jF5IOw==
         Connect::ConnectDatagramStream dg = client.datagramBidi("Sensor", "Exchange");
         on_exit dg.close();
 
+        # A read timeout alone does not close an accepted channel.
+        assertNothing(dg.read(150ms));
+        assertTrue(dg.isOpen());
         # Send a message and read the echo
         dg.send({"reading": 99.1});
         *auto reply = dg.read(10s);
@@ -748,6 +781,75 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     # ---- A message that ConnectHandler::checkMessage() refuses ----
+
+    refusedEvents() {
+        if (!m_h3_available) {
+            testSkip("HTTP/3 not available");
+        }
+        ConnectDataProvider::ConnectDatagramEventDataProvider provider("Telemetry", "NoSuchMethod",
+            <ConnectDataProvider::ConnectDataProviderOptions>{"url": url(), "protocol": "h3", "accept_all_certs": True});
+        DatagramObserver obs();
+        provider.registerObserver(obs);
+        provider.observersReady();
+        on_exit {
+            if (provider.isActive()) {
+                provider.stopEvents();
+                provider.waitForInactive(10s);
+            }
+        }
+        hash<auto> err = obs.events.get(10s);
+        assertEq(ConnectDataProvider::EVENT_CONNECT_DATAGRAM_ERROR, err.event);
+        assertEq("CONNECT-DATAGRAM-ERROR", err.err);
+        assertEq(ConnectDataProvider::EVENT_CONNECT_DATAGRAM_CLOSED, obs.events.get(10s).event);
+        assertFalse(provider.isActive());
+        assertTrue(obs.events.empty());
+    }
+
+    refusedCall(list row, bool bidi) {
+        if (!m_h3_available) {
+            testSkip("HTTP/3 not available");
+        }
+        Connect::ConnectClient client(url(), NOTHING,
+            <Connect::ConnectClientOptions>{"protocol": "h3", "accept_all_certs": True});
+        on_exit client.shutdown();
+        if (!bidi) {
+            try {
+                client.sendDatagram(row[0], row[1], {"cpu": 1});
+            } catch (hash<ExceptionInfo> ex) {
+                checkRefusal(ex, row[2]);
+                return;
+            }
+            fail("sendDatagram returned success");
+            return;
+        }
+
+        Connect::ConnectDatagramStream dg = client.datagramBidi(row[0], row[1]);
+        on_exit dg.close();
+        int start = clock_get_monotonic_us();
+        foreach string op in (("read", "send", "read")) {
+            try {
+                if (op == "read") {
+                    dg.read(5s);
+                } else {
+                    dg.send({"cpu": 1});
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                checkRefusal(ex, row[2]);
+                assertFalse(dg.isOpen());
+                assertLt(4000, (clock_get_monotonic_us() - start) / 1000, "refusal interrupts a waiting read");
+                continue;
+            }
+            fail(op + " gave no error");
+        }
+    }
+
+    private checkRefusal(hash<ExceptionInfo> ex, string expected) {
+        assertEq("CONNECT-DATAGRAM-ERROR", ex.err);
+        assertEq(expected, ex.arg.code);
+        if (expected == "permission_denied") {
+            assertEq("denied", ex.arg.message);
+        }
+    }
 
     testH3Refused() {
         if (!m_h3_available) {

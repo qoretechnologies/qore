@@ -1319,6 +1319,9 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Socket", "getQuicClientStreamAckedBytes", ("stream_id",));
         assertNamedClassMethodVariantCount("Socket", "getHttp2StreamTakenBytes", ("stream_id",));
         assertNamedClassMethodVariantCount("Socket", "getQuicStreamAckedBytes", ("session_id", "stream_id"));
+        assertNamedClassMethodVariantCount("Socket", "isHttp2StreamIdle", ("stream_id", "since_us", "idle_us"));
+        assertNamedClassMethodVariantCount("Socket", "isQuicStreamIdle",
+            ("session_id", "stream_id", "since_us", "idle_us"));
         assertNamedClassMethodVariantCount("Socket", "endHttp2StreamDrainWaits", ("stream_id",));
         assertNamedClassMethodVariantCount("Socket", "endQuicStreamDrainWaits", ("session_id", "stream_id"));
         assertNamedClassMethodVariantCount("Socket", "getHttp2StreamBufferedBytes", ("stream_id",));
@@ -1612,7 +1615,8 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("FtpControlPollOperation", "submitCommand",
             ("command", "argument"));
         assertNamedConstructorVariantCount("FtpDataPollOperation", ("host", "port", "secure_data", "ssl_verify_cert",
-            "ssl_verify_host", "ssl_trust_store"));
+            "ssl_verify_host", "ssl_trust_store", "max_response_body_size"));
+        assertNamedClassMethodVariantCount("FtpClient", "setMaxResponseBodySize", ("size",));
         assertNamedConstructorVariantCount("FtpDataPollOperation", ("host", "port", "data", "secure_data",
             "ssl_verify_cert", "ssl_verify_host", "ssl_trust_store"));
         assertNamedConstructorVariantCount("FtpPortAcceptPollOperation",

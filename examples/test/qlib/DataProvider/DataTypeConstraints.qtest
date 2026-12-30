@@ -12,6 +12,10 @@
 
 public class DataTypeConstraintsTest inherits QUnit::Test {
     constructor() : Test("DataProvider type constraints", "1.0") {
+        addTestCase("cached limits on copies and restored types", \cachedLimitTest());
+        addTestCase("decimal limits after float conversion", \floatLimitTest());
+        addTestCase("computed float multiples", \floatMultipleTest());
+        addTestCase("decimal and large integer multiples", \multipleTest());
         addTestCase("numeric constraints", \numericTest());
         addTestCase("string, list, and hash constraints", \collectionTest());
         addTestCase("constraints are set on copies", \copyTest());
@@ -30,6 +34,121 @@ public class DataTypeConstraintsTest inherits QUnit::Test {
     #! Returns the type for the given name with the given constraints
     private static AbstractDataProviderType constrained(string name, hash<DataTypeConstraintInfo> constraints) {
         return AbstractDataProviderType::get(name).copyWithConstraints(constraints);
+    }
+
+    cachedLimitTest() {
+        hash<DataTypeConstraintInfo> bounds = <DataTypeConstraintInfo>{"minimum": 0.1, "maximum": 0.3};
+        AbstractDataProviderType t = constrained("softnumber", bounds);
+        AbstractDataProviderType changed = t.copyWithConstraints(<DataTypeConstraintInfo>{"minimum": 0.2});
+        assertThrows("TYPE-VALUE-ERROR", \changed.acceptsValue(), 0.1);
+        changed.acceptsValue(0.4);
+        t.copyWithConstraints(NOTHING).acceptsValue(0.4);
+        foreach AbstractDataProviderType copy in ((t, t.copy(), AbstractDataProviderType::get(t.getInfo()),
+                Serializable::deserialize(t.serialize()))) {
+            assertEq(bounds, copy.getConstraints());
+            assertEq(bounds, copy.getInfo().constraints);
+            copy.acceptsValue(0.1);
+            copy.acceptsValue(0.3);
+            assertThrows("TYPE-VALUE-ERROR", \copy.acceptsValue(), 0.1 + 0.2);
+            assertEq(bounds, copy.getConstraints());
+        }
+    }
+
+    floatLimitTest() {
+        foreach string kind in (("float", "number", "softnumber")) {
+            foreach auto limit in ((0.1n, 0.1, -0.1n, -0.1, 0.3n, 0.3)) {
+                float v = limit.toFloat();
+                foreach string key in (("minimum", "maximum", "exclusive_minimum", "exclusive_maximum")) {
+                    AbstractDataProviderType t = constrained(kind, <DataTypeConstraintInfo>{key: limit});
+                    if (key == "minimum" || key == "maximum") {
+                        t.acceptsValue(v);
+                    } else {
+                        assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), v);
+                    }
+                }
+            }
+        }
+        # These adjacent integers would coincide if converted through a double.
+        foreach string kind in (("number", "softnumber")) {
+            foreach string key in (("minimum", "maximum", "exclusive_minimum", "exclusive_maximum")) {
+                AbstractDataProviderType t = constrained(kind, <DataTypeConstraintInfo>{key: 9007199254740993n});
+                if (key == "minimum" || key == "maximum") {
+                    t.acceptsValue(9007199254740993n);
+                } else {
+                    assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), 9007199254740993n);
+                }
+                if (key == "minimum" || key == "exclusive_minimum") {
+                    assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), 9007199254740992n);
+                } else {
+                    t.acceptsValue(9007199254740992n);
+                }
+            }
+        }
+    }
+
+    floatMultipleTest() {
+        float total = 0.0;
+        for (int i = 0; i < 100; ++i) {
+            total += 0.01;
+        }
+        float many = total;
+        for (int i = 100; i < 10000; ++i) {
+            many += 0.01;
+        }
+        assertFalse(AbstractDataProviderType::isMultipleOf(0.1 + 0.2, 0.1n));
+        assertTrue(AbstractDataProviderType::isMultipleOf(0.1 + 0.2, 0.1n, True));
+        assertFalse(AbstractDataProviderType::isMultipleOf(0.35, 0.1n, True));
+        foreach string kind in (("float", "number", "softnumber")) {
+            AbstractDataProviderType t = constrained(kind, <DataTypeConstraintInfo>{"multiple_of": 0.1n});
+            t.acceptsValue(0.1 + 0.2);
+            assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), 0.35);
+            if (kind != "float") {
+                assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), 0.3000000000000000000000001n);
+            }
+            t = constrained(kind, <DataTypeConstraintInfo>{"multiple_of": 0.01n});
+            t.acceptsValue(10000.1 + 0.2);
+            assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), 12.345);
+            t.acceptsValue(total);
+            t.acceptsValue(many);
+        }
+    }
+
+    multipleTest() {
+        AbstractDataProviderType t = constrained("number", <DataTypeConstraintInfo>{"multiple_of": 2n});
+        foreach number n in ((0n, 20000000002n, -20000000002n, 9223372036854775808n, 18446744073709551618n)) {
+            assertEq(n, t.acceptsValue(n));
+        }
+        foreach number n in ((20000000001n, -20000000001n, 9223372036854775809n, -18446744073709551617n)) {
+            assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), n);
+        }
+        assertTrue(AbstractDataProviderType::isMultipleOf(18446744073709551618n, 9223372036854775809n));
+        assertFalse(AbstractDataProviderType::isMultipleOf(18446744073709551619n, 9223372036854775809n));
+        assertTrue(AbstractDataProviderType::isMultipleOf(-8, -4.0));
+        assertTrue(AbstractDataProviderType::isMultipleOf(9007199254740994, 2));
+        assertFalse(AbstractDataProviderType::isMultipleOf(9007199254740993, 2));
+        assertFalse(AbstractDataProviderType::isMultipleOf("4", 2));
+        number oversized = number(strmul("7", 4000));
+        assertFalse(AbstractDataProviderType::isMultipleOf(oversized, 3n));
+        assertFalse(AbstractDataProviderType::isMultipleOf(0n, oversized));
+        assertTrue(AbstractDataProviderType::isMultipleOf(exp2(127n), 2n));
+        assertFalse(AbstractDataProviderType::isMultipleOf(exp2(128n), 2n));
+        assertFalse(AbstractDataProviderType::isMultipleOf(exp2(20000n), 3n));
+        assertFalse(AbstractDataProviderType::isMultipleOf(0, 0));
+        assertFalse(AbstractDataProviderType::isMultipleOf(NOTHING, 2));
+        assertFalse(AbstractDataProviderType::isMultipleOf(2, NOTHING));
+        assertTrue(AbstractDataProviderType::isMultipleOf(19.99, 0.01));
+        assertTrue(AbstractDataProviderType::isMultipleOf(-19.99n, 0.01n));
+        assertFalse(AbstractDataProviderType::isMultipleOf(20000000000.01n, 0.02n));
+        assertFalse(AbstractDataProviderType::isMultipleOf(0.30000000000000001n, 0.1n));
+        t = constrained("float", <DataTypeConstraintInfo>{"multiple_of": 0.01});
+        t.acceptsValue(19.99);
+        assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), 1000000000.001);
+        assertFalse(AbstractDataProviderType::isMultipleOf(20000000001.0, 2));
+        t = constrained("float", <DataTypeConstraintInfo>{"maximum": 1234567890.5n});
+        t.acceptsValue(1234567890.5);
+        assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), 1234567890.7);
+        t = constrained("float", <DataTypeConstraintInfo>{"multiple_of": 0.01});
+        assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), 19.995);
     }
 
     numericTest() {

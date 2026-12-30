@@ -54,6 +54,7 @@ UNZ+1+REF001'";
         addTestCase("Release character tests", \releaseCharacterTest());
         addTestCase("Custom delimiter tests", \customDelimiterTest());
         addTestCase("Writer tests", \writerTest());
+        addTestCase("UNB preparation time uses minutes (HHmm), not month (HHMM)", \unbPrepTimeTest());
         addTestCase("Roundtrip tests", \roundtripTest());
         addTestCase("Service segment skip tests", \serviceSegmentSkipTest());
         addTestCase("Interchange header tests", \interchangeHeaderTest());
@@ -694,5 +695,74 @@ UNZ+1+REF001'";
 
         # Iterator should be reset after getAllSegments
         assertFalse(i.valid());
+    }
+
+    unbPrepTimeTest() {
+        # Deterministic timestamps where month != minute (including year-end / midnight boundaries)
+        foreach hash<auto> row in ((
+            {"ts": 2026-01-15T09:47:30, "date": "260115", "time": "0947"},
+            {"ts": 2026-12-31T23:59:59, "date": "261231", "time": "2359"},
+            {"ts": 2026-07-04T00:05:00, "date": "260704", "time": "0005"},
+        )) {
+            FixedTimeEdifactDataWriter fw(row.ts);
+            fw.writeInterchangeHeader(<EdifactInterchangeInfo>{
+                "sender_id": "SENDER",
+                "recipient_id": "RECEIVER",
+                "control_reference": "REF001",
+            });
+            fw.writeInterchangeTrailer();
+
+            EdifactDataIterator it(fw.getData());
+            while (it.next()) {
+                if (it.getTag() == "UNB") {
+                    break;
+                }
+            }
+            *hash<auto> hdr = it.getInterchange();
+            assertEq(row.date, hdr.prep_date, sprintf("UNB prep_date for %y", row.ts));
+            assertEq(row.time, hdr.prep_time, sprintf("UNB prep_time for %y (minutes, not month)", row.ts));
+        }
+
+        # Live clock check against before/after timestamps (handles minute/midnight rollover)
+        EdifactDataWriter w();
+        date before = now_us();
+        w.writeInterchangeHeader(<EdifactInterchangeInfo>{
+            "sender_id": "SENDER",
+            "recipient_id": "RECEIVER",
+            "control_reference": "REF002",
+        });
+        date after = now_us();
+        w.writeInterchangeTrailer();
+
+        EdifactDataIterator it(w.getData());
+        while (it.next()) {
+            if (it.getTag() == "UNB") {
+                break;
+            }
+        }
+        *hash<auto> hdr = it.getInterchange();
+        bool matches_before = (hdr.prep_date == format_date("YYMMDD", before)
+            && hdr.prep_time == format_date("HHmm", before));
+        bool matches_after = (hdr.prep_date == format_date("YYMMDD", after)
+            && hdr.prep_time == format_date("HHmm", after));
+        assertTrue(matches_before || matches_after,
+            sprintf("live UNB (%s:%s) matches before (%s:%s) or after (%s:%s)",
+                hdr.prep_date, hdr.prep_time,
+                format_date("YYMMDD", before), format_date("HHmm", before),
+                format_date("YYMMDD", after), format_date("HHmm", after)));
+    }
+}
+
+class FixedTimeEdifactDataWriter inherits EdifactDataWriter {
+    private {
+        date fixed_ts;
+    }
+
+    constructor(date ts) : EdifactDataWriter() {
+        fixed_ts = ts;
+    }
+
+    private date getPreparationTime() {
+        return fixed_ts;
     }
 }

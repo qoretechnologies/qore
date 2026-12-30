@@ -78,8 +78,10 @@ class ProgramIdTest inherits QUnit::Test {
         target.parse(TargetSource, "target");
 
         moveNextId(Max32 * 2);
-        # a reader with fewer privileges than the target and than the Programs it creates
+        # a sandboxed reader with fewer privileges than the target and than the Programs it creates (qore#7938:
+        # Program-navigation refusal applies to code that a sandbox governs)
         Program reader(PO_NEW_STYLE | PO_NO_NETWORK);
+        reader.setSandboxManager(new SandboxManager());
         assertTrue(reader.getProgramId() > Max32);
         reader.parse("%modern\n%requires reflection\n"
             "hash<auto> sub own(string src) {\n"
@@ -96,8 +98,16 @@ class ProgramIdTest inherits QUnit::Test {
         hash<auto> h = reader.callFunction("own", TargetSource);
         assertTrue(h.id > reader.getProgramId());
         assertEq(1, h.classes);
-        # a Program that the reader did not create is refused
+        # a Program that the sandboxed reader did not create is refused
         assertEq("REFLECTION-ACCESS-ERROR", reader.callFunction("other", target));
+        # bare PO_NO_NETWORK without a SandboxManager is not refused Program navigation
+        Program po_only(PO_NEW_STYLE | PO_NO_NETWORK);
+        po_only.parse("%modern\n%requires reflection\n"
+            "auto sub other(Program pgm) {\n"
+            "    try { return Namespace::forName(pgm, 'Model').getClasses().size(); }\n"
+            "    catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+            "}\n", "po-only");
+        assertEq(1, po_only.callFunction("other", target));
     }
 
     noMoveBackTest() {

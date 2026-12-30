@@ -39,7 +39,7 @@
 module FtpPoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.10";
+    version = "2.14";
     desc = "user module providing FTP polling functionality";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>";
     url = "http://qore.org";
@@ -92,10 +92,10 @@ module FtpPoller {
                     "required": True,
                 },
             ) + DataProviderActionCatalog::getActionOptionFromFields(
-                # the connection gives the server, the login, the TLS verification and the CA certificates (qore#8744,
-                # qore#10227)
+                # the connection gives the server, the login, the TLS verification, the CA certificates (qore#8744,
+                # qore#10227) and the limit of the data received (qore#10296)
                 FtpPollerDataProviderBase::ConstructorOptions - ("mask", "url", "username", "password",
-                    "ssl_ca_cert_data", "ssl_ca_file", "ssl_verify_cert")
+                    "ssl_ca_cert_data", "ssl_ca_file", "ssl_verify_cert", "max_response_body_size")
             ),
         });
     };
@@ -183,11 +183,14 @@ poller.waitStop();
     - an error of one entry of a polled directory, where the connection can still be used, is logged, and the
       entry is skipped in the poll, which goes on with the other entries: a server that answers \c MDTM or
       \c SIZE with \c 550 for an entry that the listing gives as a regular file, or that refuses or fails the
-      transfer (\c RETR) of a file, in passive or active mode; the entry is tried again in the next poll (see
+      transfer (\c RETR) of a file, in passive or active mode, or a file that is larger than the
+      \c max_response_body_size option (or the limit of the given @ref Qore::FtpClient "FtpClient") allows to be
+      received into memory; the entry is tried again in the next poll (see
       @ref ftppollerentries); such a file is in the list given to
       @ref FtpPoller::FtpPoller::fileEvent() "FtpPoller::fileEvent()", which is called before the transfers
     - with the \c "local_dir" option, an entry whose name is not a plain file name (see @ref ftppollerentries) is
-      skipped as an error of the entry with the error code \c FTPPOLLER-FILE-NAME-ERROR
+      skipped as an error of the entry with the error code \c FTPPOLLER-FILE-NAME-ERROR; so is an entry whose name is
+      not valid in its encoding with a file mask, as it cannot be compared with the mask
     - an error after a file was handled, in
       @ref FtpPoller::FtpPoller::postSingleFileEvent() "FtpPoller::postSingleFileEvent()" or while the remote file is
       deleted or moved, stops polling, as continuing could handle the file more than once; however, stopping the poller
@@ -198,6 +201,10 @@ poller.waitStop();
       post-transfer delete/move and \c postSingleFileEvent() are skipped so \c FtpClient does not reconnect in the
       login directory with a relative path, leaving the remote file on the server for redelivery after the next
       @ref FtpPoller::FtpPoller::start() "start()"
+
+    After reporting a fatal post-transfer error, the default background thread ends. A custom
+    \c start_thread handler still receives the exception from the worker it runs.
+    Direct calls to @ref FtpPoller::FtpPoller::runOnce() "runOnce()" still raise the exception.
 
     Each of these errors is given:
     - to the \c "log_error" callback of an @ref FtpPoller::FtpPoller "FtpPoller", or to its \c "log_info" callback if
@@ -272,6 +279,27 @@ poller.waitStop();
     created, so they keep the contract of the host in which they are created.
 
     @section ftppollerrelnotes FtpPoller Module Release Notes
+
+    @section ftppollerv2_14 Version 2.14
+    - the FTP poller data providers cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
+
+    @section ftppollerv2_13 Version 2.13
+    - the polling thread checks for an expired weak reference and the default background thread ends after
+      reporting a fatal post-transfer error through @ref ftppollererrors
+
+    @section ftppollerv2_12 Version 2.12
+    - the new \c max_response_body_size option of
+      @ref FtpPoller::FtpPoller::constructor(hash<auto>) "FtpPoller::constructor()" and of the data providers limits the
+      size of a file or a directory listing that is received into memory; a larger file is skipped in the poll as an
+      error of the entry (see @ref ftppollererrors;
+      <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
+    - with a file mask and without the \c "local_dir" option, a name that is not valid in its encoding is an error of the
+      entry and does not end the poll
+
+    @section ftppollerv2_11 Version 2.11
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @section ftppollerv2_10 Version 2.10
     - with the \c "local_dir" option, a file is written to the local directory only if its name, and that of its
@@ -561,7 +589,7 @@ public class FtpPoller {
             "log_error", "log_info", "log_detail", "log_debug",
             "local_dir", "delete_remote_file", "move_remote_file",
             "sleep", "sort_type", "sort_order",
-            "start_thread",
+            "start_thread", "max_response_body_size",
         );
 
         #! the options of the CA certificates that an \c ftps server is verified against (qore#10227)
@@ -842,6 +870,10 @@ public class FtpPoller {
     constructor(Qore::FtpClient n_ftp, hash<auto> nconf) [dom=NETWORK] {
         # the client's own TLS verification applies; an option that would be ignored is refused (qore#8744); the
         # error names the option but not the value, which can be a credential (qore#8875)
+        if (exists nconf.max_response_body_size) {
+            throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", "the \"max_response_body_size\" option cannot be given with an "
+                "FtpClient object; the limit of the client applies (see FtpClient::setMaxResponseBodySize())";
+        }
         if (exists nconf.ssl_verify_cert) {
             throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", "the \"ssl_verify_cert\" option cannot be given with an "
                 "FtpClient object, whose own TLS verification applies; set it on the FtpClient with "
@@ -948,6 +980,9 @@ public class FtpPoller {
         - \c log_info: a @ref closure "closure" or @ref call_reference "call reference" for logging important
           information; must accept a single string giving the log message
         - \c mask: the file glob mask to use (default: \c "*", ignored if \c "regex_mask" is also present)
+        - \c max_response_body_size: the maximum size in bytes of a file or a directory listing that is received into
+          memory (default: 0, no limit); a larger file is skipped with an error of the entry (see @ref ftppollererrors),
+          and a larger listing fails the poll; files that are transferred to \c local_dir are not limited
         - \c minage: the minimum file age in seconds before a file will be acquired (default: 0)
         - \c move_remote_file: the remote target directory on the FTP server where files will be moved to after
           processing; cannot be set if \c delete_remote_file is also set
@@ -995,7 +1030,8 @@ public class FtpPoller {
         @throw FTPPOLLER-CONSTRUCTOR-ERROR \c ssl_ca_file or \c ssl_ca_cert_data holds no valid CA certificates;
         \c ssl_trust_store is not an \c SSLTrustStore object or is given with one of them; the
         \c ssl_verify_cert or \c binary option is not a boolean, or the
-        \c encoding option is not a string or specifies an unknown or unsupported character encoding
+        \c encoding option is not a string or specifies an unknown or unsupported character encoding, or the
+        \c max_response_body_size option is not an integer or is negative
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc)
         @throw FTPCLIENT-CONNECT-ERROR error initializing ftp session or getting remote path
@@ -1056,6 +1092,18 @@ public class FtpPoller {
         if (ssl_trust_store && !exists ssl_verify_cert) {
             ssl_verify_cert = True;
         }
+
+        # the maximum size of the data received into memory (qore#10296)
+        if (exists nconf.max_response_body_size && (nconf.max_response_body_size.typeCode() != NT_INT
+            || nconf.max_response_body_size < 0)) {
+            throw "FTPPOLLER-CONSTRUCTOR-ERROR", sprintf("FtpPoller option \"max_response_body_size\" was passed with a "
+                "%s; expecting a number of bytes, or 0 for no limit",
+                nconf.max_response_body_size.typeCode() == NT_INT
+                    ? "negative value"
+                    : sprintf("value of type %y, which is not an integer", nconf.max_response_body_size.type()));
+        }
+        # it is an option of the client, not of the poller
+        *int max_response_body_size = remove conf.max_response_body_size;
 
         if (exists conf.local_dir) {
             # the local directory is the creator's input (qore#7806)
@@ -1123,6 +1171,9 @@ public class FtpPoller {
         }
         if (ssl_trust_store) {
             ftp.setSslTrustStore(ssl_trust_store);
+        }
+        if (max_response_body_size) {
+            ftp.setMaxResponseBodySize(max_response_body_size);
         }
         if (user) {
             ftp.setUserName(user);
@@ -1435,9 +1486,9 @@ public class FtpPoller {
         }
 
         if (mask) {
-            # a name that is not valid in its encoding cannot be matched; with a local directory, it is an error of the
-            # entry below, and the other files are polled
-            fl = (map $1, fl, (local_dir && !$1.isEncodingValid()) || regex($1, mask, reopts)) ?? ();
+            # a name that is not valid in its encoding cannot be matched: it is an error of the entry below, and the
+            # other files are polled
+            fl = (map $1, fl, !$1.isEncodingValid() || regex($1, mask, reopts)) ?? ();
         }
 
         if (!machine_listing && fl) {
@@ -1454,6 +1505,11 @@ public class FtpPoller {
             }
             # nothing is requested for a file that cannot be written to the local directory
             if (local_dir && !acceptLocalName(fn)) {
+                continue;
+            }
+            if (mask && !local_dir && !fn.isEncodingValid()) {
+                entryError(fn, "FTPPOLLER-FILE-NAME-ERROR", "a file whose name is not valid in its encoding cannot be "
+                    "compared with the file mask; it is skipped and stays on the server");
                 continue;
             }
             hash<FtpResponseInfo> mh = ftp.sendControlMessage("MDTM", fn);
@@ -1748,12 +1804,12 @@ public class FtpPoller {
             AutoLock al(sleep_m);
             run_state = state;
         }
-        on_error {
+        on_error defer_thread_cancel(sub () {
             AutoLock al(sleep_m);
             state.run = False;
             state.dropped = False;
             sleep_cond.broadcast();
-        }
+        });
 
         # the run is registered with the host before the thread is started; a host that is closing refuses it with
         # its own error, and nothing is started (qore#8815)
@@ -1893,10 +1949,10 @@ public class FtpPoller {
             run_state.stop_disconnect = True;
             sleep_cond.broadcast();
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(sleep_m);
             run_state.stop_disconnect = False;
-        }
+        });
 
         ftp.disconnect();
         sc.wait();
@@ -1957,10 +2013,10 @@ public class FtpPoller {
                 AutoLock al(sleep_m);
                 run_state = state;
             }
-            on_error {
+            on_error defer_thread_cancel(sub () {
                 AutoLock al(sleep_m);
                 state.run = False;
-            }
+            });
             crun = openRun(state);
             tid = gettid();
             # counted with the lock held, so that a stop() that takes the lock after this method waits for the run
@@ -1971,10 +2027,10 @@ public class FtpPoller {
             crun.threadRunning();
         } catch (hash<ExceptionInfo> ex) {
             # the run does not run: the poller is left stopped
-            {
+            defer_thread_cancel(sub () {
                 AutoLock al(sleep_m);
                 state.run = False;
-            }
+            });
             sc.done();
             crun.threadNotStarted();
             crun.finish();
@@ -2054,6 +2110,20 @@ public class FtpPoller {
                                 event = getRemoteFileData(event);
                             }
                         } catch (hash<ExceptionInfo> ex) {
+                            # a file that is larger than the client may receive into memory is skipped in this poll;
+                            # the client closes the connection if the transfer had started, and connects again in the
+                            # login directory, while the names of the post-transfer commands are relative to the polled
+                            # directory (qore#10296)
+                            if (ex.err == "FTP-RESPONSE-BODY-TOO-LARGE") {
+                                entryError(event.filepath, ex.err, ex.desc);
+                                if (isStopDisconnect()) {
+                                    return ret;
+                                }
+                                if (!ftp.isConnected()) {
+                                    ftp.cwd(pwd);
+                                }
+                                continue;
+                            }
                             # the server refused or failed the transfer of this file (ex: a 550 to RETR, which raises
                             # FTP-DATA-ERROR in active mode (PORT)) and the connection can still be used: the file is
                             # skipped in this poll (issue #7995); an error of the connection fails the poll
@@ -2124,21 +2194,26 @@ public class FtpPoller {
 
     #! Retrieves remote file data and adds it to the event data
     hash<FtpPollerFileEventInfo> getRemoteFileData(hash<FtpPollerFileEventInfo> event) {
-        OutputStream outstream = self."binary"
-            ? new BinaryOutputStream()
-            : (encoding.val() ? new StringOutputStream(encoding) : new StringOutputStream());
+        # a file whose size is known to be over the limit is not requested; the client applies the limit to the data that
+        # it receives (qore#10296)
+        int max_size = ftp.getMaxResponseBodySize();
+        if (max_size && event.size > max_size) {
+            throw "FTP-RESPONSE-BODY-TOO-LARGE", sprintf("the size of the file (%d bytes) is larger than the maximum "
+                "size of %d bytes (max_response_body_size)", event.size, max_size);
+        }
 
         logInfo("retrieving %y (%d bytes) to memory", event.filepath, event.size);
         date start = now_us();
-        ftp.get(event.filepath, outstream);
+        # not with an output stream, as the limit of the client does not apply to one
+        data file_data = self."binary"
+            ? ftp.getAsBinary(event.filepath)
+            : ftp.getAsString(event.filepath, encoding.val() ? encoding : NOTHING);
         event.transfer_time = now_us() - start;
         logInfo("retrieved %y in %y", event.filepath, event.transfer_time);
 
         # write file data to event hash
         event += {
-            "data": self."binary"
-                ? cast<BinaryOutputStream>(outstream).getData()
-                : cast<StringOutputStream>(outstream).getData(),
+            "data": file_data,
         };
 
         return event;
@@ -2260,7 +2335,10 @@ public class FtpPoller {
             int interval;
             *code<nothing(int)> sleep_code;
             {
-                FtpPoller p = ref.poller;
+                *FtpPoller p = ref.poller;
+                if (!exists p) {
+                    break;
+                }
                 # the poller has been destroyed: the thread ends; only this check tells it from an error of the
                 # poll's own code
                 try {
@@ -2272,7 +2350,11 @@ public class FtpPoller {
                     rethrow;
                 }
                 try {
-                    interval = p.pollOnce();
+                    *int delay = p.pollOnce();
+                    if (!exists delay) {
+                        break;
+                    }
+                    interval = delay;
                 } catch (hash<ExceptionInfo> ex) {
                     # the poller was deleted while it polled; an error of another deleted object (in the post-transfer
                     # code) stops polling as any error of that code does
@@ -2301,9 +2383,15 @@ public class FtpPoller {
                 # error waits for the error delay, an error in the post-transfer code stops polling
                 *int delay;
                 {
-                    FtpPoller p = ref.poller;
+                    *FtpPoller p = ref.poller;
+                    if (!exists p) {
+                        break;
+                    }
                     try {
                         delay = p.sleepError(ex);
+                        if (!exists delay && !p.start_thread) {
+                            break;
+                        }
                     } catch (hash<ExceptionInfo> ex1) {
                         # the poller has been destroyed
                         if (ex1.err == "OBJECT-ALREADY-DELETED") {
@@ -2321,7 +2409,10 @@ public class FtpPoller {
         }
 
         try {
-            FtpPoller p = ref.poller;
+            *FtpPoller p = ref.poller;
+            if (!exists p) {
+                return;
+            }
             p.logInfo("polling finished");
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "OBJECT-ALREADY-DELETED") {
@@ -2332,9 +2423,9 @@ public class FtpPoller {
 
     #! runs one poll of the polling thread; returns the number of seconds to sleep before the next one
     /** An FTP error is logged and the next poll is made after the error delay; an error in the post-transfer code
-        stops polling
+        stops polling and returns NOTHING for the default background thread or is raised to a host starter
     */
-    private int pollOnce() {
+    private *int pollOnce() {
         try {
             # an error before the files are polled (ex: setting up a new FTP connection) is an FTP error
             get_files = True;
@@ -2359,7 +2450,11 @@ public class FtpPoller {
             }
             # error thrown in "post transfer" code
             fatalError(ex);
-            rethrow;
+            # A host starter can handle the exception. A bare background thread has no caller.
+            if (start_thread) {
+                rethrow;
+            }
+            return;
         }
     }
 
@@ -2468,10 +2563,10 @@ public class FtpPoller {
     private:internal runInline(FtpPollerRunState state) {
         # however the run ends (also with an error that is raised to the caller), its flag is cleared, so that the
         # poller is stopped and start() starts a new run (qore#8852)
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(sleep_m);
             state.run = False;
-        }
+        });
 
         while (state.run) {
             try {
@@ -2752,6 +2847,14 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
                     "default CA certificates of the system; an empty value counts as not set",
             },
 
+            "max_response_body_size": <DataProviderOptionInfo>{
+                "display_name": "Maximum response body size",
+                "short_desc": "Sets the maximum size of a file or a listing received into memory",
+                "type": AbstractDataProviderTypeMap."int",
+                "desc": "The maximum size in bytes of a file or a directory listing that is received into memory; "
+                    "if the server sends more, the transfer fails; `0` or no value means no limit",
+            },
+
             "ssl_verify_cert": <DataProviderOptionInfo>{
                 "display_name": "SSL verify certificate",
                 "short_desc": "If true then the server certificate will be verified",
@@ -2795,12 +2898,21 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
         bool binary = True;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the object from constructor options
     /** @param options the options in @ref ConstructorOptions, and \c ssl_trust_store: an
         @ref Qore::SSLTrustStore "SSLTrustStore" object as for @ref FtpPoller::constructor(hash<auto>); it is not in
         @ref ConstructorOptions, as only code can give an object
     */
     constructor(*hash<auto> options) {
+        holder_id = get_object_unique_hash(self);
         # an FTP connection gives the CA certificates that it read itself (qore#10227)
         auto ssl_trust_store = options.ssl_trust_store;
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options - "ssl_trust_store");
@@ -2873,7 +2985,19 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
         poller = new EmbeddedFtpPoller(self, copts);
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the poller with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         delete poller;
     }
 

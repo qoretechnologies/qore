@@ -10,6 +10,21 @@
 %requires JsonLd
 %exec-class JsonLdExpansionTest
 
+# Counts the calls of the expansion
+class CountingExpansion inherits JsonLdExpansion {
+    public {
+        int calls = 0;
+    }
+
+    constructor(JsonLdContext ctx, hash<JsonLdOptions> opts) : JsonLdExpansion(ctx, opts) {}
+
+    auto expand(hash<JsonLdActiveContext> active_context, *string active_property, auto element, *string base_url,
+            bool frame_expansion = False, bool ordered = False) {
+        ++calls;
+        return JsonLdExpansion::expand(active_context, active_property, element, base_url, frame_expansion, ordered);
+    }
+}
+
 class JsonLdExpansionTest inherits QUnit::Test {
     constructor() : QUnit::Test("JsonLdExpansion test", "1.0") {
         addTestCase("IRI expansion basic test", \iriExpansionBasicTest());
@@ -27,6 +42,9 @@ class JsonLdExpansionTest inherits QUnit::Test {
         addTestCase("expand simple document test", \expandSimpleDocumentTest());
         addTestCase("expand with context test", \expandWithContextTest());
         addTestCase("expand nested properties test", \expandNestedPropertiesTest());
+        addTestCase("the members of a nesting key are expanded as those of the object", \expandNestedMembersTest());
+        addTestCase("a term with @nest is a property like any other", \expandTermWithNestTest());
+        addTestCase("a term with @nest is expanded once at each level", \expandTermWithNestCallsTest());
         addTestCase("expand type test", \expandTypeTest());
         addTestCase("expand id test", \expandIdTest());
         addTestCase("expand graph test", \expandGraphTest());
@@ -80,6 +98,16 @@ class JsonLdExpansionTest inherits QUnit::Test {
             return (result,);
         }
         return result;
+    }
+
+    private *string getErrorCode(hash<auto> input) {
+        try {
+            doExpand(input);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("JSON-LD-ERROR", ex.err);
+            return ex.arg.code;
+        }
+        return NOTHING;
     }
 
     private iriExpansionBasicTest() {
@@ -279,6 +307,128 @@ class JsonLdExpansionTest inherits QUnit::Test {
         assertEq(1, result.size());
         hash<auto> node = result[0];
         assertEq("Jane", node."http://schema.org/name"[0]."@value");
+    }
+
+    # JSON-LD 1.1 API, 5.1.2, step 14: steps 13 and 14 are repeated with the nested value
+    private expandNestedMembersTest() {
+        hash<auto> ctx = {
+            "ex": "http://example.org/",
+            "n": "@nest",
+            "id": "@id",
+            "val": "@value",
+            "p": "ex:p",
+            "index": {"@id": "ex:m", "@container": "@index"},
+            "index_of": {"@id": "ex:m", "@container": "@index", "@index": "ex:key"},
+            "graph_index": {"@id": "ex:m", "@container": ("@graph", "@index")},
+            "ids": {"@id": "ex:m", "@container": "@id"},
+            "graph_ids": {"@id": "ex:m", "@container": ("@graph", "@id")},
+            "types": {"@id": "ex:m", "@container": "@type"},
+            "graph": {"@id": "ex:m", "@container": "@graph"},
+            "langs": {"@id": "ex:m", "@container": "@language"},
+            "list": {"@id": "ex:m", "@container": "@list"},
+            "set": {"@id": "ex:m", "@container": "@set"},
+            "json": {"@id": "ex:m", "@type": "@json"},
+            "index_from": {"@reverse": "ex:m", "@container": "@index"},
+            "from": {"@reverse": "ex:m"},
+            "scoped": {"@id": "ex:m", "@context": {"p": "ex:q"}},
+        };
+        const string M = "http://example.org/m";
+        const string P = "http://example.org/p";
+        const list<auto> One = ({"@value": 1},);
+        # for each term: the value, and the members of the result
+        hash<auto> rows = {
+            "index": ({"a": {"p": 1}}, {M: ({P: One, "@index": "a"},)}),
+            "index_of": ({"a": {"p": 1}}, {M: ({P: One, "http://example.org/key": ({"@value": "a"},)},)}),
+            "graph_index": ({"a": {"p": 1}}, {M: ({"@graph": ({P: One},), "@index": "a"},)}),
+            "ids": ({"ex:a": {"p": 1}}, {M: ({P: One, "@id": "http://example.org/a"},)}),
+            "graph_ids": ({"ex:a": {"p": 1}}, {M: ({"@graph": ({P: One},), "@id": "http://example.org/a"},)}),
+            "types": ({"ex:T": {"p": 1}}, {M: ({P: One, "@type": ("http://example.org/T",)},)}),
+            "graph": ({"p": 1}, {M: ({"@graph": ({P: One},)},)}),
+            "langs": ({"en": "x"}, {M: ({"@value": "x", "@language": "en"},)}),
+            "list": ((1,), {M: ({"@list": One},)}),
+            "set": (1, {M: One}),
+            "json": ({"x": (1, {"p": 1})}, {M: ({"@value": {"x": (1, {"p": 1})}, "@type": "@json"},)}),
+            "index_from": ({"a": {"p": 1}}, {"@reverse": {M: ({P: One, "@index": "a"},)}}),
+            "from": ({"p": 1}, {"@reverse": {M: ({P: One},)}}),
+            "scoped": ({"p": 1}, {M: ({"http://example.org/q": One},)}),
+        };
+        foreach hash<auto> row in (rows.pairIterator()) {
+            hash<auto> member = {row.key: row.value[0]};
+            list<auto> expected = ({"@id": "http://example.org/s"} + row.value[1],);
+            hash<auto> doc = {"@context": ctx, "@id": "ex:s"};
+            assertEq(expected, doExpand(doc + member), row.key);
+            assertEq(expected, doExpand(doc + {"n": member}), row.key + ", nested");
+            assertEq(expected, doExpand(doc + {"n": ({"@nest": member},)}), row.key + ", nested twice");
+        }
+
+        # the values of several nesting keys are added to those of the object
+        assertEq(({"@id": "http://example.org/s", P: ({"@value": 1}, {"@value": 2}, {"@value": 3}, {"@value": 4})},),
+            doExpand({"@context": ctx, "p": 1, "@nest": ({"p": 2}, {"p": 3, "id": "ex:s"}), "n": {"p": 4}}));
+        # a keyword is there once, wherever it is
+        foreach hash<auto> doc in (
+            {"@id": "ex:s", "n": {"@id": "ex:t"}},
+            {"id": "ex:s", "n": {"@id": "ex:s"}},
+            {"n": ({"id": "ex:s"}, {"id": "ex:t"})},
+        ) {
+            assertEq(JSONLD_ERR_COLLIDING_KEYWORDS, getErrorCode({"@context": ctx, "p": 1} + doc));
+        }
+        assertEq(({"@type": ("http://example.org/A", "http://example.org/B")},),
+            doExpand({"@context": ctx, "@type": "ex:A", "n": {"@type": "ex:B"}}));
+        # not allowed in a nested value
+        assertEq(JSONLD_ERR_INVALID_NEST_VALUE, getErrorCode({"@context": ctx, "p": 1, "n": {"val": 1}}));
+        assertEq(JSONLD_ERR_INVALID_NEST_VALUE, getErrorCode({"@context": ctx, "p": 1, "n": {"n": "x"}}));
+        assertEq(JSONLD_ERR_INVALID_REVERSE_PROPERTY_VALUE, getErrorCode({"@context": ctx, "n": {"from": 1}}));
+        # a type is expanded with the context before the type's own one
+        assertEq(({"@type": ("http://example.org/A", "http://example.org/B"), "http://example.org/q": One},),
+            doExpand({"@context": ctx + {"A": {"@id": "ex:A", "@context": {"B": "ex:other", "p": "ex:q"}}, "B": "ex:B"},
+                "@type": "A", "n": {"@type": "B", "p": 1}}));
+    }
+
+    # JSON-LD 1.1 API, 5.1.2: only a key that expands to "@nest" is nested; the "@nest" of a term is for the compaction
+    private expandTermWithNestTest() {
+        hash<auto> ctx = {
+            "ex": "http://example.org/",
+            "labels": "@nest",
+            "main": {"@id": "ex:main", "@nest": "labels"},
+            "scoped": {"@id": "ex:scoped", "@nest": "labels", "@context": {"p": "ex:q"}},
+            "p": "ex:p",
+        };
+        const string Main = "http://example.org/main";
+        const string P = "http://example.org/p";
+        const list<auto> Value = ({"@value": "v"},);
+
+        # the value's members and its ID stay in the value
+        assertEq(({"@id": "http://example.org/s", Main: ({"@id": "http://example.org/x", P: Value},)},),
+            doExpand({"@context": ctx, "@id": "ex:s", "main": {"@id": "ex:x", "p": "v"}}));
+        assertEq(({"@id": "http://example.org/s", Main: ({P: Value},)},),
+            doExpand({"@context": ctx, "@id": "ex:s", "main": {"p": "v"}}));
+        # with a context of its own
+        assertEq(({"@id": "http://example.org/s", "http://example.org/scoped": ({"http://example.org/q": Value},)},),
+            doExpand({"@context": ctx, "@id": "ex:s", "scoped": {"p": "v"}}));
+        # a list, a string and a value object
+        assertEq(({"@id": "http://example.org/s", Main: ({P: Value}, {"@value": "a"}, {"@value": 1})},),
+            doExpand({"@context": ctx, "@id": "ex:s", "main": ({"p": "v"}, "a", {"@value": 1})}));
+        # the same under the nesting key, as a compaction with this context writes it
+        assertEq(({"@id": "http://example.org/s", Main: ({"@id": "http://example.org/x", P: Value},)},),
+            doExpand({"@context": ctx, "@id": "ex:s", "labels": {"main": {"@id": "ex:x", "p": "v"}}}));
+    }
+
+    private int countCalls(int levels) {
+        auto doc = "v";
+        for (int i = 0; i < levels; ++i) {
+            doc = {"main": doc};
+        }
+        JsonLdContext ctx_processor();
+        CountingExpansion expander(ctx_processor, <JsonLdOptions>{});
+        expander.expand(makeCtx(), NOTHING, {
+            "@context": {"labels": "@nest", "main": {"@id": "http://example.org/main", "@nest": "labels"}},
+        } + doc);
+        return expander.calls;
+    }
+
+    private expandTermWithNestCallsTest() {
+        # the document and one value for each level
+        map assertEq($1 + 1, countCalls($1)), (1, 2, 4, 8);
     }
 
     private expandTypeTest() {

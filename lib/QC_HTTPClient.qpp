@@ -46,6 +46,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreTlsExporter.h"
 
 // the method and request path are sent as C strings, which would be cut at a NUL character, and the method cannot
 // contain CR or LF, which would end the request line; the path is percent-encoded before it is sent; the request
@@ -340,6 +341,24 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     be read as if the server had sent it.  The same applies to the connections of the
     @ref httpclientiointro "HttpClientIo" module through a proxy, over HTTP/1.1 and HTTP/2.
 
+    @anchor httpclient_proxy_authorization
+    A \c Proxy-Authorization header field that the caller gives (in any case, also with other characters than letters
+    and digits in place of \c "-", ex: \c Proxy_Authorization) carries credentials for a proxy, and it is sent only
+    in a request that goes to a proxy itself: a plain \c http request through a configured proxy.  It is left out,
+    without an error, of a request to a server contacted directly, in a \c CONNECT tunnel (over HTTP/1.1 and HTTP/2)
+    or over HTTP/3, also after a redirect (since %Qore 3.0).  A proxy is named only with the \c proxy option (or
+    @ref Qore::HTTPClient::setProxyURL() "setProxyURL()"): a \c CONNECT request that the caller sends itself to a
+    proxy given as the URL of the client does not carry the field either.  The \c headers value of the info hash of a
+    request lists the fields as given, also a \c Proxy-Authorization field that was left out.  The client's own
+    proxy credentials (from the proxy URL) are sent in the \c CONNECT request and in plain requests through the
+    proxy as before; a \c Proxy-Authorization field of the caller in a plain request through the proxy is sent
+    instead of them, in whatever spelling it is given.  With the value @ref nothing, neither the field nor the client's
+    own credentials are sent in such a request.  In both cases the client still answers a \c Digest challenge of the
+    proxy (a \c 407 status) with its own credentials, if it has any.  The same rules for the fields apply to the
+    connections of the @ref httpclientiointro "HttpClientIo" module and to the
+    @ref websocketclientintro "WebSocketClient" module; see also
+    @ref Qore::HTTPClient::isProxyAuthorizationHeader() "isProxyAuthorizationHeader()".
+
     Objects of this class are thread-safe: requests that several threads make on one object at the same time are
     sent at the same time, each on a connection or stream of the client's connection manager (a WebSocket upgrade
     request on a connection of its own).  A request of the client's own that changes the protocol of its connections
@@ -509,13 +528,6 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     returned if the rest of the body cannot be sent for another reason, such as a connection that the server closed
     after the response.  Without a complete response the request fails with the error that ended it.
 
-    @note With OpenSSL 4, nothing can be read from an HTTPS connection after a write to it failed
-    (@ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE "HAVE_TLS_READ_AFTER_WRITE_FAILURE" is @ref False): a
-    response that the client read while it was sending the request is returned, but a response that arrived only as
-    the write failed, such as one to a request whose header block is larger than the socket buffers, is not: the
-    request then fails as in the table above when no response arrives, or, if the client had started to read the
-    response, as when the response is cut short by the closed connection.
-
     @since %Qore 3.0
 
     @section httpclient_redirects HTTP Redirects
@@ -532,7 +544,7 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     |Target|the \c Location value is resolved against the URL of the request that received the response according to RFC 3986 section 5.2 (see @ref Qore::resolve_url() "resolve_url()"); any fragment is removed, and percent-encoded octets and empty queries are sent as received
     |Method|a 303 response is followed with \c GET (a \c HEAD request stays \c HEAD); a \c POST request redirected with 301 or 302 is changed to \c GET; 307 and 308 repeat the request with its method and body
     |Body|a request changed to \c GET is sent without its body and without its \c Content-* and \c Transfer-Encoding headers; a request body that was streamed cannot be sent again, so a redirect that would repeat it raises \c HTTP-CLIENT-REDIRECT-ERROR; a redirect that would send the body of a request that @ref sendUrl() sent to another origin than the client's to the origin of the client's URL raises \c HTTP-CLIENT-REDIRECT-ERROR too (see @ref httpclient_request_url)
-    |Credentials|the \c Host request header and every request header that carries credentials (see @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()"): \c Authorization, including an \c Authorization header built from the client URL, \c Cookie, the headers in @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", the headers whose names contain \c token, \c secret, \c api-key or \c apikey, \c password, or \c auth, and the headers declared with the \c sensitive_headers option or @ref Qore::HTTPClient::addSensitiveHeaders() "addSensitiveHeaders()", are sent only to the origin (scheme, host, and port) of the original request, and again if the redirect chain returns there; \c Proxy-Authorization belongs to the proxy and is kept; authentication challenges from other origins are not answered; user information in a redirect location is never used; a redirect chain that @ref sendUrl() started at another origin than the client's uses none of the client's credentials, also where it returns to the client's origin, except TLS client credentials supplied as objects with the origins that they may be presented at, which are presented at those other origins and never at the client's origin by such a chain (see @ref httpclient_request_url)
+    |Credentials|the \c Host request header and every request header that carries credentials (see @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()"): \c Authorization, including an \c Authorization header built from the client URL, \c Cookie, the headers in @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", the headers whose names contain \c token, \c secret, \c api-key or \c apikey, \c password, or \c auth, and the headers declared with the \c sensitive_headers option or @ref Qore::HTTPClient::addSensitiveHeaders() "addSensitiveHeaders()", are sent only to the origin (scheme, host, and port) of the original request, and again if the redirect chain returns there; \c Proxy-Authorization belongs to the proxy and is kept, and it reaches only a proxy (see @ref httpclient_proxy_authorization); authentication challenges from other origins are not answered; user information in a redirect location is never used; a redirect chain that @ref sendUrl() started at another origin than the client's uses none of the client's credentials, also where it returns to the client's origin, except TLS client credentials supplied as objects with the origins that they may be presented at, which are presented at those other origins and never at the client's origin by such a chain (see @ref httpclient_request_url)
     |TLS|a redirect to another origin than the client's (that of the original request, for a request to the client's own URL; see @ref httpclient_request_url for @ref sendUrl()) is not made with the settings of the client that bind its TLS connections to the client's origin: a verification opt-out (\c ssl_verify_cert @ref False "False", @ref Qore::Socket::acceptAllCertificates() "acceptAllCertificates()", or a verification mode without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER") and the certificate pinned with \c ssl_pinned_cert do not apply there, so the server is verified with the default CA certificates or the CA settings of the client (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store) and the request fails if it cannot be, and the client certificate and key are not presented there, unless they were supplied as objects with the origins that they may be presented at (a redirect to an origin that is not in that list is refused for them); the connections that the client made with these settings are never used for such a redirect, and a redirect back to the client's origin uses them again (without the client certificate and key in a chain that @ref sendUrl() started at another origin); the TLS connection to an HTTPS proxy for such a redirect is made with the same settings, so the proxy must be verifiable with them too; with any of these settings, the other origin is verified also under the process-wide @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant", while a client with none of them follows the process-wide mode at every origin, as for its direct requests (since %Qore 3.0, issue #9201)
     |Target host|a redirect to a host that contains controls, spaces, malformed percent-encoded octets, or characters that cannot appear in a URI raises \c HTTP-CLIENT-REDIRECT-ERROR
     |UNIX domain sockets|a request can only be redirected to a UNIX domain socket (\c http://socket=...) if it is itself on a UNIX domain socket; a redirect from a network server to a socket raises \c HTTP-CLIENT-REDIRECT-ERROR
@@ -1790,8 +1802,11 @@ nothing HTTPClient::setSecure(softbool secure = True) [flags=NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-if (httpclient.isSecure())
+httpclient.connect();
+httpclient.setPersistent();
+if (httpclient.isSecure()) {
     printf("secure connection: %s %s\n", httpclient.getSSLCipherName(), httpclient.getSSLCipherVersion());
+}
     @endcode
  */
 bool HTTPClient::isSecure() [flags=CONSTANT] {
@@ -3279,6 +3294,7 @@ httpclient.send(output_stream: output_stream, body: data, method: "POST", path: 
     <tt>\%</tt> that is not followed by two hex digits; the message gives the first such octet and its offset
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a request header name is not an ASCII HTTP token or starts with \c ":" (a pseudo-header field, which the client sets itself; since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
+    @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
 
     @note A response body with a content coding (\c gzip, \c deflate, \c bzip2, \c br, or \c zstd) is decoded as it
     is received, unless the \c encoding_passthru option is set; since %Qore 3.0, this also applies to a body written
@@ -3327,6 +3343,7 @@ nothing HTTPClient::send(Qore::OutputStream[OutputStream] output_stream, *data b
 
     @throw URL-ENCODING-ERROR \a pre_encoded is @ref True and \a path contains an unencoded character that requires
     percent-encoding or a \c "%" not followed by two hex digits
+    @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
 
     @since %Qore 3.0
 */
@@ -3418,6 +3435,7 @@ httpclient.sendChunked(output_stream: output_stream, input_stream: input_stream,
     <tt>\%</tt> that is not followed by two hex digits; the message gives the first such octet and its offset
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a request header name is not an ASCII HTTP token or starts with \c ":" (a pseudo-header field, which the client sets itself; since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
+    @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
 
     @note A response body with a content coding (\c gzip, \c deflate, \c bzip2, \c br, or \c zstd) is decoded as it
     is received, unless the \c encoding_passthru option is set; since %Qore 3.0, this also applies to a body written
@@ -4704,11 +4722,35 @@ static bool HTTPClient::isCredentialHeader(string name) [flags=CONSTANT] {
     return qore_http_is_credential_header(name->c_str(), name->size());
 }
 
+//! Returns @ref True "True" if the given HTTP request header name is \c Proxy-Authorization as a proxy reads it
+/** The name is compared without regard to case and with every character other than a letter or a digit read as
+    \c "-" (ex: \c Proxy_Authorization), as a server that maps such characters to \c "-" reads it.  Such a field
+    that the caller gives is sent only in a request to a proxy (see @ref httpclient_proxy_authorization); a class that
+    sends requests with a method that sends the fields as given (ex:
+    @ref Qore::Socket::submitQuicRequest() "Socket::submitQuicRequest()") leaves them out of a request to any other
+    server with this method.
+
+    @param name the header name
+
+    @return @ref True "True" if the name is \c Proxy-Authorization in any case or spelling
+
+    @par Example:
+    @code{.py}
+bool b = HTTPClient::isProxyAuthorizationHeader("Proxy_Authorization"); # True
+    @endcode
+
+    @since %Qore 3.0
+*/
+static bool HTTPClient::isProxyAuthorizationHeader(string name) [flags=CONSTANT] {
+    return q_http_is_proxy_authorization(name->c_str(), name->size());
+}
+
 //! Returns @ref True "True" if the given HTTP request header is bound to the origin of a request
 /** Origin-bound headers are sent only to the origin of the original request: when a redirect leads to another
     origin, they are removed from the request, and they are restored if the redirect chain returns to the original
     origin.  They are \c Host and every header that carries credentials (see @ref isCredentialHeader()) except
-    \c Proxy-Authorization, which authenticates the proxy rather than the origin.
+    \c Proxy-Authorization, which authenticates the proxy rather than the origin, and which is sent only to a proxy
+    (see @ref httpclient_proxy_authorization).
 
     Headers declared with the \c sensitive_headers option or @ref addSensitiveHeaders() are origin-bound as well;
     this method does not consider them, as it is not called on a client object.
@@ -4751,6 +4793,53 @@ static *SSLTrustStore HTTPClient::getCaTrustStore(HTTPClient[QoreHttpClientObjec
     }
     QoreSSLTrustStore* ts = qore_http_client_object_ops(**client).getCaTrustStore(xsink);
     return ts ? new QoreObject(QC_SSLTRUSTSTORE, getProgram(), ts) : QoreValue();
+}
+
+//! Returns the TLS client credentials supplied as objects at construction and their permitted origins, for library modules
+/** Used by library modules that make requests for an @ref Qore::HTTPClient "HTTPClient" (such as
+    @ref FileLocationHandler::FileLocationHandlerHttp "FileLocationHandlerHttp") without reading key material out
+    of the @ref Qore::SSLPrivateKey "SSLPrivateKey" object.
+
+    @param client the client whose object-supplied TLS credentials to return
+
+    @return a hash with the following keys, or @ref nothing if the client has no TLS credentials supplied as
+    objects:
+    - \c cert: (*@ref Qore::SSLCertificate "SSLCertificate") the client certificate object, if supplied as an object
+      and not replaced
+    - \c key: (*@ref Qore::SSLPrivateKey "SSLPrivateKey") the client private key object, if supplied as an object
+      and not replaced
+    - \c origins: (\c list<string>) the HTTP(S) origins (scheme, host and port, without user information or path)
+      at which these credentials may be presented
+
+    @throw PERMISSION-DENIED the calling code is not the code of a library module
+
+    @since %Qore 3.0
+*/
+static *hash<auto> HTTPClient::getOriginTlsCredentials(HTTPClient[QoreHttpClientObject] client) {
+    if (!qore_builtin_caller_is_library_code()) {
+        xsink->raiseException("PERMISSION-DENIED", "HTTPClient::getOriginTlsCredentials() can be called only by the "
+            "code of library modules");
+        return QoreValue();
+    }
+    QoreSSLCertificate* raw_cert = nullptr;
+    QoreSSLPrivateKey* raw_key = nullptr;
+    QoreListNode* raw_origins = nullptr;
+    if (!qore_http_client_object_ops(**client).getOriginTlsCredentials(raw_cert, raw_key, raw_origins)) {
+        return QoreValue();
+    }
+    SimpleRefHolder<QoreSSLCertificate> cert(raw_cert);
+    SimpleRefHolder<QoreSSLPrivateKey> key(raw_key);
+    ReferenceHolder<QoreListNode> origins(raw_origins, xsink);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    QoreProgram* pgm = getProgram();
+    if (cert) {
+        rv->setKeyValue("cert", new QoreObject(QC_SSLCERTIFICATE, pgm, cert.release()), xsink);
+    }
+    if (key) {
+        rv->setKeyValue("key", new QoreObject(QC_SSLPRIVATEKEY, pgm, key.release()), xsink);
+    }
+    rv->setKeyValue("origins", origins.release(), xsink);
+    return rv.release();
 }
 
 //! Sets the default path used by the object if no path is set in the URL
@@ -5038,6 +5127,15 @@ httpclient.get("/session/data");
     The client's connection is not closed for being idle while the client is persistent; the server can still close
     it.
 
+    <b>The server's identity:</b> while the client is persistent, @ref getPeerInfo(), @ref getRemoteCertificate(),
+    @ref verifyPeerCertificate() and the other methods that describe a connection describe the one that the client is
+    bound to, so that code can check the server before it sends a request.  A client that verifies the server's
+    certificate (@ref setSslVerifyMode()) has checked that it was issued for the host, or that it is the one given in
+    the \c ssl_pinned_cert option; without the verification, compare
+    @ref getRemoteCertificate() with the expected certificate, as @ref verifyPeerCertificate() does not check the host
+    then.  The methods for the sessions and streams of a socket, such as @ref Socket::getQuicSessionId(), always
+    concern the client's own socket.
+
     Each call to this method increments the persistent connection count.
 
     @throw PERSISTENCE-ERROR the client is not connected, or it is persistent already and its connection is closed
@@ -5084,6 +5182,314 @@ bool HTTPClient::isPersistent() [flags=CONSTANT] {
 */
 int HTTPClient::getPersistentCount() [flags=CONSTANT] {
     return client->getPersistentCount();
+}
+
+//! Returns information about the remote end of the client's connection; overrides Socket::getPeerInfo()
+/** @par Example:
+    @code{.py}
+httpclient.connect();
+httpclient.setPersistent();
+hash<auto> h = httpclient.getPeerInfo();
+    @endcode
+
+    @param host_lookup do a lookup of the hostname; if this is @ref False "False" then \c "hostname" and
+    \c "hostname_desc" are not present in the response hash
+
+    @return a @ref socket_info_hash "hash of information" about the remote end of the connection
+
+    @throw PERSISTENCE-ERROR the client is persistent, but its connection is closed or takes no more requests
+    @throw SOCKET-NOT-OPEN the client is not persistent, and its own socket is not open
+    @throw SOCKET-GETPEERINFO-ERROR the client is not persistent, and getpeername() failed
+
+    @note
+    - If the client is @ref setPersistent() "persistent", this is the connection that it is bound to, which carries its
+      requests, and not a connection of the client's own socket, such as one made with @ref connectINET()
+    - Otherwise each request takes a connection from the client's pool, and there is no connection to describe unless
+      the client's own socket is open: call @ref setPersistent() first
+    - The remote end of a connection through a proxy is the proxy
+
+    @see @ref Qore::Socket::getPeerInfo() "Socket::getPeerInfo()"
+
+    @since %Qore 3.0 describes the connection of a persistent client
+*/
+hash<auto> HTTPClient::getPeerInfo(bool host_lookup = True) [flags=NAMED_ARGS] {
+    return qore_httpclient_get_peer_info(*client, host_lookup, xsink);
+}
+
+//! Returns information about the local end of the client's connection; overrides Socket::getSocketInfo()
+/** @par Example:
+    @code{.py}
+hash<auto> h = httpclient.getSocketInfo();
+    @endcode
+
+    @param host_lookup do a lookup of the hostname; if this is @ref False "False" then \c "hostname" and
+    \c "hostname_desc" are not present in the response hash
+
+    @return a @ref socket_info_hash "hash of information" about the local end of the connection
+
+    @throw PERSISTENCE-ERROR the client is persistent, but its connection is closed or takes no more requests
+    @throw SOCKET-NOT-OPEN the client is not persistent, and its own socket is not open
+    @throw SOCKET-GETSOCKETINFO-ERROR the client is not persistent, and getsockname() failed
+
+    @note
+    - If the client is @ref setPersistent() "persistent", this is the connection that it is bound to, which carries its
+      requests, and not a connection of the client's own socket, such as one made with @ref connectINET()
+    - Otherwise each request takes a connection from the client's pool, and there is no connection to describe unless
+      the client's own socket is open: call @ref setPersistent() first
+
+    @see @ref Qore::Socket::getSocketInfo() "Socket::getSocketInfo()"
+
+    @since %Qore 3.0 describes the connection of a persistent client
+*/
+hash<auto> HTTPClient::getSocketInfo(bool host_lookup = True) [flags=NAMED_ARGS] {
+    return qore_httpclient_get_socket_info(*client, host_lookup, xsink);
+}
+
+//! Returns the name of the cipher of the client's connection; overrides Socket::getSSLCipherName()
+/** @par Example:
+    @code{.py}
+*string str = httpclient.getSSLCipherName();
+    @endcode
+
+    @return the name of the cipher, or @ref nothing if the connection does not use TLS
+
+    @throw PERSISTENCE-ERROR the client is persistent, but its connection is closed or takes no more requests
+    @throw SOCKET-NOT-OPEN the client is not persistent, and its own socket is not open
+
+    @note
+    - If the client is @ref setPersistent() "persistent", this is the connection that it is bound to, which carries its
+      requests, and not a connection of the client's own socket, such as one made with @ref connectINET()
+    - Otherwise each request takes a connection from the client's pool, and there is no connection to describe unless
+      the client's own socket is open: call @ref setPersistent() first
+    - With an HTTPS connection through a proxy, the information is about the TLS connection to the server, not about
+      one to the proxy; with an HTTP connection through an HTTPS proxy, it is about the TLS connection to the proxy
+
+    @since %Qore 3.0 describes the connection of a persistent client, and raises an exception if there is no connection
+    to describe; before, no value was returned then
+*/
+*string HTTPClient::getSSLCipherName() [flags=RET_VALUE_ONLY] {
+    return qore_httpclient_get_ssl_cipher_name(*client, xsink);
+}
+
+//! Returns the TLS version of the cipher of the client's connection; overrides Socket::getSSLCipherVersion()
+/** @par Example:
+    @code{.py}
+*string str = httpclient.getSSLCipherVersion();
+    @endcode
+
+    @return the version string of the cipher, or @ref nothing if the connection does not use TLS
+
+    @throw PERSISTENCE-ERROR the client is persistent, but its connection is closed or takes no more requests
+    @throw SOCKET-NOT-OPEN the client is not persistent, and its own socket is not open
+
+    @note
+    - If the client is @ref setPersistent() "persistent", this is the connection that it is bound to, which carries its
+      requests, and not a connection of the client's own socket, such as one made with @ref connectINET()
+    - Otherwise each request takes a connection from the client's pool, and there is no connection to describe unless
+      the client's own socket is open: call @ref setPersistent() first
+    - With an HTTPS connection through a proxy, the information is about the TLS connection to the server, not about
+      one to the proxy; with an HTTP connection through an HTTPS proxy, it is about the TLS connection to the proxy
+
+    @since %Qore 3.0 describes the connection of a persistent client, and raises an exception if there is no connection
+    to describe; before, no value was returned then
+*/
+*string HTTPClient::getSSLCipherVersion() [flags=RET_VALUE_ONLY] {
+    return qore_httpclient_get_ssl_cipher_version(*client, xsink);
+}
+
+//! Returns the ALPN protocol that was negotiated for the client's connection; overrides Socket::getAlpnProtocol()
+/** @par Example:
+    @code{.py}
+*string proto = httpclient.getAlpnProtocol();
+    @endcode
+
+    @return the protocol, such as \c "h2" or \c "h3", or @ref nothing if the connection does not use TLS or the server
+    selected no protocol
+
+    @throw PERSISTENCE-ERROR the client is persistent, but its connection is closed or takes no more requests
+    @throw SOCKET-NOT-OPEN the client is not persistent, and its own socket is not open
+
+    @note
+    - If the client is @ref setPersistent() "persistent", this is the connection that it is bound to, which carries its
+      requests, and not a connection of the client's own socket, such as one made with @ref connectINET()
+    - Otherwise each request takes a connection from the client's pool, and there is no connection to describe unless
+      the client's own socket is open: call @ref setPersistent() first
+    - With an HTTPS connection through a proxy, the information is about the TLS connection to the server, not about
+      one to the proxy; with an HTTP connection through an HTTPS proxy, it is about the TLS connection to the proxy
+
+    @since %Qore 3.0 describes the connection of a persistent client, and raises an exception if there is no connection
+    to describe; before, no value was returned then
+*/
+*string HTTPClient::getAlpnProtocol() [flags=RET_VALUE_ONLY] {
+    return qore_httpclient_get_alpn_protocol(*client, xsink);
+}
+
+//! Returns the port of the remote end of the client's connection; overrides Socket::getPort()
+/** @par Example:
+    @code{.py}
+int port = httpclient.getPort();
+    @endcode
+
+    @return the port of the server, or of the proxy if the client uses one; -1 if the client is
+    @ref setPersistent() "persistent" and its connection takes no more requests or has no port; if the client is not
+    persistent, the value of @ref Socket::getPort() for the client's own socket
+
+    @note a missing or closed connection raises no exception; the cancellation of the calling thread or a limit of its
+    sandbox does, if the connection of a persistent client ends during the call
+
+    @since %Qore 3.0 describes the connection of a persistent client
+*/
+int HTTPClient::getPort() [flags=RET_VALUE_ONLY] {
+    return qore_httpclient_get_port(*client, xsink);
+}
+
+//! Returns @ref True if the client's connection uses HTTP/2; overrides Socket::isHttp2()
+/** @par Example:
+    @code{.py}
+bool http2 = httpclient.isHttp2();
+    @endcode
+
+    @return @ref True if the client is @ref setPersistent() "persistent" and the connection that it is bound to
+    takes requests and uses HTTP/2, or if the client is not persistent and its own socket uses HTTP/2, otherwise
+    @ref False
+
+    @since %Qore 3.0
+*/
+bool HTTPClient::isHttp2() [flags=CONSTANT] {
+    return qore_httpclient_is_http2(*client, xsink);
+}
+
+//! Returns @ref True if the client's connection uses HTTP/3; overrides Socket::isQuic()
+/** @par Example:
+    @code{.py}
+bool http3 = httpclient.isQuic();
+    @endcode
+
+    @return @ref True if the client is @ref setPersistent() "persistent" and the connection that it is bound to
+    takes requests and uses HTTP/3, or if the client is not persistent and its own socket has a QUIC session, otherwise
+    @ref False
+
+    @note The other methods do not describe a QUIC session of the client's own socket; see
+    @ref Socket::getQuicSSLCipherName() and the other \c getQuic methods for it
+
+    @since %Qore 3.0
+*/
+bool HTTPClient::isQuic() [flags=CONSTANT] {
+    return qore_httpclient_is_quic(*client);
+}
+
+//! Returns the result of the verification of the server's certificate; overrides Socket::verifyPeerCertificate()
+/** @par Example:
+    @code{.py}
+httpclient.connect();
+httpclient.setPersistent();
+*string code = httpclient.verifyPeerCertificate();
+if (code) {
+    printf("%s: %s\n", code, X509_VerificationReasons{code});
+}
+    @endcode
+
+    A client that verifies the server's certificate connects only if the certificate is valid and was issued for the
+    host, or if it is the one given in the \c ssl_pinned_cert option.  Without the verification
+    (@ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" or @ref acceptAllCertificates()), the result is only about the
+    chain of the certificate: \c "X509_V_OK" does not mean that it was issued for the host, and the CA certificates
+    that are used depend on the HTTP version.  Compare @ref getRemoteCertificate() with the expected certificate to
+    identify a server then.
+
+    @return a string code of the @ref X509_VerificationReasons hash, or @ref nothing if the connection does not use TLS;
+    a failed verification always gives a code
+
+    @throw PERSISTENCE-ERROR the client is persistent, but its connection is closed or takes no more requests
+    @throw SOCKET-NOT-OPEN the client is not persistent, and its own socket is not open
+
+    @note
+    - If the client is @ref setPersistent() "persistent", this is the connection that it is bound to, which carries its
+      requests, and not a connection of the client's own socket, such as one made with @ref connectINET()
+    - Otherwise each request takes a connection from the client's pool, and there is no connection to describe unless
+      the client's own socket is open: call @ref setPersistent() first
+    - With an HTTPS connection through a proxy, the information is about the TLS connection to the server, not about
+      one to the proxy; with an HTTP connection through an HTTPS proxy, it is about the TLS connection to the proxy
+
+    @since %Qore 3.0 describes the connection of a persistent client, and raises an exception if there is no connection
+    to describe; before, no value was returned then
+*/
+*string HTTPClient::verifyPeerCertificate() [flags=RET_VALUE_ONLY] {
+    long rc = qore_httpclient_verify_peer_certificate(*client, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    const char* c = getSSLCVCode(rc);
+    return c ? new QoreStringNode(c) : nullptr;
+}
+
+//! Returns the certificate of the server; overrides Socket::getRemoteCertificate()
+/** @par Example:
+    @code{.py}
+httpclient.connect();
+httpclient.setPersistent();
+*SSLCertificate cert = httpclient.getRemoteCertificate();
+    @endcode
+
+    @return the certificate that the server presented for the connection, or @ref nothing if the connection does not use
+    TLS
+
+    @throw PERSISTENCE-ERROR the client is persistent, but its connection is closed or takes no more requests
+    @throw SOCKET-NOT-OPEN the client is not persistent, and its own socket is not open
+
+    @note
+    - If the client is @ref setPersistent() "persistent", this is the connection that it is bound to, which carries its
+      requests, and not a connection of the client's own socket, such as one made with @ref connectINET()
+    - Otherwise each request takes a connection from the client's pool, and there is no connection to describe unless
+      the client's own socket is open: call @ref setPersistent() first
+    - With an HTTPS connection through a proxy, the information is about the TLS connection to the server, not about
+      one to the proxy; with an HTTP connection through an HTTPS proxy, it is about the TLS connection to the proxy
+    - The certificate of the connection that a persistent client is bound to is returned in any case; the one of a
+      connection of the client's own socket only if @ref captureRemoteCertificates() was called before and the
+      connection was made with a verification mode other than @ref SSL_VERIFY_NONE (see @ref setSslVerifyMode())
+
+    @since %Qore 3.0 describes the connection of a persistent client, and raises an exception if there is no connection
+    to describe; before, no value was returned then
+*/
+*SSLCertificate HTTPClient::getRemoteCertificate() [flags=RET_VALUE_ONLY] {
+    return qore_httpclient_get_remote_certificate(*client, xsink);
+}
+
+//! Returns an exporter value of the client's TLS connection (RFC 5705); overrides Socket::getTlsExporter()
+/** @par Example:
+    @code{.py}
+httpclient.connect();
+httpclient.setPersistent();
+binary cb = httpclient.getTlsExporter("EXPORTER-Channel-Binding", 32, binary());
+    @endcode
+
+    @param label the label of the exporter; see @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()"
+    @param length the number of bytes to return
+    @param ctx the context value, if any
+
+    @return the exporter value of the connection, also of an HTTP/3 one
+
+    @throw PERSISTENCE-ERROR the client is persistent, but its connection is closed or takes no more requests
+    @throw SOCKET-NOT-OPEN the client is not persistent, and its own socket is not open
+    @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
+    @throw TLS-EXPORTER-ERROR the connection has no exporter value; see
+    @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()"
+
+    @note
+    - If the client is @ref setPersistent() "persistent", this is the connection that it is bound to, which carries its
+      requests, and not a connection of the client's own socket, such as one made with @ref connectINET()
+    - Otherwise each request takes a connection from the client's pool, and there is no connection to describe unless
+      the client's own socket is open: call @ref setPersistent() first
+    - With an HTTPS connection through a proxy, the information is about the TLS connection to the server, not about
+      one to the proxy; with an HTTP connection through an HTTPS proxy, it is about the TLS connection to the proxy
+
+    @since %Qore 3.0 describes the connection of a persistent client
+*/
+binary HTTPClient::getTlsExporter(string label, int length, *binary ctx) [flags=RET_VALUE_ONLY] {
+    QoreTlsExporterArgs exp_args;
+    if (exp_args.set("HTTPClient::getTlsExporter", label, length, ctx, xsink)) {
+        return QoreValue();
+    }
+    return qore_httpclient_get_tls_exporter(*client, std::move(exp_args), xsink);
 }
 
 //! Sets the \c http_fields_at_top_level option of the client; overrides Socket::setHttpFieldsAtTopLevel()

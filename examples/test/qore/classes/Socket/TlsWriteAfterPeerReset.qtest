@@ -26,9 +26,9 @@
     A write that fails because the peer closed or reset the connection leaves the socket open, over TLS as for a
     plain socket (issue #5630): the data the peer sent before it closed is still read, and the read after it returns
     the end of the connection at once - EOF or the reset - and never waits.  The TLS write error carries the errno as
-    its argument, like a plain socket's SOCKET-SEND-ERROR.  OpenSSL 4 refuses every operation on a TLS connection
-    after the failed write, so a TLS socket is closed with the write error then
-    (Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE is False; qore#8477).
+    its argument, like a plain socket's SOCKET-SEND-ERROR.  This holds with every OpenSSL version: OpenSSL 4 refuses
+    every operation on a TLS connection after a fatal error, so the TLS transport does not report such a write to
+    OpenSSL as one (qore#8477).
 */
 
 %modern
@@ -97,6 +97,14 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
 
         #! what the peer answers before it resets the connection
         const Answer = "the peer's answer";
+
+        #! upper bound on a write after the transport failed, which fails at once; a writer that waited or looped
+        #! until a timeout would fail the test
+        const FailFastTimeout = 10s;
+
+        #! upper bound on the polls of a non-blocking write after the transport failed, which fails at once; a
+        #! writer whose write were reported as one to retry would poll without end
+        const MaxPollsAfterFailure = 2;
     }
 
     constructor() : Test("TlsWriteAfterPeerResetTest", "1.0") {
@@ -114,6 +122,15 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
             \tlsStagedWriteFailureTest());
         addTestCase("TLS: a read that OpenSSL refuses without a reason raises an error and closes the socket",
             \tlsReadRefusedTest());
+        addTestCase("TLS: writes after a write that the peer's close made fail fail at once with the same error",
+            \tlsKeepWritingAfterFailureTest());
+        addTestCase("TLS: a socket whose write failed can be shut down, closed and destroyed",
+            \tlsCloseAndDestroyAfterFailedWriteTest());
+        addTestCase("TLS: a write that fails with another error closes the socket", \tlsOtherWriteErrorTest());
+        addTestCase("TLS: a handshake whose write fails as the peer closed the connection fails at once",
+            \tlsHandshakeWriteFailureTest());
+        addTestCase("TLS 1.3 server: the handshake completes when the write of the session tickets fails",
+            \tlsTicketWriteFailureTest());
         set_return_value(main());
     }
 
@@ -164,9 +181,8 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
             assertEq(before + 1, call_function("dbg_ssl_close_notify_count"), "a healthy close sends close_notify");
             call_function("dbg_reset_socket", conn);
         }
-        # a connection whose write failed because of the peer's reset: its close sends none, whether the socket was
-        # kept open or closed with the write error (OpenSSL 4); the peer's sends none either: dbg_reset_socket() resets
-        # the connection without a shutdown before
+        # a connection whose write failed because of the peer's reset: its close sends none; the peer's
+        # sends none either: dbg_reset_socket() resets the connection without a shutdown before
         int before = call_function("dbg_ssl_close_notify_count");
         Socket sock = failedTlsWrite();
         sock.close();
@@ -200,7 +216,6 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
         auto conn = accepted.get(Timeout);
         assertEq(NT_OBJECT, conn.typeCode(), sprintf("the server accepted the connection: %y", conn));
         call_function("dbg_reset_socket", client);
-        int before = call_function("dbg_ssl_close_notify_count");
         hash<ExceptionInfo> ex;
         try {
             conn.send(strmul("w", WriteSize), Timeout);
@@ -209,8 +224,8 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
             ex = ex1;
         }
         assertEq("SOCKET-SSL-ERROR", ex.err, ex.desc);
-        assertEq(Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE, conn.isOpen(),
-            "the server's socket stays open after the write failed unless the TLS library refuses to read then");
+        assertTrue(conn.isOpen(), "the server's socket stays open after the write failed");
+        int before = call_function("dbg_ssl_close_notify_count");
         conn.close();
         assertEq(before, call_function("dbg_ssl_close_notify_count"),
             "no close_notify is sent by the server after a fatal write error");
@@ -298,17 +313,15 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
         }
         assertEq("SOCKET-SSL-ERROR", ex.err, sprintf("the TLS write error is reported (%s)", ex.desc));
         assertEq(Err::EPIPE, ex.arg, "the errno is the exception argument");
-        assertEq(Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE, sock.isOpen(),
-            "the socket stays open after the write failed unless the TLS library refuses to read then");
-        # the next write finds the transport failed, or the socket closed (OpenSSL 4)
+        assertTrue(sock.isOpen(), "the socket stays open after the write failed");
+        # the next write finds the transport failed
         try {
             sock.send("y", Timeout);
             fail("a write after the transport failed must fail");
         } catch (hash<ExceptionInfo> ex1) {
             ex = ex1;
         }
-        assertEq(Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE ? "SOCKET-SSL-ERROR" : "SOCKET-NOT-OPEN", ex.err,
-            sprintf("the next write reports the failed transport (%s)", ex.desc));
+        assertEq("SOCKET-SSL-ERROR", ex.err, sprintf("the next write reports the failed transport (%s)", ex.desc));
     }
 
     #! A TLS read that fails with SSL_ERROR_SSL and an empty OpenSSL error queue - how OpenSSL 4 refuses an operation
@@ -365,8 +378,255 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
         }
     }
 
+    #! A writer that keeps writing after a write failed because the peer closed the connection gets the error of that
+    #! write at once, blocking or polling, and never waits or loops: OpenSSL waits for the failed write to be retried,
+    #! which the TLS transport never reports as possible again (qore#8477)
+    tlsKeepWritingAfterFailureTest() {
+        foreach string api in ("blocking", "poll") {
+            Socket listener();
+            listener.setCertificate(new SSLCertificate(CertPem));
+            listener.setPrivateKey(new SSLPrivateKey(KeyPem));
+            listener.bind("localhost:0", True);
+            listener.listen();
+            on_exit listener.close();
+            Counter done(1);
+            Queue peer_err();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    Socket conn = listener.accept(Timeout);
+                    conn.upgradeServerToSSL(Timeout);
+                    conn.recvBinary(1024, Timeout);
+                    # the client's data is left unread: the peer closes the connection
+                    conn.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    peer_err.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+            Socket sock();
+            sock.setSslVerifyMode(SSL_VERIFY_NONE);
+            sock.connectSSL(sprintf("localhost:%d", listener.getPort()), Timeout);
+            on_exit sock.close();
+
+            hash<ExceptionInfo> first = failedSend(sock, api, strmul("w", WriteSize), Timeout, -1);
+            assertEq(0, done.waitForZero(Timeout), api + ": the peer finished");
+            assertEq(0, peer_err.size(), sprintf("%s: the peer did not fail: %y", api,
+                peer_err.size() ? peer_err.get() : NOTHING));
+            assertEq("SOCKET-SSL-ERROR", first.err, sprintf("%s: the write error (%s)", api, first.desc));
+            assertTrue(first.arg == Err::EPIPE || first.arg == Err::ECONNRESET || first.arg == Err::ECONNABORTED,
+                sprintf("%s: the errno says the peer closed or reset the connection (%y)", api, first.arg));
+            assertTrue(sock.isOpen(), api + ": the socket stays open after the write failed");
+
+            for (int i = 0; i < 5; ++i) {
+                hash<ExceptionInfo> ex = failedSend(sock, api, "more data", FailFastTimeout, MaxPollsAfterFailure);
+                assertEq(first.err, ex.err, sprintf("%s: write %d after the failure reports it (%s)", api, i,
+                    ex.desc));
+                assertEq(first.arg, ex.arg, sprintf("%s: write %d after the failure has its errno", api, i));
+            }
+            assertTrue(sock.isOpen(), api + ": the socket stays open");
+        }
+    }
+
+    #! A socket whose write failed because the peer reset the connection: shutdownSSL() fails at once, and the socket
+    #! can be closed, after a read or without one, and destroyed without being closed; run under valgrind, this checks
+    #! that no TLS or BIO state is used after it is freed or leaked (qore#8477)
+    tlsCloseAndDestroyAfterFailedWriteTest() {
+        {
+            Socket sock = failedTlsWrite();
+            hash<ExceptionInfo> ex;
+            try {
+                sock.shutdownSSL();
+                fail("shutdownSSL() after the transport failed must fail");
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            assertEq("SOCKET-SSL-ERROR", ex.err, sprintf("shutdownSSL() reports the failed transport (%s)", ex.desc));
+            assertTrue(ex.arg == Err::EPIPE || ex.arg == Err::ECONNRESET || ex.arg == Err::ECONNABORTED,
+                sprintf("shutdownSSL() reports the errno of the failed write (%y)", ex.arg));
+            sock.close();
+            assertFalse(sock.isOpen(), "the socket is closed");
+        }
+        {
+            Socket sock = failedTlsWrite();
+            # the reset is read
+            try {
+                sock.recv(1, Timeout);
+                fail("the read of a connection that the peer reset without answering must fail");
+            } catch (hash<ExceptionInfo> ex) {
+                assertNeq("SOCKET-TIMEOUT", ex.err, sprintf("the read after the reset does not wait (%s: %s)",
+                    ex.err, ex.desc));
+            }
+            sock.close();
+        }
+        {
+            Socket sock = failedTlsWrite();
+            # destroyed without being closed
+            delete sock;
+        }
+    }
+
+    #! A write of the TLS transport that fails with an error other than the peer's close or reset is passed to
+    #! OpenSSL unchanged: the connection cannot be used anymore and the socket is closed; the same write failing
+    #! with ECONNRESET leaves the socket open and readable (forced with a debug hook; qore#8477)
+    tlsOtherWriteErrorTest() {
+        requireDebugHooks();
+        foreach int err in (Err::EIO, Err::ECONNRESET) {
+            Socket listener();
+            listener.setCertificate(new SSLCertificate(CertPem));
+            listener.setPrivateKey(new SSLPrivateKey(KeyPem));
+            listener.bind("localhost:0", True);
+            listener.listen();
+            on_exit listener.close();
+            Queue accepted();
+            background sub () {
+                try {
+                    Socket conn = listener.accept(Timeout);
+                    conn.upgradeServerToSSL(Timeout);
+                    conn.send(Answer, Timeout);
+                    accepted.push(conn);
+                } catch (hash<ExceptionInfo> ex) {
+                    accepted.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+            Socket sock();
+            sock.setSslVerifyMode(SSL_VERIFY_NONE);
+            sock.connectSSL(sprintf("localhost:%d", listener.getPort()), Timeout);
+            on_exit sock.close();
+            auto conn = accepted.get(Timeout);
+            assertEq(NT_OBJECT, conn.typeCode(), sprintf("%d: the peer accepted the connection: %y", err, conn));
+            on_exit conn.close();
+
+            call_function("dbg_force_tls_transport_write_error", sock, err);
+            hash<ExceptionInfo> ex = failedSend(sock, "blocking", "data", FailFastTimeout, -1);
+            assertEq("SOCKET-SSL-ERROR", ex.err, sprintf("%d: the write error (%s)", err, ex.desc));
+            if (err == Err::ECONNRESET) {
+                assertEq(err, ex.arg, "the errno of the peer's reset is the exception argument");
+                assertTrue(sock.isOpen(), "the socket stays open after the peer's reset");
+                assertEq(Answer, sock.recv(Answer.size(), Timeout), "what the peer sent is read");
+                ex = failedSend(sock, "blocking", "data", FailFastTimeout, -1);
+                assertEq(err, ex.arg, "the next write fails with the same errno");
+            } else {
+                assertEq(err, ex.arg, sprintf("%d: the errno of the write reaches OpenSSL unchanged", err));
+                assertFalse(sock.isOpen(), sprintf("%d: the socket is closed after another error", err));
+            }
+        }
+    }
+
+    #! A write of the handshake that fails because the peer closed or reset the connection fails the handshake at
+    #! once with the errno, which the TLS transport passes to OpenSSL, and the socket is closed; the handshake never
+    #! waits for the write to be retried (forced with a debug hook; qore#8477)
+    tlsHandshakeWriteFailureTest() {
+        requireDebugHooks();
+        Socket listener();
+        listener.setCertificate(new SSLCertificate(CertPem));
+        listener.setPrivateKey(new SSLPrivateKey(KeyPem));
+        listener.bind("localhost:0", True);
+        listener.listen();
+        on_exit listener.close();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket conn = listener.accept(Timeout);
+                # fails when the client closes the connection
+                conn.upgradeServerToSSL(Timeout);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }();
+        Socket sock();
+        call_function("dbg_force_tls_transport_write_error", sock, Err::EPIPE);
+        hash<ExceptionInfo> ex;
+        try {
+            sock.setSslVerifyMode(SSL_VERIFY_NONE);
+            sock.connectSSL(sprintf("localhost:%d", listener.getPort()), FailFastTimeout);
+            fail("a handshake whose write fails must fail");
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        assertEq("SOCKET-SSL-ERROR", ex.err, sprintf("the handshake fails with the write error (%s)", ex.desc));
+        assertEq(Err::EPIPE, ex.arg, "the errno is the exception argument");
+        assertFalse(sock.isOpen(), "the socket is closed");
+        assertEq(0, done.waitForZero(Timeout), "the peer finished");
+    }
+
+    #! A TLS 1.3 server ignores the peer's close or reset when it writes its session tickets at the end of the
+    #! handshake, as OpenSSL does with its socket BIO: the handshake completes and what the client sent is read (the
+    #! client of Socket.qtest's accept poll test closes right after its write; forced with a debug hook; qore#8477)
+    tlsTicketWriteFailureTest() {
+        requireDebugHooks();
+        foreach int err in (Err::EPIPE, Err::ECONNRESET) {
+            Socket listener();
+            listener.setCertificate(new SSLCertificate(CertPem));
+            listener.setPrivateKey(new SSLPrivateKey(KeyPem));
+            listener.bind("localhost:0", True);
+            listener.listen();
+            on_exit listener.close();
+            Counter done(1);
+            Queue client_err();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    Socket sock();
+                    sock.setSslVerifyMode(SSL_VERIFY_NONE);
+                    sock.connectSSL(sprintf("localhost:%d", listener.getPort()), Timeout);
+                    sock.send(Answer, Timeout);
+                    # the server's answer ends the client
+                    sock.recv(1, Timeout);
+                    sock.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    client_err.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+            Socket conn = listener.accept(Timeout);
+            on_exit conn.close();
+            call_function("dbg_force_tls_ticket_write_error", conn, err);
+            conn.upgradeServerToSSL(Timeout);
+            assertEq("TLSv1.3", conn.getSSLCipherVersion(), sprintf("%d: the server sends session tickets", err));
+            assertEq(Answer, conn.recv(Answer.size(), Timeout), sprintf("%d: what the client sent is read", err));
+            conn.send("x", Timeout);
+            assertEq(0, done.waitForZero(Timeout), sprintf("%d: the client finished", err));
+            assertTrue(client_err.empty(), sprintf("%d: the client succeeded: %y", err,
+                client_err.empty() ? NOTHING : client_err.get()));
+        }
+    }
+
+    #! Returns the exception of a write that must fail
+    /** @param sock the socket
+        @param api \c "blocking" for Socket::send(), \c "poll" for a non-blocking write with Socket::startPollSend()
+        @param data the data to write
+        @param timeout the timeout of the write or of each poll
+        @param max_polls the most polls the non-blocking write may make, or -1 for any number
+    */
+    private hash<ExceptionInfo> failedSend(Socket sock, string api, string data, timeout timeout, int max_polls) {
+        try {
+            if (api == "blocking") {
+                sock.send(data, timeout);
+            } else {
+                AbstractPollOperation op = sock.startPollSend(data);
+                int polls = 0;
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    if (max_polls >= 0 && ++polls > max_polls) {
+                        throw "TEST-ERROR", sprintf("the write did not fail after %d polls", max_polls);
+                    }
+                    Socket::poll((info,), timeout);
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", sprintf("the %s write of %d byte(s) did not fail", api, data.size());
+    }
+
+    #! Resets a connection whose peer has sent data that was not read
+    private static resetConnection(Socket conn) {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_reset_socket", conn);
+        } else {
+            conn.close();
+        }
+    }
+
     #! Returns a TLS socket whose write failed because the peer answered and reset the connection; the socket is open
-    #! unless the TLS library refuses to read after the failed write (OpenSSL 4)
     private Socket failedTlsWrite() {
         Socket listener();
         listener.setCertificate(new SSLCertificate(CertPem));
@@ -381,7 +641,7 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
                 Socket conn = listener.accept(Timeout);
                 conn.upgradeServerToSSL(Timeout);
                 conn.recvBinary(1024, Timeout);
-                call_function("dbg_reset_socket", conn);
+                resetConnection(conn);
             } catch (hash<ExceptionInfo> ex) {
             }
         }();
@@ -394,8 +654,7 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
         }
         assertEq(0, done.waitForZero(Timeout), "the peer finished");
-        assertEq(Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE, sock.isOpen(),
-            "the socket stays open after the write failed unless the TLS library refuses to read then");
+        assertTrue(sock.isOpen(), "the socket stays open after the write failed");
         return sock;
     }
 
@@ -422,11 +681,7 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
                 conn.recvBinary(1024, Timeout);
                 conn.send(Answer, Timeout);
                 # the client's data is left unread: the connection is reset
-                if (Option::HAVE_LIBRARY_DEBUGGING) {
-                    call_function("dbg_reset_socket", conn);
-                } else {
-                    conn.close();
-                }
+                resetConnection(conn);
             } catch (hash<ExceptionInfo> ex) {
                 peer_err.push(sprintf("%s: %s", ex.err, ex.desc));
             }
@@ -456,12 +711,6 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
         assertEq(NT_INT, ex.arg.typeCode(), "the errno is the exception argument");
         assertTrue(ex.arg == Err::EPIPE || ex.arg == Err::ECONNRESET || ex.arg == Err::ECONNABORTED,
             sprintf("the errno says the peer closed or reset the connection (%y)", ex.arg));
-        if (tls && !Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE) {
-            # OpenSSL 4 refuses to read after the failed write: the socket is closed with the write error (qore#8477)
-            assertFalse(sock.isOpen(), "the socket is closed after the write failed");
-            assertThrows("SOCKET-NOT-OPEN", \sock.recv(), (Answer.size(), Timeout));
-            return;
-        }
         assertTrue(sock.isOpen(), "the socket stays open after the write failed");
 
         # the answer was received before the reset, so it is read

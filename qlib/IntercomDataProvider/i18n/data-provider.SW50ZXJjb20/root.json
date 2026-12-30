@@ -4467,6 +4467,58 @@
           "source": "Fires for each contact created in the workspace.\n\n`role` narrows the feed to users (a contact who has signed up) or to leads (one who has not); left unset, both are reported. The event carries the contact record Intercom returns.\n\nA contact that is edited later does **not** fire this again: the feed is positioned by `created_at`.",
           "message": "Fires for each contact created in the workspace.\n\n`role` narrows the feed to users (a contact who has signed up) or to leads (one who has not); left unset, both are reported. The event carries the contact record Intercom returns.\n\nA contact that is edited later does **not** fire this again: the feed is positioned by `created_at`."
         },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "How often to poll, in seconds"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Since"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Deliver records created at or after this time"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered",
+          "message": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.display_name": {
+          "source": "Role",
+          "message": "Role"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.short_desc": {
+          "source": "Report only contacts with this role",
+          "message": "Report only contacts with this role"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.desc": {
+          "source": "Report only contacts with this role.\n\nA `user` has signed up and a `lead` has not. Leave this unset to report both.",
+          "message": "Report only contacts with this role.\n\nA `user` has signed up and a `lead` has not. Leave this unset to report both."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.display_name": {
+          "source": "User",
+          "message": "User"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.desc": {
+          "source": "A contact who has signed up",
+          "message": "A contact who has signed up"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOmxlYWQ.display_name": {
+          "source": "Lead",
+          "message": "Lead"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnRhY3Q.option.cm9sZQ.allowed-value.c3RyaW5nOmxlYWQ.desc": {
+          "source": "A contact who has not signed up",
+          "message": "A contact who has not signed up"
+        },
         "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.display_name": {
           "source": "New conversation",
           "message": "New conversation"
@@ -4478,6 +4530,30 @@
         "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.desc": {
           "source": "Fires for each conversation created in the workspace.\n\nThe event carries the conversation record Intercom returns, which includes its source - who started it and what they said.\n\nA reply to an existing conversation does **not** fire this: the feed is positioned by `created_at`, so a conversation is reported once, when it starts.",
           "message": "Fires for each conversation created in the workspace.\n\nThe event carries the conversation record Intercom returns, which includes its source - who started it and what they said.\n\nA reply to an existing conversation does **not** fire this: the feed is positioned by `created_at`, so a conversation is reported once, when it starts."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "How often to poll, in seconds"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "How often to poll Intercom, in seconds (minimum 60).\n\nIntercom rate-limits per workspace, and that budget is shared with everything else the credential does, which is what the minimum protects."
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Since"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Deliver records created at or after this time"
+        },
+        "app.SW50ZXJjb20.action.bmV3LWNvbnZlcnNhdGlvbg.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered",
+          "message": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the workspace is delivered"
         },
         "app.SW50ZXJjb20.action.c2VhcmNo.display_name": {
           "source": "Search records",

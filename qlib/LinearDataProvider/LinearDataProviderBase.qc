@@ -154,18 +154,32 @@ public class LinearDataProviderBase inherits DataProvider::AbstractDataProvider 
         @throw GRAPHQL-ERROR if the response contains errors
     */
     hash<auto> doGraphQL(string query, *hash<auto> variables) {
+        return doGraphQLRequest(query, variables);
+    }
+
+    #! Executes a GraphQL query or mutation
+    /** @param query the GraphQL query or mutation string
+        @param variables optional variables for the query
+
+        @return the \c data value of the answer, or @ref nothing if the answer is not one to a GraphQL request
+
+        @throw GRAPHQL-ERROR if the GraphQL response contains errors
+    */
+    private auto doGraphQLRequest(string query, *hash<auto> variables) {
         @assert(query.val(), "GraphQL query cannot be empty");
         @assert(rest, "REST client must be initialized before making GraphQL calls");
-        @debug(log(LoggerLevel::DEBUG, "doGraphQL: executing query with variables: %y", http_mask_value(variables)));
-        hash<auto> response = rest.graphql(query, variables);
-        @assert(response.body, "GraphQL response body cannot be null");
-        if (response.body.errors) {
-            @debug(log(LoggerLevel::DEBUG, "doGraphQL: GraphQL error: %y", response.body.errors));
-            string err_msg = response.body.errors[0].message ?? "Unknown GraphQL error";
-            throw "GRAPHQL-ERROR", err_msg, response.body.errors;
+        # the names only: the values can have the address and the secret of a webhook
+        @debug(log(LoggerLevel::DEBUG, "doGraphQL: executing query with variables: %y", keys variables));
+        auto body = rest.graphql(query, variables).body;
+        if (body.typeCode() != NT_HASH) {
+            return;
         }
-        @debug(log(LoggerLevel::DEBUG, "doGraphQL: success, response keys: %y", keys response.body.data));
-        return response.body.data;
+        if (body.errors) {
+            @debug(log(LoggerLevel::DEBUG, "doGraphQL: the answer has %d errors", body.errors.lsize()));
+            string err_msg = body.errors[0].message ?? "Unknown GraphQL error";
+            throw "GRAPHQL-ERROR", err_msg, body.errors;
+        }
+        return body.data;
     }
 
     #! Helper method to get client options from constructor options

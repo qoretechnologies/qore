@@ -1,0 +1,232 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The fixed-length writers write float and number values with all their digits, or refuse them (qore#10419)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FixedLengthUtil
+
+%exec-class FixedLengthWriteValuesTest
+
+public class FixedLengthWriteValuesTest inherits QUnit::Test {
+    public {
+        #! number of random values
+        const Count = 200;
+    }
+
+    constructor() : Test("FixedLengthWriteValuesTest", "1.0") {
+        addTestCase("float values", \floatTest());
+        addTestCase("random float values", \randomTest());
+        addTestCase("float values in a short field", \widthTest());
+        addTestCase("number values", \numberTest());
+        addTestCase("number formats", \formatTest());
+        addTestCase("missing values", \missingTest());
+        addTestCase("values that are no numbers", \notNumericTest());
+        addTestCase("infinite and undefined numbers", \infiniteTest());
+        addTestCase("other values", \otherTest());
+        set_return_value(main());
+    }
+
+    #! Returns the line with the value, without the end of the line
+    private string write(string type, auto value, int length = 30, *hash<auto> field, *hash<auto> opts) {
+        FixedLengthDataWriter w({"rec": {"v": {"length": length, "type": type} + field}}, {"eol": "\n"} + opts);
+        string line = w.write({"type": "rec", "record": {"v": value}});
+        # this writer returns the lines in the encoding of the output
+        return convert_encoding(line, "UTF-8").substr(0, -1);
+    }
+
+    #! Returns the value that is read from the line
+    private auto read(string type, string line) {
+        FixedLengthDataIterator i(line + "\n", {"rec": {"v": {"length": line.size(), "type": type}}});
+        assertTrue(i.next());
+        return i.getValue().record.v;
+    }
+
+    private floatTest() {
+        foreach hash<auto> i in ({
+            "0.0": 0.0,
+            "1.5": 1.5,
+            "-0.1": -0.1,
+            "100000.0": 100000.0,
+            "99999999.99": 99999999.99,
+            "-1234567890.12": -1234567890.12,
+            "1234567890.0": 1234567890.0,
+            "999999999999999.0": 999999999999999.0,
+            "9007199254740992.0": 9007199254740992.0,
+            "0.30000000000000004": 0.1 + 0.2,
+            "0.3333333333333333": 1.0 / 3,
+            "0.0000000001": 1e-10,
+            "0.00000000012345678901": 1.2345678901e-10,
+            "0.000000000000001": 1e-15,
+            "-0.00001234567891": -0.00001234567891,
+            "1.5e+15": 1.5e15,
+            "1e-16": 1e-16,
+            "1e+20": 1e20,
+            "1.7976931348623157e+308": 1.7976931348623157e308,
+        }.pairIterator()) {
+            string line = write("float", i.value);
+            assertEq(i.key, trim(line), i.key);
+            assertEq(30, line.size(), i.key);
+            assertTrue(i.value == read("float", line), i.key);
+            assertEq(i.key, trim(write("number", i.value)), i.key + " in a number field");
+            assertEq(i.key, trim(write("string", i.value)), i.key + " in a string field");
+        }
+    }
+
+    private randomTest() {
+        for (int i = 0; i < Count; ++i) {
+            # an amount with two decimals
+            string text = sprintf("%d.%d%d", 1 + rand() % 999999999999, rand() % 10, 1 + rand() % 9);
+            assertEq(text, trim(write("float", float(text))));
+            # any value
+            float f = float(rand()) / (1 + rand() % 1000000);
+            assertTrue(f == read("float", write("float", f)), sprintf("%.17g", f));
+        }
+    }
+
+    private widthTest() {
+        float sum = 0.1 + 0.2;
+        # there is room for the 17 digits, or for 15 of them
+        assertEq("0.30000000000000004", write("float", sum, 19));
+        assertEq("               0.3", write("float", sum, 18));
+        assertEq("0.3", write("float", sum, 3));
+        # an encoding with 2 bytes for each character
+        assertEq("0.30000000000000004", write("float", sum, 38, NOTHING, {"encoding": "UTF-16LE"}));
+        assertEq("               0.3", write("float", sum, 36, NOTHING, {"encoding": "UTF-16LE"}));
+        # a text with an exponent, or without the decimals of a whole number, only if there is no room for the other one
+        assertEq("0.0000000001", write("float", 1e-10, 12));
+        assertEq("      1e-10", write("float", 1e-10, 11));
+        assertEq("1234567890.0", write("float", 1234567890.0, 12));
+        assertEq(" 1234567890", write("float", 1234567890.0, 11));
+        # the same for the value with 15 digits
+        assertEq("123.0", write("float", 123.00000000000001, 5));
+        assertEq(" 123", write("float", 123.00000000000001, 4));
+        # values with more digits than there is room for
+        foreach hash<auto> i in ((
+            {"v": 99999999.99, "len": 10, "text": "99999999.99"},
+            {"v": 1.0 / 3, "len": 16, "text": "0.3333333333333333"},
+            {"v": 1.00000000000001n, "len": 15, "text": "1.00000000000001"},
+        )) {
+            assertEq(i.text, write("number", i.v, i.text.size()));
+            assertThrows("FIELD-INPUT-ERROR", sprintf("^Value \"%s\" .*too large to pack into field: v ", i.text),
+                \write(), ("number", i.v, i.len));
+        }
+        # the value is rounded with a number format, and the text is cut if this is allowed
+        assertEq("      0.33", write("float", 1.0 / 3, 10, {"format": "?.2"}));
+        assertEq("0.33333333", write("float", 1.0 / 3, 10, {"truncate": True}));
+    }
+
+    private numberTest() {
+        foreach hash<auto> i in ({
+            "0": 0n,
+            "1.5": 1.5n,
+            "1.00000000000001": 1.00000000000001n,
+            "0.99999999999999": 0.99999999999999n,
+            "12345678901234567.89": 12345678901234567.89n,
+            "1234567890123456789012345.5": 1234567890123456789012345.5n,
+            # the errors of a calculation are not written
+            "3.3": 1.1n * 3,
+            "-3.00000000000003": 1.00000000000001n * -3,
+        }.pairIterator()) {
+            string line = write("number", i.value);
+            assertEq(i.key, trim(line), i.key);
+            assertTrue(abs(i.value - read("number", line)) <= abs(i.value) * 1e-36n, i.key);
+            assertEq(i.key, trim(write("string", i.value)), i.key + " in a string field");
+        }
+        number third = 1n / 3n;
+        string row = write("number", third, 40);
+        assertEq("  0.333333333333333333333333333333333333", row);
+        assertTrue(abs(third - read("number", row)) < 1e-36n);
+        # no exponent, also with 36 digits
+        assertRegex("^ *0\\.0000000000333333333333333333333333333333333333[0-9]*$", write("number", 1e-10n / 3, 50));
+    }
+
+    private formatTest() {
+        foreach hash<auto> i in ((
+            {"v": 9007199254740993, "text": "9,007,199,254,740,993.00"},
+            {"v": 1234567890.12, "text": "1,234,567,890.12"},
+            {"v": -1234.565, "text": "-1,234.57"},
+            {"v": 12345678901234567.89n, "text": "12,345,678,901,234,567.89"},
+            {"v": "12345678901234567.89", "text": "12,345,678,901,234,567.89"},
+            {"v": "9007199254740993", "text": "9,007,199,254,740,993.00"},
+            # a missing value: spaces
+            {"v": "", "text": ""},
+            {"v": True, "text": "1.00"},
+        )) {
+            foreach string type in (("float", "number")) {
+                assertEq(i.text, trim(write(type, i.v, 30, {"format": ",.2"})), sprintf("%s %y", type, i.v));
+                assertEq(i.text, trim(write(type, i.v, 30, NOTHING, {"number_format": ",.2"})),
+                    sprintf("%s %y", type, i.v));
+            }
+        }
+    }
+
+    private notNumericTest() {
+        foreach string type in ("int", "float", "number") {
+            foreach auto v in (({}, {"a": 1}, (), (1, 2), binary(), <01>, new Mutex(), 2026-12-29Z, 5D)) {
+                foreach *hash<auto> spec in ((NOTHING, {"format": ".,2"})) {
+                    assertThrows("FIELD-INPUT-ERROR", "^invalid " + type + " value .* for field \"v\"$", \write(),
+                        (type, v, 40, spec), sprintf("%s %s %y", type, v.type(), spec));
+                }
+                assertThrows("FIELD-INPUT-ERROR", "^invalid " + type + " value ", \write(),
+                    (type, v, 40, NOTHING, {"number_format": ".,2"}), type);
+            }
+        }
+        # other fields take a date as before
+        assertEq("2026", write("date", 2026-12-29Z, 4, {"format": "YYYY"}));
+    }
+
+    private missingTest() {
+        # an empty string and spaces are missing values too
+        foreach string type in ("int", "float", "number") {
+            foreach string v in ("", "  ") {
+                foreach *hash<auto> spec in ((NOTHING, {"format": ".,2"})) {
+                    assertEq(strmul(" ", 12), write(type, v, 12, spec), sprintf("%s %y %y", type, v, spec));
+                }
+            }
+        }
+        foreach string type in ("int", "float", "number") {
+            foreach auto v in ((NOTHING, NULL)) {
+                string label = sprintf("%s %y", type, v);
+                string spaces = strmul(" ", 30);
+                assertEq(spaces, write(type, v, 30), label);
+                assertEq(spaces, write(type, v, 30, {"format": ",.2"}), label);
+                assertEq(spaces, write(type, v, 30, NOTHING, {"number_format": ",.2"}), label);
+                # the default of the field, if it has one
+                assertEq(type == "int" ? "7" : "7.00", trim(write(type, v, 30, {"format": ",.2", "default": 7})),
+                    label);
+            }
+        }
+    }
+
+    private infiniteTest() {
+        foreach auto v in ((@inf@, -@inf@, @nan@, @inf@n, @nan@n)) {
+            foreach string type in (("float", "number", "string")) {
+                assertThrows("FIELD-INPUT-ERROR", "^cannot write an infinite or undefined number to field \"v\"$",
+                    \write(), (type, v));
+            }
+            assertThrows("FIELD-INPUT-ERROR", "infinite or undefined", \write(), ("float", v, 30, {"format": "?.2"}));
+            assertThrows("FIELD-INPUT-ERROR", "not an integer", \write(), ("int", v));
+        }
+    }
+
+    private otherTest() {
+        # as before
+        foreach string type in (("float", "number", "string", "date", "int")) {
+            assertEq("", trim(write(type, NOTHING)), type);
+            assertEq("", trim(write(type, NULL)), type);
+            assertEq("", trim(write(type, "")), type);
+            assertEq("5", trim(write(type, 5)), type);
+        }
+        assertEq("1", trim(write("float", True)));
+        assertEq("00-1.5", write("string", "00-1.5", 6));
+        assertEq("-0001.5", write("float", -1.5, 7, {"padding_char": "0"}));
+        assertEq("20260102030405", write("string", 2026-01-02T03:04:05, 14));
+        assertEq("02.01.2026", write("date", 2026-01-02T03:04:05, 10, {"format": "DD.MM.YYYY"}));
+    }
+}

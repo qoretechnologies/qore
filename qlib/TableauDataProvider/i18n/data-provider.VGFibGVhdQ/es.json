@@ -1276,20 +1276,8 @@
           "message": "Activar cuando se crea una fuente de datos"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.desc": {
-          "source": "Fires when a new datasource is created in Tableau. Uses webhooks to detect events.",
-          "message": "Se activa cuando se crea una nueva fuente de datos en Tableau. Utiliza webhooks para detectar eventos."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Intervalo de sondeo"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Con qué frecuencia verificar si hay nuevos eventos (mínimo 30 segundos)"
+          "source": "Fires when a new datasource is created in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Se activa cuando se crea una nueva fuente de datos en Tableau. Requiere una conexión de un administrador del sitio o del servidor; Tableau envía los eventos a este servidor con HTTPS. El disparador usa el token de acceso solo cuando se inicia y se detiene, y Tableau anula un token que no se usa durante 15 días."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.display_name": {
           "source": "Datasource deleted",
@@ -1300,20 +1288,8 @@
           "message": "Activar cuando se elimina una fuente de datos"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.desc": {
-          "source": "Fires when a datasource is deleted in Tableau. Uses webhooks to detect events.",
-          "message": "Se activa cuando se elimina una fuente de datos en Tableau. Utiliza webhooks para detectar eventos."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Intervalo de sondeo"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Con qué frecuencia verificar si hay nuevos eventos (mínimo 30 segundos)"
+          "source": "Fires when a datasource is deleted in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Se activa cuando se elimina una fuente de datos en Tableau. Requiere una conexión de un administrador del sitio o del servidor; Tableau envía los eventos a este servidor con HTTPS. El disparador usa el token de acceso solo cuando se inicia y se detiene, y Tableau anula un token que no se usa durante 15 días."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.display_name": {
           "source": "Datasource updated",
@@ -1324,20 +1300,8 @@
           "message": "Activar cuando se actualice una fuente de datos"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.desc": {
-          "source": "Fires when a datasource is updated in Tableau. Uses webhooks to detect events.",
-          "message": "Se activa cuando se actualiza una fuente de datos en Tableau. Utiliza webhooks para detectar eventos."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Intervalo de sondeo"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Con qué frecuencia verificar si hay nuevos eventos (mínimo 30 segundos)"
+          "source": "Fires when a datasource is updated in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Se activa cuando se actualiza una fuente de datos en Tableau. Requiere una conexión de un administrador del sitio o del servidor; Tableau envía los eventos a este servidor con HTTPS. El disparador usa el token de acceso solo cuando se inicia y se detiene, y Tableau anula un token que no se usa durante 15 días."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.display_name": {
           "source": "Datasource refresh started",
@@ -1348,20 +1312,8 @@
           "message": "Activar cuando se inicia la actualización de una fuente de datos"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.desc": {
-          "source": "Fires when a datasource extract refresh starts in Tableau. Uses webhooks to detect events.",
-          "message": "Se activa cuando se inicia la actualización de la extracción de una fuente de datos en Tableau. Utiliza webhooks para detectar eventos."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Intervalo de sondeo"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Con qué frecuencia verificar si hay nuevos eventos (mínimo 30 segundos)"
+          "source": "Fires when a datasource extract refresh starts in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Se activa cuando se inicia la actualización de la extracción de una fuente de datos en Tableau. Requiere una conexión de un administrador del sitio o del servidor; Tableau envía los eventos a este servidor con HTTPS. El disparador usa el token de acceso solo cuando se inicia y se detiene, y Tableau anula un token que no se usa durante 15 días."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.display_name": {
           "source": "Datasource refresh succeeded",
@@ -1372,20 +1324,8 @@
           "message": "Activar cuando la actualización de una fuente de datos se completa correctamente"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.desc": {
-          "source": "Fires when a datasource extract refresh succeeds in Tableau. Uses webhooks to detect events.",
-          "message": "Se activa cuando la actualización de la extracción de una fuente de datos se completa correctamente en Tableau. Utiliza webhooks para detectar eventos."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Intervalo de sondeo"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Con qué frecuencia verificar si hay nuevos eventos (mínimo 30 segundos)"
+          "source": "Fires when a datasource extract refresh succeeds in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Se activa cuando la actualización de la extracción de una fuente de datos se completa correctamente en Tableau. Requiere una conexión de un administrador del sitio o del servidor; Tableau envía los eventos a este servidor con HTTPS. El disparador usa el token de acceso solo cuando se inicia y se detiene, y Tableau anula un token que no se usa durante 15 días."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.display_name": {
           "source": "Datasource refresh failed",
@@ -1396,20 +1336,8 @@
           "message": "Activar cuando falla la actualización de una fuente de datos"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.desc": {
-          "source": "Fires when a datasource extract refresh fails in Tableau. Uses webhooks to detect events.",
-          "message": "Se activa cuando falla la actualización de la extracción de una fuente de datos en Tableau. Utiliza webhooks para detectar eventos."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Intervalo de sondeo"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Con qué frecuencia verificar si hay nuevos eventos (mínimo 30 segundos)"
+          "source": "Fires when a datasource extract refresh fails in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Se activa cuando falla la actualización de la extracción de una fuente de datos en Tableau. Requiere una conexión de un administrador del sitio o del servidor; Tableau envía los eventos a este servidor con HTTPS. El disparador usa el token de acceso solo cuando se inicia y se detiene, y Tableau anula un token que no se usa durante 15 días."
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.display_name": {
           "source": "New datasource",

@@ -108,8 +108,14 @@ class DatasourceForkTest inherits QUnit::Test {
         pipe.write.close();
         assertGt(0, pid);
         string result;
-        while (*binary data = pipe.read.readBinary(4096)) {
-            result += data.toString();
+        try {
+            while (*binary data = pipe.read.readBinary(4096, 60s)) {
+                result += data.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a child that hangs is ended, and the test fails instead of waiting for it
+            kill(pid, SIGKILL);
+            rethrow;
         }
         return result;
     }
@@ -510,13 +516,20 @@ class DatasourceForkTest inherits QUnit::Test {
             "stmt.fetchRows();\n"
             "hash<PipeInfo> pipe = File::getPipe();\n"
             "flush();\n"
-            "if (!fork()) {\n"
+            "int pid = fork();\n"
+            "if (!pid) {\n"
             "    pipe.read.close();\n"
             "    # the delete function of the driver module writes the calls made from now on when the process ends\n"
             "    Qore::DbiTest::report_at_exit(1);\n"
             "} else {\n"
             "    pipe.write.close();\n"
-            "    while (pipe.read.readBinary(4096)) {\n"
+            "    try {\n"
+            "        while (pipe.read.readBinary(4096, 60s)) {\n"
+            "        }\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        # a child that hangs is ended, and the test fails instead of waiting for it\n"
+            "        kill(pid, SIGKILL);\n"
+            "        rethrow;\n"
             "    }\n"
             "    ds.commit();\n"
             "    ds2.commit();\n"

@@ -317,10 +317,9 @@ int QoreHashObjectDereferenceOperatorNode::parseInitImpl(QoreValue& val, QorePar
         parse_context.analysis.setFlag(QoreParseAnalysis::KnownTypeInfo);
         parse_context.analysis.known_type = typeInfo;
     }
-    if (left_analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)
-        && right_analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)) {
-        parse_context.analysis.setFlag(QoreParseAnalysis::DefinitelyAssigned);
-    }
+    // A member or hash key lookup can evaluate to NOTHING at runtime even when the container and key are
+    // definitely assigned (uninitialized or deleted member / missing hash key), so do not mark it
+    // DefinitelyAssigned (qore#10271).
     return err;
 }
 

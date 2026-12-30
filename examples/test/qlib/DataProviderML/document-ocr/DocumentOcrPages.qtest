@@ -6,17 +6,87 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires DataProviderML
 %requires QUnit
+%prepend-module-path "${SCRIPT_DIR}/../../../../../modules/ocr/test"
+%requires OcrTestImages
+
+%try-module ocr
+%define NoOcr
+%endtry
+
+%try-module pdf
+%define NoPdf
+%endtry
 
 %exec-class DocumentOcrPages
 
 class DocumentOcrPages inherits QUnit::Test {
     constructor() : Test("document-ocr page outcomes", "1.0") {
         addTestCase("fresh processor reports PDF capabilities and preserves page outcomes", \pages());
+        addTestCase("page limit", \pageLimit());
+        addTestCase("refused formats", \refusedFormats());
         set_return_value(main());
     }
 
     private binary fixture(string name) {
         return ReadOnlyFile::readBinaryFile(get_script_dir() + "/" + name);
+    }
+
+    pageLimit() {
+        foreach string name in (("document-ocr", "pdf-ocr")) {
+            hash<DataProviderOptionInfo> option = (name == "pdf-ocr"
+                ? DataProviderML::QorePdfOcrProcessor::ConstructorOptions
+                : DataProviderML::QoreDocumentOcrProcessor::ConstructorOptions).max_pages;
+            assertEq((1000, False), (option.default_value, option.required), name);
+        }
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppAction("ML-Analytics", "document-ocr");
+        assertEq(1000, action.options.max_pages.default_value);
+%ifdef NoOcr
+        testSkip("the ocr module is not available");
+%endif
+        # both processors give the option to their engine, which checks it
+        foreach int pages in ((-1, 0, 65536)) {
+            assertThrows("OCR-CONFIG-ERROR", "max_pages", sub () {
+                auto proc = new DataProviderML::QoreDocumentOcrProcessor({"document_field": "file", "max_pages": pages});
+            });
+            assertThrows("OCR-CONFIG-ERROR", "max_pages", sub () {
+                auto proc = new DataProviderML::QorePdfOcrProcessor({"pdf_field": "file", "max_pages": pages});
+            });
+        }
+
+        # the pages are counted before any is decoded: these have no pixels
+        list<list<int>> page = ((256, 4, 1, 100), (257, 4, 1, 100), (258, 3, 1, 1), (273, 4, 1, 8));
+        DataProviderML::QoreDocumentOcrProcessor proc({"document_field": "file"});
+        assertThrows("OCR-LIMIT-ERROR", "has 1001 pages; up to 1000", \proc.processRecord(),
+            ({"file": TestImage::tiffPages(map page, xrange(0, 1001))},));
+        proc = new DataProviderML::QoreDocumentOcrProcessor({"document_field": "file", "max_pages": 2});
+        assertThrows("OCR-LIMIT-ERROR", "has 3 pages; up to 2", \proc.processRecord(),
+            ({"file": TestImage::tiff(("ONE", "TWO", "THREE"))},));
+        assertEq(2, proc.processRecord({"file": TestImage::tiff(("ONE", "TWO"))}).document_pages);
+%ifndef NoPdf
+        DataProviderML::QorePdfOcrProcessor pdf({"pdf_field": "file", "max_pages": 4});
+        assertThrows("OCR-LIMIT-ERROR", "has 5 pages; up to 4", \pdf.processRecord(),
+            ({"file": fixture("mixed.pdf")},));
+%endif
+    }
+
+    #! SVG can name other files: the texts for the user don't offer it, and it is refused
+    refusedFormats() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppAction("ML-Analytics", "document-ocr");
+        assertNRegex("SVG", action.desc);
+        assertNRegex("SVG", action.options.document_field.desc);
+%ifdef NoOcr
+        testSkip("the ocr module is not available");
+%endif
+        DataProviderML::QoreDocumentOcrProcessor proc({"document_field": "file"});
+        binary svg = binary("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/>");
+        *string err;
+        try {
+            proc.processRecord({"file": svg});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        # without the imagemagick module, the format isn't known
+        assertTrue(inlist(err, ("OCR-FORMAT-ERROR", "OCR-DEPENDENCY-ERROR")), err ?? "no error");
     }
 
     pages() {

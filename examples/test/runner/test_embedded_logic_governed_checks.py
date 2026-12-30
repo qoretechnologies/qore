@@ -41,7 +41,7 @@ FUNCTION_NAME = re.compile(r"^\s*(?:[\w:<>*,]+\s+)*?(\w+)\s*\(")
 
 # the evaluators of input that must check with isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC): path -> count
 GOVERNED_SITES = {
-    "qlib/Util.qm": 1,
+    "qlib/CommandLineValues.qm": 1,
     "qlib/WebUtil.qm": 1,
     "qlib/Schema/MigrationExecutor.qc": 1,
     "qlib/Schema/SchemaAccessCheck.qc": 1,

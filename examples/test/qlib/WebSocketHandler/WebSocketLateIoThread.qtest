@@ -1,0 +1,488 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 server connections with a held async I/O thread
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# qore#10351: a client's data that the server has not read yet, because the I/O thread of the connection is late, is not
+# idle time and no missed PING: the server closes a WebSocket stream only when that thread has found no more data
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires reflection
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketLateIoThreadTest
+
+#! The bound on a blocking wait: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! The number of async I/O threads: the client and the server of a connection must be able to have different ones
+const IoThreads = 4;
+
+#! The response body: the test pushes the parts of it to the Queue; NOTHING ends it
+class PartStream inherits InputStream {
+    private {
+        Queue parts;
+        binary buf = binary();
+    }
+
+    constructor(Queue parts) {
+        self.parts = parts;
+    }
+
+    *binary read(int limit) {
+        if (!buf) {
+            auto part = parts.get();
+            if (!exists part) {
+                return;
+            }
+            buf = binary(part);
+        }
+        binary rv = buf.substr(0, limit);
+        buf = rv.size() < buf.size() ? buf.substr(limit) : binary();
+        return rv;
+    }
+
+    int peek() {
+        return -1;
+    }
+}
+
+class PartHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the parts for the path of the request
+        hash<string, Queue> parts;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/event-stream"},
+            "body": new PartStream(parts{cx.raw_path}),
+        };
+    }
+}
+
+#! A server connection that reports its messages and its close
+class ReportingConnection inherits WebSocketConnection {
+    private {
+        ReportingHandler test_handler;
+    }
+
+    constructor(ReportingHandler handler) : WebSocketConnection(handler) {
+        test_handler = handler;
+    }
+
+    registered() {
+        if (test_handler.wrap) {
+            setStreamContext(test_handler.wrap(getStreamContext()));
+        }
+        test_handler.registered_queue.push(self);
+    }
+
+    gotMessage(string msg) {
+        test_handler.messages.push(msg);
+    }
+
+    connectionClosed() {
+        test_handler.closed.push({"code": getCloseCode(), "reason": getCloseReason()});
+    }
+}
+
+class ReportingHandler inherits WebSocketHandler {
+    public {
+        Queue registered_queue();
+        Queue messages();
+        Queue closed();
+        #! returns the stream that takes the place of the connection's
+        *code<auto(auto)> wrap;
+    }
+
+    constructor(hash<auto> opts, *code<auto(auto)> wrap) : WebSocketHandler(NOTHING, opts) {
+        self.wrap = wrap;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new ReportingConnection(self);
+    }
+}
+
+#! A stream of the server that answers the question if it is idle as the test says, and whose client gets no PING
+class AnsweredContext inherits AsyncSocketIo::Http2StreamContext {
+    public {
+        #! the arguments of the calls of isIdle(), and the number of PINGs before
+        Queue asked();
+        #! the answers; True once there are no more
+        Queue answers();
+        #! the number of PINGs that were not sent
+        int pings = 0;
+    }
+
+    constructor(AsyncSocketIo::Http2StreamContext ctx) : Http2StreamContext(ctx.sock, ctx.stream_id, ctx.data_queue,
+            ctx.uses_frame_state, ctx.wake_callback) {
+    }
+
+    bool trySendData(binary data, bool end_stream = False) {
+        if ((get_byte(data, 0) & 0xf) == WSOP_Ping) {
+            ++pings;
+            return True;
+        }
+        return AsyncSocketIo::Http2StreamContext::trySendData(data, end_stream);
+    }
+
+    *bool isIdle(int since_us, int idle_us) {
+        asked.push({"since": since_us, "idle": idle_us, "pings": pings, "now": clock_get_monotonic_us()});
+        *hash<auto> answer = answers.tryGet();
+        return answer ? answer.value : True;
+    }
+}
+
+#! A stream that does not know when its data arrives
+class BaseContext inherits AnsweredContext {
+    constructor(AsyncSocketIo::Http2StreamContext ctx) : AnsweredContext(ctx) {
+    }
+
+    *bool isIdle(int since_us, int idle_us) {
+        return AsyncSocketIo::AbstractStreamContext::isIdle(since_us, idle_us);
+    }
+}
+
+public class WebSocketLateIoThreadTest inherits QUnit::Test {
+    private {
+        Logger logger;
+        HttpServer server;
+        PartHandler parts();
+        string parts_url;
+        Sequence paths(1);
+    }
+
+    constructor() : QUnit::Test("WebSocketLateIoThread", "1.0") {
+        # the thread count is set once, while the controller has no operation
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            AsyncIoController::setMaxIoThreads(IoThreads);
+        }
+        foreach string protocol in ("h2", "h3") {
+            addTestCase(protocol + ": a message that was not read yet is no idle time", \lateTest(), protocol);
+            addTestCase(protocol + ": the socket tells idle streams from others", \socketTest(), protocol);
+        }
+        addTestCase("idle timeout: the stream is asked until it says that it is idle", \idleTimeoutTest());
+        addTestCase("heartbeat: only a PING that the client did not answer is missed", \heartbeatTest());
+        addTestCase("a transport that does not know goes by the clock", \baseTest());
+        foreach string protocol in ("h2", "h3") {
+            addTestCase(protocol + ": a handler that closed its socket", \closedSocketTest(), protocol);
+        }
+        foreach string protocol in ("h1", "h2", "h3") {
+            addTestCase(protocol + ": a client that sends a long message slowly is not idle", \slowMessageTest(),
+                protocol);
+        }
+        addTestCase("invalid arguments", \negativeTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("test", LoggerLevel::getLevelInfo());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setDefaultHandler("parts", parts);
+        parts_url = sprintf("http://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private needDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_hold_at()");
+        }
+    }
+
+    #! Runs the code with a server connection and its client
+    private withConnection(string protocol, hash<auto> opts,
+            code<nothing(ReportingHandler, WebSocketConnection, WebSocketClient)> c, *code<auto(auto)> wrap) {
+        ReportingHandler handler(opts + {"logger": logger}, wrap);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        hs.setDefaultHandler("ws", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        }).port;
+        hs.waitForAsyncIo();
+        hash<auto> client_opts = {
+            "url": "wss://127.0.0.1:" + port,
+            "ssl_verify_cert": False,
+            "logger": logger,
+            # in milliseconds; a PING of the client is data for the idle timeout
+            "heartbeat": 3600000,
+        };
+        client_opts += protocol == "h3" ? {"http3_mode": "required"} : {"http_version": protocol == "h1" ? "1.1" : "2.0"};
+        WebSocketClient wsc(sub (*data msg) {}, client_opts);
+        wsc.connect();
+        on_exit try { wsc.disconnect(); } catch () {}
+        assertEq(protocol == "h2", wsc.isHttp2(), "HTTP/2 negotiation");
+        assertEq(protocol == "h3", wsc.isHttp3(), "HTTP/3 negotiation");
+        c(handler, handler.registered_queue.get(HangGuard), wsc);
+    }
+
+    #! Returns an HTTP/1.1 stream whose connection is handled by the given I/O thread
+    /** @param thread the I/O thread; any one if not given
+        @param keep called before each attempt
+    */
+    private hash<auto> getStreamOnThread(*int thread, code<nothing()> keep) {
+        for (int i = 0; i < 200; ++i) {
+            keep();
+            # a connection of its own for each stream
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+            string path = "/" + paths.next();
+            Queue q();
+            parts.parts{path} = q;
+            HttpClientStreamHandle stream = mgr.acquireStream(parts_url);
+            Queue events = stream.startSseStreaming("GET", path);
+            q.push("data: 1\n\n");
+            assertEq("1", events.get(HangGuard).data);
+            if (!exists thread || call_function("dbg_async_io_route_thread",
+                    stream.getConnectionView().getSocket()) == thread) {
+                return {"mgr": mgr, "stream": stream, "queue": q};
+            }
+            q.push(NOTHING);
+            stream.cancel();
+        }
+        throw "TEST-ERROR", "no connection is handled by the thread";
+    }
+
+    #! Returns the socket of the server's connection, which the handler's socket stands for
+    private static Socket getRealSocket(Socket sock) {
+        return cast<NormalMember>(Class::getClass(sock).getMember("real")).getValue(sock);
+    }
+
+    #! Returns the I/O thread that handles the server's connection
+    private static int getServerThread(WebSocketConnection conn) {
+        return call_function("dbg_async_io_route_thread", getRealSocket(conn.getStreamContext().getSocket()));
+    }
+
+    #! Returns the I/O thread that handles the client's connection
+    private static int getClientThread(WebSocketClient wsc) {
+        HttpClientStreamHandle stream = cast<NormalMember>(Class::getClass(wsc).getMember("hcio_stream")).getValue(wsc);
+        return call_function("dbg_async_io_route_thread", stream.getConnectionView().getSocket());
+    }
+
+    #! Returns the next message; the error tells if the connection was closed instead
+    private static string getMessage(ReportingHandler handler) {
+        try {
+            return handler.messages.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            throw "NO-MESSAGE", sprintf("no message was received; close of the connection: %y",
+                handler.closed.tryGet().value);
+        }
+    }
+
+    #! The I/O thread of the server's connection is held in the work for another connection
+    private lateTest(string protocol) {
+        needDebug();
+        # the threads are chosen by the hashes of the sockets: other connections are taken until the threads differ.  If
+        # the held thread also handled the client's connection, the message would not be sent before it goes on, and the
+        # server could find no data for the idle timeout before that: then it closes the connection rightly
+        bool done = False;
+        for (int i = 0; !done; ++i) {
+            assertLt(100, i, "the client and the server are on different I/O threads");
+            done = lateConnectionTest(protocol);
+        }
+    }
+
+    #! Returns False if the client and the server of the connection have the same I/O thread
+    private bool lateConnectionTest(string protocol) {
+        # an attempt of getStreamOnThread() must take less than the idle timeout, also under valgrind
+        date start = now_us();
+        hash<auto> first = getStreamOnThread(NOTHING, sub () {});
+        first.queue.push(NOTHING);
+        first.stream.cancel();
+        int idle = 1 + 2 * get_duration_seconds(now_us() - start);
+        bool done = False;
+        withConnection(protocol, {"heartbeat": 3600, "idle_timeout": idle},
+                sub (ReportingHandler handler, WebSocketConnection conn, WebSocketClient wsc) {
+            if (getClientThread(wsc) == getServerThread(conn)) {
+                return;
+            }
+            done = True;
+            wsc.send("a");
+            assertEq("a", getMessage(handler));
+            hash<auto> other = getStreamOnThread(getServerThread(conn), sub () {
+                    # the connection is not idle meanwhile
+                    wsc.send("k");
+                    assertEq("k", getMessage(handler));
+                });
+            on_exit {
+                other.queue.push(NOTHING);
+                other.stream.cancel();
+            }
+            wsc.send("b");
+            assertEq("b", getMessage(handler), "the connection was not idle before");
+            Counter reached(1);
+            Counter release(1);
+            Counter sent(1);
+            on_exit call_function("dbg_http_hold_clear");
+            {
+                on_exit if (release.getCount()) {
+                    release.dec();
+                }
+                # only for this connection: the end of a stream that was not taken can come later
+                call_function("dbg_http_hold_at", "h1-io-dispatch", reached, release,
+                    other.stream.getConnection().getPollOperation());
+                other.queue.push("data: 2\n\n");
+                assertEq(0, reached.waitForZero(HangGuard), "the I/O thread is late");
+                background sub () {
+                    on_exit sent.dec();
+                    wsc.send("c");
+                }();
+                # more than the idle timeout
+                assertThrows("QUEUE-TIMEOUT", sub () { handler.closed.get(idle * 1s + 1500ms); });
+            }
+            assertEq("c", getMessage(handler), "the message is received");
+            assertEq(0, sent.waitForZero(HangGuard));
+            # nothing is sent any more
+            assertEq({"code": WSCC_GoingAway, "reason": "idle timeout"},
+                handler.closed.get(HangGuard + idle * 1s));
+        });
+        return done;
+    }
+
+    private socketTest(string protocol) {
+        withConnection(protocol, {"heartbeat": 3600, "idle_timeout": 0},
+                sub (ReportingHandler handler, WebSocketConnection conn, WebSocketClient wsc) {
+            AsyncSocketIo::AbstractStreamContext ctx = conn.getStreamContext();
+            int start = clock_get_monotonic_us();
+            wsc.send("a");
+            assertEq("a", handler.messages.get(HangGuard));
+            assertEq(False, ctx.isIdle(0, HangGuard.durationMicroseconds()), "the data has just arrived");
+            assertEq(False, ctx.isIdle(clock_get_monotonic_us(), HangGuard.durationMicroseconds()));
+            # calls are counted, not the time: a pause of the machine adds none
+            int calls = 0;
+            while (ctx.isIdle(0, 300000) !== True) {
+                assertLt(1500, ++calls, "the stream is reported idle");
+                usleep(5ms);
+            }
+            assertGe(300000, clock_get_monotonic_us() - start, "the idle time has passed since the data arrived");
+        });
+    }
+
+    private idleTimeoutTest() {
+        int start = clock_get_monotonic_us();
+        withConnection("h2", {"heartbeat": 3600, "idle_timeout": 1},
+                sub (ReportingHandler handler, WebSocketConnection conn, WebSocketClient wsc) {
+            AnsweredContext ctx = conn.getStreamContext();
+            *int last;
+            for (int i = 0; i < 3; ++i) {
+                hash<auto> asked = ctx.asked.get(HangGuard);
+                assertEq(1000000, asked.idle);
+                assertGe(asked.since + 1000000, asked.now, "asked when the time has passed");
+                if (exists last) {
+                    assertGe(last + 95000, asked.now, "asked again a little later");
+                }
+                last = asked.now;
+            }
+            assertGe(start + 1000000, last);
+            assertEq({"code": WSCC_GoingAway, "reason": "idle timeout"}, handler.closed.get(HangGuard));
+            assertTrue(ctx.asked.empty(), "no question follows");
+            assertEq(0, ctx.pings);
+        }, auto sub (auto stream) {
+            AnsweredContext rv(stream);
+            rv.answers.push(NOTHING);
+            rv.answers.push(False);
+            return rv;
+        });
+    }
+
+    private heartbeatTest() {
+        withConnection("h2", {"heartbeat": 1, "idle_timeout": 0},
+                sub (ReportingHandler handler, WebSocketConnection conn, WebSocketClient wsc) {
+            AnsweredContext ctx = conn.getStreamContext();
+            # the number of PINGs when the stream is asked: the first one is missed at the third answer; then the client
+            # has sent data, so the next two that are missed end the stream
+            list<int> pings = map ctx.asked.get(HangGuard).pings, xrange(6);
+            assertEq((1, 1, 1, 2, 2, 3), pings);
+            assertTrue(handler.closed.get(HangGuard).hasKey("code"), "the stream ends after two missed PINGs");
+            assertEq(3, ctx.pings, "no PING follows");
+            assertTrue(ctx.asked.empty(), "no question follows");
+        }, auto sub (auto stream) {
+            AnsweredContext rv(stream);
+            foreach auto answer in ((NOTHING, False, True, False)) {
+                rv.answers.push(answer);
+            }
+            return rv;
+        });
+    }
+
+    private baseTest() {
+        withConnection("h2", {"heartbeat": 1, "idle_timeout": 0},
+                sub (ReportingHandler handler, WebSocketConnection conn, WebSocketClient wsc) {
+            BaseContext ctx = conn.getStreamContext();
+            assertEq(True, ctx.isIdle(clock_get_monotonic_us(), 1000000));
+            assertTrue(handler.closed.get(HangGuard).hasKey("code"), "the stream ends after two missed PINGs");
+            assertEq(2, ctx.pings);
+        }, auto sub (auto stream) {
+            return new BaseContext(stream);
+        });
+    }
+
+    #! The timer must go on if the socket can no longer be asked: the clock decides then
+    private closedSocketTest(string protocol) {
+        withConnection(protocol, {"heartbeat": 3600, "idle_timeout": 0},
+                sub (ReportingHandler handler, WebSocketConnection conn, WebSocketClient wsc) {
+            AsyncSocketIo::AbstractStreamContext ctx = conn.getStreamContext();
+            wsc.send("a");
+            assertEq("a", handler.messages.get(HangGuard));
+            assertEq(False, ctx.isIdle(0, HangGuard.durationMicroseconds()), "the data has just arrived");
+            ctx.getSocket().close();
+            assertEq(True, ctx.isIdle(0, HangGuard.durationMicroseconds()), "nothing more is known");
+        });
+    }
+
+    #! The parts of one message arrive for longer than the idle timeout
+    private slowMessageTest(string protocol) {
+        int idle = 3;
+        int parts = 14;
+        withConnection(protocol, {"heartbeat": 3600, "idle_timeout": idle},
+                sub (ReportingHandler handler, WebSocketConnection conn, WebSocketClient wsc) {
+            for (int i = 0; i < parts; ++i) {
+                wsc.send("x", i ? WSOP_Continuation : WSOP_Text, i == parts - 1);
+                usleep(300ms);
+            }
+            assertEq(strmul("x", parts), handler.messages.get(HangGuard));
+            # and then it is idle
+            assertEq(WSCC_GoingAway, handler.closed.get(HangGuard).code);
+        });
+    }
+
+    private negativeTest() {
+        Socket sock();
+        assertThrows("HTTP2-ERROR", \sock.isHttp2StreamIdle(), (-1, 0, 1));
+        assertThrows("QUIC-ERROR", \sock.isQuicStreamIdle(), (0, 0, 0, 1));
+        assertThrows("QUIC-ERROR", \sock.isQuicStreamIdle(), (1, -1, 0, 1));
+        # there is no connection, so no more data can come: the clock decides
+        int now = clock_get_monotonic_us();
+        assertEq(True, sock.isHttp2StreamIdle(1, now - 2, 1));
+        assertEq(False, sock.isHttp2StreamIdle(1, now, HangGuard.durationMicroseconds()));
+        assertEq(True, sock.isQuicStreamIdle(1, 0, now - 2, 1));
+        assertEq(False, sock.isQuicStreamIdle(1, 0, now, HangGuard.durationMicroseconds()));
+    }
+}

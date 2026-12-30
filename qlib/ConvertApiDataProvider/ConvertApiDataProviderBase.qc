@@ -139,8 +139,7 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         be read, and the REST client logs its requests
     */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Returns the supported reference data types for this provider
@@ -524,8 +523,11 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
             input_in_parameters);
         string path = sprintf("convert/%s/to/%s", ConvertApiDataProviderBase::checkFormat(from),
             ConvertApiDataProviderBase::checkFormat(to));
-        return ConvertApiDataProviderBase::processResult(doPost(path, {"Parameters": params},
-            getConversionRequestTimeout(req.timeout)));
+        # Validate outside the retry loop: a missing file is not grounds for another charge.
+        hash<auto> response = doRestRequest("POST", path, {"Parameters": params},
+            getConversionRequestTimeout(req.timeout), NOTHING, True);
+        return ConvertApiDataProviderBase::processResult(response.body.typeCode() == NT_HASH ? response.body : {},
+            response.status_code);
     }
 
     #! Returns the transport deadline of a conversion request in milliseconds
@@ -731,24 +733,55 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
     #! Processes a conversion result: decodes the \c FileData of each output file to binary data
     /** @param body the response body of a conversion request
 
+        @param status the HTTP status of the conversion
         @return the processed result
+        @throw CONVERTAPI-API-ERROR the response has no files or a file has neither data nor a download URL
     */
-    static hash<auto> processResult(hash<auto> body) {
-        if (body.Files.typeCode() != NT_LIST) {
-            return body;
+    static hash<auto> processResult(hash<auto> body, int status = 200) {
+        int count = body.Files.typeCode() == NT_LIST ? body.Files.size() : 0;
+        if (!count) {
+            ConvertApiDataProviderBase::missingResult(status, count);
         }
         # the response may be narrowed, so the result is built in "auto!" locals
         hash<auto!> rv = body;
         list<auto> files = ();
-        foreach hash<auto> file in (body.Files) {
+        foreach auto file in (body.Files) {
+            if (file.typeCode() != NT_HASH) {
+                ConvertApiDataProviderBase::missingResult(status, count);
+            }
             hash<auto!> f = file;
-            if (f.FileData.typeCode() == NT_STRING) {
-                f.FileData = parse_base64_string(f.FileData);
+            bool empty_file = f.FileSize === 0 && f.FileData === "";
+            if (empty_file) {
+                f.FileData = binary();
+            } else if (f.FileData.typeCode() == NT_STRING) {
+                try {
+                    f.FileData = parse_base64_string(f.FileData);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "BASE64-PARSE-ERROR") {
+                        rethrow;
+                    }
+                    # A decoder error can include the response data.
+                    remove f.FileData;
+                }
+            }
+            if (f.FileData.typeCode() != NT_BINARY || (!empty_file && !f.FileData.size())) {
+                remove f.FileData;
+                auto url = f.Url ?? f.FileUrl;
+                if (url.typeCode() != NT_STRING || url !~ /^https?:\/\/[^\/\s?#]+(?:[\/?#][^\s]*)?$/i) {
+                    ConvertApiDataProviderBase::missingResult(status, count);
+                }
+                f.Url = url;
             }
             files += f;
         }
         rv.Files = files;
         return rv;
+    }
+
+    private static missingResult(int status, int count) {
+        throw "CONVERTAPI-API-ERROR", sprintf("HTTP %d returned no usable file result (file count %d). The conversion "
+            "may have completed and you may have been charged.", status, count),
+            {"status_code": status, "file_count": count};
     }
 
     #! Checks a source or destination format before it is used in a URL path
@@ -812,12 +845,13 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         request timeout applies; the client's own timeout is not changed
         @param reader the reader of what is cached, with the client for the request; if not given, the provider's own
         client is used
-        @return the response body
+        @param full_response return the response with its HTTP status for conversion result validation
+        @return the full response or its body
 
         @throw CONVERTAPI-API-ERROR if the response indicates an error
     */
     private auto doRestRequest(string method, string path, auto body = NOTHING, *int timeout_ms,
-            *ConvertApiInfoReader reader) {
+            *ConvertApiInfoReader reader, bool full_response = False) {
         RestClientIo::RestClientIo request_client = reader ? reader.client : rest;
         int retries = 0;
         while (True) {
@@ -833,7 +867,7 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
                 if (reader) {
                     reader.checkResponse(response);
                 }
-                return response.body;
+                return full_response ? response : response.body;
             } catch (hash<ExceptionInfo> ex) {
                 if (retryRequest(ex, \retries, method)) {
                     continue;

@@ -78,7 +78,7 @@ class AOTBatchRefusedErrorOutputTest inherits QUnit::Test {
         r = run(sprintf("%s -O%d -o %s/app-missing %s/a.qo", qcc_bin, opt, tmp.path, obj_dir));
         assertEq(0, r.rc, "the object of A links alone: its base class is resolved when the batch loads: " + r.out);
         r = run(sprintf("%s/app-missing", tmp.path));
-        assertEq(1, r.rc, "the refused batch ends the executable with exit status 1: " + r.out);
+        assertEq(2, r.rc, "the refused batch ends the executable with exit status 2: " + r.out);
         # the error of the batch is the whole output, on stderr: once, with no second line ("batch flush failed") and
         # no null message
         assertEq("", r.stdout, "stdout");

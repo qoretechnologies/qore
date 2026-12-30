@@ -3979,6 +3979,18 @@
           "source": "The number of highest-scoring records to emit after re-ranking. Records below this threshold are dropped.",
           "message": "重新排序後要發出的最高分記錄數量。低於此門檻的記錄將被捨棄。"
         },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.display_name": {
+          "source": "Max records",
+          "message": "最大記錄數"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.short_desc": {
+          "source": "Maximum number of records to rank together",
+          "message": "一起排序的最大記錄數量"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.desc": {
+          "source": "The maximum number of records that are kept and ranked together. A record that exceeds it raises an error; the records before it stay kept until the next flush. The rows of a block count as well. The value must be at least 1 and not less than `top_k`. The default is 10,000, or `top_k` if that is larger.",
+          "message": "保留並一起排序的最大記錄數量。超出此數量的記錄會引發錯誤；先前的記錄會保留至下一次清空為止。區塊中的資料列亦會計入。值必須至少為 1，且不得小於 `top_k`。預設值為 10,000；若 `top_k` 較大，則為 `top_k`。"
+        },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfdXJs.display_name": {
           "source": "Reranker URL",
           "message": "重新排序器 URL"
@@ -4580,8 +4592,8 @@
           "message": "自動從 PDF、影像和掃描文件中讀取文字"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.desc": {
-          "source": "Extracts text from any document format your users might upload — PDF files, photos of documents, scanned images, screenshots, and more.\n\nThe processor automatically detects the file type and applies the best extraction strategy:\n- **PDFs**: extracts the digital text layer (fast); scanned pages are automatically rasterized and OCR'd\n- **Images** (PNG, JPEG, TIFF, BMP, GIF, WebP): runs OCR directly\n- **SVG files**: renders to image first, then OCR\n\nEach record is enriched with:\n- `document_text` — the full extracted text\n- `document_format` — detected format (e.g., `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — number of pages\n- `document_ocr_pages` — how many pages required OCR\n- `document_confidence` — mean page score (digital text 1.0, OCR uses its recognition score, blank or incompletely read PDF pages 0.0)\n- `document_page_results` — text, status, confidence, and any diagnostic per page\n- `document_review_pages` — zero-based indexes of partial or unreadable pages\n\n**Optional modules:** `pdf` (for PDFs), `imagemagick` (for WebP, HEIC, and 100+ other formats), `cairo` (for SVGs).",
-          "message": "從使用者可能上傳的任何文件格式中擷取文字 — 包括 PDF 檔案、文件照片、掃描影像、螢幕擷取畫面等。\n\n此處理器會自動偵測檔案類型並套用最佳擷取策略：\n- **PDF**：擷取數位文字層（快速）；掃描頁面會自動光柵化並進行 OCR\n- **影像**（PNG、JPEG、TIFF、BMP、GIF、WebP）：直接執行 OCR\n- **SVG 檔案**：先轉繪為影像，然後進行 OCR\n\n每筆記錄會擴充以下資訊：\n- `document_text` — 完整擷取的文字\n- `document_format` — 偵測到的格式（例如 `PDF`、`JPEG`、`TIFF`）\n- `document_pages` — 頁數\n- `document_ocr_pages` — 需要 OCR 的頁數\n- `document_confidence` — 頁面平均分數（數位文字為 1.0，OCR 採用辨識分數，空白或未完整讀取的 PDF 頁面為 0.0）\n- `document_page_results` — 每頁的文字、狀態、信心分數及診斷資訊（如有）\n- `document_review_pages` — 部分讀取或無法讀取之頁面的索引，從零開始\n\n**選用模組：** `pdf`（適用於 PDF）、`imagemagick`（適用於 WebP、HEIC 及 100 多種其他格式）、`cairo`（適用於 SVG）。"
+          "source": "Extracts text from any document format your users might upload — PDF files, photos of documents, scanned images, screenshots, and more.\n\nThe processor automatically detects the file type and applies the best extraction strategy:\n- **PDFs**: extracts the digital text layer (fast); scanned pages are automatically rasterized and OCR'd\n- **Images** (PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, ICO): runs OCR directly\n\nEach record is enriched with:\n- `document_text` — the full extracted text\n- `document_format` — detected format (e.g., `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — number of pages\n- `document_ocr_pages` — how many pages required OCR\n- `document_confidence` — mean page score (digital text 1.0, OCR uses its recognition score, blank or incompletely read PDF pages 0.0)\n- `document_page_results` — text, status, confidence, and any diagnostic per page\n- `document_review_pages` — zero-based indexes of partial or unreadable pages\n\n**Optional modules:** `pdf` (for PDFs), `imagemagick` (for WebP, HEIC, AVIF, and ICO).",
+          "message": "從使用者可能上傳的任何文件格式中擷取文字 — 包括 PDF 檔案、文件照片、掃描影像、螢幕擷取畫面等。\n\n此處理器會自動偵測檔案類型並套用最佳擷取策略：\n- **PDF**：擷取數位文字層（快速）；掃描頁面會自動光柵化並進行 OCR\n- **影像**（PNG、JPEG、TIFF、BMP、GIF、WebP、HEIC、AVIF、ICO）：直接執行 OCR\n\n每筆記錄會擴充以下資訊：\n- `document_text` — 完整擷取的文字\n- `document_format` — 偵測到的格式（例如 `PDF`、`JPEG`、`TIFF`）\n- `document_pages` — 頁數\n- `document_ocr_pages` — 需要 OCR 的頁數\n- `document_confidence` — 頁面平均分數（數位文字為 1.0，OCR 採用辨識分數，空白或未完整讀取的 PDF 頁面為 0.0）\n- `document_page_results` — 每頁的文字、狀態、信心分數及診斷資訊（如有）\n- `document_review_pages` — 部分讀取或無法讀取之頁面的索引，從零開始\n\n**選用模組：** `pdf`（適用於 PDF）、`imagemagick`（適用於 WebP、HEIC、AVIF 及 ICO）。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.display_name": {
           "source": "Document field",
@@ -4592,8 +4604,8 @@
           "message": "包含文件二進位資料的欄位"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.desc": {
-          "source": "The name of the field in each record containing the document as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, SVG, and any other format supported by ImageMagick.",
-          "message": "每筆記錄中包含文件二進位資料的欄位名稱。支援的格式：PDF、PNG、JPEG、TIFF、BMP、GIF、WebP、SVG 及 ImageMagick 支援的任何其他格式。"
+          "source": "The name of the field in each record containing the document as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, and ICO.",
+          "message": "每筆記錄中包含文件二進位資料的欄位名稱。支援的格式：PDF、PNG、JPEG、TIFF、BMP、GIF、WebP、HEIC、AVIF 及 ICO。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWltZV90eXBlX2ZpZWxk.display_name": {
           "source": "MIME type field",
@@ -4666,6 +4678,18 @@
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.c2Nhbm5lZF90aHJlc2hvbGQ.desc": {
           "source": "If a PDF page has fewer than this many characters of extractable text, it is treated as scanned and OCR is applied. Default: `50`.",
           "message": "若 PDF 頁面的可擷取字元數少於此值，則視為掃描頁面並套用 OCR。預設值：`50`。"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.display_name": {
+          "source": "Page limit",
+          "message": "頁數上限"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.short_desc": {
+          "source": "The most pages that a document can have",
+          "message": "文件可包含的最多頁數"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.desc": {
+          "source": "A PDF or TIFF document with more pages is refused with an error before any page is read. From 1 to 65,535. Default: `1000`.",
+          "message": "頁數超過此值的 PDF 或 TIFF 文件會在讀取任何頁面之前以錯誤拒絕。範圍為 1 至 65,535。預設值：`1000`。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.display_name": {
           "source": "Analyze images with vision AI",

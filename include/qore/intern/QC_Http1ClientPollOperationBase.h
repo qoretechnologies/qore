@@ -37,6 +37,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/AsyncCompletionAction.h"
+#include "qore/intern/HttpClientIdleCheck.h"
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
 #include "qore/intern/AbstractHttpPollConnectionLink.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
@@ -301,6 +302,13 @@ public:
     //! Returns the monotonic timestamp (microseconds) of the last data received on a stream, or 0 if none
     DLLLOCAL int64_t getStreamLastDataUs(int64_t stream_id);
 
+    //! Checks if a stream had no data to read for an idle period; see HttpClientIdleCheck::check() (qore#10349)
+    /** @param stream_id the stream
+        @param since_us the monotonic time (microseconds) of the last activity that the caller knows of
+        @param idle_us the idle period in microseconds
+    */
+    DLLLOCAL HttpClientIdleCheck::Result checkStreamIdle(int64_t stream_id, int64_t since_us, int64_t idle_us);
+
     // --- Accessors ---
 
     DLLLOCAL bool isClosed() const {
@@ -545,6 +553,9 @@ private:
 
     //! The socket object (ref'd)
     QoreSocketObject* sock_obj;
+
+    //! tells idle streams from those whose data was not read yet
+    HttpClientIdleCheck idle_check;
     // Credentials for the target TLS handshake belong to this operation, not to its publicly accessible socket.
     SimpleRefHolder<QoreSSLCertificate> client_cert;
     SimpleRefHolder<QoreSSLPrivateKey> client_pk;
@@ -1505,11 +1516,11 @@ private:
     DLLLOCAL void takeCancelledUsageLocked(int64_t& send_bytes, int64_t& send_us,
             int64_t& recv_bytes, int64_t& recv_us);
 
-    //! Flushes stats for a handed-off end and delivers it outside stream_lock
+    //! Flushes stats for a handed-off end and delivers it outside stream_lock; see QoreHandedOffEnd::deliver()
     DLLLOCAL void settleHandedOffEnd(QoreHandedOffEnd& end, bool send_ok, int64_t send_total, int64_t send_acc,
             int64_t send_dt, bool recv_ok, int64_t recv_total, int64_t recv_acc, int64_t recv_acc_us,
             int64_t recv_dt, int64_t cancel_send_b, int64_t cancel_send_us, int64_t cancel_recv_b,
-            int64_t cancel_recv_us, ExceptionSink* xsink);
+            int64_t cancel_recv_us, ExceptionSink* xsink, QorePollStepReleaseErrors errors);
 
     //! Flushes request send timing/usage stats once to the client's event sink
     DLLLOCAL void flushRequestSendStats(HttpClientEventSink* sink, AbstractAsyncAction* action = nullptr,

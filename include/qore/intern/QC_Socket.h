@@ -133,6 +133,7 @@ DLLLOCAL int qore_socket_object_wait_for_quic_settings(QoreSocketObject* s, int6
 #include "qore/intern/QC_SSLCertificate.h"
 #include "qore/intern/QC_SSLPrivateKey.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/HttpClientIdleCheck.h"
 
 //! Raises SOCKET-SERVER-OWNED-ERROR if the calling code may not use the connection socket of a server (qore#7338)
 /** @param kind 0 for a method that reads, writes, changes or polls the connection (refused to sandboxed code), 1 for
@@ -163,6 +164,8 @@ public:
     //! operation ends after the response that it sends instead of waiting for the next request, 2 if, in addition, an
     //! operation that waits for a request ends at once when none has arrived, even if the connection has not had one
     std::atomic<int> http_draining{0};
+    //! server connections: tells idle WebSocket streams from those whose data waits unread (qore#10351)
+    HttpClientIdleCheck idle_check;
     int non_block_accept_count = 0;
     //! true if Socket::accept() and Socket::acceptSSL() resolve the peer's hostname for the accepted socket's
     //! \c source_host member (see Socket::setSourceHostLookup())
@@ -704,6 +707,15 @@ public:
 
     //! Returns true if the fields of the HTTP messages read are also given at the top level of their hashes
     DLLLOCAL bool getHttpFieldsAtTopLevel() const;
+
+    //! Sets whether clean peer read-EOF (plain FIN or TLS close_notify) keeps the socket open (qore#10277)
+    DLLLOCAL void setKeepOpenOnPeerEof(bool enabled) const;
+
+    //! Returns true if clean peer read-EOF keeps the socket open (qore#10277)
+    DLLLOCAL bool getKeepOpenOnPeerEof() const;
+
+    //! Returns true if a read kept this socket open on clean peer read-EOF since setKeepOpenOnPeerEof() (qore#10277)
+    DLLLOCAL bool wasPeerEofKeptOpen() const;
 
     //! Returns the configured maximum chunked body size, or 0 if unlimited
     DLLLOCAL int64 getMaxChunkedBodySize() const;

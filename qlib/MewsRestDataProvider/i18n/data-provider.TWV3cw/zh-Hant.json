@@ -348,8 +348,8 @@
           "message": "從 Mews 檢索訂單項目資訊"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.desc": {
-          "source": "Retrieve order item information from Mews",
-          "message": "從 Mews 檢索訂單項目資訊"
+          "source": "Retrieve order item information from Mews. Mews requires the ID of an order item, a service order, a service, or a bill, or a range of the created, updated, or closed date. A date range can have three months at most.",
+          "message": "從 Mews 檢索訂單項目資訊。Mews 要求提供訂單項目、服務訂單、服務或帳單的 ID，或建立日期、更新日期或關閉日期的範圍。日期範圍最長為三個月。"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
           "source": "Closed date start",
@@ -380,16 +380,16 @@
           "message": "建立日期開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the updated date",
-          "message": "更新日期的最早日期和時間"
+          "source": "The earliest date and time of the created date",
+          "message": "建立日期的最早日期和時間"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
-          "message": "更新日期的最早日期和時間；即 `CreatedUtc` >= <this date>"
+          "source": "The earliest date and time of the created date; i.e. `CreatedUtc` >= <this date>",
+          "message": "建立日期的最早日期和時間；即 `CreatedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated date end",
-          "message": "更新日期結束"
+          "source": "Created date end",
+          "message": "建立日期結束"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
           "source": "The upper limit of the created date (and time) range",
@@ -423,30 +423,6 @@
           "source": "The upper limit of the updated date (and time) range; i.e. `UpdatedUtc` < <this date>",
           "message": "更新日期（及時間）範圍的上限；即 `UpdatedUtc` < <this date>"
         },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged date start",
-          "message": "扣款日期開始"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the charged date",
-          "message": "扣款日期的最早日期和時間"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the charged date; i.e. `ChargedUtc` >= <this date>",
-          "message": "扣款日期的最早日期和時間；即 `ChargedUtc` >= <this date>"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged date end",
-          "message": "扣款日期結束"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
-          "source": "The upper limit of the charged date (and time) range",
-          "message": "扣款日期（及時間）範圍的上限"
-        },
-        "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.desc": {
-          "source": "The upper limit of the charged date (and time) range; i.e. `ChargedUtc` < <this date>",
-          "message": "扣款日期（及時間）範圍的上限；即 `ChargedUtc` < <this date>"
-        },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.display_name": {
           "source": "Consumed date start",
           "message": "已消費日期開始"
@@ -460,16 +436,16 @@
           "message": "已消費日期的最早日期和時間；即 `ConsumedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.display_name": {
-          "source": "Updated date end",
-          "message": "更新日期結束"
+          "source": "Consumed date end",
+          "message": "已消費日期結束"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.short_desc": {
           "source": "The upper limit of the consumed date (and time) range",
           "message": "已消費日期（及時間）範圍的上限"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.desc": {
-          "source": "The upper limit of the consumed date (and time) range; i.e. `UpdatedUtc` < <this date>",
-          "message": "已消費日期（及時間）範圍的上限；即 `UpdatedUtc` < <this date>"
+          "source": "The upper limit of the consumed date (and time) range; i.e. `ConsumedUtc` < <this date>",
+          "message": "已消費日期（及時間）範圍的上限；即 `ConsumedUtc` < <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.display_name": {
           "source": "Canceled date start",
@@ -644,16 +620,16 @@
           "message": "建立日期開始"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
-          "source": "The earliest date and time of the updated date",
-          "message": "更新日期的最早日期和時間"
+          "source": "The earliest date and time of the created date",
+          "message": "建立日期的最早日期和時間"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.desc": {
-          "source": "The earliest date and time of the updated date; i.e. `CreatedUtc` >= <this date>",
-          "message": "更新日期的最早日期和時間；即 `CreatedUtc` >= <this date>"
+          "source": "The earliest date and time of the created date; i.e. `CreatedUtc` >= <this date>",
+          "message": "建立日期的最早日期和時間；即 `CreatedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated date end",
-          "message": "更新日期結束"
+          "source": "Created date end",
+          "message": "建立日期結束"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
           "source": "The upper limit of the created date (and time) range",
@@ -812,11 +788,11 @@
           "message": "付款類型"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.short_desc": {
-          "source": "The payment type(s) for the search",
+          "source": "The payment type for the search",
           "message": "用於搜尋的付款類型"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.desc": {
-          "source": "The payment type(s) for the search",
+          "source": "The payment type for the search",
           "message": "用於搜尋的付款類型"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.display_name": {

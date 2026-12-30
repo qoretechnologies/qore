@@ -103,7 +103,19 @@ Program's namespace data.
   - a global variable imported into another Program (`Program::importGlobalVariable()`)
     references the mortal declarations that its type names (`Var::refTypeDecls()`), as the
     importing Program is parsed with its type after the source Program can be deleted (the source's
-    variable itself refuses writes then); the typedefs, constants and global variables that a child
+    variable itself refuses writes then);
+  - a function imported into another Program (`Program::importFunction()`) references the mortal
+    declarations that the signatures of its user variants name, with the default types and bounds
+    of their type parameters (`QoreFunction::refImportedDecls()`), before it can be found in the
+    importing Program, which reads the signatures (when it is parsed, compiled or inspected) also
+    after the source Program is deleted; only the calls are refused then.  The references belong
+    to the importing Program's copy of the function and to the copies of that copy, not to the
+    variants, which the source Program shares: they are released when the importing Program
+    deletes its functions, or with the last call reference to the function.  They are references to
+    declarations and not to a Program, and each Program deletes its functions explicitly, so
+    Programs that import from each other do not keep each other.  The declarations, and
+    what they name, stay allocated until then;
+  - the typedefs, constants and global variables that a child
     Program inherits are covered by the references of `refLeftOutDecls()` (qore#7607).
   The references are all or nothing: the lists are made before any reference is taken.  When an
   allocation fails, the declarations are flagged (`type_owner_refs_pending`, counted by the root

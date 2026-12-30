@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestCertificates.qm
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+
+%exec-class SharedConnectionCallbacksTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+#! The connections of a host's connection manager do not depend on the callback workers of sandboxed code
+/** Sandboxed code has callback workers of its own.  A connection that a request of a sandbox opened is one of the
+    manager that all of its users share: its callbacks run on the workers of the host, so that a sandbox whose callbacks
+    take all of its workers holds up no request of the host on this connection
+*/
+class SharedConnectionCallbacksTest inherits QUnit::Test {
+    constructor() : Test("SharedConnectionCallbacks", "1.0", \ARGV) {
+        # before the first callback: the workers' limit is read when the controller starts them
+        AsyncIoController::setMaxCallbackWorkers(1);
+        foreach string protocol in ("h1", "h2", "h3") {
+            addTestCase(protocol + ": a connection that a sandbox opened", \sharedTest(), protocol);
+        }
+        set_return_value(main());
+    }
+
+    sharedTest(string protocol) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelFatal()),
+        });
+        on_exit server.stop();
+        server.setDefaultHandler("ok", new OkHandler());
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        int port;
+        if (protocol == "h3") {
+            try {
+                port = server.addQuicListener(info).port;
+            } catch (hash<ExceptionInfo> ex) {
+                testSkip(sprintf("QUIC listener not available: %s: %s", ex.err, ex.desc));
+            }
+        } else {
+            info.enable_h3 = False;
+            port = server.addListener(info).port;
+        }
+        server.waitForAsyncIo();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "max_connections_per_host": 1,
+        });
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        Program p(PO_MODERN);
+        SandboxManager sandbox();
+        sandbox.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sandbox);
+        p.parse("
+auto sub call_it(code c) {
+    return c();
+}
+
+nothing sub block(Queue entered, Queue release) {
+    AsyncIoController::addTimerDelay(0s, sub () {
+        entered.push(True);
+        release.get();
+    });
+}
+", "sandbox");
+        Queue entered();
+        Queue release();
+        on_exit release.push(True);
+        # the only callback worker for sandboxes is taken from here on
+        p.callFunction("block", entered, release);
+        assertTrue(entered.get(HangGuard), "the callback of the sandbox runs");
+
+        # the requests have threads of their own, so that a hang fails the test
+        Queue results();
+        code<nothing(code)> request = nothing sub (code run) {
+            background sub () {
+                try {
+                    results.push(run(int sub () {
+                        return mgr.request(url, "GET", "/test").status_code;
+                    }));
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err + ": " + ex.desc);
+                }
+            }();
+        };
+        request(auto sub (code c) { return p.callFunction("call_it", c); });
+        assertEq(200, results.get(HangGuard), "the request of the sandbox opens the connection");
+        request(auto sub (code c) { return c(); });
+        assertEq(200, results.get(HangGuard), "the request of the host uses it");
+        request(auto sub (code c) { return p.callFunction("call_it", c); });
+        assertEq(200, results.get(HangGuard), "another request of the sandbox");
+    }
+}

@@ -93,6 +93,8 @@ class ProgramCleanupAtExitTest inherits QUnit::Test {
             \staticProgramNormalEndTest());
         addTestCase("Qore code run by a static Program's objects at exit() uses live thread-local data",
             \staticProgramCodeExitTest());
+        addTestCase("runtime regex() and regex_subst() in a static Program's destructor at exit()",
+            \staticProgramRegexAtExitTest());
         addTestCase("Qore code run by a static Program's objects at the end of a script that does not call exit() "
             "runs before the library is cleaned up", \staticProgramCodeNormalEndTest());
         addTestCase("an exception raised by a static Program's destructor at the end of a script is reported",
@@ -607,6 +609,58 @@ sub staticpgm_wait_blocked() {
             assertRegex("foreign: blocked", output, mode + ": the foreign thread was blocked in the Program");
             assertEq(Qore::False, output =~ /exception|error/i, mode + ": no error output: " + output);
         }, "QORE_STATICPGM_FOREIGN_BLOCK=1 ");
+    }
+
+    #! runtime regex() and regex_subst() called from a static Program's destructor while the process ends
+    /** Patterns are compiled without the cache while the process ends.  Populates the per-thread runtime regex cache
+        in the constructor and then runs regex() and regex_subst() in the destructor during exit() in a child process
+        with a time limit.
+    */
+    private staticProgramRegexAtExitTest() {
+        if (system(sprintf("%s%s -l staticpgmcode -e 'exit(0);' >/dev/null 2>&1", env_prefix, qore_exe)) != 0) {
+            assertTrue(False, "the test module 'staticpgmcode' cannot be loaded or crashes; build it with: cmake "
+                "--build <build directory> --target staticpgmcode");
+            return;
+        }
+        TmpDir dir("qore-staticpgm-regex-");
+        string file = dir.path + "/regex-exit.q";
+        File f();
+        f.open2(file, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("%modern
+class RegexTeardown {
+    constructor() {
+        # Populate the per-thread runtime regex cache before exit()
+        bool m = regex(\"hello 123\", \"\\\\d+\");
+        string s = regex_subst(\"hello 123\", \"\\\\d+\", \"456\");
+        if (!m || s != \"hello 456\") {
+            printf(\"regex-teardown: unexpected init %y %y\\n\", m, s);
+        }
+    }
+
+    destructor() {
+        # Patterns are compiled without the cache while the process ends
+        bool m1 = regex(\"alpha 99\", \"\\\\d+\");
+        bool m2 = regex(\"alpha 99\", \"[a-z]+\\\\s+\\\\d+\");
+        string s1 = regex_subst(\"alpha 99\", \"\\\\d+\", \"00\");
+        string s2 = regex_subst(\"foo=bar\", \"(?<k>[a-z]+)=(?<v>[a-z]+)\", \"$2:$1\");
+        if (m1 && m2 && s1 == \"alpha 00\" && s2 == \"bar:foo\") {
+            printf(\"staticpgmcode: teardown complete\\n\");
+        } else {
+            printf(\"regex-teardown: unexpected %y %y %y %y\\n\", m1, m2, s1, s2);
+        }
+    }
+}
+our RegexTeardown rt = new RegexTeardown();
+");
+        f.close();
+        string extra_env = sprintf("QORE_STATICPGM_CODE_FILE=%s QORE_JIT_TIMING=1 %s", file, kill_after);
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            string options = "--exec-mode=" + mode;
+            string output = "";
+            assertEq(0, runChild(have_bg_compile_wait ? ExitWhenCompilerIdle : "exit(0);", 0, "staticpgmcode", options,
+                \output, extra_env), "regex at exit(0): " + mode);
+            checkTeardownAtExit(output, "regex at exit(0): destructor ran to its end: " + mode);
+        }
     }
 
     private staticProgramExitStatusTest() {

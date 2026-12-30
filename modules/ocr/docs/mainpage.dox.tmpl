@@ -7,7 +7,7 @@
     The \c ocr module provides text extraction from images using the Tesseract
     OCR engine.  It supports PNG, JPEG, TIFF, BMP, and GIF input formats and
     returns extracted text along with confidence scores and bounding-box
-    metadata.
+    metadata.  The pages of a TIFF file can be read one by one.
 
     Classes provided by this module:
     - @ref Qore::Ocr::TesseractEngine "TesseractEngine" — Tesseract OCR
@@ -21,6 +21,29 @@
     behalf of the calling program: it needs filesystem access rights, and with a filesystem sandbox, each trained data
     file Tesseract loads must be allowed by the sandbox and may only configure layout, segmentation and recognition
     parameters, so that trained data cannot make Tesseract read or write any other file.
+
+    @section ocrlimits Limits
+
+    The size of an image is read from the header of the file before anything is decoded.  An image is refused with
+    \c OCR-LIMIT-ERROR if a side has more than 32,767 pixels or if it has more than 268,435,456 pixels in all; in a GIF
+    file, the pixels of all pictures count.  A JPEG file is also refused if it has more than 100 scans, as each of them
+    goes over the whole picture; the scans are counted before the image is decoded.
+
+    If a sandbox with a memory limit governs the calling code, the memory for the recognition counts for this limit until
+    the call is done, and a call that needs more is refused with \c SANDBOX-MEMORY-LIMIT.  It is estimated from the
+    kind of image and the number of its pixels before the image is decoded:
+
+    |!Image|!Memory for each pixel
+    |Black and white|4 bytes
+    |Gray|10 bytes
+    |Color, or gray with a transparent color|20 bytes
+
+    More is counted for images with 16 bits for a color (8 bytes for each pixel), and, before the recognition starts, 3,072
+    bytes for each connected black area, which is a character or a part of it.
+
+    Only one thread at a time recognizes text with a @ref Qore::Ocr::TesseractEngine "TesseractEngine" object; images are
+    decoded before that, so that a thread with a large image does not hold the others.  A thread that waits and one that
+    recognizes text can be canceled.  Decoding an image cannot: a cancellation has its effect when the image is decoded.
 
     @section ocrqlibmodules Qore User Modules
 

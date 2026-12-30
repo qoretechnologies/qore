@@ -37,6 +37,7 @@
 #include "qore/intern/QuicCommon.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/SendRateWindow.h"
 #include <qore/InputStream.h>
 #include <qore/QoreQueue.h>  // includes Queue class (AbstractPrivateData + QoreQueue)
@@ -380,17 +381,17 @@ struct EndedQuicReferences {
     //! a stream class of a binary module can hold any value
     InputStream* input_stream = nullptr;
 
-    //! releases the references now, which can run code
+    //! releases the references now, which can run code; in a step for a waiting thread, that thread releases them
     DLLLOCAL void release() {
         ExceptionSink xsink;
         // the frame state can hold the last reference to a Queue
         frame_state.reset();
         if (queue) {
-            queue->deref(&xsink);
+            qore_poll_step_release(queue, &xsink, QorePollStepReleaseErrors::Drop);
             queue = nullptr;
         }
         if (input_stream) {
-            input_stream->deref(&xsink);
+            qore_poll_step_release(input_stream, &xsink, QorePollStepReleaseErrors::Drop);
             input_stream = nullptr;
         }
         xsink.clear();
@@ -422,8 +423,11 @@ public:
     }
 
     //! releases the references when the scope of this thread ends, or now if it has none or there is no memory
+    /** In a step that the I/O thread makes for a waiting thread, that thread gets the references at once, and releases
+        them when it has the result: the outermost scope is the one of the I/O thread, which ends after the step
+    */
     DLLLOCAL static void release(EndedQuicReferences& e) {
-        if (current) {
+        if (current && !qore_poll_step_releases) {
             try {
                 current->ended.emplace_back();
                 std::swap(current->ended.back(), e);
@@ -1938,6 +1942,11 @@ public:
     */
     DLLLOCAL X509* getPeerCertificate() const;
 
+    //! Returns the OpenSSL result of the verification of the peer's certificate (qore#9702)
+    /** @return the result, or -1 if the peer presented no certificate
+    */
+    DLLLOCAL long verifyPeerCertificate() const;
+
     //! Get the negotiated TLS cipher name for this QUIC session
     /** @return the OpenSSL cipher name, or an empty string if no TLS cipher is available */
     DLLLOCAL std::string getCipherName() const;
@@ -2069,6 +2078,13 @@ public:
     /** Called on the I/O thread, as the data is fed (see WebSocketStreamFrameState::setMessageBound())
     */
     DLLLOCAL void resumeConnectStreamFrameStates();
+
+    //! Returns the monotonic time (microseconds) of the last data given to a stream's frame state, 0 if none was
+    /** Can be called in any thread.
+
+        @return the time, or -1 if the stream has no frame state (any more)
+    */
+    DLLLOCAL int64_t getStreamWebSocketLastDataUs(int64_t stream_id) const;
 
     //! Deregister the WebSocket frame state for a CONNECT stream
     DLLLOCAL void deregisterConnectStreamFrameState(int64_t stream_id);
@@ -2993,12 +3009,18 @@ private:
     //! TLS new session ticket callback (for caching 0-RTT session tickets)
     DLLLOCAL static int newSessionTicketCallback(SSL* ssl, SSL_SESSION* session);
 
-    //! Verify callback of a client that verifies the server certificate
+    //! Records the error of the certificate that a verify callback refuses (qore#10219)
+    /** @param x509_ctx the store context of the callback, with the error set
+        @param desc the reason for the exception of the handshake
+    */
+    DLLLOCAL void recordVerifyError(X509_STORE_CTX* x509_ctx, const char* desc);
+
+    //! Verify callback of a client or server that verifies the certificate of the peer
     /** Records why the certificate failed verification in @ref verify_error_, as the verify callback of a TLS
         connection over TCP does, so that the error raised for the refused handshake describes it; the result of the
         verification is not changed.  Called by OpenSSL: no C++ exception propagates from it.
     */
-    DLLLOCAL static int clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx);
+    DLLLOCAL static int peerVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx);
 
     //! Verify callback of a client whose expected host name OpenSSL refused (qore#9190)
     /** Refuses every certificate, so that the handshake fails closed instead of accepting a certificate that was not
@@ -3349,9 +3371,13 @@ private:
 #endif
     int64_t goaway_max_stream_id_{-1};               //!< max stream ID from received GOAWAY; protected by mtx_
     std::string host_;                               //!< server hostname for :authority fallback
-    //! why the server certificate failed verification (see clientVerifyCallback()); protected by mtx_
+    //! why the certificate of the peer failed verification (see peerVerifyCallback()); protected by mtx_
     /** written by OpenSSL's certificate verification, which runs in ngtcp2_conn_read_pkt() under mtx_ */
     std::string verify_error_;
+    //! the error with which a verify callback refused the certificate; X509_V_OK = none; protected by mtx_
+    long verify_error_code_ = X509_V_OK;
+    //! the depth of verify_error_code_ in the certificate chain: 0 = the certificate of the peer; protected by mtx_
+    int verify_error_depth_ = 0;
     //! the DER bytes of the certificate pinned for this client connection; empty = no pin (qore#8723)
     /** copied from the socket when the TLS context is set up, and read by pinnedCertVerifyCallback() */
     std::string pinned_cert_der_;

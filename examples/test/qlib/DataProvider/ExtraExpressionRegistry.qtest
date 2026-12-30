@@ -257,12 +257,16 @@ class ExtraExpressionRegistryTest inherits QUnit::Test {
         hash<auto> before = AbstractDataProvider::getExtraExpressionImplementations();
         string body = "auto m = Class::forName(\"DataProvider::AbstractDataProvider\")"
             ".getMember(\"extra_expression_implementations\");";
-        foreach string kind in ("sandboxed", "no-process-control") {
-            assertEq("REFLECTION-ACCESS-ERROR", ExtraExpressionRegistryTest::runRestricted(kind, body
-                + " return m.getValue() ? \"read\" : \"empty\";"), kind + " get");
-            assertEq("REFLECTION-ACCESS-ERROR", ExtraExpressionRegistryTest::runRestricted(kind, body
-                + " m.setValue({}); return \"set\";"), kind + " set");
-        }
+        assertEq("REFLECTION-ACCESS-ERROR", ExtraExpressionRegistryTest::runRestricted("sandboxed", body
+            + " return m.getValue() ? \"read\" : \"empty\";"), "sandboxed get");
+        assertEq("REFLECTION-ACCESS-ERROR", ExtraExpressionRegistryTest::runRestricted("sandboxed", body
+            + " m.setValue({}); return \"set\";"), "sandboxed set");
+        # bare PO_NO_PROCESS_CONTROL without a SandboxManager may read the private:internal static member, while
+        # writing it is refused by write member access (REFLECTION-ACCESS-ERROR) (qore#7938)
+        assertEq("read", ExtraExpressionRegistryTest::runRestricted("no-process-control", body
+            + " return m.getValue() ? \"read\" : \"empty\";"), "no-process-control get");
+        assertEq("REFLECTION-ACCESS-ERROR", ExtraExpressionRegistryTest::runRestricted("no-process-control", body
+            + " m.setValue({}); return \"set\";"), "no-process-control set");
         # a tenant that may use uncontrolled APIs cannot change it either
         assertEq("MODULE-VARIABLE-READ-ONLY", ExtraExpressionRegistryTest::runRestricted("tenant", body
             + " m.setValue({}); return \"set\";"), "tenant set");

@@ -28,7 +28,7 @@
 %requires Util >= 3.0
 %requires ValueMask
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.69
 %requires(reexport) FileLocationHandler >= 3.9
 
 %requires yaml
@@ -39,7 +39,7 @@
 module CsvUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.18";
+    version = "1.20";
     desc = "user module for working with CSV files";
     author = "Petr Vanek <petr@yarpen.cz>, David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -233,6 +233,19 @@ module CsvUtil {
 /** @page csvutil_relnotes Release Notes
 
 
+    @section csvutil_v1_20 Version 1.20
+
+    - Added a \c timeout option to @ref CsvUtil::CsvProfiler::readGrid(), @ref CsvUtil::CsvProfiler::profile()
+      and the CSV profile action.
+
+    @section csvutil_v1_19 Version 1.19
+    - with a number format, a value of a numeric field with a separator in its exponent, or with separators and a
+      point that is none of them (\c "1 234.5" with the format \c " ,"), raises \c FIELD-VALUE-ERROR: it was read
+      as 1234.5, and \c "1e3,5" with the format \c ".," as 1000
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - the writers refuse a date in a numeric field; it was written as a date
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+
     @section csvutil_v1_18 Version 1.18
     - an empty value, or a missing one at the end of a line, of a field of type \c "date" raises
       \c FIELD-VALUE-ERROR, as with \c "int", \c "float" and \c "number"; it was \c 1970-01-01Z.  A field of type
@@ -241,6 +254,34 @@ module CsvUtil {
       empty value of a field of type \c "bool" raise \c FIELD-VALUE-ERROR; they were @ref False "False" (see
       @ref abstractcsviterator_option_field_types "Option Field Types";
       <a href="https://github.com/qoretechnologies/qore/issues/10411">issue 10411</a>)
+    - values that were changed without an error
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>):
+      - a field of type \c "int" reads \c "1e1" as 10 and no longer as 1, and refuses a value that does not fit into an
+        integer with \c FIELD-VALUE-ERROR; it was the largest or smallest integer
+      - with a number format, a value whose thousands separators do not separate groups of three digits raises
+        \c FIELD-VALUE-ERROR: \c "1.5" with the format \c ".," was read as \c 15.  The same applies to a value with
+        more than one decimal separator: only the start of \c "1,2,3" was read
+      - a field of type \c "bool" reads \c "t" and \c "f", as PostgreSQL writes them
+      - the writers write a \c "*bool" field without a value as an empty field and no longer as \c false, and \c NULL
+        like a missing value and no longer as \c null
+      - the writers write a @ref float_type "float" with all the digits that are needed to read the same value back;
+        they wrote 9 digits, so that 99999999.99 became \c 100000000.0 and 1234567890.12 became \c 1.23456789e+09.  A
+        @ref number_type "number" without a number format keeps the digits needed to read the same number back,
+        even after ten zeros or nines in a row. If the last binary digits of a calculation are a rounding error,
+        as in <tt>1n / 3n</tt>, the result is rounded to 36 or 37 digits
+      - an empty last field of type \c "string" (<tt>1,2,</tt>) is an empty string, as in the middle of a line
+    - the writers refuse values that they wrote as something else: infinite and undefined numbers, every value but
+      \c True, \c False, \c 0 and \c 1 for \c "*bool", decimals for \c "*int" and numbers for \c "*date", and lists
+      and hashes for numeric fields; a field of type \c "bool" now takes the integers \c 0 and \c 1 too (see
+      @ref csvwriter_values; <a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - the writers take a list whose elements are declared with one type, such as a list of dates only, which raised
+      \c RUNTIME-TYPE-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - a value of a field of type \c "date" that is not a date raises \c FIELD-VALUE-ERROR with the field, its type and
+      the line; it was \c INVALID-DATE without them
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - without the \c "date_format" option, the writers write dates as \c "DD/MM/YYYY HH:mm:SS", with the hour from \c 00
+      to \c 23; the hour was from \c 01 to \c 12 without AM or PM, so that 3:00 and 15:00 were written the same way
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
     - the option \c verify_columns counts an empty field after a separator at the end of a line, with or without quotes:
       <tt>1,</tt> has two fields and was refused with a header of two columns, and <tt>1,2,</tt> has three and was
       accepted.  With the option, a header line that ends with a separator, such as <tt>A,B,</tt>, has a last column

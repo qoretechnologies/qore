@@ -2596,8 +2596,8 @@
           "message": "Intervalo de sondeo en segundos"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "Polling interval in seconds (minimum `30`, default `60`)",
-          "message": "Intervalo de sondeo en segundos (mínimo `30`, predeterminado `60`)"
+          "source": "Polling interval in seconds (minimum `30`, default `60`).\n\nIf Tally saves the partial submissions of the form, each poll reads the submissions since the oldest open one again, for up to a week. Use a longer interval for a form with thousands of submissions a week.",
+          "message": "Intervalo de sondeo en segundos (mínimo `30`, predeterminado `60`).\n\nSi Tally guarda los envíos parciales del formulario, cada sondeo vuelve a leer los envíos desde el más antiguo sin completar, hasta una semana atrás. Use un intervalo más largo para un formulario con miles de envíos por semana."
         }
       }
     }

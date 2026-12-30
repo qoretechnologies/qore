@@ -102,6 +102,25 @@ public class DpqlWebSocketConnection inherits WebSocketHandler::WebSocketConnect
             return;
         }
 
+        try {
+            handleRequest(request);
+        } catch (hash<ExceptionInfo> ex) {
+            # a value of the request has a wrong type; any other exception closes the connection
+            if (ex.err != "RUNTIME-TYPE-ERROR" && ex.err != "RUNTIME-OVERLOAD-ERROR") {
+                rethrow;
+            }
+            sendError(request.id.typeCode() == NT_STRING ? request.id : NOTHING, "INVALID-REQUEST",
+                "a value of the request has a wrong type");
+        }
+    }
+
+    #! Handles a request
+    /** @param request the request
+
+        @throw RUNTIME-TYPE-ERROR a value of the request has a wrong type
+        @throw RUNTIME-OVERLOAD-ERROR a value given to a method has a wrong type
+    */
+    private handleRequest(hash<auto> request) {
         string type = request.type ?? "";
         *string id = request.id;
 

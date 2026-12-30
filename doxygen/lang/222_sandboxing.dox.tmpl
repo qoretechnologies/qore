@@ -339,7 +339,8 @@ while (True) {
 
     A context only adds restrictions, and with_call_context() fails closed:
     - code that has restrictions or a sandbox of its own, or that runs for an application, can only run work in a
-      context of the same sandbox and application with all of its restrictions: a context of another sandbox or
+      context of the same sandbox and application with all of its restrictions (the sandboxes of the calls around either
+      one can be different, see @ref sandbox_interrupt_enclosing): a context of another sandbox or
       application, or one with fewer restrictions, raises \c PERMISSION-DENIED, so that a tenant that obtains the
       context of another tenant (from a data structure of a module that they share, for example) cannot act as that
       tenant; a trusted worker (code without restrictions, a sandbox or an application) can run work in any context,
@@ -708,6 +709,35 @@ class Catalog {
     the threads that the constructor of an object starts, such as those of a pool. Start them at startup, let a thread
     that the host started there start them, or use
     @ref Qore::SandboxManager::createSystemThreadCall() "SandboxManager::createSystemThreadCall()" in a module.
+
+    @since %Qore 3.0
+
+    @subsection sandbox_exception_origin Finding Out Whether Trusted Code Raised an Error
+
+    While sandboxed code or code with an isolation domain is on the call stack, a catch block of the host also gets
+    errors without the places (\c file, \c line, \c callstack) that this code does not see. A host that shows a tenant
+    the text of its own errors only, and not that of a module or a remote server, has to know who raised the error. It
+    registers a fixed callback for this with
+    @ref Qore::SandboxManager::createExceptionOriginCall() "SandboxManager::createExceptionOriginCall()" at startup and
+    calls the capability in its catch block:
+
+    @code{.py}
+# trusted startup
+const OwnReason = SandboxManager::createExceptionOriginCall(\Host::ownReason());
+
+try {
+    run_tenant_request();
+} catch (hash<ExceptionInfo> ex) {
+    # the callback judges the error with its real places; only what it returns gets here
+    answer(OwnReason() ?? "the request failed");
+}
+    @endcode
+
+    The callback gets the places in the code of %Programs that are not restricted; every other place stays hidden, also
+    if a restricted %Program gave its source the name of a file of the host. Return a text only if the place of the
+    error and of every @ref rethrow "rethrow" in its call stack is trusted, and never return the places themselves.
+    A trusted place does not make every word of the text trusted: an error of the host that quotes an argument, such as
+    a name that was not found, holds what the restricted code gave.
 
     @since %Qore 3.0
 
@@ -1913,13 +1943,20 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     code of another module that the build calls has built (also by calling these modules again) is classified as
     before.  A schema that a loader (such as \c OpenApi3Loader or \c SwaggerLoader) creates for the tenant's code,
     and one that trusted code shares, is not the tenant's: a type build of the tenant there opens no scope and fails
-    closed (\c SANDBOX-REGISTRATION-ERROR), and a type build of such a schema that a build of the tenant reaches (a
-    schema object of a shared schema that the tenant put into a schema of its own, for example) runs outside of the
-    tenant's scope (\c AbstractDataProviderType::runNonTenantTypeBuild()), so that its caches never hold a type of
-    the tenant, until such types are built in a copy of the schema that is private to the
-    tenant's %Program (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).  The caches
-    of a schema are read by every caller of the schema, also of one that the tenant owns, so they never keep a type of
-    a tenant: the tenant's build undoes its cache writes when it ends, also when it succeeds, the schema methods that
+    closed (\c SANDBOX-REGISTRATION-ERROR) unless the schema is published process-wide (see
+    @ref sandbox_published_objects): the types that a type build of a published schema creates for the tenant belong
+    to nobody.
+    The schema modules and the modules with the data providers of REST schemas complete them in a scope of their own
+    (\c AbstractDataProviderType::runImmutableTypeBuild()), and when the build ends, neither the tenant nor any other
+    code can change them (\c SANDBOX-REGISTRATION-ERROR).  Trusted code can change a copy, but the tenant owns no copy
+    that it makes of a shared type: it gets a type with other fields from \c HashDataType::copyWithFields(), or creates
+    a new \c HashDataType with the fields, which it can change.  A type build of a schema that the tenant does
+    not own that a build of the tenant reaches (a schema object of a shared schema that the tenant put into a schema
+    of its own, for example) runs outside of the tenant's scope
+    (\c AbstractDataProviderType::runNonTenantTypeBuild()), so that its caches never hold a type of the
+    tenant.  The caches of a schema are read by every caller of the schema, also of one that the tenant owns, so
+    they never keep a type of a tenant: the tenant's build undoes its cache writes when it ends, also when it
+    succeeds, the schema methods that
     read the caches outside of a build hold the schema's type build lock (the type caches of the schema objects are
     private to their class hierarchy), and the types that the tenant asks for are kept in the per-%Program cache
     under a key that holds its isolation domain (see
@@ -2313,6 +2350,16 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     over for their caller: each raises \c SHARED-OBJECT-ERROR before anything is changed.
     Reading the members is not affected.
 
+    @anchor sandbox_shared_builtin_methods
+    The same applies to code of a %Program without a sandbox that has a functional-domain restriction (a parse option
+    such as \c PO_NO_FILESYSTEM), unless that %Program created the object; the code of a user module is not restricted
+    by this. It also applies to the builtin methods that change such an object: configuring a logger or an appender,
+    processing the events of a \c LoggerAppenderQueue, stopping, configuring or submitting a task to a
+    @ref Qore::Thread::ThreadPool "ThreadPool", adding, dropping or renaming a column of a \c DataFrame, and fitting or
+    updating the objects of the \c ml module. The methods of @ref Qore::Thread::Queue "Queue",
+    @ref Qore::Thread::Channel "Channel" and @ref Qore::TreeMap "TreeMap" are refused only to sandboxed code, not for
+    parse options alone.
+
     This applies to every code that runs for sandboxed code: the methods of the object's own class, Reflection and
     the code that trusted library code runs for its caller.  A class whose objects maintain state that they build from
     themselves, such as the caches that they build on first use, also in a call for sandboxed code, makes each such
@@ -2367,10 +2414,15 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     response types of types that the schema did not build, and, for every caller, the variants of the schema's types
     with the request body defaults of a REST client: such a variant is a copy of the schema's own type that shares
     every field and type of it but the fields with a default, and the code of the REST client runs before any type
-    build of the schema, never in one.  What the per-%Program cache keeps is frozen, as trusted code that sandboxed
-    code calls back uses the sandboxed %Program's cache: no code of the %Program can change it.  A schema object whose
-    document has been destroyed reads what it cached and builds nothing, and a schema that trusted code deserializes is
-    shared as one that it creates, and restores no type in its caches.  Setting the environment variable
+    build of the schema, never in one.  The types that such a build needs on the way are kept there, too, for the next
+    builds of the same caller; they are charged to the @ref sandbox_memory_limit "memory limit" of the sandbox and of
+    every enclosing one, so there are at most 20,000 types and fields for all schemas together, and fewer if the
+    smallest of these limits is below 1 GiB: the types take about one tenth of it at most.  The types of the schema
+    that the caller used first are released first.  What the per-%Program cache keeps is frozen, as trusted code that
+    sandboxed code calls back uses the sandboxed %Program's cache: no code of the %Program can change it.  A schema
+    object whose document has been destroyed reads what it cached and builds nothing, and a schema that trusted code
+    deserializes is shared as one that it creates, and restores no type in its caches.  Setting the environment
+    variable
     \c QORE_SHARED_OBJECT_TRACE reports each refused change of a shared object, and each refused mark, on standard
     error, to find the changes that a class must make in an update scope.
 
@@ -2891,11 +2943,11 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     sets a logger that the host's code (or other code whose %Program has no restricting parse options) created and gave
     it. A logger is published only the first time that code that no sandbox governs sets it: a logger that is set again
     (a server that restores the logger that it replaced when it stops) is neither published nor checked again, so what
-    other code attached to it since is not frozen, and the code that attaches it answers for it. Parse options alone do
-    not make code restricted for a shared object: code of a %Program with restricting parse options and no sandbox still
-    configures a frozen logger, and an appender that it attaches records its restrictions, which apply to that
-    appender's own code. An appender of the \c Logger module processes each event of restricted code in an update scope
-    for itself (see @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), so that
+    other code attached to it since is not frozen, and the code that attaches it answers for it. Code of a %Program with
+    restricting parse options and no sandbox logs through a frozen logger that it did not create, but cannot configure
+    it or process the events of its queues (see @ref sandbox_shared_builtin_methods "shared objects"). An appender
+    of the \c Logger module processes each event of restricted code in an update scope for itself
+    (see @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), so that
     restricted code that logs through a frozen logger does not stop an appender, also one written in %Qore, from keeping
     state in its own members (a buffer of events, for example). The scope runs no code of the caller: the event's
     message, whose parameters (\c LoggerEventParameter) run code that the caller gives, is rendered first, in the
@@ -3075,8 +3127,6 @@ SandboxManager::checkPublishedObjects({"entry": h});
       check their values with
       @ref Qore::SandboxManager::checkPublishedObjects() "checkPublishedObjects()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>).
-    - Code restricted by parse options without a @ref Qore::SandboxManager "SandboxManager" can still mutate frozen
-      values (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>).
     - Validating host member writes into already-registered objects so they cannot accept a @ref Qore::Program
       "Program", @ref Qore::Thread::Future "Future", or @ref Qore::Thread::Promise "Promise" holding tenant code is
       tracked in <a href="https://github.com/qoretechnologies/qore/issues/9346">issue 9346</a>.
@@ -3679,8 +3729,8 @@ SandboxManager::checkPublishedObjects({"entry": h});
       otherwise leaves it open to be closed when it is released
       (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>).  Only the object that took a
       closure uses it: the destructor of a copy, which also runs for a copy that failed, closes nothing; the same holds
-      for \c ServerSentEventClient, \c HttpClientResponseStream and
-      \c ServerSentEventClientWaitForMessageDataProvider, whose destructors also act on state that a copy shares.  Code
+      for \c ServerSentEventClient, \c HttpClientResponseStream, \c ServerSentEventClientWaitForMessageDataProvider and
+      \c WebSocketClientWaitForMessageDataProvider, whose destructors also act on state that a copy shares.  Code
       that a sandbox restricts cannot copy these objects, and neither can the host copy one that such code created
       (\c COPY-ERROR, see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as a copy
       shares the state of the original; other code copies them
@@ -4797,7 +4847,10 @@ c();               # the host's user name: a closure that the host's code handed
     The sandbox that a %Program keeps of the code that created it or added code to it, which governs the %Program's
     code together with its own sandbox manager, is returned by <tt>qore_program_get_creator_sandbox()</tt> (feature
     macro <tt>_QORE_HAS_PROGRAM_CREATOR_SANDBOX</tt>); a module that decides whether the code of a %Program is
-    sandboxed checks both.
+    sandboxed checks both.  A %Program that is being deleted keeps its sandboxes until its last destructor has run.
+    <tt>qore_program_lost_sandbox()</tt> (feature macro <tt>_QORE_HAS_PROGRAM_LOST_SANDBOX</tt>) tells if a %Program
+    lost its own sandbox or its creator's; such a %Program counts as sandboxed, also a living one whose host removed its
+    sandbox, until it gets another one.
 
     @subsection sandbox_static_modules Statically Linked Modules
 
@@ -4996,7 +5049,13 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
       paths or temporary directory (see @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" for which words are paths);
       the exceptions that it raises itself, also in the builtins that it calls and in the builtin methods of lent
       objects (of builtin classes or inherited from them), keep their text.  Text that module code copies from an
-      exception into a value of its own is not an exception and keeps its paths
+      exception into a value of its own is not an exception and keeps its paths.  In the \c arg
+      of an exception of trusted code, a weak reference to a list or hash has no value for such code, and a list or
+      hash that a weak reference designates, or did, is given as a copy, or without a value if it cannot be read at
+      that time.
+      If a limit of the sandbox or an interrupt is due while a long value is checked for paths, the code receives the
+      error of the limit in place of the exception; of chained exceptions, it receives those before that one, and none
+      after it (not in a callback or an event that it registered for before, where its limits are not looked at)
 
     Every other message gives a path that the code passed itself as passed, with its directories
     (ex: a time zone path), and the paths of a @ref Qore::Dir "Dir" object relative to the current
@@ -6092,7 +6151,7 @@ try {
       instead of running without them: at its next cancellation point, and, if it has a stack limit, at its next
       call.  The exception names the limits that cannot be enforced, and its \c arg hash has a key for each of them
       as in @ref Qore::SandboxConfigInfo "SandboxConfigInfo" (\c wall_time_limit, \c cpu_time_limit,
-      \c max_stack_size, \c memory_limit) with its
+      \c cpu_period_limit and \c cpu_period, \c max_stack_size, \c memory_limit) with its
       value (no value for a thread that continues such a call, where it is not known).
 
     @subsection sandbox_program_deletion_limit Time Limits of the Deletion of a Program
@@ -6134,6 +6193,39 @@ try {
     A deletion takes as long as the destructors that it runs, up to the time limits that are set (see also
     @ref thread_release_passes).
 
+    When an object that a sandbox governs is released outside the deletion of a %Program and outside a running call of
+    the sandbox, the destructors that run while its members are released also share one budget of each limit of the
+    sandbox.  When it is used up, \c SANDBOX-TIMEOUT is raised once, and the remaining destructors of the sandbox's
+    classes in this release are skipped.  An object that is released in a running call of the sandbox uses the budget
+    of that call instead.  In detail:
+    - <b>What shares the budget</b>: also the destructors of objects that are created during those destructors, and any
+      deferred deletions that they trigger.
+    - <b>When the time starts</b>: the wall time counts from the first destructor of the sandbox that runs in the
+      release.  The destructors of host members that are released before it do not count, those that run after it do.
+      CPU time counts only while code of the sandbox runs.
+    - <b>What always runs</b>: the destructors of host classes and of classes that other sandboxes govern, the native
+      cleanup of builtin classes, and the release of the members.
+    - <b>A second budget</b>: so that ordinary cleanup is still possible after the first budget (such as creating a
+      guard object of a class of the sandbox, or running cleanup callbacks through a host helper), one more budget with
+      the same limit is granted, once for each outermost call, release or deletion of a %Program.  It is not restricted
+      to cleanup: code of the sandbox that catches \c SANDBOX-TIMEOUT and calls a host function that calls back into
+      the sandbox can use it as well, so the total time is bounded by two limits.
+    - <b>What is refused after the second budget</b> (or if it cannot be allocated), with \c SANDBOX-TIMEOUT: creating
+      an object (also with \c copy() or by deserialization) whose class hierarchy has a destructor and at least one
+      class of the sandbox, starting a thread from code of the sandbox, and calls of the host into the sandbox.  Host
+      classes can still start threads for their own work.  \c SANDBOX-TIMEOUT is reported once for each budget that is
+      used up.
+    - <b>Only a CPU time limit for each period</b>: a sandbox that has no other limit has no such total: like a call of
+      this sandbox, its cleanup can go on as long as it stays below the limit in each period.
+    - <b>Uncontrolled sandboxes</b> (with
+      @ref Qore::SandboxManager::setUncontrolledApiPolicy() "setUncontrolledApiPolicy(True)"): the destructors of
+      objects that already existed are never skipped, so the time after the end of the budget grows with the number of
+      these objects (bounded by the memory limit of the sandbox).  Their straight-line code runs; loops and waits can
+      still be cut short.
+    - <b>Host objects</b> start no such budget.  Ordinary calls that host destructors make into a sandbox (also those of
+      host objects that are members of an object of the sandbox), and independent objects of the sandbox that a host
+      object or container holds, each have limits of their own.
+
     @subsection sandbox_cpu_limit CPU Time Limit
 
     @ref Qore::SandboxManager::setCPUTimeLimit() "SandboxManager::setCPUTimeLimit()" limits the CPU time of each
@@ -6157,9 +6249,59 @@ SandboxManager sm();
 sm.setCPUTimeLimit(1000);  # 1 second of CPU time per call
     @endcode
 
-    @note The CPU time limit needs a per-thread CPU clock (\c pthread_getcpuclockid() on Linux and the BSDs, the
+    @note The CPU time limits need a per-thread CPU clock (\c pthread_getcpuclockid() on Linux and the BSDs, the
     Mach thread API on macOS).  On a platform without one, a call into a sandbox with a CPU time limit fails with
     \c SANDBOX-ERROR instead of running without the limit.
+
+    @subsection sandbox_cpu_period_limit CPU Time Limit for Each Period
+
+    A limit of the CPU time of a whole call ends every call that runs long enough, also one that uses little CPU time,
+    such as the main loop of a server.
+    @ref Qore::SandboxManager::setCPUPeriodLimit() "SandboxManager::setCPUPeriodLimit()" limits the CPU time that a call
+    may use in each period instead.  Both limits can be set, and each of them ends the call.
+
+    @code{.py}
+SandboxManager sm();
+# each call may use up to 5 seconds of CPU time in each period of 10 seconds: half a CPU
+sm.setCPUPeriodLimit(5000, 10000);
+    @endcode
+
+    - The CPU time is that of all threads of the call together, measured as for the @ref sandbox_cpu_limit
+      "limit of the whole call".  The first period starts when the call starts.
+    - CPU time that is not used in a period is not added to the next one.
+    - A call that uses up its time is ended, not paused until the next period: its threads raise a
+      \c SANDBOX-TIMEOUT exception with <tt>arg = {"cpu_period_limit": </tt><em>ms</em><tt>, "cpu_period":
+      </tt><em>ms</em><tt>}</tt>.  The argument of the exception always has the keys of the limit that was used up only.
+    - A running call keeps the limit that it started with, also if the limit of the sandbox is changed or removed or if
+      the sandbox is deleted.
+    - A call that only has this limit and that waited is looked at less often: if it then uses up its time, it can be
+      ended up to 100 ms later than another call, but at the end of the period at the latest.  The limit is measured at
+      the end of each period, so that a call that used more than it in one period is ended.  If the process or the host
+      is too busy to measure in time, a call is ended only if it certainly used more than the limit in one period.
+    - With nested sandboxes, the limits of every enclosing call apply, each with its own periods.
+
+    @subsection sandbox_call_cpu_times CPU Time of Running Calls
+
+    @ref Qore::SandboxManager::getCallCPUTimes() "SandboxManager::getCallCPUTimes()" returns the CPU time that each
+    running call into the sandbox has used, for a host that monitors its sandboxes:
+    - \c tid is the thread that entered the sandbox; it stays the same if that thread has ended its part of the call
+      while other threads still run it
+    - \c threads is the number of threads that run the call now
+    - \c cpu_time_us is the CPU time of all threads of the call, including those that have ended
+    - \c period_cpu_time_us is the part of it that was used in the present period, if the call has a limit for each
+      period
+
+    Only calls with a CPU time limit of either kind are measured and returned.  To observe calls without limiting them,
+    set a limit that is never reached.  Code that may not change the sandbox, such as the code that it governs, cannot
+    read them (\c SANDBOX-ACCESS-ERROR).
+
+    @code{.py}
+foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
+    if (call.period_cpu_time_us > 4000000) {
+        log("call in TID %d is close to its limit: %d us", call.tid, call.period_cpu_time_us);
+    }
+}
+    @endcode
 
     @subsection sandbox_memory_limit Memory Limit
 
@@ -6176,6 +6318,8 @@ sm.setCPUTimeLimit(1000);  # 1 second of CPU time per call
       code created and passes to the sandbox is not charged unless the sandbox grows it.
     - <b>Nested sandboxes.</b>  The memory is charged to the sandbox of the call that created it and to every
       enclosing sandbox call with a memory limit, so an inner sandbox cannot use more memory than its caller has.
+      @ref Qore::SandboxManager::getThreadMemoryLimit() "SandboxManager::getThreadMemoryLimit()" returns the smallest
+      limit that applies to a call.
     - <b>What is not counted.</b>  Memory allocated inside third-party libraries, by modules that do not use
       \c q_sb_malloc(), or by the interpreter itself (code, caches, stacks).  The working memory of the scrypt and
       Argon2 password hashes and KDFs, which OpenSSL allocates, is an exception: it is charged while the derivation
@@ -6228,8 +6372,6 @@ sm.setMemoryLimit(10 * 1024 * 1024);  # 10MB
     - if a sandbox's limit is exceeded in a trusted build (see
       @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") or in code that a
       module's \c init closure calls
-    - in the destructor of an object whose deletion was postponed, as it is part of a long chain of objects, if a
-      sandbox's limit was exceeded
     .
     Give sandboxed code that takes locks a limit well below those of the sandboxes that it is called from.
 
@@ -6241,12 +6383,16 @@ sm.setMaxStackSize(1024 * 1024);  # 1MB per call
     @note The stack size limit is only enforced where %Qore checks the stack of its threads, as it does for the
     \c STACK-LIMIT-EXCEEDED exception of all code.
 
-    @note The slice of the stack that the destructor of an object released at the thread's stack limit can use (see
-    @ref destructors_at_stack_limit) never extends a sandbox's limit: in a call into a sandbox with a stack size limit, a
-    destructor written in %Qore that cannot start within the limit does not run, also that of an object of trusted
-    code that the sandboxed code releases.  The destructors of builtin classes, such as
-    @ref Qore::Thread::AutoLock "AutoLock", run at any limit (see @ref destructors_at_stack_limit for the
-    one case in which they do not).
+    @note The destructor of an object that is released where the limit is exceeded can use 32 KB beyond it (see
+    @ref destructors_at_stack_limit), so that it can release a lock that the object holds, for example.  This applies to
+    the objects of the sandboxed code and to those of trusted code that it releases.  It is given to one destructor of a
+    thread at a time, with all that it calls: destructors that run in it share it, so that they end at the same depth
+    however they call each other.  In a handler that has the 20 KB above, it is counted from their end.  It is never
+    beyond the limit of another call into a sandbox that the thread is in, also one of the code that started the thread,
+    and all other limits of the sandbox hold in it.  There is none where such a
+    handler has none, and none when a destructor that uses it already calls into a sandbox again.  The destructors of
+    builtin classes, such as @ref Qore::Thread::AutoLock "AutoLock", run at any limit (see
+    @ref destructors_at_stack_limit for the one case in which they do not).
 
     @subsection sandbox_limit_caps Limits of Sandboxes That Sandboxed Code Creates
 
@@ -6262,9 +6408,13 @@ sm.setMaxStackSize(1024 * 1024);  # 1MB per call
     - setting a limit looser than its own with @ref Qore::SandboxManager::setMaxThreads() "setMaxThreads()",
       @ref Qore::SandboxManager::setWallTimeLimit() "setWallTimeLimit()",
       @ref Qore::SandboxManager::setCPUTimeLimit() "setCPUTimeLimit()",
+      @ref Qore::SandboxManager::setCPUPeriodLimit() "setCPUPeriodLimit()",
       @ref Qore::SandboxManager::setMemoryLimit() "setMemoryLimit()" or
       @ref Qore::SandboxManager::setMaxStackSize() "setMaxStackSize()", or no limit (0) where it has one, raises
       \c SANDBOX-ACCESS-ERROR; a limit at or below its own is set
+    - a CPU time limit for each period is looser if it allows more CPU time or has a shorter period; if several of its
+      own sandboxes have such a limit, the lowest CPU time and the longest period of them count (100 ms in each second
+      and 5 seconds in each minute: 100 ms in each minute)
 
     The limits of the enclosing sandboxes are enforced in any case (memory is charged to every enclosing call, and every
     enclosing call's deadline stays in force), so a looser limit would not give the code more resources; the cap keeps
@@ -6284,6 +6434,35 @@ printf("%d\n", sm.getMemoryLimit());  # 67108864
 sm.setMemoryLimit(16 * 1024 * 1024);   # OK: tighter
 sm.setMemoryLimit(1024 * 1024 * 1024); # SANDBOX-ACCESS-ERROR
     @endcode
+
+    @subsection sandbox_async_queue_limits Limits for Waiting Tasks and Timers
+
+    The tasks and timers of the @ref Qore::AsyncIoController "async I/O controller" that wait for the code of a sandbox
+    are limited: a new sandbox can have 10000 waiting tasks and 10000 timers.  The host sets other limits, or none, with
+    @ref Qore::SandboxManager::setAsyncQueueLimits() "setAsyncQueueLimits()":
+
+    @code{.py}
+SandboxManager sm();
+sm.setAsyncQueueLimits(max_tasks: 100, max_timers: 1000);
+    @endcode
+
+    - @ref Qore::AsyncIoController::submitTask() "submitTask()", @ref Qore::AsyncIoController::addTimer(date, auto)
+      "addTimer()" and @ref Qore::AsyncIoController::addTimerDelay(date, auto) "addTimerDelay()" raise
+      \c SANDBOX-QUEUE-LIMIT when the limit is reached, also in the code of a module that acts for the sandboxed code
+    - a task counts until it starts, a timer until it is canceled or its code has returned; a timer whose
+      @ref Qore::Program "Program" was deleted counts until it is due
+    - the first timer that the code of a timer adds takes the place of this one: a timer that is always set again in its
+      own code is never refused
+    - what waits for a sandbox counts in every sandbox that governs the code, and in the sandboxes whose code created
+      these; the first limit that is reached refuses it
+    - the results of operations and the steps of poll operations are not limited
+    - a notification about a stream that calls the code of a sandbox needs a timer of this sandbox: when the sandbox has
+      as many timers as its limit allows, the code is called with the next notification, so the last data of a stream
+      can remain without one
+    - restricted code can lower the limits of a sandbox that it has, and never raise or remove them; a sandbox that it
+      creates has no higher limits than its own
+
+    @ref Qore::SandboxManager::getAsyncQueueLimits() "getAsyncQueueLimits()" returns the limits and what waits.
 
     @section sandbox_interrupt Safe Code Interruption
 
@@ -6363,6 +6542,24 @@ sm.clearInterrupt();
     A process that the command moves to another process group or session is not killed.  Without a SandboxManager,
     children remain in the current process group and receive terminal signals (for example, Ctrl-C) along with the
     parent.
+
+    @subsection sandbox_interrupt_enclosing Sandboxes Inside of a Sandbox
+
+    Sandboxed code can call a @ref Qore::Program "Program" that has a sandbox of its own. The code of that Program runs
+    inside of both sandboxes, and an interrupt that is requested of either one ends it at its next check point; a
+    thread that waits there is woken.
+    - The interrupt ends what runs inside of the interrupted sandbox only: when several callers share the inner
+      Program, the calls of the others go on, and the inner Program can be called again at once.
+    - It is requested until @ref Qore::SandboxManager::clearInterrupt() "SandboxManager::clearInterrupt()" is called
+      for the same sandbox: code that catches the exception gets it again at its next check point.
+    - Threads, @ref Qore::Thread::ThreadPool "ThreadPool" tasks, timers and asynchronous operations that the inner code
+      starts are ended with the sandboxes in which they were started, also when the call that started them has returned.
+    - Work that is run with @ref Qore::with_call_context() "with_call_context()" is ended with the sandboxes of the
+      call that submitted it and with those of the call that runs it; what the work starts is ended with those of the
+      submitting call only (see @ref sandbox_call_context).
+    - The interrupt of a caller does not reach a trusted build or the initialization of a module, nor what they start
+      (see @ref sandbox_which_capability); it does end code of the caller that a trusted build calls, such as a
+      @ref closure "closure" that the caller supplied.
 
     @subsection sandbox_interrupt_polling Waking Blocked Threads
 

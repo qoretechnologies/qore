@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) UnleashedRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -40,7 +40,7 @@
 module UnleashedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.5";
     desc = "User module providing a data provider API for Unleashed inventory management services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -498,6 +498,9 @@ module UnleashedDataProvider {
             "desc": "Fires when a new customer is detected or an existing customer is modified via polling.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CUSTOMER,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                UnleashedEventsDataProvider::ChildMap{EVENT_NEW_CUSTOMER},
+                UnleashedEventsDataProvider::ConnectionOptions),
             "data_provider_info": UnleashedNewCustomerEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new UnleashedCustomerDataType(); },
         };
@@ -513,6 +516,9 @@ module UnleashedDataProvider {
             "desc": "Fires when a new sales order is detected or an existing sales order is modified via polling.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SALES_ORDER,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                UnleashedEventsDataProvider::ChildMap{EVENT_NEW_SALES_ORDER},
+                UnleashedEventsDataProvider::ConnectionOptions),
             "data_provider_info": UnleashedNewSalesOrderEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new UnleashedSalesOrderDataType(); },
         };
@@ -572,6 +578,34 @@ printf("Created customer: %s\n", new_customer.CustomerCode);
     @endcode
 
     @section unleashedataproviderrelnotes Release Notes
+
+    @subsection unleashedataproviderv1_5 UnleashedDataProvider v1.5
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
+    - the triggers for new customers and new sales orders, which also report modified ones, report each change of a
+      record; before, only the first one was reported.  An automation that changes the record that started it is
+      therefore started again by its own change
+    - a trigger that is running when it is updated to this version learns the state of the records that it has already
+      reported with its first poll that succeeds: a change that such a record had before this poll is not reported
+    - a new trigger without a start date starts from now, as its description says: from its first poll that succeeds;
+      before, its first look reported all records that were changed on the same day
+    - a trigger with a start date does not report the changes made before this time on the same day; before, it reported
+      all changes of the day
+    - a trigger that is stopped while it reports records does not report the same records again when it is started
+    - a trigger keeps its position when it uses the start date of its form: a trigger that ran before goes on where it
+      was.  A first start date, or an earlier one than before, takes it back to that date once; what it has reported
+      already is not reported again, as long as it is among the last 5,000 to 10,000 records that it knows.  Of a
+      record that version 1.3 reported, a change from before the way back is not reported either.  The next poll reads
+      up to 1,000 records, as each poll does; if there are more changes since that date, the others are not reported.
+      A start date that is computed anew at each start does not change the position
+    - a new trigger waits for a start date that is still to come; before, it reported every change after its first
+      poll.  As long as it waits, it takes another date, also a later one, and starts from now without a date.  If the
+      date is reached while the service is stopped, it goes on from that date.  A trigger that has a position goes on
+      from there
+    - the triggers and the searches ask for the changes of the day in UTC; before, a change made between midnight on a
+      server with a time zone ahead of UTC and midnight in UTC could be missed.  Unleashed takes a whole day, so the
+      list of a search can also have records that were changed earlier on that day
 
     @subsection unleashedataproviderv1_3 UnleashedDataProvider v1.3
     - the \c setLogger() method of the data providers calls

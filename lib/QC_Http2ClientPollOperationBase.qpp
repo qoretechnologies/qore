@@ -47,6 +47,7 @@
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/qore_url_authority.h"
 
@@ -77,6 +78,13 @@ static inline int64_t h2_monotonic_us() {
 // Http2ClientPollOperationPriv implementation
 // ============================================================
 
+#ifdef DEBUG
+namespace {
+QoreThreadLock dbg_h2_client_ops_lock;
+std::unordered_set<Http2ClientPollOperationPriv*> dbg_h2_client_ops;
+}
+#endif
+
 Http2ClientPollOperationPriv::Http2ClientPollOperationPriv(QoreObject* self,
         QoreSocketObject* sock, SocketPollOperationBase* connect_op,
         bool ssl_required, bool proxy_tunnel,
@@ -87,6 +95,12 @@ Http2ClientPollOperationPriv::Http2ClientPollOperationPriv(QoreObject* self,
       target_host(std::move(target_host)), target_port(target_port),
       connection_link(conn_priv ? conn_priv->getLink() : nullptr) {
     credential_connection_id = my_socket_priv::getPriv(*sock)->takeHttpHandshakeCredentials(client_cert, client_pk);
+#ifdef DEBUG
+    {
+        AutoLocker al(dbg_h2_client_ops_lock);
+        dbg_h2_client_ops.insert(this);
+    }
+#endif
     // sock and connect_op are ref'd by the caller; ownership transferred
     // connection_link is a weak link to the C++ priv data (qore#9092): a use takes a reference from it;
     // the strong QoreObject ref (for DGC cycle detection) is held in the
@@ -100,6 +114,12 @@ Http2ClientPollOperationPriv::Http2ClientPollOperationPriv(QoreObject* self,
       ssl_required(true), proxy_tunnel(false),
       target_host(std::move(target_host)), target_port(target_port),
       connection_link(conn_priv ? conn_priv->getLink() : nullptr) {
+#ifdef DEBUG
+    {
+        AutoLocker al(dbg_h2_client_ops_lock);
+        dbg_h2_client_ops.insert(this);
+    }
+#endif
     // Adopt-socket path: no connect op, socket already SSL-handshook and
     // ALPN-confirmed h2.  h2_state stays at CONNECTING; the multiplex
     // inner op is installed by initAdoptedMultiplex() once the owning
@@ -126,6 +146,12 @@ void Http2ClientPollOperationPriv::initAdoptedMultiplex(ExceptionSink* xsink) {
 }
 
 Http2ClientPollOperationPriv::~Http2ClientPollOperationPriv() {
+#ifdef DEBUG
+    {
+        AutoLocker al(dbg_h2_client_ops_lock);
+        dbg_h2_client_ops.erase(this);
+    }
+#endif
     if (current_op || sock_obj || error_info || connection_link) {
         ExceptionSink xsink;
         cleanup(&xsink);
@@ -380,6 +406,14 @@ void Http2ClientPollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {
 // --- continuePoll state machine (I/O thread) ---
 
 QoreHashNode* Http2ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
+    // another thread has the I/O thread make the step, and waits for it without a lock of the operation
+    if (!qore_on_async_io_thread()) {
+        return qore_socket_object_private(sock_obj).continuePollOnIoThread(this,
+            [](const SocketPollOperationBase* op) -> bool {
+                return static_cast<const Http2ClientPollOperationPriv*>(op)->isClosed();
+            }, "Http2ClientPollOperationBase", xsink);
+    }
+
     {
         AutoLocker al(stream_lock);
         response_dispatched = false;
@@ -412,6 +446,10 @@ QoreHashNode* Http2ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
             case H2State::READING: {
                 // an h2c connection is not ready until the peer has answered the preface
                 QoreHashNode* rv = clampConnectDeadline(handleReading(xsink), xsink);
+                // the submitter that made the pass skip its read wakes the operation again
+                if (!read_pass_skipped.load(std::memory_order_relaxed)) {
+                    idle_check.finishReadPass(*sock_obj, rv);
+                }
 #ifdef DEBUG
                 dbgCheckReadPass(rv);
                 dbgFinishDrainReadPass(rv, xsink);
@@ -1175,7 +1213,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
             }
         }
         if (released_action) {
-            released_action->deref(xsink);
+            qore_poll_step_release(released_action, xsink);
         }
         // a streaming consumer's handle releases the stream when it is done with it
         const bool streaming_consumer = action && action->isStreaming();
@@ -1258,7 +1296,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     wakeFailedStreamListeners({static_cast<int32_t>(stream_id_val)});
                 }
             }
-            action->deref(&delivery_xsink);
+            qore_poll_step_release(action, &delivery_xsink, QorePollStepReleaseErrors::Drop);
             // the request was told of every exception of its delivery, unless it had its result already (its owner
             // resolved its Promise) or the exception was raised by the release of the action
             delivery_xsink.clear();
@@ -1366,16 +1404,23 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     }
 
     if (op->goalReached()) {
+        std::string goaway_err = static_cast<SocketHttp2ClientMultiplexPollOperation*>(op)->getGoawayErrorSentDescription();
         op->deref(xsink);
         // The inner multiplex operation reached its terminal state without
-        // producing another response.  Surface the peer close immediately so
-        // pending streams are failed deterministically instead of spinning
-        // until HTTP2-EMPTY-READ hides the real state transition.
-        setError("HTTP2-CONNECTION-CLOSED",
-            active_stream_count > 0
-                ? "HTTP/2 connection closed while requests were active"
-                : "HTTP/2 connection closed by peer",
-            xsink);
+        // producing another response.  Surface the peer close or client-sent
+        // protocol-error GOAWAY immediately so pending streams are failed
+        // deterministically instead of spinning until HTTP2-EMPTY-READ or
+        // request_timeout hides the real state transition.
+        if (!goaway_err.empty()) {
+            std::string msg = "HTTP/2 connection closed after client sent GOAWAY: " + goaway_err;
+            setError("HTTP2-PROTOCOL-ERROR", msg.c_str(), xsink);
+        } else {
+            setError("HTTP2-CONNECTION-CLOSED",
+                active_stream_count > 0
+                    ? "HTTP/2 connection closed while requests were active"
+                    : "HTTP/2 connection closed by peer",
+                xsink);
+        }
         return nullptr;
     }
 
@@ -1509,6 +1554,31 @@ const char* qore_dbg_h2_client_wait_drain_read_pass(int64_t timeout_ms) {
         return nullptr;
     }
     return dbg_h2_client_drain_read_hold.result;
+}
+
+int qore_dbg_h2_client_submit_goaway_all(int64_t error_code, ExceptionSink* xsink) {
+    int count = 0;
+    std::vector<QoreSocketObject*> socks;
+    {
+        AutoLocker al(dbg_h2_client_ops_lock);
+        for (Http2ClientPollOperationPriv* priv : dbg_h2_client_ops) {
+            if (priv->dbgGetSock()) {
+                priv->dbgGetSock()->ref();
+                socks.push_back(priv->dbgGetSock());
+            }
+        }
+    }
+    for (QoreSocketObject* s : socks) {
+        Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
+        if (h2 && !h2->isServer()) {
+            if (!h2->submitGoaway(static_cast<uint32_t>(error_code), nullptr, 0, xsink)) {
+                ++count;
+                qore_socket_object_wake_async_controller(s, xsink);
+            }
+        }
+        s->deref(xsink);
+    }
+    return count;
 }
 
 void Http2ClientPollOperationPriv::dbgRecordDrainReadPass(QoreHashNode* poll_info) {
@@ -1895,7 +1965,7 @@ void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
     // in the order of the release under the lock before: the completed requests' actions first
     for (auto& [sid, action] : old_completed_channel_actions) {
         if (action) {
-            action->deref(xsink);
+            qore_poll_step_release(action, xsink);
         }
     }
 
@@ -1945,7 +2015,7 @@ void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
                 }
             }
             action->executeErrorArg(err_str.c_str(), desc_str.c_str(), arg->refSelf(), xsink);
-            action->deref(xsink);
+            qore_poll_step_release(action, xsink);
             failed_streams.push_back(sid_int);
         }
     }
@@ -2034,16 +2104,16 @@ void Http2ClientPollOperationPriv::releaseStreamQueueInfos(std::vector<StreamQue
             if (info.room) {
                 qore_queue_ops(info.queue).removeRoomListener(info.room.get());
             }
-            info.queue->deref(xsink);
+            qore_poll_step_release(info.queue, xsink);
         }
         if (info.queue_obj) {
-            info.queue_obj->deref(xsink);
+            qore_poll_step_release(info.queue_obj, xsink);
         }
         if (info.notifier) {
-            info.notifier->deref(xsink);
+            qore_poll_step_release(info.notifier, xsink);
         }
         if (info.notifier_obj) {
-            info.notifier_obj->deref(xsink);
+            qore_poll_step_release(info.notifier_obj, xsink);
         }
     }
     infos.clear();
@@ -2475,6 +2545,11 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
     if (user_headers) {
         ConstHashIterator hi(user_headers);
         while (hi.next()) {
+            // the caller's credentials for a proxy go only to a proxy, and an HTTP/2 connection is never one with a
+            // proxy: it goes to the server directly or through a tunnel
+            if (q_http_caller_field_not_sent(hi.getKey(), strlen(hi.getKey()), QoreHttpHop::Server)) {
+                continue;
+            }
             if (!qore_ascii_strcasecmp(hi.getKey(), "content-length")) {
                 has_content_length = true;
             }
@@ -3021,7 +3096,7 @@ void Http2ClientPollOperationPriv::syncClientSendProgress(ExceptionSink* xsink) 
     for (auto& rs : ready_sends) {
         rs.sink->recordTransfer(true, rs.bytes, rs.dt, qore_async_action_send_warning_flag(rs.action));
         rs.sink->deref(xsink);
-        rs.action->deref(xsink);
+        qore_poll_step_release(rs.action, xsink);
     }
 }
 
@@ -3106,7 +3181,8 @@ void Http2ClientPollOperationPriv::endIoDispatch(const std::string& sid, int32_t
         }
     }
     const bool connection_failed = end.connection_failed;
-    end.deliver(xsink);
+    // the caller drops the exceptions of the delivery
+    end.deliver(xsink, QorePollStepReleaseErrors::Drop);
     if (connection_failed) {
         wakeFailedStreamListeners({stream_id});
     }
@@ -3507,6 +3583,18 @@ int64_t Http2ClientPollOperationPriv::getStreamLastDataUs(int32_t stream_id) {
     return 0;
 }
 
+HttpClientIdleCheck::Result Http2ClientPollOperationPriv::checkStreamIdle(int32_t stream_id, int64_t since_us,
+        int64_t idle_us) {
+    // read before the time of the last data (see HttpClientIdleCheck::check())
+    int64_t empty_time = idle_check.getEmptyUs();
+    bool open = !isClosed();
+    if (open) {
+        AutoLocker al(stream_lock);
+        open = stream_actions.find(std::to_string(stream_id)) != stream_actions.end();
+    }
+    return idle_check.check(empty_time, std::max(since_us, getStreamLastDataUs(stream_id)), idle_us, open);
+}
+
 /** @endcond */
 
 //! C++ base class for HTTP/2 client poll operations
@@ -3660,7 +3748,21 @@ bool Http2ClientPollOperationBase::goalReached() [flags=RET_VALUE_ONLY] {
     @ref Qore::SocketPollInfo "SocketPollInfo" while @ref Qore::Http2ClientPollOperationBase::isReady() "isReady()"
     returns @ref False must read the error with @ref Qore::Http2ClientPollOperationBase::getError() "getError()"
 
+    When a thread other than the I/O thread of the asynchronous I/O controller calls this method, the I/O thread
+    makes the step of the operation, and the call waits until it has been made.  The call also ends if the step is
+    canceled before that: the operation is aborted, its socket is closed, the I/O thread stops, or the calling
+    thread or its Program is canceled.
+
+    A connection that was open when the process called @ref fork() must be used by only one of the two processes, as
+    they share it.
+
     @return socket poll info for the next poll cycle, or NOTHING if complete or if the operation ended with an error
+
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR the method was called by a poll operation that is implemented in %Qore and is
+    itself continued by the controller, on one of its worker threads; the operation is unchanged; call the method from
+    another thread, or submit the operation to the controller (@ref Qore::AsyncIoController::submit()), which makes its
+    steps
+    @throw SOCKET-CLOSED the socket was closed by another thread, or the I/O thread stopped, before the step was made
 */
 *hash<SocketPollInfo> Http2ClientPollOperationBase::continuePoll() {
     return priv->continuePoll(xsink);
@@ -4418,6 +4520,25 @@ nothing Http2ClientPollOperationBase::installEventStreamState(int stream_id,
 */
 int Http2ClientPollOperationBase::getStreamLastDataUs(int stream_id) [flags=RET_VALUE_ONLY] {
     return priv->getStreamLastDataUs(static_cast<int32_t>(stream_id));
+}
+
+//! Checks if a stream had no data to read for an idle period
+/** Data that has arrived and was not read yet, because the I/O thread of the connection is late, is not idle time: the
+    stream is idle only if the I/O thread has seen the socket without data after the idle period.
+
+    @param stream_id the stream ID
+    @param since_us the monotonic time in microseconds of the last activity known to the caller (same clock as
+    @ref Qore::clock_get_monotonic_us()); a later time of the last data of the stream takes its place
+    @param idle_us the idle period in microseconds
+
+    @return @ref True if the stream is idle, also if it has ended and the period has elapsed; @ref False if the period
+    has not elapsed; @ref nothing if the I/O thread has to read once more to answer: wake the socket with
+    @ref Qore::AsyncIoController::wakeSocket() "AsyncIoController::wakeSocket()" and check again later
+
+    @since %Qore 3.0
+*/
+*bool Http2ClientPollOperationBase::isStreamIdle(int stream_id, int since_us, int idle_us) {
+    return HttpClientIdleCheck::getValue(priv->checkStreamIdle(static_cast<int32_t>(stream_id), since_us, idle_us));
 }
 
 //! Returns the socket object to the subclass that implements the connection

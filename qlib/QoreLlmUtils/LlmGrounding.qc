@@ -48,7 +48,10 @@ public hashdecl CitationValidationResult {
     bool passed;
     #! Source ids cited by the answer and present in the supplied source bundle
     list<string> cited_source_ids;
-    #! Citation-like markers that do not match a supplied source id
+    #! Citation markers that name no supplied source id, as written in the answer
+    /** Each marker is listed once, in order of appearance (for example <tt>[source:policy-9]</tt>); see
+        @ref CitationValidator for the markers that are checked.
+    */
     list<string> invalid_citations;
     #! Required citation ids that were not found
     list<string> missing_citations;
@@ -68,7 +71,7 @@ public hashdecl GroundingVerificationResult {
     list<string> unsupported_claims;
     #! Missing citation ids or citation requirement failures
     list<string> missing_citations;
-    #! Invalid citation markers
+    #! Citation markers that name no supplied source id; see @ref CitationValidationResult::invalid_citations
     list<string> invalid_citations;
     #! Coarse citation coverage score from 0.0 to 1.0
     float citation_coverage = 0.0;
@@ -87,19 +90,45 @@ public hashdecl GroundingVerificationResult {
     syntax.  It accepts a citation when the answer contains a supplied
     \c source_id either directly in square brackets (for example
     <tt>[source-1]</tt>) or in a typed marker (for example <tt>[source:source-1]</tt>,
-    <tt>[doc:source-1]</tt>, or <tt>[artifact:source-1]</tt>).
+    <tt>[doc:source-1]</tt>, <tt>[artifact:source-1]</tt>, or
+    <tt>[tool:source-1]</tt>).
+
+    Marker types and ids are compared exactly, including upper and lower case and white space, and one marker names one
+    id.  An id can contain \c ":" and brackets; a marker of a supplied id is always valid, also if the id itself looks
+    like a typed marker (for example <tt>[doc:y]</tt> for the id \c "doc:y").
+
+    Other markers are reported in @ref CitationValidationResult::invalid_citations "invalid_citations":
+    - a typed marker whose id was not supplied is always reported, also with an empty source list
+    - a bare marker, such as <tt>[policy-9]</tt>, is reported only with the option \c check_bare_citations, as texts
+      also use brackets for other purposes, such as <tt>[sic]</tt>, <tt>[1]</tt> or the text of a link; brackets
+      without text are not reported
+    - a reported marker ends at the first \c "]"; one that is not closed before the end of the text or before the next
+      marker (of a supplied id or with a type; for a bare marker, before any other marker) is not reported
+
+    The reported markers make the validation fail only if citations are required (\c require_citations).
 
     @since QoreLlmUtils 1.0.0
 */
 public class CitationValidator {
+    private {
+        #! Beginnings of typed markers
+        const MarkerTypes = ("source:", "doc:", "artifact:", "tool:");
+    }
+
     #! Validates citations in an answer against a supplied source bundle
     /** @param answer answer text to validate
         @param sources authorized source references
         @param opts optional settings:
-            - \c require_citations (bool, default false)
-            - \c required_source_ids (list<string>)
+            - \c require_citations (bool, default false): the answer must cite at least one supplied source, if there
+              are any, and must have no invalid citations
+            - \c required_source_ids (list<string>): ids that the answer must cite
+            - \c check_bare_citations (bool, default false): also report bare markers such as <tt>[policy-9]</tt>
+              that name no supplied source as invalid citations (since QoreLlmUtils 1.7)
 
-        @return citation validation result
+        @return citation validation result; invalid citations are listed with any options, but \c passed is
+        @ref False for them only with \c require_citations
+
+        @throw INVALID-ENCODING the answer or a source id is not valid in its character encoding
     */
     public static hash<CitationValidationResult> validate(string answer,
             list<hash<LlmSourceRef>> sources, *hash<auto> opts = NOTHING) {
@@ -109,12 +138,10 @@ public class CitationValidator {
             allowed{source.source_id} = True;
         }
 
-        list<string> cited = ();
-        foreach string source_id in (keys allowed) {
-            if (containsCitation(answer, source_id)) {
-                cited += source_id;
-            }
-        }
+        list<string> ids = keys allowed ?? ();
+        hash<string, bool> found;
+        list<string> invalid = scanMarkers(answer, ids, options.check_bare_citations ?? False, \found);
+        list<string> cited = map $1, ids, found{$1};
 
         list<string> required = normalizeStringList(
             options.required_source_ids);
@@ -142,29 +169,111 @@ public class CitationValidator {
         }
 
         return <CitationValidationResult>{
-            "passed": !missing,
+            "passed": !missing && !(require_citations && invalid),
             "cited_source_ids": cited,
-            "invalid_citations": (),
+            "invalid_citations": invalid,
             "missing_citations": missing,
             "citation_coverage": coverage,
         };
     }
 
-    private static bool containsCitation(string answer, string source_id) {
-        if (!source_id.val()) {
-            return False;
-        }
-        foreach string marker in ((
-                "[" + source_id + "]",
-                "[source:" + source_id + "]",
-                "[doc:" + source_id + "]",
-                "[artifact:" + source_id + "]",
-                "[tool:" + source_id + "]")) {
-            if (answer.find(marker) >= 0) {
-                return True;
+    #! Finds the cited ids and returns the markers that name no supplied id
+    /** The text is read once from start to end as single bytes, as an offset in a UTF-8 string is found by counting
+        its characters.
+
+        @param answer the text to scan
+        @param ids the supplied source ids
+        @param check_bare also return bare markers
+        @param cited the ids found are added here as keys
+    */
+    private static list<string> scanMarkers(string answer, list<string> ids, bool check_bare,
+            reference<hash<string, bool>> cited) {
+        # the ids by the text between the brackets of the markers that cite them
+        hash<string, list<string>> known;
+        int type_size = max(map $1.size(), MarkerTypes);
+        int max_size = 0;
+        int max_brackets = 0;
+        foreach string id in (ids) {
+            if (id == "") {
+                continue;
             }
+            foreach string type in (("",) + MarkerTypes) {
+                string body = toBytes(type + id);
+                string key = getKey(body);
+                known{key} = (known{key} ?? ()) + id;
+                max_size = max(max_size, body.size());
+            }
+            max_brackets = max(max_brackets, id.size() - replace(id, "]", "").size());
         }
-        return False;
+
+        string text = toBytes(answer);
+        list<string> invalid = ();
+        hash<string, bool> seen;
+        # the start of the open marker that names no supplied id
+        int start = -1;
+        bool typed = False;
+        # the end of the last marker that cites a supplied id
+        int cited_end = -1;
+
+        int open = text.find("[");
+        int close = text.find("]");
+        while (close >= 0 && (open >= 0 || start >= 0)) {
+            if (open < 0 || close < open) {
+                if (start >= 0) {
+                    string marker = text.substr(start, close - start + 1);
+                    string key = getKey(marker);
+                    bool blank = !typed && trim(marker.substr(1, marker.size() - 2)) == "";
+                    if (!blank && !seen{key}) {
+                        seen{key} = True;
+                        invalid += force_encoding(marker, "UTF-8");
+                    }
+                    start = -1;
+                }
+                close = text.find("]", max(open, close) + 1);
+                continue;
+            }
+
+            int size = close - open - 1;
+            int end = -1;
+            if (size <= max_size) {
+                # an id can contain "]", so that its marker can end at a later one
+                string window = text.substr(open + 1, max_size + 1);
+                for (int i = 0; i <= max_brackets && size >= 0; ++i) {
+                    *list<string> found = known{getKey(window.substr(0, size))};
+                    if (found) {
+                        map cited{$1} = True, found;
+                        end = open + 1 + size;
+                    }
+                    size = window.find("]", size + 1);
+                }
+            }
+
+            if (end >= 0) {
+                cited_end = max(cited_end, end);
+                start = -1;
+            } else if (open > cited_end) {
+                string head = text.substr(open + 1, type_size);
+                if (inlist(head.substr(0, head.find(":") + 1), MarkerTypes)) {
+                    start = open;
+                    typed = True;
+                } else if (check_bare && (start < 0 || !typed)) {
+                    start = open;
+                    typed = False;
+                }
+            }
+            open = text.find("[", open + 1);
+        }
+        return invalid;
+    }
+
+    #! Returns the UTF-8 bytes of a text as a string with one character for each byte
+    private static string toBytes(string text) {
+        return force_encoding(convert_encoding(text, "UTF-8"), "ISO-8859-1");
+    }
+
+    #! Returns a hash key for bytes that can include a NUL
+    private static string getKey(string bytes) {
+        return make_base64_string(bytes);
     }
 
     private static list<string> normalizeStringList(auto value) {
@@ -207,7 +316,9 @@ public class GroundedAnswerVerifier {
     /** @param backend LLM backend used for grounding verification
         @param options optional defaults; recognized keys are
             \c min_grounding_score, \c min_citation_coverage,
-            \c require_sources, and \c require_citations
+            \c require_sources, \c require_citations,
+            \c required_source_ids, and \c check_bare_citations; the last
+            three are described in @ref CitationValidator::validate()
     */
     constructor(LlmBackend backend, *hash<auto> options = NOTHING) {
         self.backend = backend;
@@ -279,7 +390,13 @@ public class GroundedAnswerVerifier {
     }
 
     #! Verifies an answer against authorized source snippets
-    /** @param answer answer text to verify
+    /** The citations are checked with @ref CitationValidator::validate(), also if there are no sources.  Markers that
+        name no supplied source are always listed in \c invalid_citations, but the answer fails for them only with
+        \c require_citations, so that an answer for which no citations were requested is not refused for a text such
+        as <tt>[tool:x]</tt>.  With \c check_bare_citations (default: @ref False), bare markers such as
+        <tt>[policy-9]</tt> are checked, too.  Without sources, \c required_source_ids is not checked.
+
+        @param answer answer text to verify
         @param sources authorized source bundle
         @param opts optional per-call settings overriding constructor options
 
@@ -287,6 +404,7 @@ public class GroundedAnswerVerifier {
 
         @throw LLM-GROUNDING-VERIFIER-ERROR if the LLM response cannot be
             parsed or validated
+        @throw INVALID-ENCODING the answer or a source id is not valid in its character encoding
     */
     hash<GroundingVerificationResult> verify(string answer,
             list<hash<LlmSourceRef>> sources, *hash<auto> opts = NOTHING) {
@@ -302,15 +420,16 @@ public class GroundedAnswerVerifier {
         float min_citation_coverage = clampScore(
             effective.min_citation_coverage ?? 0.0);
 
-        if (!sources) {
-            return makeNoSourcesResult(require_sources);
-        }
-
         hash<CitationValidationResult> citation =
             CitationValidator::validate(answer, sources, {
                 "require_citations": require_citations,
                 "required_source_ids": effective.required_source_ids,
+                "check_bare_citations": effective.check_bare_citations,
             });
+
+        if (!sources) {
+            return makeNoSourcesResult(require_sources, require_citations, citation.invalid_citations);
+        }
 
         hash<auto> request = {
             "answer": answer,
@@ -391,22 +510,24 @@ public class GroundedAnswerVerifier {
     }
 
     private static hash<GroundingVerificationResult> makeNoSourcesResult(
-            bool require_sources) {
+            bool require_sources, bool require_citations, list<string> invalid_citations) {
+        bool pass = !require_sources && !(require_citations && invalid_citations);
         list<string> unsupported = require_sources
             ? ("no authorized sources were supplied",) : ();
         return <GroundingVerificationResult>{
-            "passed": !require_sources,
+            "passed": pass,
             "grounding_score": require_sources ? 0.0 : 1.0,
             "supported_claims": (),
             "unsupported_claims": unsupported,
             "missing_citations": require_sources
                 ? ("source-required",) : (),
-            "invalid_citations": (),
+            "invalid_citations": invalid_citations,
             "citation_coverage": require_sources ? 0.0 : 1.0,
-            "requires_regeneration": require_sources,
+            "requires_regeneration": !pass,
             "reason": require_sources
                 ? "authorized sources are required but none were supplied"
-                : "no sources supplied and source-required mode is disabled",
+                : (pass ? "no sources supplied and source-required mode is disabled"
+                    : "the answer cites sources that were not supplied"),
         };
     }
 
@@ -426,7 +547,7 @@ public class GroundedAnswerVerifier {
             && citation_coverage >= min_citation_coverage
             && !unsupported
             && !missing
-            && !citation.invalid_citations;
+            && citation.passed;
 
         return <GroundingVerificationResult>{
             "passed": pass,

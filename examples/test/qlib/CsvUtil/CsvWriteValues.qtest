@@ -1,0 +1,325 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The CSV writers write every value so that it is read back as the same value, or refuse it (qore#10419): numbers with
+# all the digits that they need, missing values and SQL NULL, boolean values, and lists whose elements have one type
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires CsvUtil
+
+%exec-class CsvWriteValuesTest
+
+public class CsvWriteValuesTest inherits QUnit::Test {
+    private {
+        #! floats and their texts
+        const FloatTexts = {
+            "0.0": 0.0,
+            "-0.0": -0.0,
+            "1.0": 1.0,
+            "0.1": 0.1,
+            "-19.99": -19.99,
+            "1234567890.12": 1234567890.12,
+            "99999999.99": 99999999.99,
+            "-999999999999.99": -999999999999.99,
+            "0.30000000000000004": 0.1 + 0.2,
+            "1234567890.0": 1234567890.0,
+            "100000000000000.0": 1e14,
+            "123456789012345.0": 123456789012345.0,
+            "999999999999999.9": 999999999999999.9,
+            "1e+15": 1e15,
+            "1e+300": 1e300,
+            "0.0001": 0.0001,
+            "0.00001234": 0.00001234,
+            "-0.0000012345678901234": -0.0000012345678901234,
+            "0.000000000000001": 1e-15,
+            "1e-16": 1e-16,
+            "1.7976931348623157e+308": 1.7976931348623157e308,
+            "2.2250738585072014e-308": 2.2250738585072014e-308,
+        };
+
+        #! texts of numbers, which are written as they are here
+        const NumberTexts = (
+            "0", "-7", "0.1", "1234567890.12", "1.00000000000001", "100.0000000000000000001",
+            "-0.99999999999999999999", "0.10000000000000000000000000000000000001", "1.999999999999999999999999999999",
+            "123456789012345678901234567890.123456789", "1000000000000000000000000001", "0.00000000000000000001",
+            "9.99999999999999999999999999999999999999999999", "-0.0000000000000000999999999999999999",
+        );
+    }
+
+    constructor() : Test("CsvWriteValuesTest", "1.0") {
+        addTestCase("floats", \floatTest());
+        addTestCase("random amounts", \randomTest());
+        addTestCase("numbers", \numberTest());
+        addTestCase("calculated numbers", \calculatedNumberTest());
+        addTestCase("infinite and undefined numbers", \notFiniteTest());
+        addTestCase("boolean values", \boolTest());
+        addTestCase("missing values", \missingTest());
+        addTestCase("values that are not of the type of an optional field", \optionalTest());
+        addTestCase("values that cannot be converted to a number", \notNumericTest());
+        addTestCase("lists of one type", \typedListTest());
+        addTestCase("the last field of a line", \lastFieldTest());
+        set_return_value(main());
+    }
+
+    #! Returns the line that the writer writes for a record with the given value for "v"
+    private static string write(auto field, auto v, *hash<auto> opts) {
+        CsvStringWriter w({"fields": {"a": "int", "v": field, "z": "int"}, "write_headers": False} + opts);
+        w.writeLine({"a": 1, "v": v, "z": 2});
+        return w.getContent();
+    }
+
+    #! Returns the line that the writer writes for a value without field types
+    private static string writeUntyped(auto v, *hash<auto> opts) {
+        CsvStringWriter w({"write_headers": False} + opts);
+        w.writeLine((v, "x"));
+        return w.getContent();
+    }
+
+    #! Checks that a value is written as the given text and read back as the same value
+    private check(string text, auto v, string type) {
+        foreach string t in ((type, "*" + type)) {
+            assertEq("1," + text + ",2\n", write(t, v), t + " " + text);
+            CsvDataIterator i("1," + text + ",2\n", {"fields": {"a": "int", "v": t, "z": "int"}});
+            assertTrue(i.next());
+            assertEq(v, i.getValue().v, t + " " + text + " read");
+        }
+        assertEq(text + ",x\n", writeUntyped(v), text + " without field types");
+        assertEq("1," + text + ",2\n", write("*string", v), text + " in a *string field");
+    }
+
+    private floatTest() {
+        map check($1.key, $1.value, "float"), FloatTexts.pairIterator();
+        # the data provider
+        StringOutputStream out();
+        CsvWriteDataProvider prov({"stream": out, "write_headers": False, "fields": {"v": "*float"}});
+        prov.createRecord({"v": 99999999.99});
+        prov.finishCreate();
+        assertEq("99999999.99\n", out.getData());
+        # quoted fields, and a given format
+        assertEq("\"1\",\"99999999.99\",\"2\"\n", write("float", 99999999.99, {"optimal_quotes": False}));
+        assertEq("1,\"99999999.99\",2\n", write("float", 99999999.99, {"quote_types": ("float",)}));
+        assertEq("1.00,99999999.99,2.00\n", write("float", 99999999.99, {"number_format": "?.2"}));
+        assertEq("1,99999999.990,2\n", write({"type": "float", "format": "?.3"}, 99999999.99));
+    }
+
+    private randomTest() {
+        for (int i = 0; i < 2000; ++i) {
+            # an amount with at most 15 digits is written with these digits
+            int cents = rand() % 1000000 * 1000000000 + rand() % 1000000000;
+            string text = sprintf("%d.%02d", cents / 100, cents % 100);
+            text =~ s/0$//;
+            float f = float(text);
+            string line = writeUntyped(f);
+            if (line != text + ",x\n") {
+                assertEq(text + ",x\n", line);
+            }
+            # any value is read back as it is
+            f = float(rand()) / float(rand() + 1) * pow(10, rand() % 40 - 20);
+            CsvDataIterator it(write("float", f), {"fields": {"a": "int", "v": "float", "z": "int"}});
+            it.next();
+            if (it.getValue().v != f) {
+                assertEq(f, it.getValue().v, sprintf("%.17g", f));
+            }
+            # and a number with runs of zeros and nines of any length
+            text = sprintf("%d.%s%d%s%d", rand(), strmul("0", rand() % 25), rand() % 9 + 1, strmul("9", rand() % 25),
+                rand() % 8 + 1);
+            line = writeUntyped(number(text));
+            if (line != text + ",x\n") {
+                assertEq(text + ",x\n", line);
+            }
+        }
+        assertTrue(True, "random values");
+    }
+
+    private numberTest() {
+        map check($1, number($1), "number"), NumberTexts;
+        assertEq("1.00,1.00,2.00\n", write("number", 1.00000000000001n, {"number_format": "?.2"}));
+    }
+
+    private calculatedNumberTest() {
+        # the rounding errors of a calculation are left out
+        assertEq("0.3,x\n", writeUntyped(0.1n + 0.2n));
+        assertEq("59.97,x\n", writeUntyped(19.99n * 3n));
+        assertEq("2.00000000000001,x\n", writeUntyped(1.00000000000001n + 1n));
+        assertEq("100.2000000000000000001,x\n", writeUntyped(100.0000000000000000001n + 0.2n));
+        assertEq("-100.2000000000000000001,x\n", writeUntyped(-100.0000000000000000001n - 0.2n));
+        # digits that are no run of zeros or nines
+        string row = writeUntyped(1n / 3n);
+        assertEq("0.333333333333333333333333333333333333,x\n", row);
+        string text = row =~ x/^([^,]*),x\n$/[0];
+        assertTrue(abs(number(text) - 1n / 3n) < 1e-35n, text);
+    }
+
+    private notFiniteTest() {
+        foreach auto v in ((@inf@, -@inf@, @nan@, @inf@n, @nan@n)) {
+            foreach string type in ("float", "*float", "number", "*number", "string", "*string") {
+                assertThrows("CSVSTRINGWRITER-ERROR", "\"v\"", \write(), (type, v), sprintf("%s %y", type, v));
+                assertThrows("CSVSTRINGWRITER-ERROR", "\"v\"", \write(), (type, v, {"number_format": "?.2"}));
+            }
+            assertThrows("CSVSTRINGWRITER-ERROR", "infinite or undefined", \writeUntyped(), v);
+        }
+    }
+
+    private boolTest() {
+        foreach string type in ("bool", "*bool") {
+            foreach auto v in ((True, 1)) {
+                assertEq("1,true,2\n", write(type, v), sprintf("%s %y", type, v));
+            }
+            foreach auto v in ((False, 0)) {
+                assertEq("1,false,2\n", write(type, v), sprintf("%s %y", type, v));
+            }
+            foreach auto v in ((2, -1, 0.0, 1.0, 1.5, 0n, 1n, 2026-01-02, "true", "0", {"a": 1}, (1, 2))) {
+                assertThrows("CSVSTRINGWRITER-ERROR", "does not contain a boolean", \write(), (type, v),
+                    sprintf("%s %y", type, v));
+            }
+            # a number format is not for the text that 1 and 0 are written as
+            foreach string format in (".,", ".,2", "?.2") {
+                foreach auto v in ((1, 0, True, False)) {
+                    CsvStringWriter w({"fields": {"v": type}, "number_format": format, "write_headers": False});
+                    w.writeLine({"v": v});
+                    assertEq(v ? "true\n" : "false\n", w.getContent(), sprintf("%s %y %y", type, v, format));
+                }
+            }
+            # a boolean field takes no format or mask of its own
+            foreach string attr in ("format", "mask") {
+                assertThrows("CSVSTRINGWRITER-ERROR", "\"" + attr + "\" attribute was also given", \write(),
+                    ({"type": type, attr: ".,"}, 1), type + " " + attr);
+            }
+        }
+        CsvStringWriter w({"fields": {"a": {"type": "bool"}, "b": {"type": "*bool"}, "n": {"type": "int"}},
+            "number_format": ".,", "write_headers": False});
+        w.writeLine({"a": 1, "b": 0, "n": 12345});
+        assertEq("true,false,12.345\n", w.getContent());
+    }
+
+    private missingTest() {
+        foreach auto v in ((NOTHING, NULL)) {
+            string label = sprintf("%y", v);
+            foreach string type in ("int", "float", "number", "string") {
+                assertEq("1,,2\n", write(type, v), type + " " + label);
+                assertEq("1,,2\n", write("*" + type, v), "*" + type + " " + label);
+            }
+            foreach string type in ("bool", "date") {
+                assertThrows("CSVSTRINGWRITER-ERROR", "\"v\"", \write(), (type, v), type + " " + label);
+                assertEq("1,,2\n", write("*" + type, v), "*" + type + " " + label);
+            }
+            # without field types, quoted or not
+            assertEq(",x\n", writeUntyped(v), label);
+            assertEq("\"\",x\n", writeUntyped(v, {"quote_null": True}), label);
+            assertEq(",x\n", writeUntyped(v, {"quote_null": False}), label);
+            assertEq("\"\",\"x\"\n", writeUntyped(v, {"optimal_quotes": False}), label);
+        }
+        # the text "null" is a text
+        assertEq("null,x\n", writeUntyped("null"));
+    }
+
+    private optionalTest() {
+        foreach hash<auto> i in ({
+            "int": (1.5, 1.5n, "x"),
+            "date": (0, 1, 1.5, 1n, True, "x"),
+        }.pairIterator()) {
+            foreach string type in ((i.key, "*" + i.key)) {
+                foreach auto v in (i.value) {
+                    assertThrows("CSVSTRINGWRITER-ERROR", "does not contain a", \write(), (type, v),
+                        sprintf("%s %y", type, v));
+                }
+            }
+            assertEq("1,,2\n", write("*" + i.key, ""));
+        }
+        assertEq("1,5,2\n", write("*int", 5));
+        assertEq("1,5,2\n", write("*int", "5"));
+    }
+
+    private notNumericTest() {
+        foreach hash<auto> i in ({"int": "an integer", "float": "a float", "number": "a number"}.pairIterator()) {
+            foreach string type in ((i.key, "*" + i.key)) {
+                foreach auto v in (({}, {"a": 1}, (), (1, 2), binary(), <01>, new Mutex())) {
+                    assertThrows("CSVSTRINGWRITER-ERROR", "^Line \\(1\\), Column \\(1\\) \"v\": does not contain "
+                        + i.value + " value: ", \write(), (type, v), sprintf("%s %s", type, v.type()));
+                }
+                assertThrows("CSVSTRINGWRITER-ERROR", "does not contain", \write(),
+                    (type, {}, {"number_format": ".,2"}), type);
+            }
+        }
+        # dates
+        foreach hash<auto> i in ({"int": "an integer", "float": "a float", "number": "a number"}.pairIterator()) {
+            foreach string type in ((i.key, "*" + i.key)) {
+                foreach *hash<auto> opts in ((NOTHING, {"number_format": ".,2"}, {"date_format": "YYYY"})) {
+                    foreach date d in ((2026-12-29Z, 5D)) {
+                        assertThrows("CSVSTRINGWRITER-ERROR", "^Line \\(1\\), Column \\(1\\) \"v\": does not contain "
+                            + i.value + " value: ", \write(), (type, d, opts), sprintf("%s %y %y", type, d, opts));
+                    }
+                }
+            }
+        }
+        # other fields take them as before
+        assertEq("1,[],2\n", write("string", ()));
+        assertEq("1,2026,2\n", write("string", 2026-12-29Z, {"date_format": "YYYY"}));
+        assertEq("1,2026,2\n", write("date", 2026-12-29Z, {"date_format": "YYYY"}));
+    }
+
+    private typedListTest() {
+        # a list literal with values of one type is declared with it
+        assertEq("1.5,99999999.99\n", writeList((1.5, 99999999.99)));
+        assertEq("1.50,2.50\n", writeList((1.5, 2.5), {"number_format": "?.2"}));
+        assertEq("1.00000000000001,2\n", writeList((1.00000000000001n, 2n)));
+        assertEq("02/01/2026 00:00:00,03/01/2026 00:00:00\n", writeList((2026-01-02, 2026-01-03)));
+        assertEq("true,false\n", writeList((True, False), {"fields": {"a": "bool", "b": "bool"}}));
+        assertEq(",\n", writeList((NULL, NULL)));
+        # the list of the caller is not changed
+        list<float> l = (1.5, 2.5);
+        writeList(l, {"number_format": "?.2"});
+        assertEq((1.5, 2.5), l);
+    }
+
+    private static string writeList(list<auto> l, *hash<auto> opts) {
+        CsvStringWriter w({"write_headers": False} + opts);
+        w.writeLine(l);
+        return w.getContent();
+    }
+
+    private lastFieldTest() {
+        hash<auto> opts = {"fields": {"a": "int", "b": "string", "c": "string"}};
+        hash<string, hash<auto>> lines = {
+            "1,2,\n": {"a": 1, "b": "2", "c": ""},
+            "1,2,": {"a": 1, "b": "2", "c": ""},
+            "1,,\n": {"a": 1, "b": "", "c": ""},
+            "1,,3\n": {"a": 1, "b": "", "c": "3"},
+            "1,2,\"\"\n": {"a": 1, "b": "2", "c": ""},
+            "1,\"2\n\",\n": {"a": 1, "b": "2\n", "c": ""},
+            # the line ends before the field
+            "1,2\n": {"a": 1, "b": "2", "c": NOTHING},
+            "1,\n": {"a": 1, "b": "", "c": NOTHING},
+            "1\n": {"a": 1, "b": NOTHING, "c": NOTHING},
+            "1,\"2,\"\n": {"a": 1, "b": "2,", "c": NOTHING},
+        };
+        foreach hash<auto> i in (lines.pairIterator()) {
+            CsvDataIterator it(i.key, opts);
+            assertTrue(it.next());
+            assertEq(i.value, it.getValue(), sprintf("%y", i.key));
+            it = new CsvDataIterator(replace(i.key, ",", ";;"), opts + {"separator": ";;"});
+            assertTrue(it.next());
+            hash<auto> expected = i.value;
+            if (exists expected.b) {
+                expected.b = replace(expected.b, ",", ";;");
+            }
+            assertEq(expected, it.getValue(), sprintf("%y with ;;", i.key));
+        }
+        # an optional field has no value
+        CsvDataIterator it("1,2,\n", {"fields": {"a": "int", "b": "string", "c": "*string"}});
+        assertTrue(it.next());
+        assertEq({"a": 1, "b": "2", "c": NOTHING}, it.getValue());
+        # numbers that are not whole are not reported as out of range
+        foreach string text in ("1.00000000000000000000000001", "12345678901234567895e-1") {
+            CsvDataIterator i(text + "\n", {"fields": {"a": "int"}});
+            assertTrue(i.next());
+            assertThrows("FIELD-VALUE-ERROR", "invalid int value", \i.getValue(), NOTHING, text);
+        }
+    }
+}

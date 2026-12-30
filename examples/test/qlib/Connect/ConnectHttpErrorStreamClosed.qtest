@@ -45,7 +45,7 @@ class ConnectHttpErrorStreamClosedTest inherits QUnit::Test {
     constructor() : Test("ConnectHttpErrorStreamClosedTest", "1.0", \ARGV) {
         addTestCase("HTTPCLIENT-STREAM-CLOSED during error body drain preserves HTTP error", \streamClosedTest());
         addTestCase("other exceptions during error body drain propagate unchanged", \otherExceptionTest());
-        addTestCase("a body that cannot be a Connect error is not read", \otherBodyTest());
+        addTestCase("a non-JSON error body is not read", \otherBodyTest());
         set_return_value(main());
     }
 

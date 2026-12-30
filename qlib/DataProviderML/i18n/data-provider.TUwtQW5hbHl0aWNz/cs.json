@@ -3979,6 +3979,18 @@
           "source": "The number of highest-scoring records to emit after re-ranking. Records below this threshold are dropped.",
           "message": "Počet záznamů s nejvyšším skóre, které se mají po přerankování odeslat. Záznamy pod tímto prahem jsou zahozeny."
         },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.display_name": {
+          "source": "Max records",
+          "message": "Maximální počet záznamů"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.short_desc": {
+          "source": "Maximum number of records to rank together",
+          "message": "Maximální počet záznamů hodnocených společně"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.desc": {
+          "source": "The maximum number of records that are kept and ranked together. A record that exceeds it raises an error; the records before it stay kept until the next flush. The rows of a block count as well. The value must be at least 1 and not less than `top_k`. The default is 10,000, or `top_k` if that is larger.",
+          "message": "Maximální počet záznamů, které se uchovávají a hodnotí společně. Záznam, který jej překročí, vyvolá chybu; předchozí záznamy zůstanou uchovány do dalšího vyprázdnění. Počítají se i řádky bloku. Hodnota musí být alespoň 1 a nesmí být menší než `top_k`. Výchozí hodnota je 10 000, nebo `top_k`, pokud je větší."
+        },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfdXJs.display_name": {
           "source": "Reranker URL",
           "message": "URL rerankeru"
@@ -4580,8 +4592,8 @@
           "message": "Automaticky čte text z PDF, obrázků a naskenovaných dokumentů"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.desc": {
-          "source": "Extracts text from any document format your users might upload — PDF files, photos of documents, scanned images, screenshots, and more.\n\nThe processor automatically detects the file type and applies the best extraction strategy:\n- **PDFs**: extracts the digital text layer (fast); scanned pages are automatically rasterized and OCR'd\n- **Images** (PNG, JPEG, TIFF, BMP, GIF, WebP): runs OCR directly\n- **SVG files**: renders to image first, then OCR\n\nEach record is enriched with:\n- `document_text` — the full extracted text\n- `document_format` — detected format (e.g., `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — number of pages\n- `document_ocr_pages` — how many pages required OCR\n- `document_confidence` — mean page score (digital text 1.0, OCR uses its recognition score, blank or incompletely read PDF pages 0.0)\n- `document_page_results` — text, status, confidence, and any diagnostic per page\n- `document_review_pages` — zero-based indexes of partial or unreadable pages\n\n**Optional modules:** `pdf` (for PDFs), `imagemagick` (for WebP, HEIC, and 100+ other formats), `cairo` (for SVGs).",
-          "message": "Extrahuje text z libovolného formátu dokumentu, který vaši uživatelé mohou nahrát – soubory PDF, fotografie dokumentů, naskenované obrázky, snímky obrazovky a další.\n\nProcesor automaticky detekuje typ souboru a použije nejlepší strategii extrakce:\n- **PDF**: extrahuje digitální textovou vrstvu (rychlé); naskenované stránky jsou automaticky rastrovány a zpracovány pomocí OCR\n- **Obrázky** (PNG, JPEG, TIFF, BMP, GIF, WebP): spouští OCR přímo\n- **Soubory SVG**: nejprve vykreslí do obrázku, poté OCR\n\nKaždý záznam je obohacen o:\n- `document_text` — úplný extrahovaný text\n- `document_format` — detekovaný formát (např. `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — počet stránek\n- `document_ocr_pages` — kolik stránek vyžadovalo OCR\n- `document_confidence` — průměrné skóre stránek (digitální text 1,0, OCR podle spolehlivosti rozpoznání, prázdné nebo neúplně přečtené stránky PDF 0,0)\n- `document_page_results` — text, stav, spolehlivost a případná diagnostika pro každou stránku\n- `document_review_pages` — indexy částečně přečtených nebo nečitelných stránek, číslované od nuly\n\n**Volitelné moduly:** `pdf` (pro PDF), `imagemagick` (pro WebP, HEIC a více než 100 dalších formátů), `cairo` (pro SVG)."
+          "source": "Extracts text from any document format your users might upload — PDF files, photos of documents, scanned images, screenshots, and more.\n\nThe processor automatically detects the file type and applies the best extraction strategy:\n- **PDFs**: extracts the digital text layer (fast); scanned pages are automatically rasterized and OCR'd\n- **Images** (PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, ICO): runs OCR directly\n\nEach record is enriched with:\n- `document_text` — the full extracted text\n- `document_format` — detected format (e.g., `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — number of pages\n- `document_ocr_pages` — how many pages required OCR\n- `document_confidence` — mean page score (digital text 1.0, OCR uses its recognition score, blank or incompletely read PDF pages 0.0)\n- `document_page_results` — text, status, confidence, and any diagnostic per page\n- `document_review_pages` — zero-based indexes of partial or unreadable pages\n\n**Optional modules:** `pdf` (for PDFs), `imagemagick` (for WebP, HEIC, AVIF, and ICO).",
+          "message": "Extrahuje text z libovolného formátu dokumentu, který vaši uživatelé mohou nahrát – soubory PDF, fotografie dokumentů, naskenované obrázky, snímky obrazovky a další.\n\nProcesor automaticky detekuje typ souboru a použije nejlepší strategii extrakce:\n- **PDF**: extrahuje digitální textovou vrstvu (rychlé); naskenované stránky jsou automaticky rastrovány a zpracovány pomocí OCR\n- **Obrázky** (PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, ICO): spouští OCR přímo\n\nKaždý záznam je obohacen o:\n- `document_text` — úplný extrahovaný text\n- `document_format` — detekovaný formát (např. `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — počet stránek\n- `document_ocr_pages` — kolik stránek vyžadovalo OCR\n- `document_confidence` — průměrné skóre stránek (digitální text 1,0, OCR podle spolehlivosti rozpoznání, prázdné nebo neúplně přečtené stránky PDF 0,0)\n- `document_page_results` — text, stav, spolehlivost a případná diagnostika pro každou stránku\n- `document_review_pages` — indexy částečně přečtených nebo nečitelných stránek, číslované od nuly\n\n**Volitelné moduly:** `pdf` (pro PDF), `imagemagick` (pro WebP, HEIC, AVIF a ICO)."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.display_name": {
           "source": "Document field",
@@ -4592,8 +4604,8 @@
           "message": "Které pole obsahuje binární data dokumentu"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.desc": {
-          "source": "The name of the field in each record containing the document as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, SVG, and any other format supported by ImageMagick.",
-          "message": "Název pole v každém záznamu obsahující dokument jako binární data. Podporované formáty: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, SVG a jakýkoli jiný formát podporovaný ImageMagick."
+          "source": "The name of the field in each record containing the document as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, and ICO.",
+          "message": "Název pole v každém záznamu obsahující dokument jako binární data. Podporované formáty: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF a ICO."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWltZV90eXBlX2ZpZWxk.display_name": {
           "source": "MIME type field",
@@ -4666,6 +4678,18 @@
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.c2Nhbm5lZF90aHJlc2hvbGQ.desc": {
           "source": "If a PDF page has fewer than this many characters of extractable text, it is treated as scanned and OCR is applied. Default: `50`.",
           "message": "Pokud má stránka PDF méně extrahovatelných znaků než tento počet, považuje se za naskenovanou a použije se OCR. Výchozí: `50`."
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.display_name": {
+          "source": "Page limit",
+          "message": "Limit stránek"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.short_desc": {
+          "source": "The most pages that a document can have",
+          "message": "Nejvyšší počet stránek, který může dokument mít"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.desc": {
+          "source": "A PDF or TIFF document with more pages is refused with an error before any page is read. From 1 to 65,535. Default: `1000`.",
+          "message": "Dokument PDF nebo TIFF s více stránkami je odmítnut s chybou dříve, než se načte jakákoli stránka. Od 1 do 65 535. Výchozí: `1000`."
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.display_name": {
           "source": "Analyze images with vision AI",

@@ -2876,8 +2876,32 @@
           "message": "在建立新包裹時觸發"
         },
         "app.U2hpcHBv.action.bmV3LXBhcmNlbA.desc": {
-          "source": "Fires when a new parcel is detected in Shippo via polling. Provides parcel details including dimensions and weight.",
-          "message": "透過輪詢在 Shippo 中偵測到新包裹時觸發。提供包裹詳細資訊，包含尺寸與重量。"
+          "source": "Fires when a new parcel is detected in Shippo via polling. Provides parcel details including dimensions and weight. At most 10,000 parcels can be watched.",
+          "message": "透過輪詢在 Shippo 中偵測到新包裹時觸發。提供包裹詳細資訊，包含尺寸與重量。最多可監看 10,000 個包裹。"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "僅偵測在此日期或之後建立的記錄"
+        },
+        "app.U2hpcHBv.action.bmV3LXBhcmNlbA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "僅偵測在此日期/時間或之後建立的記錄"
         },
         "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.display_name": {
           "source": "New shipment",
@@ -2891,6 +2915,30 @@
           "source": "Fires when a new shipment is detected in Shippo via polling. Provides shipment details including addresses, parcels, and available rates.",
           "message": "透過輪詢在 Shippo 中偵測到新運送時觸發。提供運送詳細資訊，包含地址、包裹與可用費率。"
         },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "僅偵測在此日期或之後建立的記錄"
+        },
+        "app.U2hpcHBv.action.bmV3LXNoaXBtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "僅偵測在此日期/時間或之後建立的記錄"
+        },
         "app.U2hpcHBv.action.bmV3LWxhYmVs.display_name": {
           "source": "New shipping label",
           "message": "新增貨運標籤"
@@ -2903,6 +2951,30 @@
           "source": "Fires when a new shipping label (transaction) is detected in Shippo via polling. Provides label details including tracking number and label URL.",
           "message": "透過輪詢在 Shippo 中偵測到新貨運標籤 (交易) 時觸發。提供標籤詳細資訊，包含追蹤號碼與標籤 URL。"
         },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "僅偵測在此日期或之後建立的記錄"
+        },
+        "app.U2hpcHBv.action.bmV3LWxhYmVs.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "僅偵測在此日期/時間或之後建立的記錄"
+        },
         "app.U2hpcHBv.action.bmV3LW9yZGVy.display_name": {
           "source": "New order",
           "message": "新訂單"
@@ -2912,8 +2984,32 @@
           "message": "當建立新訂單時觸發"
         },
         "app.U2hpcHBv.action.bmV3LW9yZGVy.desc": {
-          "source": "Fires when a new order is detected in Shippo via polling. Provides order details including shipping address, line items, and order status.",
-          "message": "透過輪詢在 Shippo 中偵測到新訂單時觸發。提供訂單詳細資訊，包含收件地址、品項與訂單狀態。"
+          "source": "Fires when a new order is detected in Shippo via polling. Provides order details including shipping address, line items, and order status. Orders are found by the time when they were placed; an order that is added later with an earlier time is not reported.",
+          "message": "透過輪詢在 Shippo 中偵測到新訂單時觸發。提供訂單詳細資訊，包含收件地址、品項與訂單狀態。訂單依下單時間尋找；之後以較早時間新增的訂單不會回報。"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "僅偵測在此日期或之後建立的記錄"
+        },
+        "app.U2hpcHBv.action.bmV3LW9yZGVy.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "僅偵測在此日期/時間或之後建立的記錄"
         }
       }
     }

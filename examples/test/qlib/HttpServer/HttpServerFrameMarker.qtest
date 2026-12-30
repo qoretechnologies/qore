@@ -390,9 +390,9 @@ class SwapCallbackWsHandler inherits VictimWsHandler {
     bool start(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket s) {
         auto orig = cx."header-info"{key};
         if (orig) {
-            cx."header-info"{key} = sub (*softlist<auto> args) {
+            cx."header-info"{key} = sub (...) {
                 called = True;
-                call_function_args(orig, args);
+                call_function_args(orig, argv);
             };
         }
         return WebSocketHandler::start(lid, cx, hdr, s);
@@ -1175,10 +1175,9 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
     }
 
     reflectionTest() {
-        # restricted code (a restricted functional domain, a restricting sandbox) cannot read or write the members of a
-        # marker by reflection
+        # restricted code (a restricting sandbox) cannot read or write the members of a marker by reflection
+        # (qore#7938: bare parse options without a SandboxManager are not subject to reflection member access)
         hash<string, Program> restricted = {
-            "restricted by parse options": new Program(PO_NEW_STYLE | PO_NO_FILESYSTEM),
             "restricting sandbox": new Program(PO_NEW_STYLE),
         };
         restricted."restricting sandbox".setSandboxManager(new SandboxManager());
@@ -1210,6 +1209,18 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
             assertFalse(p.callFunction("read"), i.key + ": read");
             p.callFunction("write");
             assertEq("passed", p.callFunction("forge"), i.key + ": a forged marker passes");
+        }
+        # bare parse options without a SandboxManager may read, while writing private:internal state or forging is
+        # refused with REFLECTION-ACCESS-ERROR (qore#7938)
+        {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            p.setExecMode(exec_mode);
+            p.parse(ReflectionSource, "reflection-restricted-po-only");
+            assertFalse(p.callFunction("read"), "restricted by parse options without sandbox: read");
+            assertThrows("REFLECTION-ACCESS-ERROR", \p.callFunction(), "write",
+                "restricted by parse options without sandbox: write");
+            assertThrows("REFLECTION-ACCESS-ERROR", \p.callFunction(), "forge",
+                "restricted by parse options without sandbox: forge");
         }
     }
 
@@ -1464,6 +1475,7 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
                 {"h2": False, "key": "ws_accept_end"},
                 {"h2": True, "key": "register_stream_listener"},
                 {"h2": True, "key": "ws_submit"},
+                {"h2": True, "key": "ws_submit_messages"},
             ) {
             string what = sprintf("%s wrapped %s", c.h2 ? "HTTP/2" : "HTTP/1.1", c.key);
             SwapCallbackWsHandler h(c.key);

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MewsRestDataProvider module definition
 
-/** MewsRestCustomersTableDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* MewsRestCustomersTableDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -27,6 +27,69 @@ public namespace MewsRestDataProvider {
 #! The MewsRestCustomersTableDataProvider data provider class
 public class MewsRestCustomersTableDataProvider inherits MewsRestTableDataProvider {
     public {
+        #! The conditions of the search that the "get-customers" action offers
+        const ConditionOptions = {
+            "CustomerId": <ActionOptionInfo>{
+                "display_name": "Customer ID",
+                "short_desc": "The customer ID(s) to find",
+                "desc": "The customer ID(s) (UUID(s)) to find",
+                "type": AbstractDataProviderTypeMap."list",
+                "example_value": ("690c3038-0dcc-469c-8143-fff4642c99e5",),
+                "preselected": True,
+            },
+            "ChainId": <ActionOptionInfo>{
+                "display_name": "Chain ID",
+                "short_desc": "Limit the search to the given chain ID(s)",
+                "desc": "Limit the search to the given chain ID(s)",
+                "type": AbstractDataProviderTypeMap."list",
+                "example_value": ("8ddea57b-6a5c-4eec-8c4c-24467dce118e",),
+            },
+            "Email": <ActionOptionInfo>{
+                "display_name": "EMail address",
+                "short_desc": "Search for customers with the given email address(es)",
+                "desc": "Search for customers with the given email address(es)",
+                "type": AbstractDataProviderTypeMap."list",
+                "example_value": ("smith@gmail.com",),
+            },
+            "FirstName": <ActionOptionInfo>{
+                "display_name": "First name",
+                "short_desc": "Search for customers with the given first name(s)",
+                "desc": "Search for customers with the given first name(s)",
+                "type": AbstractDataProviderTypeMap."list",
+                "example_value": ("John",),
+            },
+            "LastName": <ActionOptionInfo>{
+                "display_name": "Last name",
+                "short_desc": "Search for customers with the given last name(s)",
+                "desc": "Search for customers with the given last name(s)",
+                "type": AbstractDataProviderTypeMap."list",
+                "example_value": ("Smith",),
+            },
+            "LoyaltyCode": <ActionOptionInfo>{
+                "display_name": "Loyalty code",
+                "short_desc": "Search for customers with the given loyalty code(s)",
+                "desc": "Search for customers with the given loyalty code(s)",
+                "type": AbstractDataProviderTypeMap."list",
+            },
+            "ActivityState": <ActionOptionInfo>{
+                "display_name": "Activity state",
+                "short_desc": "Search for customers with the given activity state(s)",
+                "desc": "Search for customers with the given activity state(s) (`Active` or `Deleted`)",
+                "type": AbstractDataProviderTypeMap."list",
+                "example_value": ("Active",),
+            },
+        };
+
+        #! Search options; each condition is one
+        const SearchOptions = MewsRestTableDataProvider::SearchOptions + map {
+            $1.key: <DataProviderOptionInfo>{
+                "display_name": $1.value.display_name,
+                "short_desc": $1.value.short_desc,
+                "type": $1.value.type,
+                "desc": $1.value.desc,
+            },
+        }, ConditionOptions.pairIterator();
+
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "type": "MewsRestCustomersTableDataProvider",

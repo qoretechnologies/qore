@@ -1,0 +1,215 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class WebhookSignedJsonTest
+
+#! The body of a delivery is parsed only if its signature is right
+class WebhookSignedJsonTest inherits QUnit::Test {
+    constructor() : Test("WebhookSignedJson test", "1.0") {
+        addTestCase("getHeader()", \headerTest());
+        addTestCase("getSignedJson()", \signedJsonTest());
+        addTestCase("isSecret() and getJsonWithSecret()", \secretTest());
+        addTestCase("getCheckedJson()", \checkedJsonTest());
+        addTestCase("throwReadError()", \readErrorTest());
+        addTestCase("WebhookReadLimit", \readLimitTest());
+        set_return_value(main());
+    }
+
+    checkedJsonTest() {
+        string refusal = "";
+        assertEq({"a": 1}, WebhookDelivery::getCheckedJson({"hdr": {}, "body": "{\"a\": 1}"}, \refusal));
+        assertEq({"a": 1}, WebhookDelivery::getCheckedJson({"body": binary("{\"a\": 1}")}, \refusal));
+        assertEq("", refusal);
+        foreach auto request in ((NOTHING, "x", {}, {"body": {"a": 1}}, {"body": "{"}, {"body": "[1]"},
+                {"body": "{}"})) {
+            refusal = "";
+            assertNothing(WebhookDelivery::getCheckedJson(request, \refusal));
+            assertNeq("", refusal, sprintf("%y", request));
+        }
+    }
+
+    #! Returns the exception that throwReadError() raises
+    private hash<auto> getReadError(string err, auto arg, *hash<auto> headers) {
+        try {
+            throw err, "note-4711", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                WebhookDelivery::throwReadError(ex, "text", headers);
+            } catch (hash<ExceptionInfo> error) {
+                return {"err": error.err, "desc": error.desc, "arg": error.arg};
+            }
+        }
+        return {};
+    }
+
+    readErrorTest() {
+        foreach int status in ((400, 401, 403, 404, 409, 410, 422, 600, 700)) {
+            assertEq({"err": "WEBHOOK-READ-ERROR", "desc": "text", "arg": NOTHING},
+                getReadError("X", {"status_code": status}, {"retry-after": "5"}), status.toString());
+        }
+        foreach int status in ((408, 500, 503, 599)) {
+            assertEq({"err": "WEBHOOK-READ-RETRY", "desc": "text", "arg": NOTHING},
+                getReadError("X", {"status_code": status}, {"retry-after": "5"}), status.toString());
+        }
+        # the time that the service asks for: seconds, or a date, which can be over
+        foreach list<auto> i in ((("5", 5), (" 7 ", 7), ("0", 0), ("-5", NOTHING), ("soon", NOTHING), ("", NOTHING),
+                ("99999999999", NOTHING), (("1", "2"), NOTHING), ("Wed, 21 Oct 2015 07:28:00 GMT", 0))) {
+            hash<auto> error = getReadError("X", {"status_code": 429}, {"Retry-After": i[0]});
+            assertEq("WEBHOOK-READ-RETRY", error.err);
+            assertEq(exists i[1] ? {"retry_after": i[1]} : NOTHING, error.arg, sprintf("%y", i));
+        }
+        assertNothing(getReadError("X", {"status_code": 429}).arg);
+        date later = now_us() + 100s;
+        hash<auto> error = getReadError("X", {"status_code": 429},
+            {"Retry-After": gmtime(later.getEpochSeconds()).format("Dy, DD Mon YYYY HH:mm:SS") + " GMT"});
+        assertGe(90, error.arg.retry_after, sprintf("%y", error));
+        assertGe(error.arg.retry_after, 102, sprintf("%y", error));
+
+        # without an answer
+        foreach string err in (("HTTPCLIENT-TIMEOUT", "SOCKET-CLOSED", "SOCKET-SSL-ERROR",
+                "QOREADDRINFO-GETINFO-ERROR")) {
+            assertEq("WEBHOOK-READ-RETRY", getReadError(err, NOTHING).err, err);
+        }
+        foreach hash<auto> arg in (({"ssl_verify_error": 18}, {"arg": {"ssl_verify_error": 10}})) {
+            assertEq("WEBHOOK-READ-ERROR", getReadError("SOCKET-SSL-ERROR", arg).err);
+        }
+        foreach string err in (("OTHER", "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "HTTP-CLIENT-REDIRECT-ERROR",
+                "HTTP-CLIENT-UNKNOWN-PROTOCOL")) {
+            assertEq("WEBHOOK-READ-ERROR", getReadError(err, NOTHING).err, err);
+        }
+        # these are raised as they are
+        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT",
+                "WEBHOOK-READ-RETRY")) {
+            assertEq({"err": err, "desc": "note-4711", "arg": 4}, getReadError(err, 4));
+        }
+    }
+
+    readLimitTest() {
+        WebhookReadLimit limit();
+        int left = limit.getRemaining();
+        assertGt(0, left);
+        assertGe(left, 60000);
+        assertGe(limit.getRemaining(), left);
+        hash<auto> options = limit.getRequestOptions();
+        assertEq(("timeout", "max_response_body_size"), keys options);
+        assertGe(options.timeout, left);
+        assertFalse(limit.isOver());
+        # no time at all
+        WebhookReadLimit none(0);
+        assertThrows("WEBHOOK-READ-RETRY", "is over", \none.getRemaining());
+        assertTrue(none.isOver());
+        # a request that had the whole time can end a moment earlier
+        assertTrue(new WebhookReadLimit(50).isOver());
+    }
+
+    headerTest() {
+        assertEq("a", WebhookDelivery::getHeader({"hdr": {"X-Sig": "a"}}, "x-sig"));
+        assertEq("a", WebhookDelivery::getHeader({"headers": {"x-sig": "a"}}, "X-SIG"));
+        assertNothing(WebhookDelivery::getHeader({"hdr": {"x-other": "a"}}, "x-sig"));
+        assertNothing(WebhookDelivery::getHeader({}, "x-sig"));
+        assertNothing(WebhookDelivery::getHeader({"hdr": "x-sig"}, "x-sig"));
+        # more than one value
+        assertNothing(WebhookDelivery::getHeader({"hdr": {"x-sig": ("a", "b")}}, "x-sig"));
+        assertNothing(WebhookDelivery::getHeader({"hdr": {"x-sig": "a", "X-Sig": "b"}}, "x-sig"));
+    }
+
+    signedJsonTest() {
+        string secret = WebhookDelivery::makeSecret();
+        string body = "{\"a\": 1}";
+        string digest = WebhookSignature::sign(secret, body);
+        string refusal = "none";
+        hash<auto> request = {"hdr": {"sig": "v0=" + digest}, "body": body};
+        assertEq({"a": 1}, WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "hex", "v0="));
+        assertEq("none", refusal);
+        # a signature without the prefix, and the prefix alone
+        request.hdr.sig = digest;
+        assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "hex", "v0="));
+        assertRegex("form of a signature", refusal);
+        request.hdr.sig = "v0=";
+        assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "hex", "v0="));
+        # an empty secret is none
+        request.hdr.sig = WebhookSignature::sign("", body);
+        assertNothing(WebhookDelivery::getSignedJson(request, "", "sig", \refusal));
+        assertRegex("not registered", refusal);
+        # another algorithm
+        request.hdr.sig = WebhookSignature::sign(secret, body, "sha1", "base64");
+        assertEq({"a": 1}, WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "base64", "", "sha1"));
+        assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "base64"));
+        # a signature that another program made:
+        # printf '{"id": 727, "status": "processing"}' | openssl dgst -sha256 -hmac invented-base64-key -binary | base64
+        request = {
+            "hdr": {"sig": "6BCC5dZ2cBzTZlmUF4/UZw6r6f0jjDZWfiJ5Xdov30E="},
+            "body": "{\"id\": 727, \"status\": \"processing\"}",
+        };
+        assertEq({"id": 727, "status": "processing"}, WebhookDelivery::getSignedJson(request, "invented-base64-key",
+            "sig", \refusal, "base64"));
+        # an object without a key is refused with a reason too
+        request = {"hdr": {"sig": WebhookSignature::sign(secret, "{}")}, "body": "{}"};
+        assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal));
+        assertRegex("empty JSON object", refusal);
+        # JSON is UTF-8, whatever encoding the infrastructure gave the body
+        binary utf8 = binary("{\"a\": \"\u00e4\u20ac\"}");
+        foreach auto value in ((utf8, utf8.toString("ISO-8859-1"), utf8.toString("UTF-8"))) {
+            request = {"hdr": {"sig": WebhookSignature::sign(secret, utf8)}, "body": value};
+            *hash<auto> h = WebhookDelivery::getSignedJson(request, secret, "sig", \refusal);
+            assertEq("\u00e4\u20ac", h.a);
+            assertEq("UTF-8", h.a.encoding());
+        }
+        # bytes that are no text
+        binary raw = <7b2261223a2022ff227d>;
+        request = {"hdr": {"sig": WebhookSignature::sign(secret, raw)}, "body": raw};
+        assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal));
+        assertRegex("not valid JSON", refusal);
+        assertEq(-1, refusal.find(secret));
+    }
+
+    secretTest() {
+        string secret = WebhookDelivery::makeSecret();
+        assertTrue(WebhookDelivery::isSecret(secret, secret));
+        foreach auto value in ((NOTHING, NULL, "", "x", secret + "0", secret.substr(1), secret.upr() + " ", 0, True,
+                binary(secret), (secret,), {"secret": secret}, now())) {
+            assertFalse(WebhookDelivery::isSecret(value, secret), sprintf("%y", value));
+        }
+        # without a secret nothing is right, also not an empty value
+        assertFalse(WebhookDelivery::isSecret("", ""));
+        assertFalse(WebhookDelivery::isSecret(NOTHING, NOTHING));
+        assertFalse(WebhookDelivery::isSecret("", NOTHING));
+
+        string body = "{\"note\": \"Note-4711\"}";
+        hash<auto> request = {"hdr": {"x-secret": secret}, "body": body};
+        string refusal = "";
+        assertEq({"note": "Note-4711"}, WebhookDelivery::getJsonWithSecret(request, secret, "X-Secret", \refusal));
+        assertEq({"note": "Note-4711"}, WebhookDelivery::getJsonWithSecret(request + {"body": binary(body)}, secret,
+            "x-secret", \refusal));
+        assertEq("", refusal);
+        foreach list<auto> row in ((
+            (request, NOTHING, "not registered"),
+            (request, "", "not registered"),
+            (request + {"hdr": {"x-secret": "other-9417"}}, secret, "X-Secret"),
+            (request + {"hdr": {"x-secret": ""}}, secret, "X-Secret"),
+            (request + {"hdr": {"x-secret": (secret, secret)}}, secret, "X-Secret"),
+            (request + {"hdr": {"x-secret": secret, "X-Secret": secret}}, secret, "X-Secret"),
+            (request + {"hdr": {"x-other": secret}}, secret, "X-Secret"),
+            (request + {"hdr": NOTHING}, secret, "signature_headers"),
+            ({"note": "Note-4711"}, secret, "signature_headers"),
+            (request + {"body": {"note": "Note-4711"}}, secret, "raw body is not available"),
+            (request + {"body": "{"}, secret, "not valid JSON"),
+            (request + {"body": "[1]"}, secret, "not a JSON object"),
+            (request + {"body": "{}"}, secret, "empty JSON object"),
+        )) {
+            refusal = "";
+            assertNothing(WebhookDelivery::getJsonWithSecret(row[0], row[1], "X-Secret", \refusal));
+            assertRegex(row[2], refusal);
+            foreach string text in (("4711", "9417", secret)) {
+                assertEq(-1, refusal.find(text));
+            }
+        }
+    }
+}

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreReplWebSocketConnection class definition
 
-/** QoreReplWebSocketConnection.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
+/* QoreReplWebSocketConnection.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -112,6 +112,25 @@ public class QoreReplWebSocketConnection inherits WebSocketHandler::WebSocketCon
             return;
         }
 
+        try {
+            handleRequest(request);
+        } catch (hash<ExceptionInfo> ex) {
+            # a value of the request has a wrong type; any other exception closes the connection
+            if (ex.err != "RUNTIME-TYPE-ERROR" && ex.err != "RUNTIME-OVERLOAD-ERROR") {
+                rethrow;
+            }
+            sendError(request.id.typeCode() == NT_STRING ? request.id : NOTHING, "INVALID-REQUEST",
+                "a value of the request has a wrong type");
+        }
+    }
+
+    #! Handles a request
+    /** @param request the request
+
+        @throw RUNTIME-TYPE-ERROR a value of the request has a wrong type
+        @throw RUNTIME-OVERLOAD-ERROR a value given to a method has a wrong type
+    */
+    private handleRequest(hash<auto> request) {
         string type = request.type ?? "";
         *string id = request.id;
 

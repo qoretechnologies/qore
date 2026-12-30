@@ -45,13 +45,14 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.35";
+    version = "3.40";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
-    # the module's own code waits before restarting a transaction with sleep() (RestartableTransaction)
-    domains = "DATABASE,PROCESS_CONTROL";
+    # the module's own code waits before restarting a transaction with sleep() (RestartableTransaction), and defers
+    # thread cancellation while its cleanup releases the lock of a table (defer_thread_cancel())
+    domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL";
 }
 
 # version history is included below in the docs
@@ -814,10 +815,43 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+    @section sqlutilv3_40 SqlUtil v3.40
+    - a table object asks its driver module for the name of the table in the catalog before each statement that it makes,
+      so that PostgreSQL tables with capital letters in their names are found also after a rollback
+      (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+
+    @section sqlutilv3_39 SqlUtil v3.39
+    - startsWith, endsWith and contains now match literal text in values and columns
+      (see @ref SqlUtil::sqlutil_text_match() "literal text comparisons", qore#10435)
+
+    @section sqlutilv3_38 SqlUtil v3.38
+    - the data field of a nullable column whose type has no equivalent in %Qore (ex: \c uuid) is no longer described
+      as mandatory
+
+    @section sqlutilv3_37 SqlUtil v3.37
+    - a key value given as a string to @ref SqlUtil::AbstractTable::find() "AbstractTable::find()" and to an upsert is
+      converted to the type of a column that the database does not compare with a string by itself (ex: \c uuid on
+      PostgreSQL), and the condition of a join uses the types of the columns of the joined table
+      (<a href="https://github.com/qoretechnologies/qore/issues/10279">issue 10279</a>)
+
+    @section sqlutilv3_36 SqlUtil v3.36
+    - the default value of a data field for a column (@ref SqlUtil::AbstractTable::getColumnDataField()
+      "AbstractTable::getColumnDataField()") is the value of the column's default if it is a literal of a string,
+      numeric or boolean column; it was the SQL text with its quotes and casts (ex: \c 'abc'::text), which a
+      @ref tablemapperintro "TableMapper" mapping stored in rows without the column. A default that the database
+      evaluates (ex: \c now()) and the default of a column of another type are not given as a default value; schema
+      descriptions and alignment use the SQL text as before (@ref SqlUtil::AbstractColumn::getDefaultLiteral()
+      "AbstractColumn::getDefaultLiteral()"; <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
+    - the type of a nullable column whose database type has no Qore type (ex: \c uuid on PostgreSQL) is an "or nothing"
+      type, so that a mapper leaves the column out of a batch that does not have it, as for other nullable columns
+      (<a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
+
     @section sqlutilv3_35 SqlUtil v3.35
     - added @ref SqlUtil::AbstractTable::getRowBindArgs() "AbstractTable::getRowBindArgs()", which gives the values of a
       row as they are bound; a driver that has to be told the type of a value for some columns overrides it
       (<a href="https://github.com/qoretechnologies/qore/issues/10364">issue 10364</a>)
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @section sqlutilv3_34 SqlUtil v3.34
     - divided @ref SqlUtil::AbstractTable::getAlignSqlUnlocked() "AbstractTable::getAlignSqlUnlocked()" into smaller
@@ -7513,6 +7547,76 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         return in_exprs;
     }
 
+    #! Builds a literal startsWith, endsWith or contains comparison, preserving the driver's case rules
+    /** The complete pattern for a constant is bound once so a prefix can use an index. A column or expression
+        needs per-row escaping. Explicit ESCAPE makes backslashes ordinary characters, including with MySQL's
+        NO_BACKSLASH_ESCAPES. The like operator itself still accepts patterns.
+
+        @since SqlUtil 3.39
+    */
+    public string sub sqlutil_text_match(reference<hash<QueryInfo>> info, int role, list<auto> args,
+            string op, string dialect = "") {
+        AbstractDataProviderType type = AbstractDataProviderTypeMap{op == DP_OP_CONTAINS ? "*string" : "any"};
+        string lhs = info.table.getExpressionArg(\info, role, args[0], type);
+        bool prefix = op != DP_OP_STARTS_WITH;
+        bool suffix = op != DP_OP_ENDS_WITH;
+        string rhs;
+        if (!exists args[1] || args[1].typeCode() == NT_NULL) {
+            rhs = info.table.getExpressionArg(\info, role, args[1], type);
+        } else if (args[1].typeCode() == NT_STRING) {
+            string text = args[1];
+            if (dialect == "mssql") {
+                text =~ s/([!_%\[])/!$1/g;
+            } else {
+                text =~ s/([!_%])/!$1/g;
+            }
+            rhs = info.table.getExpressionArg(\info, role, (prefix ? "%" : "") + text + (suffix ? "%" : ""), type);
+        } else {
+            rhs = info.table.getExpressionArg(\info, role, args[1], type);
+            string operand = rhs;
+            if (dialect == "pgsql") {
+                # Concatenation accepted non-text values, but replace() needs text.
+                rhs = "(" + rhs + ")::text";
+            }
+            # Render the expression once, including any binds. Escape ! before adding any escapes.
+            rhs = "replace(replace(replace(" + rhs + ", '!', '!!'), '_', '!_'), '%', '!%')";
+            if (dialect == "mssql") {
+                rhs = "replace(" + rhs + ", '[', '![')";
+            }
+            if (dialect == "mysql") {
+                rhs = "concat(" + (prefix ? "'%', " : "") + rhs + (suffix ? ", '%'" : "") + ")";
+            } else {
+                string cat = dialect == "mssql" ? " + " : " || ";
+                rhs = (prefix ? "'%'" + cat : "") + rhs + (suffix ? cat + "'%'" : "");
+                if (dialect == "oracle" && args[1] instanceof hash<DataProviderFieldReference>) {
+                    # A column can be a CLOB, which NULLIF cannot compare.
+                    rhs = "case when " + operand + " is not null then " + rhs + " end";
+                } else if (dialect == "oracle") {
+                    # Oracle concatenates NULL as empty. Only NULL can produce just the unescaped wildcards.
+                    rhs = "nullif(" + rhs + (prefix && suffix ? ", '%%')" : ", '%')");
+                }
+            }
+        }
+        string cmp = " like ";
+        if (dialect == "pgsql") {
+            if (args[2]) {
+                cmp = " ilike ";
+            }
+        } else if (dialect == "mysql") {
+            if (!args[2]) {
+                cmp = " like binary ";
+            }
+        } else if (dialect == "mssql") {
+            if (!args[2]) {
+                lhs += " COLLATE Latin1_General_CS_AS";
+            }
+        } else if (args[2]) {
+            lhs = "upper(" + lhs + ")";
+            rhs = "upper(" + rhs + ")";
+        }
+        return lhs + cmp + rhs + " escape '!'";
+    }
+
     #! Default expressions to be supported by all SqlUtil modules
     public const hash<auto> DefaultExpressionMap = {
         # first the "AND" and "OR" "operators"
@@ -8987,19 +9091,13 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                     "optional third argument enables case-insensitive matching (default: False)",
                 "symbol": "contains",
                 "groups": "Comparison",
-                "args": (DataProviderSignatureStringType, DataProviderSignatureStringType,
+                "min_args": 2,
+                "args": (DataProviderSignatureOptionalStringType, DataProviderSignatureOptionalStringType,
                     DataProviderSignatureOptionalBoolType),
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                    AbstractDataProviderTypeMap."string");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                    AbstractDataProviderTypeMap."string");
-                if (args[2]) {
-                    return sprintf("upper(%s) like '%%' || upper(%s) || '%%'", exp0, exp1);
-                }
-                return sprintf("%s like '%%' || %s || '%%'", exp0, exp1);
+                return sqlutil_text_match(\info, role, args, DP_OP_CONTAINS);
             },
         },
         DP_OP_STARTS_WITH: {
@@ -9017,14 +9115,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                    AbstractDataProviderTypeMap."any");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                    AbstractDataProviderTypeMap."any");
-                if (args[2]) {
-                    return sprintf("upper(%s) like upper(%s) || '%%'", exp0, exp1);
-                }
-                return sprintf("%s like %s || '%%'", exp0, exp1);
+                return sqlutil_text_match(\info, role, args, DP_OP_STARTS_WITH);
             },
         },
         DP_OP_ENDS_WITH: {
@@ -9042,14 +9133,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                    AbstractDataProviderTypeMap."any");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                    AbstractDataProviderTypeMap."any");
-                if (args[2]) {
-                    return sprintf("upper(%s) like '%%' || upper(%s)", exp0, exp1);
-                }
-                return sprintf("%s like '%%' || %s", exp0, exp1);
+                return sqlutil_text_match(\info, role, args, DP_OP_ENDS_WITH);
             },
         },
         DP_OP_REPLACE: {
@@ -13378,6 +13462,13 @@ column.setDdlName("order");
             const DefaultVarcharSize = 80;
         }
 
+        private {
+            #! The value of the default given by the driver; see @ref getDefaultLiteral()
+            auto default_literal;
+            #! @ref True "True" if the driver gave the value, or that there is none
+            bool has_default_literal = False;
+        }
+
         #! empty constructor for subclasses
         private constructor() {
         }
@@ -13391,6 +13482,93 @@ column.setDdlName("order");
             def_val = dv;
             comment = c;
             self.scale = scale;
+        }
+
+        #! Returns the value of the column's default if it is a literal of a string, numeric or boolean column
+        /** @ref def_val is the SQL text of the default, with the quotes and casts of the database; this method gives the
+            value that the text stands for.
+
+            @return the value, or @ref nothing if the column has no default, if the default is an expression that the
+            database evaluates (ex: \c now()), or if the column has another type (ex: a date)
+
+            @since SqlUtil 3.36
+        */
+        auto getDefaultLiteral() {
+            return has_default_literal ? default_literal : AbstractColumn::parseDefaultLiteral(def_val, qore_type);
+        }
+
+        #! Sets the value that @ref getDefaultLiteral() returns
+        /** For drivers whose catalog does not give defaults as SQL text, or that change the text.
+
+            @param value the value of the default, or @ref nothing if it is not a literal
+
+            @since SqlUtil 3.36
+        */
+        setDefaultLiteral(auto value) {
+            default_literal = value;
+            has_default_literal = True;
+        }
+
+        #! Returns the value of an SQL literal for a column of the given type
+        /** @param sql the SQL text of the default
+            @param qore_type the Qore type of the column
+
+            @return the value, or @ref nothing if the text is not a literal, or not one for this type
+
+            @since SqlUtil 3.36
+        */
+        static auto parseDefaultLiteral(*string sql, *string qore_type) {
+            if (!sql.val()) {
+                return;
+            }
+            # a cast with a length can change the value, so it is not accepted here
+            *string text = (sql =~ x/^\s*[nN]?'([^']*(?:''[^']*)*)'(?:::[a-zA-Z_][a-zA-Z0-9_ ]*)?\s*$/)[0];
+            bool quoted = exists text;
+            if (quoted) {
+                text = replace(text, "''", "'");
+            } else if (exists (text = (sql =~ x/^\s*E'([^'\\]*(?:(?:''|\\\\)[^'\\]*)*)'(?:::[a-zA-Z_][a-zA-Z0-9_ ]*)?\s*$/)[0])) {
+                # PostgreSQL gives a string with a backslash in this form
+                quoted = True;
+                text = replace(replace(text, "''", "'"), "\\\\", "\\");
+            } else {
+                text = (sql =~ x/^\s*(\([^()]*\)|[^()]*?)(?:::[a-zA-Z_][a-zA-Z0-9_ ]*)?\s*$/)[0];
+                if (!exists text) {
+                    return;
+                }
+                if (text =~ /^\(/) {
+                    text = text.substr(1, -1);
+                }
+                trim text;
+            }
+
+            switch (qore_type) {
+                case Type::String:
+                    # the database gives a number another form when it stores it as text (ex: 1.50, 007)
+                    return quoted || text =~ /^-?(?:0|[1-9][0-9]*)$/ ? text : NOTHING;
+
+                case Type::Int: {
+                    if (text !~ /^[+-]?[0-9]+$/) {
+                        return;
+                    }
+                    number n = text.toNumber();
+                    return n >= -9223372036854775808n && n <= 9223372036854775807n ? text.toInt() : NOTHING;
+                }
+
+                case Type::Float:
+                case Type::Number:
+                    if (text !~ /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/) {
+                        return;
+                    }
+                    return qore_type == Type::Float ? text.toFloat() : text.toNumber();
+
+                case Type::Boolean:
+                    switch (text) {
+                        case /^(?:true|t|1)$/i: return True;
+                        case /^(?:false|f|0)$/i: return False;
+                    }
+                    return;
+            }
+            return;
         }
 
         #! Records identity settings from a column declaration or from the database catalog

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore LlamaParseDataProvider module: the pinned LlamaIndex Cloud API description
 
-/** LlamaParseSchema.qc Copyright 2026 Qore Technologies, s.r.o.
+/* LlamaParseSchema.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -167,7 +167,15 @@ public class LlamaParseSchema {
             string path = LlamaParseSchema::getSchemaPath();
             on_error rethrow $1.err, sprintf("%s (while loading the vendored LlamaIndex Cloud API "
                 "description %y)", $1.desc, path);
-            schema = OpenApi3::OpenApi3Loader::fromFile(path);
+            # the credentials in the values of the actions' options; the URL of a proxy server can have a password
+            hash<auto!> sensitive = {"#/components/schemas/ParseRequestConfiguration/properties/http_proxy": True};
+            foreach string name in (("LlamaParseWebhookConfiguration", "StoredParseWebhookConfiguration",
+                "WebhookConfiguration")) {
+                string location = "#/components/schemas/" + name + "/properties/";
+                sensitive{location + "webhook_headers"} = SensitiveOptionEntries::HttpHeaderEntries;
+                sensitive{location + "webhook_signing_secret"} = True;
+            }
+            schema = OpenApi3::OpenApi3Loader::fromFile(path, {"sensitive_schemas": sensitive});
         }
         return schema;
     }

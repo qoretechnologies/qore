@@ -42,8 +42,7 @@ public class ClickFunnelsWatchNewContactDataProvider inherits ClickFunnelsWatchD
     *string getDesc() { return "Watch for new contacts created in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("contacts"),
-            {"sort_order": "asc"}, 1000);
+        return fetchNewest(getWorkspacePath("contacts"));
     }
     private string getEventName() { return EVENT_CONTACT_CREATED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
@@ -74,8 +73,7 @@ public class ClickFunnelsWatchUpdatedContactDataProvider inherits ClickFunnelsWa
     *string getDesc() { return "Watch for updated contacts in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("contacts"),
-            {"sort_order": "desc"}, 1000);
+        return fetchNewest(getWorkspacePath("contacts"), True);
     }
     private *date getRecordTimestamp(hash<auto> record) {
         *string ts = record.updated_at ?? record.created_at;
@@ -110,8 +108,7 @@ public class ClickFunnelsWatchNewOrderDataProvider inherits ClickFunnelsWatchDat
     *string getDesc() { return "Watch for new orders created in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("orders"),
-            {"sort_order": "asc"}, 1000);
+        return fetchNewest(getWorkspacePath("orders"));
     }
     private string getEventName() { return EVENT_ORDER_CREATED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
@@ -141,8 +138,7 @@ public class ClickFunnelsWatchUpdatedOrderDataProvider inherits ClickFunnelsWatc
     *string getDesc() { return "Watch for updated orders in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("orders"),
-            {"sort_order": "desc"}, 1000);
+        return fetchNewest(getWorkspacePath("orders"), True);
     }
     private *date getRecordTimestamp(hash<auto> record) {
         *string ts = record.updated_at ?? record.created_at;
@@ -177,8 +173,7 @@ public class ClickFunnelsWatchCompletedOrderDataProvider inherits ClickFunnelsWa
     *string getDesc() { return "Watch for completed orders in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("orders"),
-            {"sort_order": "desc"}, 1000);
+        return fetchNewest(getWorkspacePath("orders"));
     }
     private string getEventName() { return EVENT_ORDER_COMPLETED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
@@ -199,13 +194,17 @@ public class ClickFunnelsWatchNewFormSubmissionDataProvider inherits ClickFunnel
             "desc": "Watch for new form submissions in ClickFunnels",
             "type": "ClickFunnelsWatchNewFormSubmissionDataProvider",
             "supports_observable": True,
+            # the form is read by its own ID; the workspace is only needed for the list of values
             "constructor_options": WatchConstructorOptions + {
+                "workspace_id": WatchConstructorOptions.workspace_id + {"required": False},
                 "form_id": <DataProviderOptionInfo>{
                     "display_name": "Form ID",
                     "short_desc": "The form to watch for submissions",
-                    "type": AbstractDataProviderType::get(SoftStringOrNothingType),
+                    "type": AbstractDataProviderType::get(SoftStringType),
                     "desc": "The ID of the form to watch for new submissions",
+                    "required": True,
                     "ref_data": "forms",
+                    "depends_on": ("workspace_id",),
                 },
             },
         };
@@ -217,12 +216,20 @@ public class ClickFunnelsWatchNewFormSubmissionDataProvider inherits ClickFunnel
             : ClickFunnelsWatchDataProviderBase(rest, options) {
         form_id = options.form_id;
     }
+
+    #! Returns the form; its ID is unique, and the workspace only serves to look it up
+    private hash<auto> getWatchFilterIdentity() {
+        return {"form_id": form_id};
+    }
+
     string getName() { return EVENT_FORM_SUBMISSION_CREATED; }
     *string getDesc() { return "Watch for new form submissions in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        if (!form_id) { return (); }
-        return fetchAllPages("forms/" + form_id + "/submissions", NOTHING, 1000);
+        if (!form_id.val()) {
+            throw "CLICKFUNNELS-ERROR", "the \"form_id\" option is required; it names the form to watch";
+        }
+        return fetchNewest("forms/" + form_id + "/submissions");
     }
     private string getEventName() { return EVENT_FORM_SUBMISSION_CREATED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
@@ -238,17 +245,21 @@ public class ClickFunnelsWatchNewFormSubmissionDataProvider inherits ClickFunnel
 public class ClickFunnelsWatchNewEnrollmentDataProvider inherits ClickFunnelsWatchDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
-            "name": EVENT_ENROLLMENT_CREATED,
+            "name": EnrollmentCreatedProviderName,
             "desc": "Watch for new course enrollments in ClickFunnels",
             "type": "ClickFunnelsWatchNewEnrollmentDataProvider",
             "supports_observable": True,
+            # the course is read by its own ID; the workspace is only needed for the list of values
             "constructor_options": WatchConstructorOptions + {
+                "workspace_id": WatchConstructorOptions.workspace_id + {"required": False},
                 "course_id": <DataProviderOptionInfo>{
                     "display_name": "Course ID",
                     "short_desc": "The course to watch for enrollments",
-                    "type": AbstractDataProviderType::get(SoftStringOrNothingType),
+                    "type": AbstractDataProviderType::get(SoftStringType),
                     "desc": "The ID of the course to watch for new enrollments",
+                    "required": True,
                     "ref_data": "courses",
+                    "depends_on": ("workspace_id",),
                 },
             },
         };
@@ -260,12 +271,20 @@ public class ClickFunnelsWatchNewEnrollmentDataProvider inherits ClickFunnelsWat
             : ClickFunnelsWatchDataProviderBase(rest, options) {
         course_id = options.course_id;
     }
-    string getName() { return EVENT_ENROLLMENT_CREATED; }
+
+    #! Returns the course; its ID is unique, and the workspace only serves to look it up
+    private hash<auto> getWatchFilterIdentity() {
+        return {"course_id": course_id};
+    }
+
+    string getName() { return EnrollmentCreatedProviderName; }
     *string getDesc() { return "Watch for new course enrollments in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        if (!course_id) { return (); }
-        return fetchAllPages("courses/" + course_id + "/enrollments", NOTHING, 1000);
+        if (!course_id.val()) {
+            throw "CLICKFUNNELS-ERROR", "the \"course_id\" option is required; it names the course to watch";
+        }
+        return fetchNewest("courses/" + course_id + "/enrollments");
     }
     private string getEventName() { return EVENT_ENROLLMENT_CREATED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
@@ -296,8 +315,7 @@ public class ClickFunnelsWatchNewFulfillmentDataProvider inherits ClickFunnelsWa
     *string getDesc() { return "Watch for new fulfillments in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("fulfillments"),
-            {"sort_order": "asc"}, 1000);
+        return fetchNewest(getWorkspacePath("fulfillments"));
     }
     private string getEventName() { return EVENT_FULFILLMENT_CREATED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }

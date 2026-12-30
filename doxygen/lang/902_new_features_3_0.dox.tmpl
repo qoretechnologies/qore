@@ -38,6 +38,13 @@
       casts (@ref broken-auto-cast "%broken-auto-cast" accepts them)
     - the \c %%Y pseudo-YAML @ref string_formatting "format specifier", and
       @ref Qore::format_bounded() "format_bounded()" and related functions for formatting arbitrarily large values
+    - @ref Qore::decimal_add() "decimal_add()", decimal_subtract(), decimal_multiply(), decimal_divide() and
+      decimal_modulus() calculate with the decimal values of numbers, rounding recurring quotients to 38 significant
+      digits
+    - @ref Qore::try_decimal_float_op() "try_decimal_float_op()" evaluates float arithmetic on scalars
+      and columns in decimal through 15 significant input digits and rounds the result once to a float
+    - @ref Qore::try_decimal_buffer_op() "try_decimal_buffer_op()" adds, subtracts or multiplies decimal128
+      and int64 columns with each other or a scalar, preserving missing values
     - values are NaN-boxed in 8 bytes with short strings stored inline, transparently to code
       (<a href="https://github.com/qoretechnologies/qore/issues/5084">issue 5084</a>)
     - HTTP/2 and HTTP/3 with fully asynchronous I/O, used by @ref Qore::HTTPClient "HTTPClient" without code changes
@@ -165,6 +172,11 @@
     The new @ref try-child-module "%try-child-module" directive lets a user module declare optional child modules
     that extend it and are loaded after it; a missing child is ignored and a broken one is reported without failing
     the parent; see @ref user_module_children "Child Modules".
+
+    @par Limits for Waiting Asynchronous Work of Sandboxed Code
+    @ref Qore::SandboxManager::setAsyncQueueLimits() "SandboxManager::setAsyncQueueLimits()" limits the tasks and
+    timers of the @ref Qore::AsyncIoController "AsyncIoController" that wait for sandboxed code, whose callbacks run on
+    workers of their own (see @ref sandbox_async_queue_limits).
 
     @par Rewriting the Chained Exceptions of a Rethrown Exception
     @ref Qore::set_exception_chain() "set_exception_chain()" replaces or removes the exceptions chained to the
@@ -371,10 +383,10 @@
     hash (<a href="https://github.com/qoretechnologies/qore/issues/7581">issue 7581</a>).
 
     @par The Program of the Code That Calls a Builtin
-    Binary modules identify the %Program of the code that calls their builtins with
-    \c qore_get_builtin_call_site_program() and the sandbox of the code that created a %Program with
-    \c qore_program_get_creator_sandbox() in the C++ API (@ref sandbox_native_caller_program,
-    <a href="https://github.com/qoretechnologies/qore/issues/7028">issue 7028</a>).
+    Binary modules identify the %Program of the code that calls their builtins, get the sandbox of the code that created
+    a %Program, and learn if a %Program lost its sandbox with \c qore_get_builtin_call_site_program(),
+    \c qore_program_get_creator_sandbox() and \c qore_program_lost_sandbox() in the C++ API
+    (@ref sandbox_native_caller_program, <a href="https://github.com/qoretechnologies/qore/issues/7028">issue 7028</a>).
 
     @par Thread Capability Scopes
     A host sets capabilities (such as \c start_thread) for the code it runs, or for one call also below sandboxed callers,
@@ -510,15 +522,19 @@
     - new @ref Qore::Socket::shutdownWrite() "Socket::shutdownWrite()" shuts down the sending side of a connection
       only (a half-close): the peer reads the end of the stream, and the response that the peer sends can still be
       read; a TLS connection sends its \c close_notify alert first
+    - new @ref Qore::Socket::setKeepOpenOnPeerEof() "Socket::setKeepOpenOnPeerEof()",
+      @ref Qore::Socket::getKeepOpenOnPeerEof() "getKeepOpenOnPeerEof()" and
+      @ref Qore::Socket::wasPeerEofKeptOpen() "wasPeerEofKeptOpen()" keep a socket open on clean peer read-EOF so
+      @ref httpserverintro "HttpServer" can answer half-closed HTTP/1.1 bodies (<a href="https://github.com/qoretechnologies/qore/issues/10277">issue 10277</a>)
     - a \c QOREADDRINFO-GETINFO-ERROR exception now gives the resolver's status in <tt>arg.status</tt>, so that a
       name that does not exist (\c "ENOTFOUND") can be told from a temporary failure such as \c "ETIMEOUT"; also
       raised by @ref Qore::getaddrinfo_async() "getaddrinfo_async()" (see @ref Qore::getaddrinfo() "getaddrinfo()")
     @endparblock
 
     @par Waiting in an Asynchronous I/O Callback
-    @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
-    @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL
-    functional domain and lets the callback wait while only the named thread's flushes skip it
+    @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" and @ref Qore::AsyncIoController::onCallbackWorker() "onCallbackWorker()"
+    report whether the caller is in a callback that a flush waits for or occupies a callback worker, and @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback()"
+    (\c THREAD_CONTROL functional domain) lets the callback wait while only the named thread's flushes skip it
     (<a href="https://github.com/qoretechnologies/qore/issues/8109">issue 8109</a>, <a href="https://github.com/qoretechnologies/qore/issues/8182">issue 8182</a>).
 
     @par HTTP Server Fast Routes
@@ -582,6 +598,12 @@
     @ref Qore::FtpClient::get() "FtpClient::get()" writes to an output stream of any class, including one implemented
     in %Qore, and a failed transfer closes the control connection; see @ref Qore::FtpClient "FtpClient".
 
+    @par Maximum Size of FTP Files and Listings Received into Memory
+    @ref Qore::FtpClient::setMaxResponseBodySize() "FtpClient::setMaxResponseBodySize()" and the
+    \c max_response_body_size option of FTP connections, the FTP poller and the FTP data provider end a transfer that
+    is larger (see @ref ftpclient_response_limit;
+    <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>).
+
     @section new_features_3_0_tls TLS and Certificates
 
     @par Per-Connection TLS Verification Settings
@@ -634,6 +656,12 @@
     The new method @ref Qore::FtpClient::setSslTrustStore() "FtpClient::setSslTrustStore()" and the \c ssl_ca_file and
     \c ssl_ca_cert_data options of FTP connections, \c ftps file locations and the FTP poller give the CA certificates
     of an \c ftps server (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>).
+
+    @par CA Certificates of FTPS Downloads and the FTP Data Provider
+    The TLS options of the @ref urldownloaderintro "UrlDownloader" module and \c qget also apply to \c ftps URLs, which
+    are verified by default whatever the process-wide mode is, and the @ref ftpclientdataproviderintro
+    "FtpClientDataProvider" module takes CA certificates
+    (<a href="https://github.com/qoretechnologies/qore/issues/10268">issue 10268</a>).
 
     @par TLS Certificate Pinning Option
     The @ref Qore::Option::HAVE_SSL_PINNED_CERT "HAVE_SSL_PINNED_CERT" option and parse define mark that certificate
@@ -833,6 +861,12 @@
     closed (see @ref Qore::Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY "HAVE_SANDBOX_GOVERNED_OBJECT_QUERY";
     <a href="https://github.com/qoretechnologies/qore/issues/9328">issue 9328</a>).
 
+    @par Finding Out Whether Trusted Code Raised an Error
+    @ref Qore::SandboxManager::createExceptionOriginCall() "SandboxManager::createExceptionOriginCall()" gives a fixed
+    callback of the host the places of an error in trusted code, which the host's catch blocks do not see while
+    sandboxed code runs (see @ref sandbox_exception_origin and
+    @ref Qore::Option::HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL "HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL").
+
     @par Fail-Closed Attestation of the Host Context
     Host services check with @ref Qore::HostAttestation "HostAttestation" that their caller runs for the host, and with
     @ref Qore::SandboxManager::isCallChainFreeOfRestrictedCode() "SandboxManager::isCallChainFreeOfRestrictedCode()"
@@ -1021,6 +1055,12 @@
     object produces, such as the messages that a data provider subclass writes to the host's process-wide logger:
     @ref Qore::SandboxManager::getSandboxedProgramId() "SandboxManager::getSandboxedProgramId()"
     (<a href="https://github.com/qoretechnologies/qore/issues/7110">issue 7110</a>).
+
+    @par CPU Time Limit for Each Period and CPU Time of Running Calls
+    @ref Qore::SandboxManager::setCPUPeriodLimit() "SandboxManager::setCPUPeriodLimit()" limits the CPU time that a call
+    into a sandbox may use in each period, for calls that run for a long time (see @ref sandbox_cpu_period_limit), and
+    @ref Qore::SandboxManager::getCallCPUTimes() "SandboxManager::getCallCPUTimes()" returns the CPU time of the running
+    calls (<a href="https://github.com/qoretechnologies/qore/issues/10150">issue 10150</a>).
 
     @par SandboxManager Default Policy for Binding and Listening
     @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "SandboxManager::setNetworkBindDefaultPolicy()" sets a

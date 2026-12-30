@@ -244,6 +244,24 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
         };
     }
 
+    #! sends a request over a raw socket, which sends every field as given (an HTTP client sends a
+    #! Proxy-Authorization field only to a proxy), so that the server gets all of them
+    private hash<auto> rawRequest(int port, string method, string path, hash<auto> headers, *string body) {
+        Socket s();
+        s.connectINET("127.0.0.1", port, 20s);
+        on_exit s.close();
+        s.sendHTTPMessage(method, path, "1.1", {"Host": "127.0.0.1:" + port, "Connection": "close"} + headers,
+            body ?? "", NOTHING, 20s);
+        hash<auto> hdr = s.readHTTPHeader(20s);
+        *string rbody;
+        if (hdr."transfer-encoding" =~ /chunked/i) {
+            rbody = s.readHTTPChunkedBody(20s).body;
+        } else if (hdr."content-length") {
+            rbody = s.recv(hdr."content-length".toInt(), 20s);
+        }
+        return {"code": hdr.status_code, "body": rbody ?? ""};
+    }
+
     #! renders the template in a handler without and in one with the template_sandbox option
     private hash<auto> renderPair(string template, *hash<auto> opt, *hash<auto> headers) {
         hash<auto> rv;
@@ -367,7 +385,8 @@ class FileHandlerTemplateSandboxTest inherits QUnit::Test {
                 "{{ $ctx.params.a }}|{{ $ctx.headers.\"x-test\" }}|{{ $ctx.headers.authorization ?? \"none\" }}|"
                 "{{ $ctx.headers.cookie ?? \"none\" }}|{{ $ctx.headers.\"proxy-authorization\" ?? \"none\" }}|"
                 "{{ $ctx.user ?? \"nouser\" }}|{{ $ctx.ssl ? \"https\" : \"http\" }}|{{ $ctx.path }}");
-            hash<auto> rv = request(h.url + "/f.qhtml?a=1", {
+            hash<auto> rv = rawRequest(parse_url(client.getURL()).port, "GET", h.url + "/f.qhtml?a=1", {
+                "Accept-Encoding": "identity",
                 "Authorization": Credential,
                 "Cookie": CookieValue,
                 "Proxy-Authorization": Credential,

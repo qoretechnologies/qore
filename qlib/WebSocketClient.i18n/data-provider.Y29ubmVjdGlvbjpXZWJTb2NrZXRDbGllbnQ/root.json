@@ -63,6 +63,18 @@
           "source": "use only YAML serialization",
           "message": "use only YAML serialization"
         },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.display_name": {
+          "source": "Maximum message size",
+          "message": "Maximum message size"
+        },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.short_desc": {
+          "source": "Maximum incoming WebSocket message size in bytes",
+          "message": "Maximum incoming WebSocket message size in bytes"
+        },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.desc": {
+          "source": "Maximum incoming WebSocket message size in bytes on HTTP/1.1, HTTP/2, and HTTP/3, also applied to the decompressed payload with `permessage-deflate`; `0` (default) uses the built-in 16 MiB frame limit and the extension's decompression limit",
+          "message": "Maximum incoming WebSocket message size in bytes on HTTP/1.1, HTTP/2, and HTTP/3, also applied to the decompressed payload with `permessage-deflate`; `0` (default) uses the built-in 16 MiB frame limit and the extension's decompression limit"
+        },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.cmFpc2VfcGluZ19ldmVudHM.display_name": {
           "source": "Raise ping events?",
           "message": "Raise ping events?"

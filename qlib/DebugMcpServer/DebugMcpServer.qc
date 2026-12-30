@@ -300,6 +300,14 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
         *Logger::LoggerInterface sessionLogger;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the server
     /** @param logger the logger of the server
         @param auth the authenticator of the clients of the server
@@ -308,6 +316,7 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
     */
     constructor(Logger::LoggerInterface logger, HttpServer::AbstractAuthenticator auth, *hash<auto> opts)
             : McpServerHandler(logger, auth) {
+        holder_id = get_object_unique_hash(self);
         allowLaunch = opts.allow_launch ?? True;
         sessionLogger = opts.session_logger;
         setServerInfo("qdbg-mcp", DebugMcpServerVersion, {"title": "Qore debugger"});
@@ -333,8 +342,20 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
         return rv;
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the debug session with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     #! Ends the debug session
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         endSession();
     }
 

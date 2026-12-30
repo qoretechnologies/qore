@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore GrokDataProvider module definition
 
-/** GrokResponseGetDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* GrokResponseGetDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -58,7 +58,7 @@ public class GrokResponseGetDataProvider inherits GrokDataProviderCommon {
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> rv = doRestCommand("GET", "responses/" + req.id).body;
+        hash<auto> rv = doRestCommand("GET", "responses/" + encode_url(req.id, True)).body;
         # Post-process response to populate synthetic fields
         if (rv.output) {
             rv.output_text = GrokModelCreateResponseDataProvider::getOutputText(rv.output);

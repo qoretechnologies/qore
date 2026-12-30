@@ -3430,11 +3430,9 @@ static int get_open_file_path(int fd, const struct stat& sbuf, const std::string
     }
 #endif
     if (canon.empty() || canon[0] != '/') {
-        std::unique_ptr<char, decltype(&free)> real(realpath(opened_path.c_str(), nullptr), &free);
-        if (!real) {
+        if (q_canonical_path(opened_path.c_str(), canon)) {
             return -1;
         }
-        canon = real.get();
     }
     // the path must name the open file
     struct stat cbuf;

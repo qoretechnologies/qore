@@ -2592,8 +2592,32 @@
           "message": "Auslösen, wenn sich der Status eines Pakets ändert"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.desc": {
-          "source": "Fires whenever the status of a SendCloud parcel changes. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "Wird ausgelöst, wenn sich der Status eines SendCloud-Pakets ändert. Das Abfrageintervall ist konfigurierbar; ein Mindestintervall wird erzwungen, um die Limits der SendCloud-API einzuhalten."
+          "source": "Fires whenever the status of a SendCloud parcel changes. A parcel that is seen for the first time is only noted. A parcel whose time of change cannot be read is left out and logged. An event that was not completely delivered before a restart comes again. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "Wird ausgelöst, wenn sich der Status eines SendCloud-Pakets ändert. Ein Paket, das zum ersten Mal gefunden wird, wird nur vermerkt. Ein Paket, dessen Änderungszeit nicht gelesen werden kann, wird ausgelassen und protokolliert. Ein Ereignis, das vor einem Neustart nicht vollständig zugestellt wurde, kommt erneut. Das Abfrageintervall ist konfigurierbar; ein Mindestintervall wird erzwungen, um die Limits der SendCloud-API einzuhalten."
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Abfrageintervall in Sekunden (Minimum `30`, Standard `60`)"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events at or after this date",
+          "message": "Nur Ereignisse ab diesem Datum melden"
+        },
+        "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.display_name": {
           "source": "Return updated",
@@ -2604,8 +2628,20 @@
           "message": "Auslösen, wenn eine Retoure erstellt oder aktualisiert wird"
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.desc": {
-          "source": "Fires whenever a return record is created or updated in SendCloud. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "Wird ausgelöst, wenn ein Retourendatensatz in SendCloud erstellt oder aktualisiert wird. Das Abfrageintervall ist konfigurierbar; ein Mindestintervall wird erzwungen, um die Limits der SendCloud-API einzuhalten."
+          "source": "Fires whenever a return is created in SendCloud, or its status, delivery or refund changes. The returns that are there at the first look are not reported; at most 10,000 returns can be watched. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "Wird ausgelöst, wenn in SendCloud eine Retoure erstellt wird oder sich ihr Status, ihre Zustellung oder ihre Erstattung ändert. Retouren, die bei der ersten Abfrage vorhanden sind, werden nicht gemeldet; höchstens 10.000 Retouren können überwacht werden. Das Abfrageintervall ist konfigurierbar; ein Mindestintervall wird erzwungen, um die Limits der SendCloud-API einzuhalten."
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Abfrageintervall in Sekunden (Minimum `30`, Standard `60`)"
         }
       }
     }

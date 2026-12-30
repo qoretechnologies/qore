@@ -1235,6 +1235,7 @@ namespace jsonschema {
         jsoncons::optional<Json>& patch) 
     {
 #if defined(JSONCONS_HAS_STD_REGEX)
+        JSONCONS_JSONSCHEMA_CHECK_PATTERN(sv);
         JSONCONS_TRY 
         {
             std::regex re(sv.data(), sv.size(), std::regex::ECMAScript);

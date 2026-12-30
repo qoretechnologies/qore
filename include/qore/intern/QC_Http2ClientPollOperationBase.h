@@ -37,6 +37,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/AsyncCompletionAction.h"
+#include "qore/intern/HttpClientIdleCheck.h"
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
 #include "qore/intern/AbstractHttpPollConnectionLink.h"
 #include "qore/intern/RSet.h"
@@ -257,6 +258,13 @@ public:
 
     //! Returns the monotonic timestamp (microseconds) of the last data received on a stream, or 0 if none
     DLLLOCAL int64_t getStreamLastDataUs(int32_t stream_id);
+
+    //! Checks if a stream had no data to read for an idle period; see HttpClientIdleCheck::check() (qore#10349)
+    /** @param stream_id the stream
+        @param since_us the monotonic time (microseconds) of the last activity that the caller knows of
+        @param idle_us the idle period in microseconds
+    */
+    DLLLOCAL HttpClientIdleCheck::Result checkStreamIdle(int32_t stream_id, int64_t since_us, int64_t idle_us);
 
     // --- Accessors ---
 
@@ -609,6 +617,9 @@ private:
 
     //! The socket object (ref'd by us — separate from inner op's ref)
     QoreSocketObject* sock_obj;
+
+    //! tells idle streams from those whose data was not read yet
+    HttpClientIdleCheck idle_check;
     // Credentials for the target TLS handshake belong to this operation, not to its publicly accessible socket.
     SimpleRefHolder<QoreSSLCertificate> client_cert;
     SimpleRefHolder<QoreSSLPrivateKey> client_pk;
@@ -941,6 +952,10 @@ private:
 
     //! True if the stream queue drain of the recorded pass is held at its first read; I/O thread only
     bool dbg_hold_drain_read = false;
+
+    //! Debug-only: returns the socket object for dbg_h2_client_submit_goaway_all()
+    DLLLOCAL QoreSocketObject* dbgGetSock() const { return sock_obj; }
+    friend int qore_dbg_h2_client_submit_goaway_all(int64_t error_code, ExceptionSink* xsink);
 #endif
 
     DLLLOCAL void startSslUpgrade(ExceptionSink* xsink);
@@ -1077,6 +1092,9 @@ DLLLOCAL bool qore_dbg_h2_client_wait_drain_read_held(int64_t timeout_ms);
     releasing it), or @ref nullptr if the wait timed out
 */
 DLLLOCAL const char* qore_dbg_h2_client_wait_drain_read_pass(int64_t timeout_ms);
+
+//! Debug-only: submits a GOAWAY frame on all active HTTP/2 client sessions and wakes the async I/O controller
+DLLLOCAL int qore_dbg_h2_client_submit_goaway_all(int64_t error_code, ExceptionSink* xsink);
 #endif
 
 #endif // _QORE_CLASS_HTTP2CLIENTPOLLOPERATIONBASE_H

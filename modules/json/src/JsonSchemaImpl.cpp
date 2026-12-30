@@ -82,6 +82,34 @@ void qore_json_schema_check_recursion() {
     }
 }
 
+QoreRegexSearchState& JsonSchemaRegexCheck::state() {
+    static thread_local QoreRegexSearchState state;
+    return state;
+}
+
+void JsonSchemaRegexCheck::stack(size_t bytes) {
+    if (schema_recursion_xsink && qore_regex_check_stack(bytes, schema_recursion_xsink)) {
+        throw JsonSchemaAbort();
+    }
+}
+
+void JsonSchemaRegexCheck::cancel() {
+    if (schema_recursion_xsink && qore_check_cancel(schema_recursion_xsink, "processing a JSON Schema")) {
+        throw JsonSchemaAbort();
+    }
+}
+
+void qore_json_schema_check_pattern(const char* pattern, size_t len) {
+    if (!schema_recursion_xsink) {
+        return;
+    }
+    // the compilation itself has no cancellation point, and a schema can have any number of patterns
+    if (qore_check_cancel(schema_recursion_xsink, "processing a JSON Schema")
+        || qore_regex_check_stack(qore_regex_compile_stack(pattern, len), schema_recursion_xsink)) {
+        throw JsonSchemaAbort();
+    }
+}
+
 JsonSchemaValidator::JsonSchemaValidator(const QoreStringNode* schema_json, ExceptionSink* xsink)
     : valid(false) {
     if (!schema_json) {

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore ElasticSearchDataProvider module definition
 
-/** ElasticSearchIndexTableDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* ElasticSearchIndexTableDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -50,6 +50,10 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
                 "`_score` (query match score) values, which are read-only.\n\n"
                 "Updating and deleting can be performed, but the 'where clause hash` must contain only a single "
                 "`_id` key to identify the document by its ID.\n\n"
+                "Searches read all pages by default, requesting an exact count and up to 1000 hits per request. "
+                "This can cost extra server time and requests. Set `limit` to cap the result count. Fetch the "
+                "next page within one minute or the scroll can expire. Releasing the iterator early asks the "
+                "server to close the scroll.\n\n"
                 "Searches are performed with `match`; for more flexible searching, use the index search API data "
                 "provider, `index/search`",
             "type": "ElasticSearchIndexTableDataProvider",
@@ -60,6 +64,7 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
             "supports_update": True,
             "supports_delete": True,
             "supports_create": True,
+            "supports_upsert": True,
             "supports_bulk_create": True,
             "supports_bulk_upsert": True,
             "create_options": {
@@ -175,7 +180,7 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
                     "desc": "If `true`, the destination must be an index alias",
                 },
             },
-            "search_options": GenericRecordSearchOptions{"requires_result", "max_records"} + {
+            "search_options": GenericRecordSearchOptions{"requires_result", "max_records", "limit"} + {
                 "if_seq_no": <DataProviderOptionInfo>{
                     "display_name": "Only if sequence",
                     "short_desc": "Only perform the operation if the document has this sequence number",
@@ -446,6 +451,25 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
         # NOTE: this call will throw an exception if the create operation fails
         string id = rest.restPost(uri, rec).body._id;
         return {"_id": id} + rec;
+    }
+
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        ElasticSearchBulkOperation op(self, rest, name, create_options.op_type ?? "index", NOTHING, create_options);
+        return op.createBlock(recs);
+    }
+
+    private string upsertRecordImpl(hash<auto> rec, *hash<auto> upsert_options) {
+        if (!rec) {
+            # No ID and no columns. The server assigns a new ID.
+            createRecordImpl(rec, NOTHING);
+            return UpsertResultInserted;
+        }
+        return upsertRecordsBulkImpl(AbstractDataProcessor::alignedRecordsToHashList((rec,)), upsert_options)[0];
+    }
+
+    private *list<string> upsertRecordsBulkImpl(hash<auto> recs, *hash<auto> upsert_options) {
+        ElasticSearchBulkOperation op(self, rest, name, "index", NOTHING, upsert_options);
+        return op.upsertBlock(recs);
     }
 
     #! Returns a bulk insert operation object for this data provider

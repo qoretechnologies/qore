@@ -1,0 +1,197 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class AotImportGenericVariantsTest
+
+#! an overloaded function of a compiled module, imported into a Program that does not know the module's classes
+/** The third variant follows two variants with different return types, and the bound and the default of its type
+    parameter are classes of the module that are not public.  They are resolved when the module is loaded, as for the
+    other variants, and not at the first use in the importing Program, which cannot find the classes by their names.
+*/
+class AotImportGenericVariantsTest inherits QUnit::Test {
+    public {
+        #! the module
+        const ModuleSource = "%modern
+module AotImportVariants {
+    version = \"1.0\";
+    desc = \"overloaded function with a bound type parameter\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+class HiddenBase {
+}
+
+class HiddenChild inherits HiddenBase {
+}
+
+public string sub pick(string s) {
+    return \"string\";
+}
+
+public int sub pick(int i) {
+    return i + 1;
+}
+
+public T sub pick<T: HiddenBase = HiddenChild>(T o, bool extra) {
+    return o;
+}
+
+public object sub make() {
+    return new HiddenChild();
+}
+
+public sub give(Program p) {
+    p.importFunction(\"pick\");
+}
+";
+
+        #! the child: an independent Program calls the variants of the imported function
+        const ChildSource = "%modern
+%requires AotImportVariants
+class Other {
+}
+Program p(PO_NEW_STYLE, True);
+give(p);
+p.parse(\"auto sub one(auto v) { return pick(v); } auto sub two(auto o) { return pick(o, True); }\", \"importer\");
+printf(\"%y\\n\", p.callFunction(\"one\", \"x\"));
+printf(\"%y\\n\", p.callFunction(\"one\", 1));
+object o = p.callFunction(\"two\", make());
+printf(\"%s\\n\", get_class_name(o));
+try {
+    p.callFunction(\"two\", new Other());
+    printf(\"accepted\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"refused\\n\");
+}
+printf(\"%s\\n\", basename(get_module_hash().AotImportVariants.filename));
+";
+
+        #! the output of the child
+        const Expected = ("\"string\"", "2", "HiddenChild", "refused", "AotImportVariants.qmod");
+
+        #! a module with overloaded functions in a nested namespace
+        /** The bound and the default of the third variant are named without their namespace: those of the first
+            function are classes of the enclosing namespace, those of the second one classes of the function's own.
+        */
+        const NestedSource = "%modern
+module AotNestedVariants {
+    version = \"1.0\";
+    desc = \"overloaded functions with a bound type parameter in a nested namespace\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace Outer {
+    class HiddenBase {
+    }
+
+    public class OuterChild inherits HiddenBase {
+    }
+
+    public namespace Inner {
+        class InnerBase {
+        }
+
+        public class InnerChild inherits InnerBase {
+        }
+
+        public string sub pick(string s) {
+            return \"string\";
+        }
+
+        public int sub pick(int i) {
+            return i + 1;
+        }
+
+        public T sub pick<T: HiddenBase = OuterChild>(T o, bool extra) {
+            return o;
+        }
+
+        public string sub deep(string s) {
+            return \"string\";
+        }
+
+        public int sub deep(int i) {
+            return i + 1;
+        }
+
+        public T sub deep<T: InnerBase = InnerChild>(T o, bool extra) {
+            return o;
+        }
+    }
+}
+";
+
+        #! the child calls each variant of the module's functions itself
+        const NestedChildSource = "%modern
+%requires AotNestedVariants
+printf(\"%y %y\\n\", Outer::Inner::pick(\"x\"), Outer::Inner::deep(\"x\"));
+printf(\"%y %y\\n\", Outer::Inner::pick(1), Outer::Inner::deep(1));
+printf(\"%s\\n\", get_class_name(Outer::Inner::pick(new Outer::OuterChild(), True)));
+printf(\"%s\\n\", get_class_name(Outer::Inner::deep(new Outer::Inner::InnerChild(), True)));
+printf(\"%s\\n\", basename(get_module_hash().AotNestedVariants.filename));
+";
+
+        #! the output of the child
+        const NestedExpected = ("\"string\" \"string\"", "2 2", "OuterChild", "InnerChild", "AotNestedVariants.qmod");
+    }
+
+    constructor() : QUnit::Test("AotImportGenericVariantsTest", "1.0", \ARGV) {
+        addTestCase("an imported variant with a class of the module as a bound", \importTest());
+        addTestCase("variants in a nested namespace with bounds named without their namespace", \nestedTest());
+        set_return_value(main());
+    }
+
+    private writeFile(string path, string contents) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(contents);
+    }
+
+    importTest() {
+        runModule("AotImportVariants", ModuleSource, ChildSource, Expected);
+    }
+
+    nestedTest() {
+        runModule("AotNestedVariants", NestedSource, NestedChildSource, NestedExpected);
+    }
+
+    #! compiles the module without its source and runs the child with it in each execution mode
+    private runModule(string name, string module_source, string child_source, list<string> expected) {
+        TmpDir tmp("qore-aot-import-generic-variants-");
+        string src = tmp.path + DirSep + name + ".qm";
+        string qmod = tmp.path + DirSep + name + ".qmod";
+        writeFile(src, module_source);
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module "
+            "--strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, tmp.path,
+            TestInterpreter::require_qcc_compiler(), qmod, src));
+        assertTrue(is_file(qmod), "qcc compiled the module: " + out);
+        # the child must load the compiled module: there is no source to fall back to
+        unlink(src);
+
+        string child = tmp.path + DirSep + "child.q";
+        writeFile(child, child_source);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "QORE_MODULE_DIR=%s %s --exec-mode=%s %s", libqore_dir, tmp.path, qore_bin, mode, child));
+            assertEq(0, r.rc, sprintf("%s: %s", mode, r.out));
+            assertEq("", r.stderr, mode);
+            assertEq(expected, r.stdout.split("\n"), mode);
+        }
+    }
+}

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file HttpClientConnection.qc Abstract base for HTTP client connections
 
-/** HttpClientConnection.qc Copyright 2026 Qore Technologies, s.r.o.
+/* HttpClientConnection.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -777,22 +777,24 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             on_exit close();
             setCloseReason(reason);
             self.setClosed();
-            recordCloseWithManager(reason);
+            closeRecordedWithManager(reason);
         });
     }
 
-    #! Records why the connection is closed with its connection manager, if any, before the connection closes it
+    #! Records why the connection is closed with its connection manager, if any, and closes it
     /** The manager records the connection in the recent closes of its @ref HttpClientConnectionManager::getStats(),
         as when it closes the connection itself; without a manager only the reason is recorded (see
-        @ref setCloseReason()) (qore#9137)
+        @ref setCloseReason()) (qore#9137).  The close is logged after the connection is closed.  An error of the close
+        is not raised.
 
         @param reason why the connection is closed
     */
-    private recordCloseWithManager(string reason) {
+    private closeRecordedWithManager(string reason) {
         if (manager_ref) {
-            HttpClientIoSocketAccess::recordClose(manager_ref, self, reason);
+            HttpClientIoSocketAccess::closeRecorded(manager_ref, self, reason);
         } else {
             setCloseReason(reason);
+            try { close(); } catch () {}
         }
     }
 
@@ -1443,6 +1445,30 @@ public class HttpClientConnectionView {
             return False;
         }
         cast<Http2ClientConnection>(conn).registerStreamListener(stream_id, listener);
+        return True;
+    }
+
+    #! Removes the listener of a stream of an HTTP/2 or HTTP/3 connection; returns @ref False for another protocol
+    /** For a caller that no longer reads the stream but keeps its handle for a time.  A call of the listener that has
+        begun is not waited for.
+
+        @param stream_id the ID of the stream
+
+        @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive()), or it names another request's stream
+
+        @since HttpClientIo 1.47
+    */
+    bool removeStreamListener(int stream_id) {
+        checkActive();
+        checkOwnStream(stream_id, "removes the listener of");
+        if (conn instanceof Http2ClientConnection) {
+            cast<Http2ClientConnection>(conn).removeStreamListener(stream_id);
+        } else if (conn instanceof Http3ClientConnection) {
+            cast<Http3ClientConnection>(conn).removeStreamListener(stream_id);
+        } else {
+            return False;
+        }
         return True;
     }
 

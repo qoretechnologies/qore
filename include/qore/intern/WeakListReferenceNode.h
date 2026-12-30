@@ -36,17 +36,31 @@
 class WeakListReferenceNode : public AbstractQoreNode {
 public:
     //! \a sandbox_made: true if the weak reference is made from another one that code that a sandbox governs made
-    DLLLOCAL WeakListReferenceNode(QoreListNode* l, bool sandbox_made = false)
+    /** \a counted: false if the weak reference is counted as one that designates the list only from startCount() on
+    */
+    DLLLOCAL WeakListReferenceNode(QoreListNode* l, bool sandbox_made = false, bool counted = true)
             : AbstractQoreNode(NT_WEAKREF_LIST, false, true), l(l),
-            sandbox_made(sandbox_made || qore_weak_reference_by_sandbox()) {
+            sandbox_made(sandbox_made || qore_weak_reference_by_sandbox()), counted(counted) {
+        l->weakRef();
+        if (counted) {
+            qore_weak_holder(l, 1);
+        }
+    }
+
+    DLLLOCAL WeakListReferenceNode(const WeakListReferenceNode& old) : AbstractQoreNode(old), l(old.l),
+            sandbox_made(old.sandbox_made), counted(true) {
+        assert(old.counted);
         l->weakRef();
         qore_weak_holder(l, 1);
     }
 
-    DLLLOCAL WeakListReferenceNode(const WeakListReferenceNode& old) : AbstractQoreNode(old), l(old.l),
-            sandbox_made(old.sandbox_made) {
-        l->weakRef();
+    //! Counts a weak reference that was made uncounted (see ObjectIndexMap::startCounts())
+    /** The caller holds a reference to this node; only the deserialization that made it calls this
+    */
+    DLLLOCAL void startCount() {
+        assert(!counted);
         qore_weak_holder(l, 1);
+        counted = true;
     }
 
     //! Returns a new reference to the list, or a new empty list that cannot be changed if its last reference was released
@@ -84,12 +98,16 @@ protected:
     QoreListNode* l;
     //! see isSandboxMade(); decided when the weak reference is made, and kept by its copies
     const bool sandbox_made;
+    //! false while the list does not count this weak reference; in the padding after sandbox_made
+    bool counted;
 
     static QoreString& nstr;
 
     DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) {
         // before the weak reference is released, which can delete the list
-        qore_weak_holder(l, -1);
+        if (counted) {
+            qore_weak_holder(l, -1);
+        }
         l->weakDeref();
         return true;
     }
@@ -119,5 +137,8 @@ protected:
         return "weak list reference";
     }
 };
+
+static_assert(sizeof(WeakListReferenceNode) == sizeof(AbstractQoreNode) + 2 * sizeof(void*),
+    "the mark of a counted weak reference must not make the node larger");
 
 #endif

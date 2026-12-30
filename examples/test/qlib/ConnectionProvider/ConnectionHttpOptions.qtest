@@ -220,8 +220,8 @@ class ConnectionHttpOptionsTest inherits QUnit::Test {
             },
             "ftp": {
                 "scheme": ConnectionProvider::FtpConnection::ConnectionScheme,
-                "expected": sort(("disable_automatic_pings", "password", "ssl_ca_cert_data", "ssl_ca_file",
-                    "ssl_verify_cert", "timeout", "username")),
+                "expected": sort(("disable_automatic_pings", "max_response_body_size", "password", "ssl_ca_cert_data",
+                    "ssl_ca_file", "ssl_verify_cert", "timeout", "username")),
             },
             "smtp": {
                 "scheme": SmtpClient::SmtpConnection::ConnectionScheme,

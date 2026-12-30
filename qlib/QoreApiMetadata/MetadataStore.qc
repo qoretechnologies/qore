@@ -111,9 +111,10 @@ public class QoreApiMetadata {
         *hash<NamespaceInfo> ast_meta;
         if (exists source_paths && source_paths.size()) {
             # merge all source files into one namespace tree
+            hash<string, hash<string, bool>> ns_texts = {};
             foreach string path in (source_paths) {
                 hash<NamespaceInfo> file_meta =
-                    AstMetadataExtractor::extractFromFile(path);
+                    AstFilesExtractor::extractNext(path, \ns_texts);
                 if (!exists ast_meta) {
                     ast_meta = file_meta;
                 } else {
@@ -243,6 +244,11 @@ public class QoreApiMetadata {
     private static mergeNamespaceInto(
             reference<hash<NamespaceInfo>> target,
             hash<NamespaceInfo> source) {
+        # the description of the source has the texts of the target as well; see AstFilesExtractor
+        if (source.description) {
+            target.description = source.description;
+        }
+
         # build sets of existing full_names for O(n) dedup
         hash<string, bool> existing_classes();
         foreach hash<ClassInfo> c in (target.classes) {
@@ -368,6 +374,17 @@ public class QoreApiMetadata {
                     };
                 }
             }
+            # search constants of classes
+            foreach hash<ConstantInfo> cst in (c.constants) {
+                if (re.match(cst.full_name)) {
+                    results += {
+                        "name": cst.name,
+                        "full_name": cst.full_name,
+                        "symbol_type": "constant",
+                        "description": cst.description,
+                    };
+                }
+            }
         }
 
         # search functions
@@ -442,6 +459,12 @@ public class QoreApiMetadata {
             foreach hash<MethodInfo> m in (c.static_methods) {
                 if (m.full_name == qualified_name) {
                     return m + {"symbol_type": "static_method"};
+                }
+            }
+            # check constants of this class
+            foreach hash<ConstantInfo> cst in (c.constants) {
+                if (cst.full_name == qualified_name) {
+                    return cst + {"symbol_type": "constant"};
                 }
             }
         }

@@ -431,13 +431,25 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
     when building this kind of executable.
 
     An executable built from multiple sources or linked from <tt>.qo</tt> objects registers the objects,
-    initializes global variables and calls a Qore entry function.  The default is \c main().  Use
-    <tt>-e FN</tt> or <tt>\--entry=FN</tt> at link time to select another function.  If the function is
-    missing, the executable exits with a \c NO-FUNCTION exception.  See @ref aot_artifacts for the
-    restrictions on top-level statements.
+    initializes global variables and starts the program with the first of these that applies:
+    - the function given with <tt>-e FN</tt> or <tt>\--entry=FN</tt> at link time
+    - the class that a source names with @ref exec-class "%exec-class": an object of the class is created, as for a
+      single script, also if a source has a function \c main()
+    - the function \c main()
 
-    A single-script executable reads the following options before the arguments of the program, which start with the
-    first argument that is not one of them and are given to the program in \c ARGV:
+    \c qcc refuses to link the executable if none of the sources defines the function, or if more than one source has
+    @ref exec-class "%exec-class" and no function is given; the error names the sources.  See @ref aot_artifacts for
+    the restrictions on top-level statements.
+
+    @anchor aot_exit_status
+    The exit status of an executable is that of the same script run with \c qore, however the executable was built:
+    \c 0 if the program ends normally, the argument of @ref Qore::exit() "exit()", the value given to
+    @ref Qore::set_return_value() "set_return_value()" in a program with @ref exec-class "%exec-class", or \c 3 after
+    an unhandled exception in the main thread, also in a destructor that runs when the program ends.  The value that
+    \c main() returns is not the exit status; call @ref Qore::exit() "exit()" to set one.
+
+    An executable reads the following options before the arguments of the program, which start with the first argument
+    that is not one of them and are given to the program in \c ARGV:
 
     |!Option|!Description
     |<tt>-b</tt>|Disables signal handling, as <tt>qore -b</tt> (<tt>--disable-signals</tt>) does: no signal thread \
@@ -478,8 +490,8 @@ qcc -o app build/aot/*.qo
 
     An executable built from several sources or from <tt>.qo</tt> objects registers their declarations, functions and
     global variable initializers and then calls only its entry function (\c main() unless <tt>-e FN</tt> /
-    <tt>\--entry=FN</tt> names another one): the top-level statements of its sources never run.  \c qcc therefore
-    refuses to link such an executable when that would silently change what the code does, with a diagnostic
+    <tt>\--entry=FN</tt> names another one) or creates the class of @ref exec-class "%exec-class": the
+    top-level statements of its sources never run.  \c qcc therefore refuses to link such an executable when that would silently change what the code does, with a diagnostic
     naming the object and, for each problem, either the function using a top-level local variable (which is never
     created) or the file and line of a top-level statement that executes code (an assignment, a call, a local
     variable initialization or a control statement).  Declarations without an initializer and global variable
@@ -715,22 +727,9 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     the default for its extension, its own parse directives and any <tt>--parse-option</tt> flags, and a source that
     is not \c %%modern is rejected with an error naming the source and the missing parse options.
 
-    The current AOT format is v62. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
-    executables, if they were produced by a development compiler using v61 or earlier. The linker and runtime refuse
-    those images. Version 56 records the civil fields of date literals without an explicit time zone and the values a
-    reverse fold releases on an exceptional exit; version 57 adds the instructions of the implicit argument context
-    that a loop sets once (map, select and map-select); version 58 records which closures read the implicit arguments
-    of their own call (<tt>$1</tt>, <tt>$$</tt>), so that a compiled closure is called as the same closure parsed
-    from source is, records whether the \c + and \c - operators of a serialized expression (ex: a default value) add
-    or subtract an integer as a timeout in milliseconds to or from a date, as in the source, and has a second word of
-    required features in its header (68 bytes); version 59 can record the type of a cast to a class with type
-    parameters in its type arguments; in version 60, map and select take a buffer as one value, and iterate the
-    elements of a slice of a buffer, as in the interpreter, compiled code
-    has the checks of the limits of sandboxed code between the elements of operators (see
-    @ref sandbox_interrupt_check_points), and it records which untyped constant initializers must
-    produce a value at startup; version 61 has class signatures that do not depend on earlier reads of the constants of
-    a class (see @ref class_type_identity); version 62 can record the kind of source of the operator that gives a list
-    its type, and the declared type of the values that a \c map of a hash key gives.
+    Compile <tt>.qo</tt> objects and <tt>.qmod</tt> modules again, and rebuild standalone executables, after an update
+    of %Qore that changes the AOT format: the linker and the runtime refuse files that have another format.  The
+    current format is v62.
 
     Common \c qcc options:
 
@@ -767,7 +766,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     |\c --time-trace[=PATH]|Emit Chrome-format LLVM timing trace
     |\c --big-fn-threshold=N|Use \c OptimizeNone for functions with at least N IR blocks, default 200
     |\c --jobs=N|Parallel backend-codegen threads for the parts of a split module (split-after-opt); default CPU count, throttled by the GNU make jobserver; does not change the output
-    |\c -e, <tt>\--entry=FN</tt>|Entry function for multiple sources or linked <tt>.qo</tt> objects (default \c main()). Rejected for single scripts, modules and \c -c. See @ref aot_artifacts
+    |\c -e, <tt>\--entry=FN</tt>|Entry function for multiple sources or linked <tt>.qo</tt> objects (default: the class of <tt>%exec-class</tt>, or \c main() without one). Rejected for single scripts, modules and \c -c. See @ref aot_artifacts
     |\c -r, \c --warnings-are-errors|Treat Qore parser warnings as fatal compile errors
     |\c --diag-format=json|Report the parse errors and warnings of the compiled code as one JSON array on stdout at the end of the run, in the form of <tt>qore --diag-format=json</tt> (also with the environment variable \c QORE_DIAG_FORMAT=json); the other output of the run goes to stderr
     |\c --code-frames|Report the parse errors and warnings of the compiled code as code frames on stderr (also with the environment variable \c QORE_CODE_FRAMES)

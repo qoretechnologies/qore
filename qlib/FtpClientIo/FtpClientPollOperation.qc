@@ -89,6 +89,9 @@ public class FtpClientPollOperation {
         #! The TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
         *bool ssl_verify_cert;
 
+        #! The maximum size in bytes of a file or a listing that is received; 0 = no limit (qore#10296)
+        int max_response_body_size = 0;
+
         #! Current high-level operation state
         string op_type = FTP_OP_LOGIN;
         int op_phase = 0;
@@ -147,10 +150,20 @@ public class FtpClientPollOperation {
         @param ssl_trust_store the CA certificates that the server is verified against in the control and data
         connections, in place of the CA certificates of the process; it does not change the verification setting
         (since FtpClientIo 1.1)
+        @param max_response_body_size the maximum size in bytes of a file or a directory listing that is received;
+        if the server sends more, the data connection is closed and the operation raises
+        \c FTP-RESPONSE-BODY-TOO-LARGE; 0 or @ref nothing (the default): no limit
+
+        @throw FTP-OPTION-ERROR \a max_response_body_size is negative
     */
     constructor(string host, int port = 21, bool secure = False, bool secure_data = False,
             *string user, *string pass, *string initial_path, *bool ssl_verify_cert,
-            *SSLTrustStore ssl_trust_store) {
+            *SSLTrustStore ssl_trust_store, *int max_response_body_size) {
+        if (max_response_body_size < 0) {
+            throw "FTP-OPTION-ERROR", sprintf("the maximum response body size must not be negative (value passed: %d)",
+                max_response_body_size);
+        }
+        self.max_response_body_size = max_response_body_size ?? 0;
         self.host = host;
         self.port = port;
         self.secure = secure;
@@ -601,7 +614,8 @@ public class FtpClientPollOperation {
     private createDataReceiveOp() {
         # the data connection is verified for the host of the control connection (qore#8721)
         data_op = new FtpDataPollOperation(host: data_host, port: data_port, secure_data: secure_data,
-            ssl_verify_cert: ssl_verify_cert, ssl_verify_host: host, ssl_trust_store: ssl_trust_store);
+            ssl_verify_cert: ssl_verify_cert, ssl_verify_host: host, ssl_trust_store: ssl_trust_store,
+            max_response_body_size: max_response_body_size);
     }
 
     private startDataReceive() {

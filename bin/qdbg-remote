@@ -10,6 +10,7 @@
 %requires DebugCmdLine
 %requires DebugUtil >= 0.3
 %requires DebugLinenoiseCmdLine
+%requires CommandLineValues
 %requires ConnectionProvider
 %requires Logger
 
@@ -35,6 +36,11 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
         #! serializes the commands, as one response is waited for at a time; the commands of stopping all threads
         #! together are sent in background threads
         Mutex cmdLock();
+    }
+
+    #! Reads a value that the user gives in a command: the text is the tool's own user's input
+    auto readCommandValue(string str) {
+        return evaluate_command_line_value(str);
     }
 
     constructor(hash<auto> opts) : DebugLinenoiseCommandLine() {
@@ -115,14 +121,16 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
     }
 
     public wscEvent(*data msg) {
-        debug("received: %y", msg);
         if (!exists msg) {
+            # End the waits before logging the disconnect: the logger can block or throw.
             # the connection ended: a wait for an answer ends at once, and so does every later one, and so does a wait
             # for a thread to stop, which the server can no longer report
             sync.close();
             cancelStop();
+            debug("received: %y", msg);
             return;
         }
+        debug("received: %y", msg);
         try {
             auto d = parse_yaml(msg, yaml_peer_parse_options(msg.size()));
             if (d.typeCode() != NT_HASH) {

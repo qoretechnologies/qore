@@ -229,8 +229,16 @@ The code of an exit block releases what the code before it took, so it must be a
     code of a sandbox that the thread was in before the innermost entry (such a call makes no entry), beyond a
     sandbox's limit in code of a sandbox that a trusted build or a module's init closure calls (the innermost entry
     there carries a charge and does not say whose limit is in force; the trusted code of the build has made no entry,
-    and gets the step as its caller would), where a deferred deletion has moved the sandbox's limit that is in force
-    (`QoreElidedStackHelper`), and where a sandbox's stack is closed.
+    and gets the step as its caller would), and where a sandbox's stack is closed.
+
+  A deferred deletion moves the limit that is in force (`QoreElidedStackHelper`); `call_stack_limit()` looks up the one
+  that it replaced to find whose limit it is.  The slice of a destructor (`destructor_stack_floor()`) is counted from
+  the limit that is in force, also a moved one, and has the same bounds, but for one: where the thread's own limit is
+  in force, the limits of the innermost entry do not hold for it, as they can end a few bytes beyond the thread's.
+
+  The frames of one entry are known by the number of their budgets (`QoreSandboxCallBudget::entry_id`): a thread that
+  the code starts attaches the budgets of all calls of the starting thread at once, and the limits of its outer calls
+  hold there as well.
 
   A block also gets less than the step if one of the limits that hold is less than the step away.  The limits of the
   code that loads a module do not count in the module's init closure (`suspendLoader()`), also in a destructor that

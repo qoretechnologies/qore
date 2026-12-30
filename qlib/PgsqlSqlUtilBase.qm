@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.29.0
+%requires SqlUtil >= 3.40
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.30";
+    version = "1.35";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -336,6 +336,42 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_35 PgsqlSqlUtilBase v1.35
+    - the name \c Orders without quotes now means the table <tt>"Orders"</tt> if it exists, and otherwise \c orders, in
+      the description of the table and in all SQL; before, the table <tt>"Orders"</tt> could be described while the SQL
+      used \c orders, or failed if there was no such table.  The same holds for the names of schemas, sequences, views,
+      materialized views, indexes and foreign key targets; a name in quotes is used exactly as it is written
+      (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+    - quoted PostgreSQL column names containing capital letters from the table's catalog description across DML,
+      DDL, joins, subqueries, upserts, bulk/COPY operations, and @ref PgsqlSqlUtilBase::PgsqlTable::getRecordType()
+      "getRecordType()" while preserving unquoted SQL for all-lowercase tables and aliases
+      (<a href="https://github.com/qoretechnologies/qore/issues/10444">issue 10444</a>)
+
+    @section pgsqlsqlutilbasev1_34 PgsqlSqlUtilBase v1.34
+    - startsWith, endsWith and contains now match literal text in values and columns
+      (see @ref SqlUtil::sqlutil_text_match() "literal text comparisons", qore#10435)
+
+    @section pgsqlsqlutilbasev1_33 PgsqlSqlUtilBase v1.33
+    - a string in a condition on a column of a type such as \c uuid, \c inet, \c bit, \c money, a range or an
+      enumeration is converted to the type of the column, in a where clause and in an expression; PostgreSQL refused it
+      with "operator does not exist"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10279">issue 10279</a>)
+
+    @section pgsqlsqlutilbasev1_32 PgsqlSqlUtilBase v1.32
+    - a string given to an insert, update or upsert of one row is converted to a column type such as \c uuid,
+      \c inet, \c bit, \c xml, \c money, a range or an enumeration, as the values of a list are; PostgreSQL refused it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10275">issue 10275</a>)
+    - a list of values for a column of an enumeration, a composite type, a range or another type that has no list bind
+      of its own in the driver is inserted; it was refused with "unknown PostgreSQL type name"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10275">issue 10275</a>)
+
+    @section pgsqlsqlutilbasev1_31 PgsqlSqlUtilBase v1.31
+    - a single value given for all rows of a bulk insert is converted to the type of its column as the values of a
+      list are; PostgreSQL refused a string for a column of a type such as \c uuid, \c jsonb, \c numeric or \c inet
+      (<a href="https://github.com/qoretechnologies/qore/issues/10275">issue 10275</a>)
+    - the default value of a data field for a column is the value of the default, not its SQL text
+      (see @ref sqlutilv3_36 "SqlUtil v3.36"; <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
 
     @section pgsqlsqlutilbasev1_30 PgsqlSqlUtilBase v1.30
     - the regular expression operators also take \c RE_Caseless as the option for a comparison without regard to upper
@@ -1253,16 +1289,16 @@ class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
         if (on.name == "") {
             return;
         }
+        # unquoted names with capital letters require exact-then-folded resolution against the catalog
+        if ((!pgsql_is_quoted_identifier(on.sql_name) && on.name =~ /[A-Z]/)
+                || (on.sql_schema && !pgsql_is_quoted_identifier(on.sql_schema) && on.schema =~ /[A-Z]/)) {
+            return;
+        }
         string schema = on.schema ?? (used_schema = getLastDefaultSchema());
         *string sql_name;
         if (kind == "table") {
-            # the server reads a schema that is not quoted in lower case, which is not the schema that the other queries
-            # take, and whose privileges readObjects() checks
-            if (on.sql_schema && on.sql_schema =~ /^[^"]*[A-Z]/) {
-                return;
-            }
             try {
-                sql_name = pgsql_get_sql_table_name(on.sql_schema, schema, on.sql_name);
+                sql_name = pgsql_quote_identifier(schema) + "." + pgsql_quote_identifier(on.name);
             } catch (hash<ExceptionInfo> ex) {
                 return;
             }
@@ -1432,7 +1468,7 @@ string sub pgsql_unquote_identifier(string id) {
 # returns an identifier for SQL as PostgreSQL's quote_ident() does: as given if it is lower case letters, digits and
 # underscores not starting with a digit and not a reserved word, otherwise in double quotes with each quote doubled
 string sub pgsql_quote_identifier(string id) {
-    if (id =~ /^[a-z_][a-z0-9_]*$/ && !PgsqlDatabase::PgsqlReservedWords{id}) {
+    if (id =~ /\A[a-z_][a-z0-9_]*\z/ && !PgsqlDatabase::PgsqlReservedWords{id}) {
         return id;
     }
     return "\"" + replace(id, "\"", "\"\"") + "\"";
@@ -1461,6 +1497,30 @@ string sub pgsql_fold_ascii_lower(string s) {
     string u = (s.encoding() == "UTF-8" || s.encoding() == "US-ASCII") ? s : convert_encoding(s, "UTF-8");
     u =~ tr/A-Z/a-z/;
     return u;
+}
+
+# returns True if PostgreSQL reads the unquoted name as a single unquoted identifier (and not a reserved word),
+# meaning unquoted SQL folds its ASCII A-Z letters to lowercase (qore#10432)
+bool sub pgsql_is_unquoted_foldable(string name) {
+    return name =~ /\A[A-Za-z_\x{80}-\x{10ffff}][A-Za-z0-9_$\x{80}-\x{10ffff}]*\z/
+        && !PgsqlDatabase::PgsqlReservedWords{name.lwr()};
+}
+
+# resolves an explicit schema name against pg_namespace once: quoted names are unquoted exact (0 queries);
+# names that PostgreSQL would not fold unquoted (no ASCII A-Z, non-plain, or reserved word) are returned as-is
+# (0 queries); foldable unquoted names with ASCII A-Z check exact first and fall back to ASCII lowercase only on
+# miss (qore#10432)
+string sub pgsql_resolve_schema_name(AbstractDatasource ds, string raw_schema, bool is_quoted) {
+    if (is_quoted) {
+        return pgsql_unquote_identifier(raw_schema);
+    }
+    if (raw_schema !~ /[A-Z]/ || !pgsql_is_unquoted_foldable(raw_schema)) {
+        return raw_schema;
+    }
+    if (ds.selectRow("select 1 as v from pg_catalog.pg_namespace where nspname = %v", raw_schema)) {
+        return raw_schema;
+    }
+    return pgsql_fold_ascii_lower(raw_schema);
 }
 
 # resolves a tablespace name (quoted or unquoted) to its PostgreSQL catalog spcname matching CREATE TABLE ... TABLESPACE
@@ -4206,6 +4266,11 @@ public class PgsqlIndex inherits SqlUtil::AbstractIndex {
         bool nulls_not_distinct;
     }
 
+    private {
+        #! True when this index was read from pg_catalog (name is exact catalog relname and must be quoted if needed)
+        bool catalog_name = False;
+    }
+
     #! Creates a PostgreSQL index definition
     /** @param n_name index name
         @param n_unique whether the index enforces uniqueness
@@ -4236,6 +4301,7 @@ public class PgsqlIndex inherits SqlUtil::AbstractIndex {
         order = options.order ?? {};
         nulls = options.nulls ?? {};
         nulls_not_distinct = options.nulls_not_distinct ?? False;
+        catalog_name = options.catalog_name ?? False;
         if (nulls_not_distinct && !unique) {
             throw "INDEX-OPTION-ERROR", "NULLS NOT DISTINCT requires a unique index";
         }
@@ -4337,7 +4403,8 @@ public class PgsqlIndex inherits SqlUtil::AbstractIndex {
             cols_sql = parts.join(", ");
         }
 
-        string sql = sprintf("create %sindex %s on %s", unique ? "unique " : "", pgsql_get_sql_identifier(name),
+        string sql = sprintf("create %sindex %s on %s", unique ? "unique " : "",
+            catalog_name ? pgsql_quote_identifier(name) : pgsql_get_sql_identifier(name),
             table_name);
         if (method.val()) {
             sql += sprintf(" using %s", method);
@@ -4394,7 +4461,8 @@ public class PgsqlIndex inherits SqlUtil::AbstractIndex {
 
     #! returns a string that can be used to drop the index from the database
     string getDropSql(string table_name) {
-        return sprintf("drop index if exists %s", pgsql_get_sql_identifier(name));
+        return sprintf("drop index if exists %s",
+            catalog_name ? pgsql_quote_identifier(name) : pgsql_get_sql_identifier(name));
     }
 
     #! returns @ref True "True" if the argument is equal to the current index, @ref False "False" if not
@@ -4507,7 +4575,8 @@ public class PgsqlIndex inherits SqlUtil::AbstractIndex {
 
     #! returns the SQL statement that renames the index in the database
     softlist<string> getRenameSql(string table_name, string new_name) {
-        return sprintf("alter index %s rename to %s", pgsql_get_sql_identifier(name),
+        return sprintf("alter index %s rename to %s",
+            catalog_name ? pgsql_quote_identifier(name) : pgsql_get_sql_identifier(name),
             pgsql_get_sql_identifier(new_name));
     }
 
@@ -4515,10 +4584,16 @@ public class PgsqlIndex inherits SqlUtil::AbstractIndex {
 
 #! represents a PostgreSQL-specific foreign constraint
 public class PgsqlForeignConstraint inherits SqlUtil::AbstractForeignConstraint {
+    private {
+        #! True when this constraint was read from pg_catalog (name is exact catalog conname)
+        bool catalog_name = False;
+    }
+
     #! creates the constraint from the supplied arguments
     constructor(string n, Columns c, ForeignConstraintTarget t, bool deferrable = False,
-            bool initially_deferred = False, *string on_delete, *string on_update)
+            bool initially_deferred = False, *string on_delete, *string on_update, bool n_catalog_name = False)
             : AbstractForeignConstraint(n, c, t, deferrable, initially_deferred, on_delete, on_update) {
+        catalog_name = n_catalog_name;
     }
 
     #! maps a pg_constraint confdeltype/confupdtype code to a referential action, or NOTHING for the default
@@ -4547,13 +4622,14 @@ public class PgsqlForeignConstraint inherits SqlUtil::AbstractForeignConstraint 
     #! returns a string that can be used to drop the constraint from the database
     string getDropSql(string table_name) {
         return sprintf("alter table %s drop constraint if exists %s cascade", table_name,
-            pgsql_get_sql_identifier(name));
+            catalog_name ? pgsql_quote_identifier(name) : pgsql_get_sql_identifier(name));
     }
 
     #! returns the SQL that renames the constraint in place
     softlist getRenameSql(string table_name, string new_name) {
         return sprintf("alter table %s rename constraint %s to %s", table_name,
-            pgsql_get_sql_identifier(name), pgsql_get_sql_identifier(new_name));
+            catalog_name ? pgsql_quote_identifier(name) : pgsql_get_sql_identifier(name),
+            pgsql_get_sql_identifier(new_name));
     }
 
     #! Returns foreign-key DDL with the recorded SQL names of all participating columns
@@ -4664,6 +4740,19 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
         return supportsTimestampSourceZone(t, zone);
     }
 
+    #! Returns the value of the column's default if it is a literal that a statement can give as a value
+    /** PostgreSQL does not convert text to types such as \c inet or \c xml by itself, so a column of such a type has no
+        value here, as one of a type without a Qore type (ex: \c uuid).
+
+        @since PgsqlSqlUtilBase 1.31
+    */
+    auto getDefaultLiteral() {
+        if (qore_type == Type::String && native_type !~ /^(?:"?char"?|bpchar|character|character varying|varchar|text|jsonb?)$/i) {
+            return;
+        }
+        return AbstractColumn::getDefaultLiteral();
+    }
+
     private int countTimestampValues(AbstractTable t) {
         if (pgsql_get_server_version_num(t.getDatasource()) >= 90500
                 && t.getDatasource().selectRow("select pg_catalog.row_security_active(%v::regclass) as active",
@@ -4683,6 +4772,13 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
 
         #! Input type for an array of domains or a domain over an array
         *string domain_array_input;
+
+        #! The SQL name, with its schema, of the type of a column that is not a built-in type, such as an enumeration
+        /** The base type for a domain; not set for the types that @ref PgsqlTable::PgsqlTypeMap knows
+
+            @since PgsqlSqlUtilBase 1.32
+        */
+        *string user_type;
 
         #! A number constant read from the server: its value without the quotes of a negative number, and its type
         const NumberConstantRegex = "^'?([^':]*)'?::(smallint|integer|bigint|numeric|real|double precision)$";
@@ -5885,7 +5981,11 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         # sequence name present in another schema this reported a sequence that does not exist here and
         # then failed reading it -- or, where the read succeeded, described the WRONG schema's sequence
         hash<PgsqlObjectName> on = pgsql_parse_object_name(name);
-        string schema = on.schema ?? get_pgsql_default_schema(ds);
+        bool schema_quoted = exists on.sql_schema && pgsql_is_quoted_identifier(on.sql_schema);
+        bool name_quoted = pgsql_is_quoted_identifier(on.sql_name);
+        string schema = exists on.sql_schema
+            ? pgsql_resolve_schema_name(ds, on.sql_schema, schema_quoted)
+            : get_pgsql_default_schema(ds);
 
         # the attributes of a sequence are in pg_sequence since PostgreSQL 10; before, in the sequence relation,
         # which has only its current value since.  The sequence was described with the default attributes, as the
@@ -5900,21 +6000,31 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
             "left join pg_catalog.pg_attribute a on a.attrelid = t.oid and a.attnum = d.refobjsubid ";
         string owner = "d.deptype, ns.nspname as owner_schema, t.relname as owner_table, a.attname as owner_column";
         string match = "where c.relkind = 'S' and c.relname = %v and n.nspname = %v";
+        bool pg10 = pgsql_get_server_version_num(ds) >= 100000;
+        string resolved_name = on.name;
         *hash<auto> row;
-        if (pgsql_get_server_version_num(ds) >= 100000) {
-            row = pgsql_catalog_select_row(ds, "sequence", ("name", "schema"),
-                "select s.seqstart as start, s.seqincrement as increment, s.seqmax as max, "
-                "s.seqmin as min, s.seqcycle as cycle, pg_catalog.format_type(s.seqtypid, null) as data_type, "
-                + owner + catalog + "join pg_catalog.pg_sequence s on s.seqrelid = c.oid " + match, (on.name, schema));
-        } else {
-            row = pgsql_catalog_select_row(ds, "sequence", ("name", "schema"),
-                "select 'bigint' as data_type, " + owner + catalog + match, (on.name, schema));
-            if (!row) {
+        code<*hash<auto>(string)> lookup = *hash<auto> sub (string cand) {
+            if (pg10) {
+                return pgsql_catalog_select_row(ds, "sequence", ("name", "schema"),
+                    "select s.seqstart as start, s.seqincrement as increment, s.seqmax as max, "
+                    "s.seqmin as min, s.seqcycle as cycle, pg_catalog.format_type(s.seqtypid, null) as data_type, "
+                    + owner + catalog + "join pg_catalog.pg_sequence s on s.seqrelid = c.oid " + match,
+                    (cand, schema));
+            }
+            *hash<auto> r = pgsql_catalog_select_row(ds, "sequence", ("name", "schema"),
+                "select 'bigint' as data_type, " + owner + catalog + match, (cand, schema));
+            if (!r) {
                 return;
             }
-            row += ds.selectRow(sprintf("select start_value as start, increment_by as increment, max_value as max, "
-                "min_value as min, is_cycled as cycle from %s.%s", on.sql_schema ?? pgsql_quote_identifier(schema),
-                pgsql_quote_identifier(on.name)));
+            r += ds.selectRow(sprintf("select start_value as start, increment_by as increment, max_value as max, "
+                "min_value as min, is_cycled as cycle from %s.%s", pgsql_quote_identifier(schema),
+                pgsql_quote_identifier(cand)));
+            return r;
+        };
+        row = lookup(resolved_name);
+        if (!row && !name_quoted && pgsql_is_unquoted_foldable(resolved_name) && resolved_name =~ /[A-Z]/) {
+            resolved_name = pgsql_fold_ascii_lower(resolved_name);
+            row = lookup(resolved_name);
         }
         if (!row) {
             return;
@@ -5931,7 +6041,7 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         if (min == (ascending ? 1 : -9223372036854775807 - 1)) {
             remove min;
         }
-        PgsqlSequence seq(on.sql_name, row.start, row.increment, max, min, row.cycle);
+        PgsqlSequence seq(pgsql_quote_identifier(resolved_name), row.start, row.increment, max, min, row.cycle);
         seq.data_type = row.data_type;
         seq.ownership = row.owner_column.val()
             ? <SqlSequenceOwnershipInfo>{"kind": row.deptype == "i" ? "identity" : "owned", "schema": row.owner_schema,
@@ -5942,19 +6052,31 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
 
     private *AbstractView getViewImpl(string name) {
         hash<PgsqlObjectName> on = pgsql_parse_object_name(name);
+        bool schema_quoted = exists on.sql_schema && pgsql_is_quoted_identifier(on.sql_schema);
+        bool name_quoted = pgsql_is_quoted_identifier(on.sql_name);
+        string schema = exists on.sql_schema
+            ? pgsql_resolve_schema_name(ds, on.sql_schema, schema_quoted)
+            : get_pgsql_default_schema(ds);
 
+        string resolved_name = on.name;
         *hash<auto> row = pgsql_catalog_select_row(ds, "view", ("schema", "name"),
             "select * from pg_views where schemaname = %v and viewname = %v",
-            (on.schema ?? get_pgsql_default_schema(ds), on.name));
+            (schema, resolved_name));
+        if (!row && !name_quoted && pgsql_is_unquoted_foldable(resolved_name) && resolved_name =~ /[A-Z]/) {
+            resolved_name = pgsql_fold_ascii_lower(resolved_name);
+            row = pgsql_catalog_select_row(ds, "view", ("schema", "name"),
+                "select * from pg_views where schemaname = %v and viewname = %v",
+                (schema, resolved_name));
+        }
         if (!row)
             return;
 
-        PgsqlView v(on.sql_name, row.definition, row.schemaname, row.viewowner);
+        PgsqlView v(pgsql_quote_identifier(resolved_name), row.definition, row.schemaname, row.viewowner);
         # issue #1427: the comment of the view
         v.comment = pgsql_catalog_select_row(ds, "view", ("schema", "name"),
             "select pg_catalog.obj_description(c.oid, 'pg_class') as c from pg_catalog.pg_class c "
             "join pg_catalog.pg_namespace n on n.oid = c.relnamespace where n.nspname = %v and c.relname = %v",
-            (row.schemaname, on.name)).c;
+            (row.schemaname, resolved_name)).c;
         return v;
     }
 
@@ -6990,8 +7112,29 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         @since PgsqlSqlUtilBase 1.19
     */
     private refreshMaterializedViewImpl(string name, *hash<auto> opts) {
-        # the name is quoted where needed for SQL; it is a listed materialized view, see refreshMaterializedView()
-        string sql_name = pgsql_get_sql_object_name(name);
+        # resolve mixed-case materialized view names once (exact then folded) and quote for SQL (qore#10432)
+        hash<PgsqlObjectName> on = pgsql_parse_object_name(name);
+        bool schema_quoted = exists on.sql_schema && pgsql_is_quoted_identifier(on.sql_schema);
+        bool name_quoted = pgsql_is_quoted_identifier(on.sql_name);
+        string sql_name;
+        if ((!name_quoted && pgsql_is_unquoted_foldable(on.name) && on.name =~ /[A-Z]/)
+                || (exists on.sql_schema && !schema_quoted && pgsql_is_unquoted_foldable(on.schema)
+                    && on.schema =~ /[A-Z]/)) {
+            string mv_schema = exists on.sql_schema
+                ? pgsql_resolve_schema_name(ds, on.sql_schema, schema_quoted)
+                : get_pgsql_default_schema(ds);
+            string mv_name = on.name;
+            if (!ds.selectRow("select 1 as v from pg_catalog.pg_class c join pg_catalog.pg_namespace n "
+                    "on n.oid = c.relnamespace where c.relkind = 'm' and n.nspname = %v and c.relname = %v",
+                    mv_schema, mv_name)) {
+                mv_name = pgsql_fold_ascii_lower(mv_name);
+            }
+            sql_name = exists on.sql_schema
+                ? pgsql_quote_identifier(mv_schema) + "." + pgsql_quote_identifier(mv_name)
+                : pgsql_quote_identifier(mv_name);
+        } else {
+            sql_name = pgsql_get_sql_object_name(name);
+        }
         bool in_trans = ds.currentThreadInTransaction();
         on_error {
             if (!in_trans) {
@@ -7312,6 +7455,61 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         #! Expression map for PostgreSQL
         const PgsqlExpressionMap = DefaultExpressionMap + {
+            # a string compared with a column of a type such as uuid is cast to the type of the column
+            OP_LT: DefaultExpressionMap{OP_LT} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_LT, args)
+                        ?? DefaultExpressionMap{OP_LT}.code(\info, role, args);
+                },
+            },
+            OP_LE: DefaultExpressionMap{OP_LE} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_LE, args)
+                        ?? DefaultExpressionMap{OP_LE}.code(\info, role, args);
+                },
+            },
+            OP_GT: DefaultExpressionMap{OP_GT} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_GT, args)
+                        ?? DefaultExpressionMap{OP_GT}.code(\info, role, args);
+                },
+            },
+            OP_GE: DefaultExpressionMap{OP_GE} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_GE, args)
+                        ?? DefaultExpressionMap{OP_GE}.code(\info, role, args);
+                },
+            },
+            OP_EQ: DefaultExpressionMap{OP_EQ} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_EQ, args)
+                        ?? DefaultExpressionMap{OP_EQ}.code(\info, role, args);
+                },
+            },
+            OP_NE: DefaultExpressionMap{OP_NE} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_NE, args)
+                        ?? DefaultExpressionMap{OP_NE}.code(\info, role, args);
+                },
+            },
+            OP_BETWEEN: DefaultExpressionMap{OP_BETWEEN} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_BETWEEN, args)
+                        ?? DefaultExpressionMap{OP_BETWEEN}.code(\info, role, args);
+                },
+            },
+            OP_IN: DefaultExpressionMap{OP_IN} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_IN, args)
+                        ?? DefaultExpressionMap{OP_IN}.code(\info, role, args);
+                },
+            },
+            DP_OP_NOT_IN: DefaultExpressionMap{DP_OP_NOT_IN} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, DP_OP_NOT_IN, args)
+                        ?? DefaultExpressionMap{DP_OP_NOT_IN}.code(\info, role, args);
+                },
+            },
             # PostgreSQL server-side digest: sha2 family via the built-in shaNNN(bytea) functions
             # (no pgcrypto required) and md5 via the built-in md5(text) function; sha1 is not a
             # built-in (it requires the pgcrypto extension) so it is rejected here.
@@ -7686,32 +7884,17 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             },
             DP_OP_CONTAINS: DefaultExpressionMap{DP_OP_CONTAINS} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."string");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."string");
-                    string op = args[2] ? "ilike" : "like";
-                    return sprintf("%s %s '%%' || %s || '%%'", exp0, op, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_CONTAINS, "pgsql");
                 },
             },
             DP_OP_STARTS_WITH: DefaultExpressionMap{DP_OP_STARTS_WITH} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."any");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."any");
-                    string op = args[2] ? "ilike" : "like";
-                    return sprintf("%s %s %s || '%%'", exp0, op, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_STARTS_WITH, "pgsql");
                 },
             },
             DP_OP_ENDS_WITH: DefaultExpressionMap{DP_OP_ENDS_WITH} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."any");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."any");
-                    string op = args[2] ? "ilike" : "like";
-                    return sprintf("%s %s '%%' || %s", exp0, op, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_ENDS_WITH, "pgsql");
                 },
             },
             DP_OP_REPLACE: DefaultExpressionMap{DP_OP_REPLACE} + {
@@ -8022,6 +8205,32 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         #! Lock for atomicity for setting state info
         transient Mutex pg_state();
+
+        #! Original table name as passed to constructor/rename (before resolution) (qore#10432)
+        string orig_name;
+
+        #! Original schema part as passed to constructor (if qualified) (qore#10432)
+        *string orig_sql_schema;
+
+        #! True if orig_name was explicitly double-quoted
+        bool name_is_quoted = False;
+
+        #! True if orig_sql_schema was explicitly double-quoted
+        bool schema_is_quoted = False;
+
+        #! Resolved catalog relation name (pg_class.relname) (qore#10432)
+        string relname;
+
+        #! True once (schema, relname) has been resolved against the catalog; reset on drop/rename/rollback/clear
+        bool name_resolved = False;
+        #! True if the table description was supplied by the program via setupTable() rather than read from the catalog (qore#10432)
+        bool described_from_program = False;
+        #! Map of described catalog column names -> SQL identifier (qore#10444)
+        *hash<string, string> column_sql_name_map;
+        #! True if any described catalog column requires quoting for case (qore#10444)
+        bool has_mixed_case_columns = False;
+        #! True if columns were added or renamed in the current transaction (cleared on commit/rollback/clear; qore#10444)
+        bool columns_mutated = False;
     }
 
     #! Creates the object from the arguments
@@ -8030,6 +8239,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # without one is resolved by the connection's search_path, which is not necessarily "public", so only
         # query for it when it is needed
         hash<PgsqlObjectName> on = pgsql_parse_object_name(nname);
+        orig_name = on.sql_name;
+        orig_sql_schema = on.sql_schema;
+        name_is_quoted = pgsql_is_quoted_identifier(orig_name);
+        schema_is_quoted = exists orig_sql_schema && pgsql_is_quoted_identifier(orig_sql_schema);
         name_unqualified = !exists on.schema;
         # a template, built from a description to create or align a table (see SqlUtil::Table::constructor()),
         # does not describe an existing table: it takes the default schema of an unqualified name from its template
@@ -8037,24 +8250,210 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # (issue #5584)
         *Tables template = opts.template;
         if (exists on.schema) {
-            schema = on.schema;
+            schema = (schema_is_quoted || !pgsql_is_unquoted_foldable(on.schema))
+                ? on.schema : pgsql_fold_ascii_lower(on.schema);
         } else {
             schema = PgsqlTable::getDefaultSchema(nds, template);
         }
         sql_schema = on.sql_schema;
-        # the name for SQL, quoted if it is quoted; getRelationName() gives the name in the catalog
-        name = on.sql_name;
+        relname = (name_is_quoted || !pgsql_is_unquoted_foldable(on.name))
+            ? on.name : pgsql_fold_ascii_lower(on.name);
+        name = name_is_quoted ? orig_name : relname;
 
         # a template is not a temporary table of the connection, and its tablespace comes from the options of the
         # SQL created for it
         if (!template) {
-            resolveTemporaryTableSchema(name_unqualified);
-
-            # get table info
-            *hash<auto> row = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
-                "select * from pg_tables where schemaname = %v and tablename = %v", (schema, getRelationName()));
-            tablespace = row.tablespace ? row.tablespace : NOTHING;
+            bool has_unquoted_upper_schema = exists orig_sql_schema && !schema_is_quoted
+                && pgsql_is_unquoted_foldable(orig_sql_schema) && (orig_sql_schema =~ /[A-Z]/);
+            bool has_unquoted_upper_name = !name_is_quoted
+                && pgsql_is_unquoted_foldable(orig_name) && (orig_name =~ /[A-Z]/);
+            if (!has_unquoted_upper_schema && !has_unquoted_upper_name) {
+                # lower-case or explicitly quoted names: zero additional catalog queries (qore#10432)
+                if (resolveTemporaryTableSchema(name_unqualified)) {
+                    name_resolved = True;
+                }
+                *hash<auto> row = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
+                    "select * from pg_tables where schemaname = %v and tablename = %v", (schema, relname));
+                if (row) {
+                    tablespace = row.tablespace ? row.tablespace : NOTHING;
+                    name_resolved = True;
+                }
+            } else {
+                # resolve schema first, then exact table name, falling back to ASCII lowercase only on miss
+                if (has_unquoted_upper_schema) {
+                    schema = pgsql_resolve_schema_name(ds, orig_sql_schema, False);
+                }
+                string exact = name_is_quoted ? pgsql_unquote_identifier(orig_name) : orig_name;
+                *string folded = has_unquoted_upper_name ? pgsql_fold_ascii_lower(exact) : NOTHING;
+                if (tryResolvePgTables(exact)) {
+                    name_resolved = True;
+                } else if (exists folded && tryResolvePgTables(folded)) {
+                    name_resolved = True;
+                }
+            }
         }
+    }
+
+    #! Tries to resolve a candidate relation name in pg_temp or pg_tables; sets relname/name/tablespace on hit
+    private:internal bool tryResolvePgTables(string cand) {
+        if ((schema == "pg_temp" || name_unqualified || schema == "public")
+                && resolveTemporaryTableSchemaFor(cand, name_unqualified)) {
+            relname = cand;
+            name = name_is_quoted ? orig_name : cand;
+            *hash<auto> row = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
+                "select * from pg_tables where schemaname = %v and tablename = %v", (schema, relname));
+            tablespace = row.tablespace ? row.tablespace : NOTHING;
+            return True;
+        }
+        *hash<auto> row = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
+            "select * from pg_tables where schemaname = %v and tablename = %v", (schema, cand));
+        if (row) {
+            relname = cand;
+            name = name_is_quoted ? orig_name : cand;
+            tablespace = row.tablespace ? row.tablespace : NOTHING;
+            return True;
+        }
+        return False;
+    }
+
+    #! Resolves (schema, relname) against pg_catalog once if not already resolved (never called from getSqlName())
+    private:internal ensureCatalogNameResolved(bool include_views = False) {
+        if (name_resolved || recursive_cte) {
+            return;
+        }
+        bool has_unquoted_upper_schema = exists orig_sql_schema && !schema_is_quoted
+            && pgsql_is_unquoted_foldable(orig_sql_schema) && (orig_sql_schema =~ /[A-Z]/);
+        bool has_unquoted_upper_name = !name_is_quoted
+            && pgsql_is_unquoted_foldable(orig_name) && (orig_name =~ /[A-Z]/);
+        if (!has_unquoted_upper_schema && !has_unquoted_upper_name) {
+            return;
+        }
+        if (has_unquoted_upper_schema) {
+            schema = pgsql_resolve_schema_name(ds, orig_sql_schema, False);
+        } else if (name_unqualified) {
+            schema = PgsqlTable::getDefaultSchema(ds, NOTHING);
+        }
+        string exact = name_is_quoted ? pgsql_unquote_identifier(orig_name) : orig_name;
+        *string folded = has_unquoted_upper_name ? pgsql_fold_ascii_lower(exact) : NOTHING;
+        string kinds = include_views ? "('r', 'p', 'f', 'v', 'm')" : "('r', 'p', 'f')";
+        if (tryResolvePgClass(exact, kinds)) {
+            name_resolved = True;
+            return;
+        }
+        if (exists folded && tryResolvePgClass(folded, kinds)) {
+            name_resolved = True;
+            return;
+        }
+        relname = folded ?? exact;
+        name = name_is_quoted ? orig_name : relname;
+    }
+
+    private:internal bool tryResolvePgClass(string cand, string kinds) {
+        if ((schema == "pg_temp" || name_unqualified || schema == "public")
+                && resolveTemporaryTableSchemaFor(cand, True)) {
+            relname = cand;
+            name = name_is_quoted ? orig_name : cand;
+            return True;
+        }
+        *hash<auto> qh = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
+            "select 1 as v from pg_catalog.pg_class c "
+            "join pg_catalog.pg_namespace n on (n.oid = c.relnamespace) where n.nspname = %v and "
+            "c.relname = %v and c.relkind in " + kinds, (schema, cand));
+        if (qh) {
+            relname = cand;
+            name = name_is_quoted ? orig_name : cand;
+            return True;
+        }
+        return False;
+    }
+
+    #! Returns True if orig_name or orig_sql_schema is an unquoted foldable identifier with ASCII A-Z
+    private:internal bool hasFoldableUpper() {
+        return (exists orig_sql_schema && !schema_is_quoted
+                && pgsql_is_unquoted_foldable(orig_sql_schema) && (orig_sql_schema =~ /[A-Z]/))
+            || (!name_is_quoted && pgsql_is_unquoted_foldable(orig_name) && (orig_name =~ /[A-Z]/));
+    }
+
+    #! Marks the resolved catalog name open while keeping the last resolved (schema, relname) until the next catalog
+    #! look (called on drop, rollback, clear; qore#10432)
+    private:internal resetResolvedName() {
+        name_resolved = False;
+    }
+
+    #! Commits the transaction and clears pending column-mutation tracking (qore#10444)
+    commit() {
+        AbstractTable::commit();
+        columns_mutated = False;
+    }
+
+    #! Rolls back the transaction and marks catalog name resolution open (qore#10432, qore#10444)
+    /** For catalog-described unquoted foldable mixed-case names or tables with mixed-case/mutated columns, clears
+        cached metadata so the next call re-reads the table (name, columns, constraints, and inDb) against the
+        catalog; program-described tables keep their columns and inDb state while leaving the catalog name open for
+        re-resolution.
+    */
+    rollback() {
+        AbstractTable::rollback();
+        if ((hasFoldableUpper() || has_mixed_case_columns || columns_mutated) && !described_from_program) {
+            clear();
+        } else {
+            resetResolvedName();
+        }
+    }
+
+    #! Drops the table and marks catalog name resolution open (qore#10432, qore#10444)
+    drop(*hash<auto> opt) {
+        AbstractTable::drop(opt);
+        if ((hasFoldableUpper() || has_mixed_case_columns || columns_mutated) && !described_from_program) {
+            clear();
+        } else {
+            resetResolvedName();
+        }
+    }
+
+    #! Drops and commits the table and marks catalog name resolution open (qore#10432, qore#10444)
+    dropCommit(*hash<auto> opt) {
+        AbstractTable::dropCommit(opt);
+        if ((hasFoldableUpper() || has_mixed_case_columns || columns_mutated) && !described_from_program) {
+            clear();
+        } else {
+            resetResolvedName();
+        }
+    }
+
+    #! Updates original/resolved catalog name state whenever AbstractTable renames this table (qore#10432)
+    /** After ALTER TABLE ... RENAME TO <new_name>, the new catalog relation name is known deterministically
+        (exact if quoted or non-foldable, ASCII-lowercase if unquoted foldable), so name_resolved is set to True
+        to prevent a subsequent checkExistence() from jumping to a different table of the same folded name.
+    */
+    private onTableRenamed(string new_name) {
+        orig_name = new_name;
+        name_is_quoted = pgsql_is_quoted_identifier(orig_name);
+        string exact = name_is_quoted ? pgsql_unquote_identifier(orig_name) : orig_name;
+        relname = (name_is_quoted || !pgsql_is_unquoted_foldable(exact))
+            ? exact : pgsql_fold_ascii_lower(exact);
+        name = name_is_quoted ? orig_name : relname;
+        name_resolved = True;
+    }
+
+    #! Captures original/resolved catalog name state before an in-memory rename (qore#10432)
+    private hash<auto> saveTableNameState() {
+        return {
+            "name": name,
+            "orig_name": orig_name,
+            "name_is_quoted": name_is_quoted,
+            "relname": relname,
+            "name_resolved": name_resolved,
+        };
+    }
+
+    #! Restores original/resolved catalog name state if a rename fails (qore#10432)
+    private restoreTableNameState(hash<auto> state) {
+        name = state.name;
+        orig_name = state.orig_name;
+        name_is_quoted = state.name_is_quoted;
+        relname = state.relname;
+        name_resolved = state.name_resolved;
     }
 
     #! copies the object with a fresh state mutex (qore#9364)
@@ -8062,9 +8461,24 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         pg_state = new Mutex();
     }
 
-    #! returns the name of the table in the catalog: the name without its quotes if it is quoted
+    #! Returns True if this table and template \a t name the same table for alignment (no spurious rename when
+    #! an unquoted mixed-case template name resolves to an existing mixed-case or folded table; qore#10432)
+    private bool sameTableNameForAlign(AbstractTable t) {
+        if (name == t.name) {
+            return True;
+        }
+        if (t instanceof PgsqlTable) {
+            PgsqlTable pt = cast<PgsqlTable>(t);
+            if (!pt.name_is_quoted && (pt.orig_name == relname || pgsql_fold_ascii_lower(pt.orig_name) == relname)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! returns the name of the table in the catalog
     private string getRelationName() {
-        return name =~ /^"(?:[^"]|"")*+"$/ ? pgsql_unquote_identifier(name) : name;
+        return relname;
     }
 
     #! returns the schema name
@@ -8094,33 +8508,40 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             return AbstractTable::isOwnTableNameImpl(table);
         }
         hash<PgsqlObjectName> on = pgsql_parse_object_name(table);
-        string relname = getRelationName();
-        if (on.name != relname) {
-            return False;
-        }
-        # an unquoted identifier is found in the catalog as given, but PostgreSQL folds it to lower case in the SQL
-        # of a query, so only a name in lower case gives a table that a query can access
-        if ((on.sql_name == on.name && on.name != on.name.lwr())
-            || (exists on.schema && on.sql_schema == on.schema && on.schema != on.schema.lwr())) {
-            return False;
-        }
+        bool on_name_quoted = pgsql_is_quoted_identifier(on.sql_name);
+        bool on_schema_quoted = exists on.sql_schema && pgsql_is_quoted_identifier(on.sql_schema);
+        string cand_schema = exists on.sql_schema
+            ? (on_schema_quoted ? on.schema : pgsql_resolve_schema_name(ds, on.sql_schema, False))
+            : "";
         if (exists on.schema) {
-            return on.schema == schema || (on.schema == "pg_temp" && schema =~ /^pg_temp_[0-9]+$/);
+            if (cand_schema != schema && !(cand_schema == "pg_temp" && schema =~ /^pg_temp_[0-9]+$/)) {
+                return False;
+            }
+        } else if (!name_unqualified) {
+            *hash<auto> row = ds.selectRow("select n.nspname schemaname from pg_catalog.pg_class c "
+                "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
+                "where c.relname = %v and c.relkind in ('r', 'p') "
+                "and c.relnamespace = pg_catalog.pg_my_temp_schema()", relname);
+            if ((row ? row.schemaname : get_pgsql_default_schema(ds)) != schema) {
+                return False;
+            }
         }
-        # a name without a schema: as the table's own name if it was given without one
-        if (name_unqualified) {
+        if (on.name == relname) {
             return True;
         }
-        *hash<auto> row = ds.selectRow("select n.nspname schemaname from pg_catalog.pg_class c "
-            "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
-            "where c.relname = %v and c.relkind in ('r', 'p') "
-            "and c.relnamespace = pg_catalog.pg_my_temp_schema()", relname);
-        return (row ? row.schemaname : get_pgsql_default_schema(ds)) == schema;
+        # unquoted foldable mixed-case name matches a lowercase table only when no exact-case table exists in schema
+        if (!on_name_quoted && pgsql_is_unquoted_foldable(on.name) && on.name =~ /[A-Z]/
+                && pgsql_fold_ascii_lower(on.name) == relname) {
+            return !ds.selectRow("select 1 as v from pg_catalog.pg_class c "
+                "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
+                "where n.nspname = %v and c.relname = %v and c.relkind in ('r', 'p', 'f')", schema, on.name);
+        }
+        return False;
     }
 
     #! Returns @ref True if the given name of the target of a foreign constraint is this table (see SqlUtil::AbstractTable::isForeignConstraintTarget())
-    /** The names are compared as the constructor resolves them: a name must be the table's name in the catalog, and a
-        name without a schema is in the default schema (see get_pgsql_default_schema())
+    /** The names are compared as the constructor resolves them: exact catalog match first, then ASCII-lowercase
+        fallback for unquoted names with capital letters (qore#10432)
 
         @param table the name of the target table of a foreign constraint
         @param cache a table cache of the connection from which the default schema is taken
@@ -8132,13 +8553,25 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     */
     private bool isForeignConstraintTargetImpl(string table, *SqlUtil::Tables cache, bool ignore_case) {
         hash<PgsqlObjectName> on = pgsql_parse_object_name(table);
-        if (on.name != getRelationName()) {
+        bool on_name_quoted = pgsql_is_quoted_identifier(on.sql_name);
+        bool on_schema_quoted = exists on.sql_schema && pgsql_is_quoted_identifier(on.sql_schema);
+        if (exists on.schema) {
+            string cand_schema = on_schema_quoted ? on.schema : pgsql_resolve_schema_name(ds, on.sql_schema, False);
+            if (cand_schema != schema && !(cand_schema == "pg_temp" && schema =~ /^pg_temp_[0-9]+$/)) {
+                return False;
+            }
+        } else if (!name_unqualified && getDefaultSchema(ds, cache) != schema) {
             return False;
         }
-        if (exists on.schema) {
-            return on.schema == schema || (on.schema == "pg_temp" && schema =~ /^pg_temp_[0-9]+$/);
+        if (on.name == relname) {
+            return True;
         }
-        return name_unqualified || getDefaultSchema(ds, cache) == schema;
+        if (!on_name_quoted && on.name =~ /[A-Z]/ && pgsql_fold_ascii_lower(on.name) == relname) {
+            return !ds.selectRow("select 1 as v from pg_catalog.pg_class c "
+                "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
+                "where n.nspname = %v and c.relname = %v and c.relkind in ('r', 'p', 'f')", schema, on.name);
+        }
+        return False;
     }
 
     # returns the default schema of the connection, from the given table cache, if any, which reads it once
@@ -8216,6 +8649,37 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "timestamp without time zone": "timestamp without time zone",
             "time with time zone": "time with time zone", "time without time zone": "time without time zone",
             "interval": "interval", "uuid": "uuid", "json": "json", "jsonb": "jsonb",
+        };
+
+        #! The other types whose arrays the pgsql driver knows by name
+        /** The values of a list for a column of any other type, such as an enumeration, a range or \c tsvector, are
+            bound as an array of strings; each one is cast to the type of the column in the SQL
+        */
+        const BulkArrayTypes = {
+            "int": True, "int2": True, "int4": True, "int8": True, "smallserial": True, "serial": True,
+            "bigserial": True, "oid": True, "float": True, "float4": True, "float8": True, "bool": True, "name": True,
+            "xml": True, "money": True, "inet": True, "cidr": True, "macaddr": True, "point": True, "lseg": True,
+            "path": True, "box": True, "polygon": True, "circle": True, "line": True,
+        };
+
+        #! The types that a single value is not cast to
+        /** The driver binds a number, a date, a boolean, a binary value and a string with a type that PostgreSQL
+            converts to these types when it assigns the value; the values of an \c ARRAY have their own bind
+        */
+        const AssignedTypes = {
+            "smallint": True, "integer": True, "bigint": True, "int": True, "int2": True, "int4": True, "int8": True,
+            "smallserial": True, "serial": True, "bigserial": True, "oid": True, "numeric": True, "decimal": True,
+            "real": True, "float": True, "float4": True, "float8": True, "double precision": True, "bool": True,
+            "boolean": True, "text": True, "varchar": True, "character varying": True, "char": True,
+            "character": True, "bpchar": True, "name": True, "bytea": True, "date": True, "time": True,
+            "timetz": True, "timestamp": True, "timestamptz": True, "time without time zone": True,
+            "time with time zone": True, "timestamp without time zone": True, "timestamp with time zone": True,
+            "interval": True, "ARRAY": True,
+        };
+
+        #! The SQL operators for a column compared with a string that is cast to the type of the column
+        const StringComparisonSql = {
+            OP_EQ: "=", OP_NE: "!=", OP_LT: "<", OP_LE: "<=", OP_GT: ">", OP_GE: ">=",
         };
 
         #! The types that update() compares a value with, by the cast of the column, where they are not the column's
@@ -8296,6 +8760,35 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return ntype;
     }
 
+    #! Returns the type that a value written to the column is cast to in SQL
+    private:internal static string getValueCastType(AbstractColumn col) {
+        return cast<PgsqlColumn>(col).user_type
+            ?? BulkCastTypes{col.native_type}
+            ?? getBindCastType(col.getNativeTypeString());
+    }
+
+    #! Returns the type that a string for the column is cast to, or @ref nothing if it is bound without a cast
+    private *string getStringCastType(AbstractColumn col) {
+        return AssignedTypes{col.native_type} || columnTakesListImpl(col) ? NOTHING : getValueCastType(col);
+    }
+
+    #! Returns the type that a string compared with the column is cast to, or @ref nothing if it is bound without a cast
+    /** PostgreSQL compares \c "char" and \c citext with \c text by itself: a cast would cut the string to one character
+        or change whether upper and lower case are different
+    */
+    private *string getConditionCastType(AbstractColumn col) {
+        return col.native_type == "\"char\"" || cast<PgsqlColumn>(col).user_type =~ /\.citext$/
+            ? NOTHING
+            : getStringCastType(col);
+    }
+
+    #! Returns the type of the elements of the array that a list of values of the column is bound as
+    private string getBulkElementType(*AbstractColumn col) {
+        return col && (BulkCastTypes{col.native_type} || BulkArrayTypes{col.native_type} || columnTakesListImpl(col))
+            ? col.getNativeTypeString()
+            : "text";
+    }
+
     #! transforms bind arguments for bulk DML operations with UNNEST
     /** Separates scalar and array bind values to match the UNNEST SQL parameter ordering,
         and creates typed array bind hashes using the column's native PostgreSQL type so
@@ -8327,7 +8820,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             if (i.value.typeCode() == NT_LIST) {
                 # create typed array bind hash with the column's native PostgreSQL type
                 *AbstractColumn col = columns{i.key};
-                string ntype = col ? col.getNativeTypeString() : "text";
+                string ntype = getBulkElementType(col);
                 push array_binds, {"^pgtype^": ntype + "[]", "^value^": prepareBulkArrayValues(i.value, ntype)};
             } else {
                 push scalar_binds, i.value;
@@ -8613,19 +9106,20 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 }
             } else if (i.value.typeCode() == NT_LIST) {
                 # regular column with list data: generate UNNEST argument
-                *AbstractColumn col = columns{i.key};
-                string ntype = col ? col.getNativeTypeString() : "text";
+                AbstractColumn col = columns{i.key};
+                string ntype = getBulkElementType(col);
                 # cast individual elements to the target type in SELECT
-                select_exprs += sprintf("u.c%d::%s", unnest_col_idx,
-                    BulkCastTypes{col.native_type} ?? getBindCastType(ntype));
+                select_exprs += sprintf("u.c%d::%s", unnest_col_idx, getValueCastType(col));
                 # use plain %v; the bind hash carries the explicit array type via ^pgtype^
                 unnest_args += "%v";
                 # create typed array bind hash so driver knows the exact PostgreSQL array type
                 push array_binds, {"^pgtype^": ntype + "[]", "^value^": prepareBulkArrayValues(i.value, ntype)};
                 ++unnest_col_idx;
             } else {
-                # constant value (e.g. bind hash from cval): use scalar expression in SELECT
-                select_exprs += "%v";
+                # constant value (e.g. bind hash from cval): use scalar expression in SELECT, cast to the target type as
+                # the elements of a list are: PostgreSQL gives a parameter of a SELECT the type of its value or "text",
+                # and does not convert "text" to types such as uuid or jsonb by itself
+                select_exprs += "%v::" + getValueCastType(columns{i.key});
                 push scalar_binds, i.value;
             }
         }
@@ -8642,13 +9136,14 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     #! Returns the placeholder of a value written to the given column by an insert, an update or an upsert
-    /** A value of a \c json or \c jsonb column is bound as the text of the JSON and cast to the column's type, as
-        PostgreSQL does not convert a value bound as \c text to \c json or \c jsonb by itself (issue #4448)
+    /** A string is bound as \c text, which PostgreSQL does not convert by itself to types such as \c jsonb, \c uuid,
+        \c inet, \c bit, \c xml or an enumeration, so the value is cast to the type of the column, as the values of a
+        list are
 
         @param column the name of the column
 
-        @return a placeholder cast to the column type for JSON columns and native PostgreSQL array columns,
-        otherwise \c "%v"
+        @return \c "%v" for a column with a number, date, boolean, binary or character type or a vector type of
+        pgvector, otherwise a placeholder cast to the column's type
 
         @since PgsqlSqlUtilBase 1.19
     */
@@ -8657,10 +9152,23 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         if (c && c.array_bind_type && ds.getDriverName() == "pgsql") {
             return getArrayPlaceholder(c);
         }
-        if (c && JsonTypes{c.native_type}) {
-            return "%v::" + c.native_type;
-        }
-        return "%v";
+        *string cast_type = c ? getStringCastType(c) : NOTHING;
+        return cast_type ? "%v::" + cast_type : "%v";
+    }
+
+    #! Returns the placeholder of a value that a key column is compared with, in find() and in an upsert
+    /** A string is bound as \c text, which PostgreSQL does not compare by itself with types such as \c uuid
+
+        @param column the name of the column
+
+        @return the placeholder, cast to the column's type if PostgreSQL does not compare a string with it by itself
+
+        @since PgsqlSqlUtilBase 1.33
+    */
+    private string getKeyValuePlaceholder(string column) {
+        *AbstractColumn c = columns{column};
+        *string cast_type = c ? getConditionCastType(c) : NOTHING;
+        return cast_type ? "%v::" + cast_type : "%v";
     }
 
     #! Overrides the default doReturningImpl to return all rows for bulk operations
@@ -8781,7 +9289,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                     getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
-            string ntype = BulkCastTypes{col.native_type} ?? getBindCastType(col.getNativeTypeString());
+            string ntype = getValueCastType(col);
             # cast individual elements to the target type in SELECT
             string alias = sprintf("c%d", unnest_idx);
             unnest_aliases += alias;
@@ -9010,14 +9518,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             string alias = sprintf("s%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
-            string ntype = col.getNativeTypeString();
+            string ntype = getBulkElementType(col);
             push arg_types, ntype;
-            *string cast_type = BulkCastTypes{col.native_type};
-            if (!cast_type) {
-                cast_type = getBindCastType(ntype);
-                if (isListVectorColumn(col)) {
-                    push vector_set_keys, k;
-                }
+            string cast_type = getValueCastType(col);
+            if (isListVectorColumn(col)) {
+                push vector_set_keys, k;
             }
             push conversions, BulkSetConversions{cast_type} ?? BV_Plain;
             set_assignments += sprintf("%s = dq.%s::%s", getColumnSqlName(k), alias, cast_type);
@@ -9039,13 +9544,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             string alias = sprintf("c%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
-            string ntype = col.getNativeTypeString();
-            *string cast_type = BulkCastTypes{col.native_type};
-            if (!cast_type) {
-                cast_type = getBindCastType(ntype);
-                if (isListVectorColumn(col)) {
-                    push vector_cond_keys, k;
-                }
+            string ntype = getBulkElementType(col);
+            string cast_type = getValueCastType(col);
+            if (isListVectorColumn(col)) {
+                push vector_cond_keys, k;
             }
             # the values are compared with the operators that update() uses
             *string compare_type = BulkConditionTypes{cast_type};
@@ -9157,6 +9659,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         @throw DBI:PGSQL:COPY-ERROR if an error occurs during the COPY operation
     */
     int copyInsert(hash<auto> data) {
+        if (!columns) {
+            describeForLibrary();
+        }
         string sql = sprintf("COPY %s (%s) FROM STDIN",
             getSqlName(),
             (foldl $1 + "," + $2, getColumnSqlNames(data.keys())));
@@ -9208,20 +9713,85 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return rows == -1 ? 0 : rows;
     }
 
-    #! returns the column name for use in SQL strings, as getSqlIdentifier() returns it
-    /** @since PgsqlSqlUtilBase 1.19 a name that is not an ordinary name is quoted and escaped; before, only a
+    #! returns the column name for use in SQL strings
+    /** Catalog columns whose exact name contains uppercase ASCII letters are double-quoted so PostgreSQL does not
+        fold them to lower case (qore#10444); names that match only after folding (for example \c "FEE" for column
+        \c fee) or unknown names are returned via \c pgsql_get_sql_identifier() as before.  An already-quoted
+        identifier whose unquoted name is an exact column of this table is returned as given; any other input goes
+        through \c pgsql_get_sql_identifier().
+
+        @since PgsqlSqlUtilBase 1.19 a name that is not an ordinary name is quoted and escaped; before, only a
         reserved word was quoted
     */
     string getColumnSqlName(string col) {
+        if (column_sql_name_map && col.find("\0") < 0) {
+            if (*string mapped = column_sql_name_map{col}) {
+                return mapped;
+            }
+            if (col[0] == "\"" && pgsql_is_quoted_identifier(col)) {
+                string unq = pgsql_unquote_identifier(col);
+                if (columns && columns.hasKey(unq)) {
+                    return col;
+                }
+            }
+        }
         return pgsql_get_sql_identifier(col);
     }
 
-    #! returns a list of column names for use in SQL strings, as getSqlIdentifier() returns them
+    #! returns a list of column names for use in SQL strings, as getColumnSqlName() returns them
     /** @since PgsqlSqlUtilBase 1.19 a name that is not an ordinary name is quoted and escaped; before, only a
         reserved word was quoted
     */
     list<auto> getColumnSqlNames(softlist<auto> cols) {
-        return map pgsql_get_sql_identifier($1), cols;
+        return map getColumnSqlName($1), cols;
+    }
+
+    #! returns a column alias for SQL without consulting the table's column-case map (qore#10444)
+    string getAliasSqlName(string alias) {
+        *string aname = getDelimitedAliasName(alias);
+        if (exists aname) {
+            pgsql_get_sql_identifier(aname);
+            return alias;
+        }
+        return pgsql_get_sql_identifier(alias);
+    }
+
+    #! returns a record description for the table preserving exact PostgreSQL catalog column case (qore#10444)
+    *hash<string, AbstractDataField> getRecordType() {
+        return map {
+            $1.name: getColumnDataField($1),
+        }, describeForLibrary().iterator();
+    }
+
+    private:internal updateColumnSqlNameMapEntry(string col_name, string ddl_name) {
+        column_sql_name_map{col_name} = ddl_name;
+        if (ddl_name != pgsql_get_sql_identifier(col_name)) {
+            has_mixed_case_columns = True;
+        }
+    }
+
+    private addColumnToTableUnlocked(AbstractColumn c) {
+        # preserve the catalog DDL name when modifying an existing mixed-case column (qore#10444)
+        if (columns && columns.hasKey(c.name) && column_sql_name_map{c.name}) {
+            c.ddl_name = column_sql_name_map{c.name};
+        }
+        AbstractTable::addColumnToTableUnlocked(c);
+        updateColumnSqlNameMapEntry(c.name, c.ddl_name);
+        columns_mutated = True;
+    }
+
+    private AbstractColumn renameColumnIntern(AbstractColumn c, string new_name) {
+        string old_name = c.name;
+        AbstractColumn rv = AbstractTable::renameColumnIntern(c, new_name);
+        if (column_sql_name_map) {
+            remove column_sql_name_map{old_name};
+            if (!column_sql_name_map.size()) {
+                delete column_sql_name_map;
+            }
+        }
+        updateColumnSqlNameMapEntry(new_name, c.ddl_name);
+        columns_mutated = True;
+        return rv;
     }
 
     #! returns a closure for performing upserts
@@ -9313,6 +9883,94 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 return cn + " = " + getArrayPlaceholder(col);
             }
         }
+        # a string is bound as "text", which PostgreSQL does not compare with a type such as uuid by itself
+        bool range = op == OP_BETWEEN && arg.typeCode() == NT_LIST && arg.size() == 2
+            && arg[0].typeCode() == NT_STRING && arg[1].typeCode() == NT_STRING;
+        if (!range && (arg.typeCode() != NT_STRING || !StringComparisonSql{op})) {
+            return;
+        }
+        *AbstractColumn col = getWhereColumnIntern(info, column_name, cprefix);
+        *string cast_type = col ? getConditionCastType(col) : NOTHING;
+        if (!cast_type) {
+            return;
+        }
+        if (range) {
+            info.args += arg;
+            return sprintf("%s between %%v::%s and %%v::%s", cn, cast_type, cast_type);
+        }
+        push info.args, arg;
+        string sql = sprintf("%s %s %%v::%s", cn, StringComparisonSql{op}, cast_type);
+        # op_ne() is also true for a column without a value
+        return op == OP_NE ? sprintf("(%s or %s is null)", sql, cn) : sql;
+    }
+
+    #! Returns the SQL comparing a column with strings in an expression
+    /** Each string is cast to the type of the column where PostgreSQL does not compare \c text with the type by itself,
+        such as \c uuid or an enumeration
+
+        @param info the query information; a value bound in the returned SQL is appended to \c info.args
+        @param role the role of the expression
+        @param op the code of a comparison operator, @ref SqlUtil::OP_BETWEEN "OP_BETWEEN",
+        @ref SqlUtil::OP_IN "OP_IN" or @ref DataProvider::DP_OP_NOT_IN "DP_OP_NOT_IN"
+        @param args the arguments of the operator
+
+        @return the SQL of the comparison, or @ref nothing if the arguments are not such a column and strings, in which
+        case the generic comparison is used
+
+        @note this method is called by the comparison operators of the expression map; it is not meant to be called
+        directly
+
+        @since PgsqlSqlUtilBase 1.33
+    */
+    *string getStringComparisonExpression(reference<hash<QueryInfo>> info, int role, string op, list<auto> args) {
+        *string sql_op = StringComparisonSql{op};
+        # a value can also be compared with a column
+        int pos = sql_op && !(args[0] instanceof hash<DataProviderFieldReference>) ? 1 : 0;
+        if (!(args[pos] instanceof hash<DataProviderFieldReference>)) {
+            return;
+        }
+        *AbstractColumn col = getWhereColumnIntern(info, args[pos].field);
+        *string cast_type = col ? getConditionCastType(col) : NOTHING;
+        if (!cast_type) {
+            return;
+        }
+        string placeholder = "%v::" + cast_type;
+        if (sql_op) {
+            if (args[1 - pos].typeCode() != NT_STRING) {
+                return;
+            }
+            string column = getExpressionArg(\info, role, args[pos], AbstractDataProviderTypeMap."any");
+            push info.args, args[1 - pos];
+            return pos ? sprintf("%s %s %s", placeholder, sql_op, column)
+                : sprintf("%s %s %s", column, sql_op, placeholder);
+        }
+        list<auto> values = args[1..];
+        # the values of "in" are given as one list or as the other arguments
+        if (op != OP_BETWEEN && values.size() == 1 && values[0].typeCode() == NT_LIST) {
+            values = values[0];
+        }
+        # without a string, or with an expression or another value, the generic comparison is used
+        bool found;
+        foreach auto v in (values) {
+            switch (v.typeCode()) {
+                case NT_STRING:
+                    found = True;
+                    break;
+                case NT_NOTHING:
+                case NT_NULL:
+                    break;
+                default:
+                    return;
+            }
+        }
+        if (!found) {
+            return;
+        }
+        string column = getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+        info.args += values;
+        return op == OP_BETWEEN
+            ? sprintf("%s between %s and %s", column, placeholder, placeholder)
+            : sprintf("%s %s (%s)", column, op == OP_IN ? "in" : "not in", join(",", (map placeholder, values)));
     }
 
     #! Returns @ref True "True" if the column is an array column, or a column of a vector type of pgvector
@@ -9634,14 +10292,15 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)
-    /** the schema is given as the name of the table gives it, or quoted if it needs quotes
+    /** the schema is given as the name of the table gives it, or quoted if it needs quotes; returns the name that
+        is currently known without querying the catalog
     */
     final string getSqlName() {
         # issue #3544: the common table expression of a recursive query has no schema
         if (recursive_cte) {
             return pgsql_get_sql_identifier(name);
         }
-        return pgsql_get_sql_table_name(sql_schema, schema, name);
+        return pgsql_quote_identifier(schema) + "." + pgsql_quote_identifier(relname);
     }
 
     #! Returns @ref nothing: PostgreSQL supports recursive queries (see @ref select_option_recursive)
@@ -9657,10 +10316,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return pgsql_get_sql_identifier(name);
     }
 
-    #! returns the name of the table without its schema for SQL: as given if it is a double-quoted identifier,
-    #! otherwise as getSqlIdentifier() returns it
+    #! returns the name of the table without its schema for SQL, quoted if needed
     private string getSqlTableName() {
-        return pgsql_is_quoted_identifier(name) ? name : pgsql_get_sql_identifier(name);
+        return pgsql_quote_identifier(relname);
     }
 
     private hash getTableCreationOptions() {
@@ -9708,6 +10366,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     private bool checkExistenceImpl() {
+        ensureCatalogNameResolved();
         # note: cannot use pg_catalog.pg_statio_all_tables here, as it lists only relations with
         # physical storage and therefore excludes partitioned parent tables (relkind 'p'); query
         # pg_class directly so that partitioned tables are recognized as well
@@ -9717,16 +10376,18 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         *hash<auto> qh = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
             "select 1 as v from pg_catalog.pg_class c "
             "join pg_catalog.pg_namespace n on (n.oid = c.relnamespace) where n.nspname = %v and "
-            "c.relname = %v and c.relkind in ('r', 'p', 'f')", (schema, getRelationName()));
+            "c.relname = %v and c.relkind in ('r', 'p', 'f')", (schema, relname));
         if (qh) {
+            name_resolved = True;
             return inDb = True;
         }
         if (resolveTemporaryTableSchema(True)) {
             qh = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
                 "select 1 as v from pg_catalog.pg_class c "
                 "join pg_catalog.pg_namespace n on (n.oid = c.relnamespace) where n.nspname = %v and "
-                "c.relname = %v and c.relkind in ('r', 'p', 'f')", (schema, getRelationName()));
+                "c.relname = %v and c.relkind in ('r', 'p', 'f')", (schema, relname));
             if (qh) {
+                name_resolved = True;
                 return inDb = True;
             }
         }
@@ -9734,6 +10395,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     private bool resolveTemporaryTableSchema(bool allow_unqualified) {
+        return resolveTemporaryTableSchemaFor(relname, allow_unqualified);
+    }
+
+    private bool resolveTemporaryTableSchemaFor(string cand, bool allow_unqualified) {
         # a name with no schema can resolve to a temporary table whatever the connection's search_path
         # reports as its default schema, so "public" alone no longer identifies such a name
         if (schema != "pg_temp" && !(allow_unqualified && (name_unqualified || schema == "public"))) {
@@ -9744,7 +10409,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "select n.nspname schemaname from pg_catalog.pg_class c "
             "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
             "where c.relname = %v and c.relkind in ('r', 'p') "
-            "and c.relnamespace = pg_catalog.pg_my_temp_schema()", (getRelationName(),));
+            "and c.relnamespace = pg_catalog.pg_my_temp_schema()", (cand,));
         if (!row) {
             return False;
         }
@@ -9832,6 +10497,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     private Columns describeImpl() {
+        ensureCatalogNameResolved(True);
         # get column descriptions; the relation join uses pg_class/pg_namespace (not
         # pg_statio_all_tables, which omits partitioned parent tables - relkind 'p' - because
         # they have no physical storage) so that partitioned tables can be described too; a view (relkind 'v') is
@@ -9845,7 +10511,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             ? "left join pg_catalog.pg_sequence seq on seq.seqrelid = owned.oid "
             : "";
         *hash<auto> qh = pgsql_catalog_select(ds, "table", ("schema", "name"),
-            "select column_name, data_type, c.udt_name, " + identity_fields
+            "select column_name, data_type, c.udt_name, c.udt_schema, " + identity_fields
             + "case when c.column_default = 'nextval(' || quote_literal(owned.oid::regclass::text) || '::regclass)' "
             "then owned.oid::regclass::text end as serial_sequence, "
             "character_maximum_length, "
@@ -9880,6 +10546,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             throw "TABLE-ERROR", sprintf("cannot retrieve table information for table %y in %y", name, dsdesc);
 
         hash<auto> rv;
+        *hash<string, string> new_col_sql_map;
+        bool found_mixed_case = False;
         foreach hash<auto> row in (qh.contextIterator()) {
             *hash<auto> th = PgsqlTypeMap.(row.data_type);
             # handle USER-DEFINED types (extension types like pgvector)
@@ -9936,6 +10604,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                     row.is_nullable == "YES", defval, row.description ? row.description : NOTHING,
                     row.character_octet_length, NOTHING, tbt);
             }
+            if (row.data_type == "USER-DEFINED" && row.udt_schema) {
+                c.user_type = pgsql_quote_identifier(row.udt_schema) + "." + pgsql_quote_identifier(row.udt_name);
+            }
             if (row.data_type == "ARRAY") {
                 c.array_bind_type = row.bind_type;
                 c.domain_array_input = row.domain_array_input;
@@ -9950,9 +10621,17 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 c.setIdentity("pgsql", row.identity_start, row.identity_increment,
                     row.identity_generation.val() ? row.identity_generation.lwr() : "by default");
             }
+            string quoted_col = pgsql_quote_identifier(row.column_name);
+            c.ddl_name = quoted_col;
+            new_col_sql_map{row.column_name} = quoted_col;
+            if (quoted_col != pgsql_get_sql_identifier(row.column_name)) {
+                found_mixed_case = True;
+            }
             rv{row.column_name} = c;
         }
 
+        column_sql_name_map = new_col_sql_map;
+        has_mixed_case_columns = found_mixed_case;
         return new Columns(rv);
     }
 
@@ -10077,6 +10756,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                         "nulls_not_distinct": i.value.nulls_not_distinct,
                         "order": extra.order,
                         "nulls": extra.nulls,
+                        "catalog_name": True,
                     });
             }
         }
@@ -10287,16 +10967,12 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             foreach hash<auto> row in (qh.contextIterator()) {
                 reference<hash<auto>> c = \ch.(row.constraint_name);
                 c.columns.(row.source_column) = columns{row.source_column};
-                # the target is named so that it is read back as the table in the catalog: a schema that is not
-                # a name of word characters, and a table name that would be read as a quoted identifier, are
-                # quoted
-                string target_table = pgsql_is_quoted_identifier(row.target_table)
-                    ? pgsql_quote_identifier(row.target_table)
-                    : row.target_table;
+                # quote target table and schema where needed (e.g. mixed-case catalog names) so generated FK DDL
+                # and target lookups name the exact referenced table (qore#10432)
+                string target_table = pgsql_quote_identifier(row.target_table);
                 c.target.table = row.schema == default_schema
                     ? target_table
-                    : sprintf("%s.%s", row.schema =~ /\A\w+\z/ ? row.schema : pgsql_quote_identifier(row.schema),
-                        target_table);
+                    : sprintf("%s.%s", pgsql_quote_identifier(row.schema), target_table);
                 c.target.columns.(row.target_column) = True;
                 c.deferrable = row.condeferrable;
                 c.initially_deferred = row.condeferred;
@@ -10309,7 +10985,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 Columns targ_columns = getReferencedTableColumnsUnlocked(c.value.target.table, opts.table_cache);
                 ForeignConstraintTarget fct(c.value.target.table, targ_columns.subset(c.value.target.columns.keys()));
                 rv{c.key} = new PgsqlForeignConstraint(c.key, new Columns(c.value.columns), fct,
-                    c.value.deferrable, c.value.initially_deferred, c.value.on_delete, c.value.on_update);
+                    c.value.deferrable, c.value.initially_deferred, c.value.on_delete, c.value.on_update, True);
             }
         }
         return new ForeignConstraints(rv);
@@ -10853,6 +11529,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     #! Reads the comment of the table
     private *string getCommentImpl() {
+        ensureCatalogNameResolved();
         return pgsql_catalog_select_row(ds, "table", ("sql_name",),
             "select pg_catalog.obj_description(%v::regclass, 'pg_class') as c", (getSqlName(),)).c;
     }
@@ -10926,6 +11603,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     private string getRenameSqlImpl(string new_name) {
+        ensureCatalogNameResolved();
         return sprintf("alter table %s rename to %s", getSqlName(),
             pgsql_is_quoted_identifier(new_name) ? new_name : pgsql_get_sql_identifier(new_name));
     }
@@ -11073,7 +11751,29 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     private AbstractForeignConstraint addForeignConstraintImpl(string cname, hash<auto> ch, string table,
             hash<auto> tch, *hash<auto> opt) {
-        ForeignConstraintTarget fct(table, new Columns(tch));
+        string fk_table = table;
+        hash<PgsqlObjectName> on = pgsql_parse_object_name(table);
+        bool t_quoted = pgsql_is_quoted_identifier(on.sql_name);
+        bool s_quoted = exists on.sql_schema && pgsql_is_quoted_identifier(on.sql_schema);
+        if ((!t_quoted && pgsql_is_unquoted_foldable(on.name) && on.name =~ /[A-Z]/)
+                || (exists on.sql_schema && !s_quoted && pgsql_is_unquoted_foldable(on.schema)
+                    && on.schema =~ /[A-Z]/)) {
+            string t_schema = exists on.sql_schema
+                ? pgsql_resolve_schema_name(ds, on.sql_schema, s_quoted)
+                : get_pgsql_default_schema(ds);
+            string t_name = on.name;
+            if (!t_quoted && pgsql_is_unquoted_foldable(on.name) && on.name =~ /[A-Z]/) {
+                if (!ds.selectRow("select 1 as v from pg_catalog.pg_class c join pg_catalog.pg_namespace n "
+                        "on n.oid = c.relnamespace where n.nspname = %v and c.relname = %v "
+                        "and c.relkind in ('r', 'p', 'f')", t_schema, t_name)) {
+                    t_name = pgsql_fold_ascii_lower(t_name);
+                }
+            }
+            fk_table = exists on.sql_schema
+                ? pgsql_quote_identifier(t_schema) + "." + pgsql_quote_identifier(t_name)
+                : pgsql_quote_identifier(t_name);
+        }
+        ForeignConstraintTarget fct(fk_table, new Columns(tch));
         return new PgsqlForeignConstraint(cname, new Columns(ch), fct, opt.deferrable, opt.initially_deferred);
     }
 
@@ -12279,6 +12979,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     #! clears PostgreSQL-specific table information
     private clearImpl() {
+        resetResolvedName();
+        described_from_program = False;
+        delete column_sql_name_map;
+        has_mixed_case_columns = False;
+        columns_mutated = False;
         delete triggerFunctions;
         clonedTriggers = {};
         clonedTriggerParents = {};
@@ -12289,7 +12994,14 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         delete datasource_tz;
     }
 
+    private final prepareCatalogName() {
+        if (!name_resolved && hasFoldableUpper()) {
+            ensureCatalogNameResolved();
+        }
+    }
+
     private softlist getDropSqlImpl(*hash<auto> opt) {
+        ensureCatalogNameResolved();
         getTriggersForLibrary();
         list l = ();
         if (opt.cascade_constraints) {
@@ -12348,6 +13060,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     private setupTableImpl(hash<auto> desc, *hash<auto> opt) {
+        described_from_program = True;
         # add trigger functions to table
         AbstractDatabase::checkDriverOptions(\desc.functions, getDriverOptionKeys());
 
@@ -12434,6 +13147,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! db-specific copy actions
     private copyImpl(AbstractTable old) {
         pg_state = new Mutex();
+        PgsqlTable pold = cast<PgsqlTable>(old);
+        column_sql_name_map = pold.column_sql_name_map;
+        has_mixed_case_columns = pold.has_mixed_case_columns;
+        columns_mutated = pold.columns_mutated;
         if (triggerFunctions)
             triggerFunctions = triggerFunctions.copy();
         if (clonedTriggers) {

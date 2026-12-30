@@ -19,6 +19,37 @@ makes a second release do nothing.
 - **Waiting.** A request without a place waits, and gets a free place in the order of arrival. It is not refused, and
   nothing is sent. The queue has no bound of its own: a request leaves it, with its body, when its stream ends, so it
   holds at most the open streams of the connection.
+- **WebSocket messages.** The messages of a WebSocket stream run on the handler pool, too
+  (`HttpAsyncSocketIoController::submitStreamMessages()`), one task at a time for each stream
+  (`WebSocketStreamProcessor::notifyIo()`). The task takes a place with `takeForMessages()`, also above the limit: a
+  message that waited for a place could hold up the close of its stream, and its stream already needed a place for its
+  request. A client can so have at most the limit plus one thread for each WebSocket that it had open when the limit was
+  reached. `releaseIntern()` hands a place to a request that waits only when no more than the limit are taken. There is
+  one exception: if only messages have places, one request starts in any case (`canStart()`), as WebSockets whose
+  clients always send would stop the requests of the connection otherwise. An extended CONNECT request does not: its
+  WebSocket could take one more place each time, and nothing would limit the threads. A message that waits for a thread
+  of the pool is no idle time (`hasUnreadFrames()` in `WebSocketStreamProcessor::handleHeartbeatTimer()`). The end of a
+  WebSocket (`connectionClosed()`) is not counted.
+- **Turns of a WebSocket.** A thread processes the frames of a stream for 100 ms at most (`TurnTime`), and a message
+  that runs then to its end. If frames wait after that, `WebSocketStreamProcessor::handOver()` submits the rest of the
+  work again, behind what waits for the pool: a client that sends without a pause would keep the thread for good, and a
+  few such WebSockets all threads of `max_handler_threads`. The claim on the stream (`processing`) goes to the new
+  task, so no other thread reads a frame in between and the order stays. The new task takes its place before the old
+  one is released, so the number is one too high for a moment. If the pool takes no task, the thread goes on and tries
+  again after a second (`TurnRetryTime`). HTTP/1.1 WebSockets, whose frames run on the pool as well but take no place,
+  have the same turns in `HttpWebSocketPollOperation::endTurn()`.
+- **Heartbeat messages of event streams.** The callback that makes the message of a heartbeat
+  (`AbstractSseConnection::setHeartbeatMessageCallback()`, and so an override of
+  `ServerSentEventHandler::getHeartbeatMessage()`) is handler code and runs on the handler pool, too. With HTTP/2 and
+  HTTP/3 it needs a free place of the connection (`take()`), and does not wait for one: a client can open more event
+  streams than the limit, whose requests have ended. The controller gives each stream that it serves a
+  `Priv::SseHeartbeatRunner`; the setter is final and the class not public, so a handler cannot choose another thread.
+  One call runs at a time for a stream. If it has not ended after half of the interval (1 s at most), the timer or the
+  poll operation sends the fixed message, and again for each heartbeat until it ends; a call that no thread has taken
+  by then makes none (`Priv::SseHeartbeatCall`, which the task owns, as the stream can end first). A
+  `ServerSentEventHandler` that does not override the method sets no callback, so its heartbeats need no thread. The
+  callback is not checked as code that is given to a thread (`check_thread_callable()`): the server chooses the
+  thread, and the callback runs with the restrictions of the Program that it comes from, as before.
 - **One thread at a time.** A place that becomes free, a reset, a stop and a new persistent session can all come while
   a request is prepared for the wait (`HttpConnectionPlaces::setUp()`). The request is `busy` then: another thread only
   changes its state, and the thread that prepares it starts or ends it afterwards. Otherwise the handler could have

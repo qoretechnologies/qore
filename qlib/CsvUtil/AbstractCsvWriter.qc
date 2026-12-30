@@ -37,13 +37,13 @@ public namespace CsvUtil {
         <b>AbstractCsvWriter Options</b>
         |!Option|!Data Type|!Description
         |\c "block"|@ref int_type "int"|the block size when generating output based on a @ref Qore::SQL::SQLStatement "SQLStatement" source (default: \c 1000)
-        |\c "date_format"|@ref string_type "string"|the default mask for date values formatting
+        |\c "date_format"|@ref string_type "string"|the default mask for date values formatting (see @ref date_formatting "date formatting"); if not given, dates are written as \c "DD/MM/YYYY HH:mm:SS", with the hour from \c 00 to \c 23, without microseconds and time zone; a reader needs the same \c "date_format" to read the dates of such a file
         |\c "encoding"|@ref string_type "string"|the @ref character_encoding "character encoding" for the file (and for tagging string data read); if the value of this key is not a string then it will be ignored
         |\c "eol"|@ref string_type "string"|the end of line character(s) (default: auto-detect); if the value of this key is not a string then it will be ignored
         |\c "info_log"|@ref code_type "code"|a call reference / closure for informational logging when performing bulk generation with write(Qore::SQL::SQLStatement); must take a single string argument
         |\c "optimal_quotes"|\c bool_type "bool"|set to @ref False "False" to disable optimal quoting; when optimal quoting is disabled, all fields are quoted regardless of type or content, when it is enabled, then fields are quoted only if they require quoting: if they contain the quote character, the separator, the end of line, a carriage return or a line feed, or start or end with white space, which a reader strips from unquoted fields; the default is @ref True "True"
         |\c "quote"|@ref string_type "string"|the field quote character (default: \c '\"')
-        |\c "quote_null"|\c bool_type "bool"|set to @ref True "True" to write a field without a value (@ref nothing or \c NULL, such as a \c NULL column of a @ref Qore::SQL::SQLStatement "SQLStatement") as an empty quoted field (\c '""'), or to @ref False "False" to write it as an empty field without quotes, so that it can be told apart from an empty string written with quotes (see @ref csvwriter_quoting); if not given, a field with @ref nothing is written without quotes, unless \c "optimal_quotes" is @ref False "False", and a \c NULL value as before (@since %CsvUtil 1.12)
+        |\c "quote_null"|\c bool_type "bool"|set to @ref True "True" to write a field without a value (@ref nothing or \c NULL, such as a \c NULL column of a @ref Qore::SQL::SQLStatement "SQLStatement") as an empty quoted field (\c '""'), or to @ref False "False" to write it as an empty field without quotes, so that it can be told apart from an empty string written with quotes (see @ref csvwriter_quoting); if not given, a field without a value is written without quotes, unless \c "optimal_quotes" is @ref False "False" (@since %CsvUtil 1.12)
         |\c "quote_types"|@ref list_type "list" of @ref string_type "strings"|the types of the fields that are always quoted: \c "string", \c "int", \c "float", \c "number", \c "date", \c "bool", \c "binary", \c "hash" or \c "list"; the type of a field is the type given in its field description, if it is not \c "string" or \c "*string" (the \c "*" prefix is ignored), otherwise the type of the value; the other fields are quoted only if they require quoting; a field without a value is written as given by \c "quote_null"; ignored if \c "optimal_quotes" is @ref False "False" (see @ref csvwriter_quoting) (@since %CsvUtil 1.12)
         |\c "quote_escape"|@ref string_type "string"|the escape character(s) written before a \c "quote" character in a quoted field; if not given or an empty string (the default), the quote character itself, so a quote is escaped by doubling it, as in RFC 4180 CSV data; before %CsvUtil 1.12 the default was a backslash (\c '\\'), which a reader reads with its \c "quote_escape" option set to \c '\\'
         |\c "separator"|@ref string_type "string"|the string separating the fields in the file (default: \c ",")
@@ -87,6 +87,22 @@ public namespace CsvUtil {
         @code
 "a","",,,1,1.5
         @endcode
+
+        A \c NULL value, such as in the rows of an SQL query, is written like @ref nothing.
+
+        @section csvwriter_values AbstractCsvWriter Values
+        - a missing value (@ref nothing or \c NULL) is written as an empty field; for a field of type \c "date" or
+          \c "bool" it is an error.  The readers refuse an empty field of type \c "int", \c "float" or \c "number", so
+          use \c "*int", \c "*float" or \c "*number" for values that can be missing
+        - a field of type \c "bool" or \c "*bool" is written as \c true or \c false; the value must be a @ref bool_type
+          "bool" or the integer 0 or 1
+        - a @ref float_type "float" without a number format is written with as many digits as are needed to read the
+          same value back, and with an exponent only if it has more than 15 digits before the decimal point or is
+          smaller than <tt>1e-15</tt>
+        - a @ref number_type "number" without a number format is written with the digits needed to read the
+          same number back. If the last binary digits of a calculation are a rounding error, as in <tt>1n / 3n</tt>,
+          the result is rounded to 36 or 37 digits
+        - infinite and undefined numbers are an error
 
         @note the CSV readers of this module read an empty quoted field and an empty unquoted field the same way: as an
         empty string for a \c "string" field and as @ref nothing for a \c "*string" field, so that the difference is
@@ -196,6 +212,16 @@ public namespace CsvUtil {
         }
 
         private {
+            #! the numeric field types with the words for the error if a value is no number
+            const NumericTypes = {
+                "int": "an integer",
+                "*int": "an integer",
+                "float": "a float",
+                "*float": "a float",
+                "number": "a number",
+                "*number": "a number",
+            };
+
             #! the field types that the \c "quote_types" option takes
             const QuoteTypes = {
                 "string": True,
@@ -298,7 +324,7 @@ public namespace CsvUtil {
 
         #! Process options and set internal variables
         private processCommonOptions(*hash<auto> n_opts, int C_OPTx) {
-            date_format = 'DD/MM/YYYY hh:mm:SS';  # different default value in writer
+            date_format = 'DD/MM/YYYY HH:mm:SS';  # different default value in writer
             if (n_opts.encoding.typeCode() == NT_STRING) {
                 encoding = n_opts.encoding;
                 # ensure that the default value for the encoding is used (to handle case + encoding aliases); also validates that
@@ -536,98 +562,111 @@ public namespace CsvUtil {
                     # get correct input value
                     i = m_out_by_idx{type}[j];
                     column_name = m_out_by_name{type}[j];
+                }
+                # not changed in the list, whose elements can be declared with one type; an SQL NULL is a missing value,
+                # and not the text "null" (qore#10419)
+                auto v = values[i];
+                if (v === NULL) {
+                    v = NOTHING;
+                }
+                int tc = v.typeCode();
+                if (exists column_name) {
                     spec = m_specs{type}{column_name};
                     if (spec.timezone) {
                         tz = spec.timezone;
                     }
+                    # dates, lists, hashes, objects and other values that are no numbers
+                    if ((tc >= NT_BINARY || tc == NT_DATE) && tc != NT_NUMBER
+                        && (*string text = NumericTypes{spec.type})) {
+                        throw errname, sprintf("Line (%d), Column (%d) %s: does not contain %s value: %s", lineNo, j,
+                            DataProvider::AbstractDataProvider::getErrorName(column_name), text,
+                            DataProvider::AbstractDataProvider::getErrorValue(v));
+                    }
                     switch (spec.type) {
-                        case "bool": {
-                            if (values[i].typeCode() != NT_BOOLEAN)
-                                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a boolean "
-                                    "value: %s", lineNo, j,
-                                    DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
-                                    DataProvider::AbstractDataProvider::getErrorValue(values[i]));
-                            values[i] = values[i] ? "true": "false";
-                            break;
-                        }
+                        case "bool":
                         case "*bool": {
-                            if (!values[i].empty() && values[i].typeCode() != NT_BOOLEAN)
+                            # databases without a boolean type give the integers 0 and 1
+                            if (v.typeCode() == NT_BOOLEAN || v === 0 || v === 1) {
+                                v = v ? "true": "false";
+                                # no longer a number, so that no number format is applied
+                                tc = NT_STRING;
+                            } else if (spec.type == "bool" || !isMissing(v)) {
                                 throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a boolean "
                                     "value: %s", lineNo, j,
                                     DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
-                                    DataProvider::AbstractDataProvider::getErrorValue(values[i]));
-                            values[i] = values[i] ? "true": "false";
+                                    DataProvider::AbstractDataProvider::getErrorValue(v));
+                            }
                             break;
                         }
                         case "int": {
-                            if (int(values[i]) != values[i])
+                            if (int(v) != v)
                                 throw errname, sprintf("Line (%d), Column (%d) %s: does not contain an integer "
                                     "value %y vs %s", lineNo, j,
                                     DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
-                                    int(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
+                                    int(v), DataProvider::AbstractDataProvider::getErrorValue(v));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "*int": {
-                            if (!values[i].empty() && int(values[i]) != values[i])
+                            if (int(v) != v && !isMissing(v))
                                 throw errname, sprintf("Line (%d), Column (%d) %s: does not contain an integer "
                                     "value %y vs %s", lineNo, j,
                                     DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
-                                    int(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
+                                    int(v), DataProvider::AbstractDataProvider::getErrorValue(v));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "float": {
-                            if (float(values[i]) != values[i])
+                            if (float(v) != v)
                                 throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a float "
                                     "value %y vs %s", lineNo, j,
                                     DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
-                                    float(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
+                                    float(v), DataProvider::AbstractDataProvider::getErrorValue(v));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "*float": {
-                            if (!values[i].empty() && float(values[i]) != values[i])
+                            if (float(v) != v && !isMissing(v))
                                 throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a float "
                                     "value %y vs %s", lineNo, j,
                                     DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
-                                    float(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
+                                    float(v), DataProvider::AbstractDataProvider::getErrorValue(v));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "number": {
-                            if (number(values[i]) != values[i])
+                            if (number(v) != v)
                                 throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a number "
                                     "value %y vs %s", lineNo, j,
                                     DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
-                                    number(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
+                                    number(v), DataProvider::AbstractDataProvider::getErrorValue(v));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "*number": {
-                            if (!values[i].empty() && number(values[i]) != values[i])
+                            if (number(v) != v && !isMissing(v))
                                 throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a number "
                                     "value %y vs %s", lineNo, j,
                                     DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
-                                    number(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
+                                    number(v), DataProvider::AbstractDataProvider::getErrorValue(v));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "date": {
-                            if (values[i].typeCode() != NT_DATE)
+                            if (v.typeCode() != NT_DATE)
                                 throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a date "
                                     "value (%s), %s", lineNo, j,
                                     DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
-                                    values[i].type(), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
+                                    v.type(), DataProvider::AbstractDataProvider::getErrorValue(v));
                             dateFmt = spec.format ?? date_format;
                             break;
                         }
                         case "*date": {
-                            if (!values[i].empty() && values[i].typeCode() != NT_DATE)
+                            if (v.typeCode() != NT_DATE && !isMissing(v))
                                 throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a date "
                                     "value (%s)", lineNo, j,
                                     DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
-                                    values[i].type());
+                                    v.type());
                             dateFmt = spec.format ?? date_format;
                             break;
                         }
@@ -635,22 +674,29 @@ public namespace CsvUtil {
                 }
 
                 if (quote_by_type) {
-                    push lq, getFieldQuote(spec, values[i]);
+                    push lq, getFieldQuote(spec, v);
+                }
+
+                bool real = tc == NT_FLOAT || tc == NT_NUMBER;
+                if (real && (v.infp() || v.nanp())) {
+                    throw errname, sprintf("Line (%d), Column (%d) %s: cannot write an infinite or undefined number: "
+                        "%s", lineNo, j, DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
+                        DataProvider::AbstractDataProvider::getErrorValue(v));
                 }
 
                 # a value written with a ValueMask mask
-                if (exists spec.mask && exists values[i]) {
+                if (exists spec.mask && exists v) {
                     try {
-                        switch (values[i].typeCode()) {
+                        switch (tc) {
                             case NT_DATE:
-                                values[i] = tz
-                                    ? ValueMask::formatDate(values[i], spec.mask, tz, spec.mask_kind)
-                                    : ValueMask::formatDate(values[i], spec.mask, NOTHING, spec.mask_kind);
+                                v = tz
+                                    ? ValueMask::formatDate(v, spec.mask, tz, spec.mask_kind)
+                                    : ValueMask::formatDate(v, spec.mask, NOTHING, spec.mask_kind);
                                 break;
                             case NT_INT:
                             case NT_FLOAT:
                             case NT_NUMBER:
-                                values[i] = ValueMask::formatNumber(values[i], spec.mask);
+                                v = ValueMask::formatNumber(v, spec.mask);
                                 break;
                         }
                     } catch (hash<ExceptionInfo> ex) {
@@ -660,27 +706,70 @@ public namespace CsvUtil {
                         throw errname, sprintf("Line (%d), Column (%d) %s: %s", lineNo, j,
                             DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""), ex.desc);
                     }
-                    push rawValues, values[i];
+                    push rawValues, v;
                     continue;
                 }
 
-                # format date as requested
-                if (values[i].typeCode() == NT_DATE) {
-                    values[i] = format_date(dateFmt, tz ? tz.date(values[i]) : values[i]);
-                }
-                if (numFmt) {
-                    switch (values[i].typeCode()) {
-                        case NT_INT: values[i] = values[i].format(numFmt); break;
-                        case NT_FLOAT: values[i] = values[i].format(numFmt); break;
-                        case NT_NUMBER: values[i] = values[i].format(numFmt); break;
+                if (tc == NT_DATE) {
+                    # format date as requested
+                    v = format_date(dateFmt, tz ? tz.date(v) : v);
+                } else if (numFmt) {
+                    switch (tc) {
+                        case NT_INT: v = v.format(numFmt); break;
+                        case NT_FLOAT: v = v.format(numFmt); break;
+                        case NT_NUMBER: v = v.format(numFmt); break;
                     }
+                } else if (real) {
+                    # the default text of these types can have fewer digits than the value (qore#10419)
+                    v = tc == NT_FLOAT ? getFloatText(v) : getNumberText(v);
                 }
-                push rawValues, values[i];
+                push rawValues, v;
             }
 
             line_quote = lq;
             on_exit remove line_quote;
             writeRawLine(rawValues);
+        }
+
+        #! Returns True for a value that is written as an empty field: no value or an empty string
+        private static bool isMissing(auto v) {
+            return !exists v || v === "";
+        }
+
+        #! Returns the text of a floating-point value, which is read back as the same value
+        /** @param f a finite value
+
+            @return a text with the fewest digits that are read back as the same value: at most 9, or 15, 16 or 17;
+            with an exponent only if the value has more than 15 digits before the decimal point or is smaller than
+            1e-15
+        */
+        private static string getFloatText(float f) {
+            # at most 9 digits
+            string s = string(f);
+            return float(s) == f && s.find("e") < 0 ? s : getLongFloatText(f);
+        }
+
+        #! Returns the text of a floating-point value that needs more than 9 digits or has an exponent with them
+        private static string getLongFloatText(float f) {
+            string s = DataProvider::getFloatText(f);
+            if (s.find("e") >= 0) {
+                if (abs(f) < 1e-15 || abs(f) >= 1e15) {
+                    return s;
+                }
+                s = DataProvider::getNumberText(f);
+            }
+            return s.find(".") < 0 ? s + ".0" : s;
+        }
+
+        #! Returns the text of an arbitrary-precision number without a number format
+        /** The default text leaves out everything after ten zeros or nines in a row, so that \c 1.00000000000001 would
+            be written as \c 1
+
+            @param n a finite value
+        */
+        private static string getNumberText(number n) {
+            string s = string(n);
+            return number(s) == n ? s : DataProvider::getNumberText(n) ?? DataProvider::getExactNumberText(n);
         }
 
         #! Returns how a field is quoted when fields are quoted by type

@@ -1,0 +1,121 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GraphQL
+
+%exec-class GraphQLScalarTest
+
+class GraphQLScalarTest inherits QUnit::Test {
+    constructor() : Test("GraphQLScalarTest", "1.0") {
+        addTestCase("invalid scalar results", \badResults());
+        addTestCase("valid scalar results", \goodResults());
+        addTestCase("list and non-null errors", \paths());
+        addTestCase("scalar inputs", \inputTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> resolve(string scalar, auto value) {
+        GraphQLExecutor ex(new GraphQLSchema("type Query { field: " + scalar + " ok: Int }"), {
+            "Query": {
+                "field": auto sub (auto p, hash<auto> a, auto c) { return value; },
+                "ok": int sub (auto p, hash<auto> a, auto c) { return 7; },
+            },
+        });
+        return ex.execute("{ alias: field ok }");
+    }
+
+    badResults() {
+        foreach string scalar in ("Int", "Float", "Boolean", "String", "ID") {
+            list<auto> bad = ({}, (1,), @nan@, @inf@, -@inf@, @nan@n, @inf@n, <ff>);
+            switch (scalar) {
+                case "Int":
+                    bad += ("three", "3x", "2\n", 1.25, 2.5n, 2147483648, -2147483649, "18446744073709551616");
+                    break;
+                case "Float":
+                    bad += ("three", "3e", "1.5x", "", "1e999", "1e-999", 9007199254740993);
+                    break;
+                case "Boolean":
+                    bad += ("three",);
+                    break;
+                case "ID":
+                    bad += (1.25, True);
+                    break;
+            }
+            foreach auto value in (bad) {
+                hash<auto> r = resolve(scalar, value);
+                assertEq(("alias",), r.errors[0].path, sprintf("%s %y", scalar, value));
+                assertRegex("cannot represent", r.errors[0].message);
+                assertEq(7, r.data.ok);
+                assertEq(NOTHING, r.data.alias);
+            }
+        }
+    }
+
+    goodResults() {
+        foreach list<auto> row in (("Int", "-2147483648", -2147483648), ("Int", 2147483647.0, 2147483647),
+                ("Int", True, 1), ("Int", 42n, 42), ("Float", "1.25e2", 125.0), ("Float", False, 0.0),
+                ("Boolean", 0, False), ("Boolean", -3.1, True), ("String", 42, "42"), ("ID", 23, "23"),
+                ("ID", "003", "003")) {
+            hash<auto> r = resolve(row[0], row[1]);
+            assertEq(NOTHING, r.errors);
+            assertEq(row[2], r.data.alias);
+            assertEq(row[2].typeCode(), r.data.alias.typeCode());
+        }
+    }
+
+    inputTest() {
+        int calls = 0;
+        GraphQLExecutor ex(new GraphQLSchema("
+            input Filter { ids: [Int!] }
+            type Query { echo(i: Int, f: Float, b: Boolean, s: String, id: ID, filter: Filter): String }
+        "), {"Query": {"echo": string sub (auto p, hash<auto> a, auto c) {
+            ++calls;
+            return sprintf("%y", a);
+        }}});
+        foreach string args in ("i: \"12\"", "i: 1.0", "i: 2147483648", "i: -2147483649",
+                "i: 18446744073709551616", "f: \"1.2\"", "f: 1e9999", "b: 1", "s: RED",
+                "s: 23", "id: RED", "id: 1.0", "id: true", "filter: { ids: [1, \"2\"] }") {
+            hash<auto> r = ex.execute("{ first: echo echo(" + args + ") }");
+            assertTrue(exists r.errors, args);
+            assertFalse(exists r.data, args);
+        }
+        foreach string q in ('query($x: Int = "3") { echo(i: $x) }',
+                'query($x: String) { echo(i: $x) }', '{ echo @skip(if: 1) }',
+                'query($x: String) { ...F } fragment F on Query { echo(i: $x) }') {
+            assertTrue(exists ex.execute(q).errors, q);
+        }
+        foreach list<auto> row in (("i", "Int", "3"), ("i", "Int", 3.2), ("i", "Int", 2147483648.0),
+                ("i", "Int", @nan@), ("f", "Float", "2"), ("f", "Float", @inf@), ("f", "Float", @nan@),
+                ("s", "String", 2), ("b", "Boolean", 1), ("id", "ID", 1.0)) {
+            hash<auto> r = ex.execute(sprintf("query(\$x: %s) { echo(%s: \$x) }", row[1], row[0]), {"x": row[2]});
+            assertTrue(exists r.errors, sprintf("%y", row));
+            assertFalse(exists r.data);
+        }
+        foreach float huge in (1e30, -1e30) {
+            assertRegex("32-bit", resolve("Int", huge).errors[0].message);
+            assertRegex("32-bit", ex.execute('query($x: Int) { echo(i: $x) }', {"x": huge}).errors[0].message);
+        }
+        assertEq(0, calls);
+        foreach float limit in (-2147483648.0, 2147483647.0) {
+            assertEq(int(limit), resolve("Int", limit).data.alias);
+            assertEq(NOTHING, ex.execute('query($x: Int) { echo(i: $x) }', {"x": limit}).errors);
+        }
+        assertEq(NOTHING, ex.execute('{ echo(i: -2147483648 f: 1 b: false s: "RED" id: 2) }').errors);
+        assertEq(NOTHING, ex.execute('{ echo(i: 2147483647 f: 2.5 id: "abc") }').errors);
+        assertEq(NOTHING, ex.execute('query($x: Int) { echo(i: $x) }', {"x": 1.0}).errors);
+        assertEq(5, calls);
+    }
+
+    paths() {
+        hash<auto> r = resolve("[Int]", (1, "three", 2));
+        assertEq((1, NOTHING, 2), r.data.alias);
+        assertEq(("alias", 1), r.errors[0].path);
+        r = resolve("Int!", 2.5);
+        assertEq(NOTHING, r.data);
+        assertEq(("alias",), r.errors[0].path);
+        assertEq(1, r.errors.size());
+    }
+}

@@ -1,0 +1,83 @@
+imported, alive, locals: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported, alive, writes: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported, alive, scalar: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported, alive, untyped: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported, before the deletion, locals: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported, called, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+imported, before the deletion, writes: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported, called, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+imported, before the deletion, scalar: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported, called, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+imported, before the deletion, untyped: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported, called, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+imported, parsed, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported, parsed, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported, parsed, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported, parsed, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported, deleted, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported, deleted, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported, deleted, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported, deleted, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported (ast), alive, locals: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported (ast), alive, writes: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported (ast), alive, scalar: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported (ast), alive, untyped: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported (ast), before the deletion, locals: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported (ast), called, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+imported (ast), before the deletion, writes: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported (ast), called, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+imported (ast), before the deletion, scalar: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported (ast), called, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+imported (ast), before the deletion, untyped: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+imported (ast), called, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+imported (ast), parsed, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported (ast), parsed, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported (ast), parsed, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported (ast), parsed, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported (ast), deleted, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported (ast), deleted, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported (ast), deleted, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+imported (ast), deleted, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited, alive, locals: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited, alive, writes: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited, alive, scalar: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited, alive, untyped: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited, alive, S::locals: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited, before the deletion, locals: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited, called, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+inherited, before the deletion, writes: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited, called, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+inherited, before the deletion, scalar: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited, called, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+inherited, before the deletion, untyped: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited, called, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+inherited, parsed, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited, parsed, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited, parsed, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited, parsed, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited, deleted, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited, deleted, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited, deleted, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited, deleted, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited (ast), alive, locals: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited (ast), alive, writes: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited (ast), alive, scalar: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited (ast), alive, untyped: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited (ast), alive, S::locals: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited (ast), before the deletion, locals: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited (ast), called, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+inherited (ast), before the deletion, writes: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited (ast), called, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+inherited (ast), before the deletion, scalar: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited (ast), called, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+inherited (ast), before the deletion, untyped: loop 3, loop_try 3, list_loop 3, list_loop_try 3, method 3, closure 3, plain 3, top_level 3
+inherited (ast), called, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR
+inherited (ast), parsed, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited (ast), parsed, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited (ast), parsed, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited (ast), parsed, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited (ast), deleted, locals: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited (ast), deleted, writes: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited (ast), deleted, scalar: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+inherited (ast), deleted, untyped: loop PROGRAM-ERROR, loop_try PROGRAM-ERROR, list_loop PROGRAM-ERROR, list_loop_try PROGRAM-ERROR, method PROGRAM-ERROR, closure PROGRAM-ERROR, plain PROGRAM-ERROR, top_level PROGRAM-ERROR
+end

@@ -59,18 +59,27 @@ public:
     DLLLOCAL void close(ExceptionSink* xsink) override {
         // the write() method of a stream written in Qore can call this object again
         QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
-        if (call) {
-            closeIntern(xsink);
+        if (!call) {
+            return;
         }
+        if (isClosed()) {
+            raiseClosed(xsink);
+            return;
+        }
+        closeIntern(xsink);
     }
 
     DLLLOCAL void write(const void* ptr, int64 len, ExceptionSink* xsink) override {
         assert(len >= 0);
-        if (!len) {
-            return;
-        }
         QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
         if (!call) {
+            return;
+        }
+        if (isClosed()) {
+            raiseClosed(xsink);
+            return;
+        }
+        if (!len) {
             return;
         }
         const char *src = static_cast<const char*>(ptr);

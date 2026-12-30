@@ -22,6 +22,25 @@
 
 // Qore: a hook that the application can define to limit the recursion of schema compilation and validation,
 // which recurses for each level of a schema, of a $ref chain and of a validated instance
+#ifndef JSONCONS_JSONSCHEMA_CHECK_PATTERN
+#define JSONCONS_JSONSCHEMA_CHECK_PATTERN(pattern)
+#endif
+#if defined(JSONCONS_HAS_STD_REGEX) && !defined(JSONCONS_JSONSCHEMA_REGEX)
+// Qore: a compiled pattern; the application can define a class whose searches can be ended
+#include <regex>
+namespace jsoncons {
+namespace jsonschema {
+    class plain_regex
+    {
+        std::regex regex_;
+    public:
+        plain_regex(const char* pattern, std::size_t len) : regex_(pattern, len, std::regex::ECMAScript) {}
+        bool search(const char* str, std::size_t len) const { return std::regex_search(str, str + len, regex_); }
+    };
+} // namespace jsonschema
+} // namespace jsoncons
+#define JSONCONS_JSONSCHEMA_REGEX jsoncons::jsonschema::plain_regex
+#endif
 #ifndef JSONCONS_JSONSCHEMA_CHECK_RECURSION
 #define JSONCONS_JSONSCHEMA_CHECK_RECURSION()
 #endif

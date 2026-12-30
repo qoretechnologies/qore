@@ -34,14 +34,14 @@
 
 %requires(reexport) DataProvider >= 3.67
 %requires Logger >= 1.7
-%requires RestSchemaValidator >= 2.14
+%requires RestSchemaValidator >= 2.22
 %requires(reexport) Swagger >= 2.20
 %requires(reexport) RestClientIo >= 1.9
 
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.12";
+    version = "1.15";
     desc = "user module providing a data provider API for Swagger schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -77,6 +77,21 @@ module SwaggerDataProvider {
     - @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider"
 
     @section swaggerdataprovider_relnotes Release Notes
+
+    @subsection swaggerdataprovider_v1_15 SwaggerDataProvider v1.15
+    - arrays in the \c path field of a request are joined with the separator of their \c collectionFormat
+      (<a href="https://github.com/qoretechnologies/qore/issues/10355">issue 10355</a>)
+
+    @subsection swaggerdataprovider_v1_14 SwaggerDataProvider v1.14
+    - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the
+      data providers of published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every
+      caller
+
+    @subsection swaggerdataprovider_v1_13 SwaggerDataProvider v1.13
+    - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
+      @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()", skipping
+      clients the caller may not modify instead of raising \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection swaggerdataprovider_v1_12 SwaggerDataProvider v1.12
     - an operation is found also if another path that fits the same URI path has no operation for its HTTP method (see

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AssemblyAiDataProvider root class definition
 
-/** AssemblyAiActionDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* AssemblyAiActionDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -42,6 +42,19 @@ public class AssemblyAiActionDataProvider inherits RestSchemaActionDataProvider 
         self.root_client = root_client;
     }
 
+    #! Sets the logger of the data provider, its request provider, its service client, and its root client
+    /** Each REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, req_dp, root_client,));
+    }
+
     #! Resolves resource selections using the listing action's service
     private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
         *hash<RestSchemaReferenceDataInfo> rd = action_set.getReferenceDataDecl(type);
@@ -49,6 +62,9 @@ public class AssemblyAiActionDataProvider inherits RestSchemaActionDataProvider 
             return;
         }
         RestSchemaActionDataProvider provider(action_set, op, clientFor(root_client, rd.action));
+        if (*LoggerInterface l = logger) {
+            Logger::LoggerWrapper::setLoggerOf(provider, l, self);
+        }
         return provider.getReferenceData(type, action_opts);
     }
 

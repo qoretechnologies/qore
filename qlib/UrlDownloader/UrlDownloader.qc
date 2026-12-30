@@ -200,7 +200,8 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
         by @ref FileLocationHandler::FileLocationHandler "FileLocationHandler" (see @ref getSupportedSchemes()), or
         the name of a connection of a supported type, optionally followed by a path (\c "name/path"); for local
         \c file:// URLs, environment variables (\c $VAR, \c ${VAR}, <tt>\$(VAR)</tt>) in the path are substituted via
-        @ref Util::substitute_env_vars(), where an undefined variable becomes an empty string and <tt>$$</tt> gives a literal dollar sign
+        @ref Util::substitute_env_vars(), where an undefined variable becomes an empty string and \c $ has no escape
+        syntax
         @param listener receives the events of the download, if any
         @param output the stream to write the data to when the \c output option is \c "-"
 
@@ -599,6 +600,61 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
         }
     }
 
+    #! Gives an FTPS client the TLS options of the downloader; see @ref urldownloadertls (qore#10268)
+    /** The verification is that of an HTTPS download; see makeOwned()
+
+        @throw DOWNLOAD-ERROR a certificate is pinned, more than one source of CA certificates is given, or the CA
+        certificates cannot be read
+    */
+    private:internal setFtpTlsOptions(FtpClient fc) {
+        # the FTP client cannot pin a certificate: the server would be verified in another way than asked for
+        if (exists tls_mgr_opts.ssl_pinned_cert) {
+            throw "DOWNLOAD-ERROR", "the ssl_pinned_cert option cannot be used for an FTPS download";
+        }
+        bool verify;
+        if (tls_mgr_opts.accept_all_certs) {
+            verify = False;
+        } else if (exists tls_mgr_opts.ssl_verify_mode) {
+            verify = tls_mgr_opts.ssl_verify_mode != SSL_VERIFY_NONE;
+        } else {
+            verify = opts.verify;
+        }
+        fc.setSslVerifyCert(verify);
+        if (!verify) {
+            return;
+        }
+        # the CA certificates are used if the server is verified, as for HTTPS
+        *string ca_file = tls_mgr_opts.ssl_ca_file ?? opts.ca_file;
+        *string ca_path = tls_mgr_opts.ssl_ca_path ?? opts.ca_path;
+        *SSLTrustStore store = tls_mgr_opts.ssl_trust_store;
+        if ((ca_file.val() ? 1 : 0) + (ca_path.val() ? 1 : 0) + (store ? 1 : 0) > 1) {
+            throw "DOWNLOAD-ERROR", "an FTPS download takes its CA certificates from a file, a directory, or a trust "
+                "store; more than one of them is given";
+        }
+        if (!store && (ca_file.val() || ca_path.val())) {
+            store = getCaTrustStore(ca_file, ca_path);
+        }
+        if (store) {
+            fc.setSslTrustStore(store);
+        }
+    }
+
+    #! Reads the CA certificates of an FTPS download
+    /** The file-system policy of the caller applies, as for an HTTPS download.  The locations are the creator's: code
+        that the downloader was lent to gets neither the location nor the reason of an error
+    */
+    private:internal SSLTrustStore getCaTrustStore(*string ca_file, *string ca_path) {
+        try {
+            return ca_file.val() ? SSLTrustStore::fromFile(ca_file) : SSLTrustStore::fromDirectory(ca_path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (SandboxManager::isObjectOwnedByCaller(self)) {
+                throw "DOWNLOAD-ERROR", sprintf("cannot read the CA certificates: %s: %s", ex.err, ex.desc);
+            }
+            throw "DOWNLOAD-ERROR", "cannot read the CA certificates; the owner of the downloader gets the reason "
+                "with a download of its own";
+        }
+    }
+
     #! Makes an FTP download
     private:internal downloadFtp(string url, hash<UrlInfo> info, *UrlDownloadListener listener,
             *OutputStream output, reference<hash<UrlDownloadResult>> res, DownloadTarget target) {
@@ -610,6 +666,9 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
         # the server is the caller's input; the FtpClient of the module judges the module's access (qore#6943)
         check_caller_domain_access(DOM_NETWORK, sprintf("downloading %y", mask_diagnostic_url(url)));
         FtpClient fc(UrlDownloader::getUrlWithoutUserInfo(url, info));
+        if (info.protocol.lwr() == "ftps") {
+            setFtpTlsOptions(fc);
+        }
         if (opts.user) {
             (*string user, *string pass) = (opts.user =~ x/^([^:]*):?(.*)$/s);
             fc.setUserName(user ?? "");

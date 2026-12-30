@@ -50,6 +50,58 @@ class TestHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A server that closes each connection at once
+class ClosingServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Counter done(1);
+        bool stop;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getPort();
+        background run();
+    }
+
+    close() {
+        stop = True;
+        done.waitForZero();
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (!stop) {
+            if (*Socket s = listener.accept(100ms)) {
+                s.close();
+            }
+        }
+    }
+}
+
+#! A log appender that throws at every message, or at those that match a pattern
+class ThrowingAppender inherits LoggerAppenderWithLayout {
+    private {
+        string pattern;
+    }
+
+    constructor(string pattern = "") : LoggerAppenderWithLayout("throwing-appender", new LoggerLayoutPattern("%m")) {
+        self.pattern = pattern;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && sprintf("%y", params).regex(pattern)) {
+            throw "TEST-LOGGER-ERROR", "the test logger refuses the message";
+        }
+    }
+}
+
 #! Records the connections a connection manager makes and the origins they are made to
 /** Every new connection, of a forced protocol or of either protocol of a race between HTTP/3 and HTTP/2, is
     submitted to the I/O controller; a connection that wins a race is submitted again, so each connection is recorded
@@ -82,6 +134,17 @@ class RecordingManager inherits HttpClientIo::HttpClientConnectionManager {
         return (map $1.toInt(), keys h3_failed_families{key}) ?? ();
     }
 
+    #! Handles a failed attempt, as before the request is sent again
+    fallBack(string url, string err, auto err_arg) {
+        handleProtocolFallback(url, err, err_arg);
+    }
+
+    #! Returns the protocol remembered for the given origin
+    *string getRememberedProtocol(string key) {
+        AutoReadLock al(pool_lock);
+        return protocol_cache{key};
+    }
+
     #! Processes the failure of a connection with the given error, as when its poll operation raised it
     /** The manager's own handling is called, also when failed results are skipped (see skipFailedResults())
     */
@@ -89,6 +152,13 @@ class RecordingManager inherits HttpClientIo::HttpClientConnectionManager {
         HttpClientIo::HttpClientConnectionManager::handleConnectionResult(key, conn, <SocketPollResultInfo>{
             "ex": <ExceptionInfo>{"err": err, "desc": "sendto/sendmmsg() failed"},
         });
+    }
+
+    #! Processes the end of a connection whose poll operation has closed without raising its error
+    /** The manager's own handling is called, also when failed results are skipped (see skipFailedResults())
+    */
+    endConnection(string key, HttpClientIo::HttpClientConnection conn) {
+        HttpClientIo::HttpClientConnectionManager::handleConnectionResult(key, conn, <SocketPollResultInfo>{});
     }
 
     #! Skips handleConnectionResult() for failed connections, as when it processes a failure only after the retry
@@ -150,6 +220,8 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
         addTestCase("the race of the address families needs no retry when failed results are processed late",
             \familyFallbackEvictedTest());
         addTestCase("the family of a failed connection that a retry evicts is recorded", \evictedFamilyRecordedTest());
+        addTestCase("the family of a connection that ended without raising its error", \closedFamilyTest());
+        addTestCase("the change of the protocol after a failure", \protocolChangeTest());
         addTestCase("a send error during the handshake records the family, after it does not",
             \sendErrorFamilyTest());
         addTestCase("a race of HTTP/3 and HTTP/2 made in an I/O worker keeps HTTP/3", \raceInWorkerTest());
@@ -281,6 +353,40 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
         }
     }
 
+    #! The address family of a failed HTTP/3 connection is remembered also if its operation ended without raising the
+    #! error and the logger throws at the first message (see the HttpClientIo 1.47 release notes)
+    closedFamilyTest() {
+        # the system refuses the datagrams on this port, which the test holds (issue #6461)
+        RefusedUdpPort refused();
+        on_exit refused.close();
+        string key = sprintf("127.0.0.1:%d|tls", refused.port);
+        foreach bool logger_throws in (False, True) {
+            string label = logger_throws ? "the logger throws" : "no logger";
+            RecordingManager mgr = getManager({"protocol": "h3", "max_request_retries": 0});
+            on_exit mgr.closeAll();
+            mgr.skipFailedResults();
+            try {
+                get(mgr, sprintf("https://127.0.0.1:%d", refused.port), "HTTP");
+                fail(label + ": no exception raised");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, label + ": " + ex.desc);
+            }
+            HttpClientIo::HttpClientConnection conn = mgr.getConnections(key)[0];
+            assertEq("QUIC-CONNECT-REFUSED", conn.getPollOperation().getError().err, label);
+            assertEq((), mgr.getFailedFamilies(key), label + ": premise: no family is remembered");
+            if (logger_throws) {
+                Logger l("throwing", LoggerLevel::getLevelAll());
+                l.addAppender(new ThrowingAppender());
+                mgr.setLogger(l);
+                assertThrows("TEST-LOGGER-ERROR", \mgr.endConnection(), (key, conn));
+                mgr.setLogger();
+            } else {
+                mgr.endConnection(key, conn);
+            }
+            assertEq((AF_INET,), mgr.getFailedFamilies(key), label);
+        }
+    }
+
     #! A send error of an HTTP/3 connection records its address family only if the QUIC handshake did not complete
     /** QUIC-SEND-ERROR is raised when a datagram cannot be sent, as to an IPv6 address with no route: during the
         handshake, the connection never reached a server in that family, so new connections try another one; on an
@@ -295,26 +401,41 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
         on_exit refused.close();
         int port = refused.port;
         string key = sprintf("127.0.0.1:%d|tls", port);
-        RecordingManager mgr = getManager({"protocol": "h3", "max_request_retries": 0});
-        on_exit mgr.closeAll();
-        mgr.skipFailedResults();
-        try {
-            get(mgr, sprintf("https://127.0.0.1:%d", port), "HTTP");
-            fail("no exception raised");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, ex.desc);
+        # the family is remembered also if the logger throws at the first message of the failure (see the HttpClientIo
+        # 1.47 release notes)
+        foreach bool logger_throws in (False, True) {
+            string label = logger_throws ? "the logger throws" : "no logger";
+            RecordingManager mgr = getManager({"protocol": "h3", "max_request_retries": 0});
+            on_exit mgr.closeAll();
+            mgr.skipFailedResults();
+            try {
+                get(mgr, sprintf("https://127.0.0.1:%d", port), "HTTP");
+                fail(label + ": no exception raised");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, label + ": " + ex.desc);
+            }
+            list<HttpClientIo::HttpClientConnection> conns = mgr.getConnections(key);
+            assertEq(1, conns.size(), label);
+            assertFalse(cast<HttpClientIo::Http3ClientConnection>(conns[0]).isHandshakeComplete(),
+                label + ": no handshake");
+            assertEq((), mgr.getFailedFamilies(key), label + ": premise: no family is remembered");
+            if (logger_throws) {
+                Logger l("throwing", LoggerLevel::getLevelAll());
+                l.addAppender(new ThrowingAppender());
+                mgr.setLogger(l);
+                assertThrows("TEST-LOGGER-ERROR", \mgr.failConnection(), (key, conns[0], "QUIC-SEND-ERROR"));
+                mgr.setLogger();
+            } else {
+                mgr.failConnection(key, conns[0], "QUIC-SEND-ERROR");
+            }
+            assertEq((AF_INET,), mgr.getFailedFamilies(key), label + ": a send error during the handshake");
         }
-        list<HttpClientIo::HttpClientConnection> conns = mgr.getConnections(key);
-        assertEq(1, conns.size());
-        assertFalse(cast<HttpClientIo::Http3ClientConnection>(conns[0]).isHandshakeComplete(), "no handshake");
-        mgr.failConnection(key, conns[0], "QUIC-SEND-ERROR");
-        assertEq((AF_INET,), mgr.getFailedFamilies(key), "a send error during the handshake");
 
         key = sprintf("127.0.0.1:%d|tls", quic_port);
         RecordingManager mgr2 = getManager({"protocol": "h3"});
         on_exit mgr2.closeAll();
         assertEq("reached", get(mgr2, sprintf("https://127.0.0.1:%d", quic_port), "HTTP"));
-        conns = mgr2.getConnections(key);
+        list<HttpClientIo::HttpClientConnection> conns = mgr2.getConnections(key);
         assertEq(1, conns.size());
         assertTrue(cast<HttpClientIo::Http3ClientConnection>(conns[0]).isHandshakeComplete(), "handshake completed");
         mgr2.failConnection(key, conns[0], "QUIC-SEND-ERROR");
@@ -430,6 +551,68 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
             return False;
         }
         return True;
+    }
+
+    #! The change to another protocol is remembered also if the logger throws at the message about the failure (see the
+    #! HttpClientIo 1.47 release notes)
+    protocolChangeTest() {
+        foreach bool logger_throws in (False, True) {
+            string label = logger_throws ? "the logger throws" : "no logger";
+            foreach hash<auto> i in ((
+                {"url": "http://127.0.0.1:1", "err": "HTTP2-EMPTY-READ", "key": "127.0.0.1:1", "protocol": "h1"},
+                {"url": "https://127.0.0.1:1", "err": "HTTP3-CONNECT-ERROR", "key": "127.0.0.1:1|tls",
+                    "protocol": "h2"},
+                {"url": "https://127.0.0.1:1", "err": "HTTPCLIENT-CONNECT-ERROR", "arg": {"err": "HTTP2-ALPN-ERROR"},
+                    "key": "127.0.0.1:1|tls", "protocol": "h1"},
+            )) {
+                RecordingManager mgr = getManager({"protocol": "auto"});
+                on_exit mgr.closeAll();
+                if (logger_throws) {
+                    mgr.setLogger(getThrowingLogger());
+                    assertThrows("TEST-LOGGER-ERROR", \mgr.fallBack(), (i.url, i.err, i.arg));
+                    mgr.setLogger();
+                } else {
+                    mgr.fallBack(i.url, i.err, i.arg);
+                }
+                assertEq(i.protocol, mgr.getRememberedProtocol(i.key), label + ": " + i.err);
+            }
+        }
+
+        # the messages of the requests themselves come after the change as well, and the failed connection leaves the
+        # pool also if the logger throws at the message about the change
+        ClosingServer server();
+        on_exit server.close();
+        string origin = "127.0.0.1:" + server.port;
+        foreach string pattern in ("h2c failed", "retrying|sending the request again") {
+            foreach string api in ("request", "async") {
+                string label = api + ": the logger throws at " + pattern;
+                RecordingManager mgr = getManager({"protocol": "h2", "max_request_retries": 1});
+                on_exit mgr.closeAll();
+                # only the request itself takes the failed connection out of the pool
+                mgr.skipFailedResults();
+                mgr.setLogger(getThrowingLogger(pattern));
+                try {
+                    switch (api) {
+                        case "request": mgr.request("http://" + origin, "GET", "/"); break;
+                        case "async": mgr.submitRequestAsync("http://" + origin, "GET", "/").waitForResponse(); break;
+                    }
+                    fail(label + ": no exception raised");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("TEST-LOGGER-ERROR", ex.err, label + ": " + ex.desc);
+                }
+                mgr.setLogger();
+                assertEq("h1", mgr.getRememberedProtocol(origin), label);
+                assertEq(1, mgr.getConnections().size(), label + ": connections made");
+                assertEq(0, mgr.getStats().total_connections, label + ": connections in the pool");
+            }
+        }
+    }
+
+    #! Returns a logger that throws at the messages that match the pattern
+    private static Logger getThrowingLogger(string pattern = "") {
+        Logger rv("throwing", LoggerLevel::getLevelAll());
+        rv.addAppender(new ThrowingAppender(pattern));
+        return rv;
     }
 
     #! Returns a connection manager that accepts the test certificate

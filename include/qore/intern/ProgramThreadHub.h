@@ -95,8 +95,9 @@ struct QoreReceiverLocationView;
     view of each subscription that takes FINISHED events (see QoreReceiverLocationView), so that a subscriber gets the
     locations that it would see in an exception that it caught itself, and one that has no location of any code, for
     a subscription made after that (fails closed).  Each hash has no chained exceptions (\c next), and its \c err,
-    \c desc and \c arg keys are left empty if their value refers to objects or code: an event must not extend the
-    life of the thread's values, and its values must need no garbage-collection scan in the queues that receive it.
+    \c desc and \c arg keys are left empty if their value refers to objects or code or has an opaque reference: an
+    event must not extend the life of the thread's values, and its values must need no garbage-collection scan in the
+    queues that receive it.
 */
 class ProgramThreadEventError {
 public:

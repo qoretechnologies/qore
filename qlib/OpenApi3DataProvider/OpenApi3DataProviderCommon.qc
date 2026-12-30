@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore OpenApi3DataProvider module definition
 
-/** OpenApi3DataProviderCommon.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* OpenApi3DataProviderCommon.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -45,10 +45,7 @@ public class OpenApi3DataProviderCommon inherits DataProvider::AbstractDataProvi
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        if (rest) {
-            Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
-        }
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Returns the OpenAPI 3 schema

@@ -23,6 +23,10 @@
     line of the skipped statement.  Declarations without an initializer and the initializers of global variables,
     which objects carry, remain allowed; compiling the objects (`qcc -c`) is unaffected, as is the interpreter and a
     single-source executable, which runs its top-level code.
+
+    The executables start and end as the same script run by the interpreter (qore#10439): with the arguments in ARGV,
+    with the class of %exec-class or with the entry function, and with the same exit status.  The tests compare the
+    interpreter, a single-source executable, an executable linked from objects and a multi-source executable.
 */
 class AOTScriptTopLevelCodeTest inherits QUnit::Test {
     public {
@@ -235,6 +239,13 @@ sub run() {
         addTestCase("negative: multi-source executables with skipped top-level code", \testRejectedMultiSource());
         addTestCase("objects record the top-level statements they do not carry", \testDumpInfo());
         addTestCase("a top-level call of the entry function is the call the executable makes", \testEntryCall());
+        addTestCase("arguments and options of an executable", \testArguments());
+        addTestCase("the exit status is the interpreter's", \testExitStatus());
+        addTestCase("the class of %exec-class starts the program", \testExecClass());
+        addTestCase("%exec-class with a namespace path creates the class in every kind of executable",
+            \testQualifiedExecClass());
+        addTestCase("only an object of a source with %exec-class records the class", \testExecClassRecord());
+        addTestCase("negative: sources without an entry function or with two classes", \testNoStart());
 
         set_return_value(main());
     }
@@ -390,6 +401,244 @@ sub run() {
         assertFalse(is_file(exe));
     }
 
+    #! builds a script in the three ways; returns a hash with the commands of the interpreter and the executables
+    /** @param dir the directory for the files
+        @param name the name of the script without its extension
+        @param src the source of the script
+        @param lib the source of a second file, which the interpreter and the single-source executable get in front
+        of the script
+    */
+    private hash<string, string> buildAll(string dir, string name, string src, string lib = "sub unused() {}\n") {
+        # the script has the same name everywhere, as get_script_name() returns it
+        string one = dir + DirSep + name + "-one";
+        string many = dir + DirSep + name + "-many";
+        mkdir(one);
+        mkdir(many);
+        string script = writeFile(one + DirSep + name + ".qr", src + lib);
+        string part = writeFile(many + DirSep + name + ".qr", src);
+        string lib_src = writeFile(many + DirSep + "lib.qr", lib);
+        # %exec-class is before the class that it names, so the script comes first
+        foreach string cmd in ((
+            sprintf("-o %s/single %s", one, script),
+            sprintf("-c -o %s/lib.qo %s", many, lib_src),
+            sprintf("-c -L %s -o %s/%s.qo %s", many, many, name, part),
+            sprintf("-o %s/linked %s/lib.qo %s/%s.qo", many, many, many, name),
+            sprintf("-o %s/multi %s %s", many, lib_src, part),
+        )) {
+            hash<auto> rv = run(dir, sprintf("%s %s %s", env, qcc_bin, cmd));
+            assertEq(0, rv.rc, name + ": " + cmd + ": " + rv.err);
+        }
+        return {
+            "interpreter": qore_bin + " -b " + script,
+            "single": one + "/single -b",
+            "linked": many + "/linked -b",
+            "multi-source": many + "/multi -b",
+        };
+    }
+
+    #! runs a script built in the three ways, and checks the output and the exit status of each
+    private checkAll(string dir, string label, hash<string, string> cmds, string args, string out, int rc,
+            *string err) {
+        foreach hash<auto> i in (cmds.pairIterator()) {
+            string desc = label + ": " + i.key;
+            hash<auto> rv = run(dir, sprintf("%s %s %s", env, i.value, args));
+            assertEq(out, rv.out, desc + ": " + rv.err);
+            assertEq(rc, rv.rc, desc + ": " + rv.err);
+            if (err) {
+                assertGe(0, rv.err.find(err), desc + ": " + rv.err);
+            }
+        }
+    }
+
+    testArguments() {
+        checkQcc();
+        TmpDir tmp("qore-aot-top-level-");
+        hash<string, string> cmds = buildAll(tmp.path, "args", "sub main() {
+    printf(\"%y %s %y\\n\", ARGV, get_script_name(), HAVE_SIGNAL_HANDLING);
+}
+main();
+");
+        checkAll(tmp.path, "no arguments", cmds, "", "[] args.qr False\n", 0);
+        checkAll(tmp.path, "two arguments", cmds, "one two", "[\"one\", \"two\"] args.qr False\n", 0);
+        checkAll(tmp.path, "an argument with spaces", cmds, "'one two' ''", "[\"one two\", \"\"] args.qr False\n",
+            0);
+        # the options of the executable end at the first other argument
+        checkAll(tmp.path, "an option of the program", cmds, "x -b", "[\"x\", \"-b\"] args.qr False\n", 0);
+
+        # without -b, the executables handle signals as the interpreter does
+        foreach hash<auto> i in (cmds.pairIterator()) {
+            hash<auto> rv = run(tmp.path, sprintf("%s %s", env, replace(i.value, " -b", "")));
+            assertEq("[] args.qr True\n", rv.out, i.key + ": " + rv.err);
+        }
+    }
+
+    testExitStatus() {
+        checkQcc();
+        TmpDir tmp("qore-aot-top-level-");
+        # the name of the script; the source; the exit status; a part of the standard error output
+        foreach list<auto> i in ((
+            ("returned", "int sub main() {\n    print(\"x\");\n    return 3;\n}\nmain();\n", 0, NOTHING),
+            ("exited", "sub main() {\n    print(\"x\");\n    exit(4);\n}\nmain();\n", 4, NOTHING),
+            ("thrown", "sub main() {\n    print(\"x\");\n    throw \"MAIN-ERROR\", \"m\";\n}\nmain();\n", 3,
+                "MAIN-ERROR"),
+            ("destroyed", "class D {\n    destructor() {\n        throw \"END-ERROR\", \"e\";\n    }\n}\nour D d();\n"
+                "sub main() {\n    print(\"x\");\n}\nmain();\n", 3, "END-ERROR"),
+        )) {
+            checkAll(tmp.path, i[0], buildAll(tmp.path, i[0], i[1]), "", "x", i[2], i[3]);
+        }
+    }
+
+    testExecClass() {
+        checkQcc();
+        TmpDir tmp("qore-aot-top-level-");
+        string src = "%exec-class App
+class App {
+    constructor() {
+        printf(\"%s %y %s\\n\", greeting(), ARGV, get_script_name());
+        set_return_value(5);
+    }
+}
+";
+        string lib = "string sub greeting() {\n    return \"class\";\n}\n";
+        checkAll(tmp.path, "class", buildAll(tmp.path, "app", src, lib), "a 'b c'",
+            "class [\"a\", \"b c\"] app.qr\n", 5);
+        # the class is also created if there is a function main()
+        checkAll(tmp.path, "class and main()", buildAll(tmp.path, "both", src, lib
+            + "sub main() {\n    print(\"main\\n\");\n}\n"), "", "class [] both.qr\n", 5);
+        checkAll(tmp.path, "exception in the constructor", buildAll(tmp.path, "bad",
+            "%exec-class Bad\nclass Bad {\n    constructor() {\n        throw \"CLASS-ERROR\", \"c\";\n    }\n}\n"),
+            "", "", 3, "CLASS-ERROR");
+
+        # an entry function given to the link is called in place of the class
+        string many = tmp.path + DirSep + "both-many";
+        hash<auto> rv = run(tmp.path, sprintf("%s %s -e main -o %s/entry %s/lib.qo %s/both.qo", env, qcc_bin, many,
+            many, many));
+        assertEq(0, rv.rc, rv.err);
+        rv = run(tmp.path, sprintf("%s %s/entry", env, many));
+        assertEq("main\n", rv.out, rv.err);
+        assertEq(0, rv.rc, rv.err);
+    }
+
+    #! a class of the same name in another namespace is not taken
+    testQualifiedExecClass() {
+        checkQcc();
+        TmpDir tmp("qore-aot-top-level-");
+        string classes = "namespace Other {
+    class App {
+        constructor() { print(\"other\\n\"); }
+    }
+}
+namespace My {
+    namespace Inner {
+        class App {
+            constructor() { print(\"inner\\n\"); }
+        }
+    }
+    class App {
+        constructor() { print(\"my\\n\"); }
+    }
+}
+";
+        foreach hash<auto> i in ({"My::App": "my\n", "Other::App": "other\n", "My::Inner::App": "inner\n",
+            "Inner::App": "inner\n"}.pairIterator()) {
+            string label = "ns" + $#;
+            checkAll(tmp.path, i.key, buildAll(tmp.path, label, "%exec-class " + i.key + "\n" + classes), "",
+                i.value, 0);
+        }
+        # negative: no such namespace, and no such class in the namespace
+        foreach string name in ("None::App", "My::None") {
+            string label = "none" + $#;
+            checkAll(tmp.path, name, buildAll(tmp.path, label, "%exec-class " + name + "\n" + classes), "", "", 3,
+                "cannot find any class '" + name + "' in any namespace");
+        }
+    }
+
+    testExecClassRecord() {
+        checkQcc();
+        TmpDir tmp("qore-aot-top-level-");
+        string dir = tmp.path;
+        string cls = writeFile(dir + "/cls.qr", "%exec-class Cls\nclass Cls {\n    constructor() {}\n}\n");
+        string plain = writeFile(dir + "/plain.qr", "sub plain() {}\n");
+        # in one batch, after and before the source with the directive
+        string last = writeFile(dir + "/last.qr", "sub last() {}\n");
+        hash<auto> rv = run(dir, sprintf("%s %s -c --output-dir=%s %s %s %s", env, qcc_bin, dir, plain, cls, last));
+        assertEq(0, rv.rc, rv.err);
+        rv = run(dir, sprintf("%s %s -c -o %s/one.qo %s", env, qcc_bin, dir, cls));
+        assertEq(0, rv.rc, rv.err);
+        foreach hash<auto> i in ({
+            batchObject(cls): True,
+            dir + "/one.qo": True,
+            batchObject(plain): False,
+            batchObject(last): False,
+        }.pairIterator()) {
+            rv = run(dir, sprintf("%s %s --dump-info --dump-sections %s", env, qcc_bin, i.key));
+            assertEq(0, rv.rc, i.key + ": " + rv.err);
+            assertEq(i.value, rv.out.find("exec class: Cls\n") >= 0, i.key);
+            assertEq(i.value, rv.out.find("PROGRAM_METADATA") >= 0, i.key);
+        }
+
+        # an object of a module is not started: it never records a class
+        mkdir(dir + "/ModEx");
+        writeFile(dir + "/ModEx/ModEx.qm", "%exec-class ModExMain\nmodule ModEx { version = \"1.0\"; "
+            "desc = \"test\"; author = \"Qore\"; license = \"MIT\"; }\nclass ModExMain {\n    constructor() {}\n}\n");
+        writeFile(dir + "/ModEx/Part.qc", "%exec-class PartMain\nclass PartMain {\n    constructor() {}\n}\n");
+        foreach string file in ("ModEx.qm", "Part.qc") {
+            rv = run(dir, sprintf("%s %s -c --context=%s/ModEx -o %s/part.qo %s/ModEx/%s", env, qcc_bin, dir, dir, dir,
+                file));
+            assertEq(0, rv.rc, file + ": " + rv.err);
+            rv = run(dir, sprintf("%s %s --dump-info --dump-sections %s/part.qo", env, qcc_bin, dir));
+            assertEq(0, rv.rc, file + ": " + rv.err);
+            assertRegex("module-fragment", rv.out, file);
+            assertEq(-1, rv.out.find("exec class:"), file);
+            assertEq(-1, rv.out.find("PROGRAM_METADATA"), file);
+        }
+    }
+
+    testNoStart() {
+        checkQcc();
+        TmpDir tmp("qore-aot-top-level-");
+        string dir = tmp.path;
+        string a = writeFile(dir + "/a.qr", "%exec-class A\nclass A {\n    constructor() {}\n}\n");
+        string b = writeFile(dir + "/b.qr", "%exec-class B\nclass B {\n    constructor() {}\n}\n"
+            + "sub start() {\n    print(\"start\\n\");\n}\n");
+        string x = writeFile(dir + "/x.qr", "sub x() {}\n");
+        string y = writeFile(dir + "/y.qr", "sub mainly() {}\nclass Y {\n    main() {}\n}\n");
+        hash<auto> rv = run(dir, sprintf("%s %s -c --output-dir=%s %s %s %s %s", env, qcc_bin, dir, a, b, x, y));
+        assertEq(0, rv.rc, rv.err);
+        # from objects and from sources
+        foreach string ext in ("qo", "qr") {
+            hash<string, string> f = map {basename($1)[0]: ext == "qo" ? batchObject($1) : $1}, (a, b, x, y);
+            string exe = dir + "/no-start-" + ext;
+            # two classes: both sources are named, with their classes
+            rv = run(dir, sprintf("%s %s -o %s %s %s", env, qcc_bin, exe, f.a, f.b));
+            assertNeq(0, rv.rc, ext);
+            assertRegex("link failed for output", rv.err, ext);
+            assertRegex("a\\.qr\\)?: %exec-class A\n", rv.err, ext);
+            assertRegex("b\\.qr\\)?: %exec-class B\n", rv.err, ext);
+            assertFalse(is_file(exe), ext);
+
+            # no class and no main(): a function whose name begins with it and a method are not the entry function
+            rv = run(dir, sprintf("%s %s -o %s %s %s", env, qcc_bin, exe, f.x, f.y));
+            assertNeq(0, rv.rc, ext);
+            assertRegex("no source defines the entry function 'main\\(\\)' or names a class to run", rv.err, ext);
+            assertRegex("x\\.qr", rv.err, ext);
+            assertRegex("y\\.qr", rv.err, ext);
+            assertFalse(is_file(exe), ext);
+
+            # the function given to the link does not exist
+            rv = run(dir, sprintf("%s %s -e other -o %s %s %s", env, qcc_bin, exe, f.a, f.x));
+            assertNeq(0, rv.rc, ext);
+            assertRegex("no source defines the entry function 'other\\(\\)':", rv.err, ext);
+            assertFalse(is_file(exe), ext);
+
+            # with a function given to the link, two classes are no problem
+            rv = run(dir, sprintf("%s %s -e start -o %s %s %s", env, qcc_bin, exe, f.a, f.b));
+            assertEq(0, rv.rc, ext + ": " + rv.err);
+            rv = run(dir, sprintf("%s %s", env, exe));
+            assertEq("start\n", rv.out, ext + ": " + rv.err);
+        }
+    }
+
     #! checks a refused link: no executable, and a diagnostic naming every use and skipped statement
     private checkRejection(string label, hash<auto> rv, string obj, string src, hash<auto> script) {
         assertNeq(0, rv.rc, label);
@@ -438,6 +687,11 @@ sub run() {
             testSkip(sprintf("the in-tree qcc executable is not available in %y; set QCC to test compiled code",
                 libqore_dir));
         }
+    }
+
+    #! the object that a batch compile of several sources writes for a source to the source's directory
+    private string batchObject(string path) {
+        return dirname(path) + "/" + regex_subst(path, "[^A-Za-z0-9_]", "_", RE_Global) + ".qo";
     }
 
     private string writeFile(string path, string text) {

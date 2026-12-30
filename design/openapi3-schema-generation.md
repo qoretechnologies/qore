@@ -87,8 +87,12 @@ Parameters are defined in the `@params` section using the format:
 ```
 
 Parameter location is inferred from context:
-- Parameters in the path (e.g., `{id}`) are path parameters
-- Other parameters are query parameters by default
+- Parameters in the path (e.g., `{id}`) are path parameters for every HTTP method; the prefix `P` (`- P id (int): ...`)
+  is optional
+- The prefix `Q` (`- Q limit (*int): ...`) makes a query parameter and `H` (`- H X-Trace (*string): ...`) a header
+  parameter, for every HTTP method; another capital letter before the name, or a prefix in a nested line, is refused
+  with `OPENAPI3-SCHEMA-ERROR`
+- Other parameters are query parameters for `GET` and fields of the request body otherwise
 
 Examples:
 ```

@@ -39,7 +39,7 @@
 %modern
 
 module OneRecordServerHandler {
-    version = "1.4";
+    version = "1.5";
     desc = "OneRecordServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -208,6 +208,10 @@ module OneRecordServerHandler {
     well, and no code can opt in to the \c Authorization field for it, so its authorizer does not get the field.
 
     @section onerecordserverhandlerrelnotes OneRecordServerHandler Release Notes
+
+    @subsection onerecordserverhandlerv1_5 OneRecordServerHandler v1.5
+    - a response with status 405 lists the supported methods of the resource in its \c Allow header
+      (<a href="https://github.com/qoretechnologies/qore/issues/10356">issue 10356</a>)
 
     @subsection onerecordserverhandlerv1_4 OneRecordServerHandler v1.4
     - JSON-LD requests are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module

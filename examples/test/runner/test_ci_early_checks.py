@@ -105,41 +105,30 @@ class CiEarlyChecksConfigTest(unittest.TestCase):
         self.assertIn("tree-already-tested", job_needs)
         self.assertTrue(job_needs["tree-already-tested"]["optional"])
 
-    def test_macos_shards_build_independently(self):
-        block = self.blocks["test-macos"]
-        self.assertRegex(block, r"(?m)^  parallel: 2$")
-        self.assertEqual({"tree-already-tested": {"optional": True, "artifacts": True}}, needs(block))
-        self.assertNotIn("allow_failure", block)
-        # Each shard posts its own status, so the last shard cannot overwrite a failure of the first.
-        self.assertEqual(3, block.count("${REPO_NAME}-macos-${CI_NODE_INDEX}"))
-        for job in ("check-build-warnings", "pipeline-passed"):
-            with self.subTest(job=job):
-                # A need on the entire parallel job waits for both shards. Fetch logs by job ID.
-                self.assertNotRegex(self.blocks[job], r"(?m)^    - job: test-macos\n(?:      .*\n)*?      parallel:")
-                self.assertEqual({"optional": True, "artifacts": False}, needs(self.blocks[job])["test-macos"])
-
-    def test_macos_trial_does_not_gate_or_replace_the_existing_shards(self):
-        for job in ("build-macos", "test-macos-trial"):
-            block = self.blocks[job]
-            self.assertIn("  allow_failure: true\n", block)
-            self.assertIn("  extends: .macos-trial\n", block)
-            self.assertNotIn(job, needs(self.blocks["pipeline-passed"]))
-            self.assertNotIn(job, needs(self.blocks["check-build-warnings"]))
-            self.assertIn("tree-already-tested", needs(block))
+    def test_macos_shards_restore_one_required_build(self):
         build = self.blocks["build-macos"]
-        self.assertNotIn("parallel:", build)
+        test = self.blocks["test-macos"]
+        self.assertNotIn("test-macos-trial", self.blocks)
+        for block in (build, test):
+            self.assertNotIn("allow_failure", block)
+            self.assertIn("tree-tested-skip.sh", block)
+        self.assertEqual({"tree-already-tested"}, set(needs(build)))
         self.assertIn("test-macos.sh --build", build)
-        self.assertIn("expire_in: 1 day", build)
-        self.assertIn("macos-build.tar.*", build)
-        # No trial job may override the referenced mapping. GitLab merges extends before resolving
-        # !reference, so even one variable in a child would drop all of the control's variables.
-        self.assertIn("  variables: !reference [test-macos, variables]\n", self.blocks[".macos-trial"])
-        self.assertIn("    QORE_TEST_DURATION_PROFILE: test-macos\n", self.blocks["test-macos"])
-        for job in ("build-macos", "test-macos-trial"):
-            self.assertNotRegex(self.blocks[job], r"(?m)^  variables:")
-        trial = self.blocks["test-macos-trial"]
-        self.assertIn("  parallel: 2\n", trial)
-        self.assertIn("test-macos.sh --test", trial)
+        self.assertIn("      - macos-build.tar.*", build)
+        self.assertIn("      - build/build.log", build)
+        self.assertIn("    when: always", build)
+        self.assertIn("    QORE_TEST_DURATION_PROFILE: test-macos", build)
+        self.assertIn("    - !reference [build-macos, rules]", test)
+        self.assertIn("  variables: !reference [build-macos, variables]", test)
+        self.assertRegex(test, r"(?m)^  parallel: 2$")
+        self.assertEqual({"optional": False, "artifacts": True}, needs(test)["build-macos"])
+        self.assertIn("test-macos.sh --test", test)
+        self.assertNotIn("skipping trial", test)
+        self.assertEqual(3, test.count("${REPO_NAME}-macos-${CI_NODE_INDEX}"))
+        for job in ("check-build-warnings", "pipeline-passed"):
+            self.assertEqual({"optional": True, "artifacts": False}, needs(self.blocks[job])["build-macos"])
+        self.assertNotIn("test-macos", needs(self.blocks["check-build-warnings"]))
+        self.assertEqual({"optional": True, "artifacts": False}, needs(self.blocks["pipeline-passed"])["test-macos"])
 
     def test_test_stage_does_not_wait_for_early_checks(self):
         jobs = [name for name, body in self.blocks.items() if not name.startswith(".") and name not in NOT_JOBS

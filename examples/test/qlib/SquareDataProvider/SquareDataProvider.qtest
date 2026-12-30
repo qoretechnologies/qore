@@ -124,6 +124,76 @@ class FakeSquareHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Collects the records that a watch reports
+class WatchObserver inherits Observer {
+    public {
+        list<auto> records = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push records, data_;
+    }
+}
+
+#! Watches appointments one look at a time in a list that is kept here
+class LookSquareNewAppointmentDataProvider inherits SquareDataProvider::SquareNewAppointmentDataProvider {
+    public {
+        #! the appointments in no order
+        list<hash<auto>> bookings = ();
+
+        #! the parameters of all requests
+        list<hash<auto>> requests = ();
+
+        #! the number of the request that fails
+        *int failing_request;
+
+        #! the time that has passed for the watch
+        date passed = 0s;
+
+        #! the time of the first request of the last look
+        *date first_request;
+
+        #! the time that the watch takes for the start of its look
+        *date look_start;
+    }
+
+    constructor(SquareRestClient::SquareRestClientIo rest, *hash<auto> options)
+            : SquareNewAppointmentDataProvider(rest, options) {
+    }
+
+    #! Returns one page of the appointments that start between two times
+    hash<auto> doGet(string path, *hash<auto> params) {
+        push requests, params;
+        first_request = first_request ?? now_us();
+        if (requests.size() == failing_request) {
+            throw "TEST-ERROR", "request " + requests.size();
+        }
+        date start = date(params.start_at_min);
+        # the documentation gives no other range than the default one
+        date end = params.start_at_max ? date(params.start_at_max) : start + 31D;
+        if (end > start + 31D) {
+            throw "TEST-ERROR", "more than 31 days";
+        }
+        list<auto> found = select bookings, date($1.start_at) >= start && date($1.start_at) <= end;
+        int offset = (params.cursor ?? 0).toInt();
+        int next = offset + params.limit;
+        return {
+            "bookings": offset < found.size() ? found[offset..(next - 1)] : (),
+            "cursor": next < found.size() ? string(next) : NOTHING,
+        };
+    }
+
+    look() {
+        remove first_request;
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        look_start = start;
+        return SquareNewAppointmentDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
 public class SquareDataProviderTest inherits QUnit::Test {
     private {
         #! Square REST client for integration tests
@@ -165,6 +235,7 @@ public class SquareDataProviderTest inherits QUnit::Test {
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("watch appointment tests", \watchAppointmentTests());
 
         # Integration tests (require Square credentials)
         addTestCase("integration tests", \integrationTests());
@@ -901,6 +972,98 @@ public class SquareDataProviderTest inherits QUnit::Test {
                 printf("Warning: cleanup failed: %s: %s\n", ex.err, ex.desc);
             }
         }
+    }
+
+    #! The list has the start of an appointment as its filter, the event is about its creation
+    watchAppointmentTests() {
+        SquareRestClient::SquareRestClientIo rest({"url": "http://127.0.0.1:1/v2", "token": "test-token"});
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+        code booking = hash<auto> sub (string id, date created, date start) {
+            return {
+                "id": id,
+                "created_at": created.format("YYYY-MM-DDTHH:mm:SSZ"),
+                "start_at": start.format("YYYY-MM-DDTHH:mm:SSZ"),
+            };
+        };
+        date now = get_midnight(now_us()) - 12h;
+
+        LookSquareNewAppointmentDataProvider watch(rest);
+        WatchObserver obs();
+        watch.registerObserver(obs);
+        # the last new appointment was made 40 days ago
+        watch.setCheckpointPersistence({
+            "version": 1,
+            "last_check": now - 40D,
+            "last_ids": ("old",),
+        }, saver);
+        watch.bookings = (
+            booking("old", now - 40D, now - 39D),
+            booking("tomorrow", now - 2h, now + 1D),
+            booking("in 45 days", now - 3h, now + 45D),
+            booking("in 11 months", now - 4h, now + 335D),
+            # this one is in the answers to two requests
+            booking("between requests", now - 5h, (now - 40D) + 2 * 744h),
+        );
+
+        # a request in the middle fails: nothing is reported
+        watch.failing_request = 3;
+        assertThrows("TEST-ERROR", \watch.look());
+        assertEq((), obs.records);
+        assertEq((), saved);
+        watch.failing_request = NOTHING;
+
+        watch.requests = ();
+        watch.look();
+        # what comes while the ranges are read is newer than the look
+        assertTrue(watch.look_start <= watch.first_request, "the look starts before the first request");
+        # each range starts at the end of the one before
+        assertGt(12, watch.requests.size());
+        assertEq((map $1.start_at_max, watch.requests[0..watch.requests.size() - 2]),
+            (map $1.start_at_min, watch.requests[1..]));
+        assertEq(("between requests", "in 11 months", "in 45 days", "tomorrow"), (map $1.id, obs.records));
+        watch.look();
+        assertEq(4, obs.records.size());
+
+        # an appointment is new by its creation, also if there are many earlier ones
+        watch.bookings += map booking("many " + $1, now - 1h, now + 60D + minutes($1)), xrange(0, 1200);
+        push watch.bookings, booking("last", now - 30m, now + 61D);
+        watch.look();
+        assertEq(4 + 1201, obs.records.size());
+        assertEq("last", obs.records.last().id);
+        hash<string, bool> ids = map {$1.id: True}, obs.records;
+        assertEq(obs.records.size(), ids.size());
+
+        # the first range is enough for the example
+        watch.requests = ();
+        watch.getExampleEventData((keys watch.getEventTypes())[0]);
+        assertEq(1, watch.requests.size());
+
+        # after a restart nothing is reported again
+        LookSquareNewAppointmentDataProvider restarted(rest);
+        WatchObserver obs2();
+        restarted.registerObserver(obs2);
+        restarted.setCheckpointPersistence(saved.last(), saver);
+        restarted.bookings = watch.bookings;
+        restarted.look();
+        assertEq((), obs2.records);
+
+        # an appointment is made for a range that was read already, and a moment later one for a range that is not
+        LookSquareNewAppointmentDataProvider busy(rest, {"start_date": now});
+        WatchObserver obs3();
+        busy.registerObserver(obs3);
+        date moment = now_us();
+        busy.bookings = (booking("before", moment - 2m, moment + 2D), booking("in 10 months", moment, moment + 300D));
+        busy.look();
+        assertEq(("before",), (map $1.id, obs3.records), "the newer one waits for the next look");
+        push busy.bookings, booking("next week", moment - 1s, moment + 7D);
+        busy.passed = 2m;
+        busy.look();
+        assertEq(("before", "next week", "in 10 months"), (map $1.id, obs3.records), "none is lost");
+        busy.look();
+        assertEq(3, obs3.records.size());
     }
 
     #! Requests against a local server

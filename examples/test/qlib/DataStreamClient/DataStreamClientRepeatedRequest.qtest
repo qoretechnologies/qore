@@ -326,7 +326,7 @@ class DataStreamClientRepeatedRequestTest inherits QUnit::Test {
                 hash<auto> h = requestWith(client, method, "/error");
                 string desc = sprintf("%s.%s()", client.className(), method);
                 assertEq(("connect",), (map $1.protocol, h.requests), desc + ": the requests");
-                assertEq(io ? "SERVER-ERROR" : "CONNECT-HTTP-ERROR", h.err, desc + ": error");
+                assertEq("SERVER-ERROR", h.err, desc + ": error");
                 assertFalse(h.desc =~ /data source has been used/, desc + ": description");
                 h = requestWith(client, method, "/complete");
                 assertEq(("connect",), (map $1.protocol, h.requests), desc + ": the next request");

@@ -88,6 +88,10 @@ public namespace RestSchemaActions {
     is not known.  A sandbox or security policy denial is raised unchanged, so it does not say how many records were
     changed before it.
 
+    A record is created with one request, which is never sent twice.  If its answer is lost, for example with a timeout,
+    or if the service answers with an internal error, the description of the error says that it is not known if the
+    request had an effect: a caller that creates the record again without looking for it first can create it twice.
+
     An update or delete changes every record that matches: the \c limit and \c offset options are for searches only,
     and a write with a \c limit, or with an \c offset other than 0, is refused; use \c max_records to refuse a write to
     too many records.
@@ -100,6 +104,24 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
         */
         const TableSearchOptions = AbstractDataProvider::GenericRecordSearchOptions{
             ("columns", "limit", "offset", "max_records", "requires_result")
+        };
+
+        #! The errors of a request that was sent and not answered: it is not known if it had an effect
+        /** @since RestSchemaActions 1.15
+        */
+        const UnansweredErrors = {
+            "FUTURE-TIMEOUT": True,
+            "HTTP-CLIENT-RECEIVE-ERROR": True,
+            "HTTP2-CONNECTION-CLOSED": True,
+            "HTTP3-CONNECTION-CLOSED": True,
+            "HTTP3-IDLE-CLOSE": True,
+            "HTTP3-PEER-CLOSE": True,
+            "HTTP3-PEER-UNRESPONSIVE": True,
+            "HTTPCLIENT-STREAM-CLOSED": True,
+            "HTTPCLIENT-TIMEOUT": True,
+            "SOCKET-CLOSED": True,
+            "SOCKET-RECV-ERROR": True,
+            "SOCKET-TIMEOUT": True,
         };
 
         #! Search options that only give the order of the records and leave no record out
@@ -177,6 +199,19 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
     copy() {
         remove record_type;
         record_type_lock = new Mutex();
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Validates a table declaration against the action set it is built on
@@ -744,8 +779,18 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             throw "REST-SCHEMA-RECORD-ERROR", sprintf("table %y cannot create records; the application "
                 "exports no create action for it", table.name);
         }
-        auto resp = getLister(table.create_action).doRequest(getScope(create_options, "create", table.create_action)
-            + getWriteBody(table.create_action, rec));
+        auto resp;
+        try {
+            resp = getLister(table.create_action).doRequest(getScope(create_options, "create", table.create_action)
+                + getWriteBody(table.create_action, rec));
+        } catch (hash<ExceptionInfo> ex) {
+            auto status = get_exception_arg_hash(ex.arg).status_code;
+            if (status.typeCode() == NT_INT ? status < 500 : !UnansweredErrors{ex.err}) {
+                rethrow;
+            }
+            rethrow ex.err, sprintf("%s (it is not known if the request had an effect; look for the record before it "
+                "is created again)", ex.desc), ex.arg;
+        }
         return table.write_returns_record ? readWriteResponse(resp) : rec;
     }
 
@@ -872,14 +917,23 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
 
         Each record found is compared once more with the whole predicate; see @ref restschemarecordfilter_write
 
-        @throw REST-SCHEMA-RECORD-ERROR the predicate is empty, so the write would apply to the whole table; or it is an
-        identity, and a search option was given that cannot be compared with the record
+        @throw REST-SCHEMA-RECORD-ERROR the predicate is empty, so the write would apply to the whole table, or it has
+        a logical operator without operands at any depth; or it is an identity, and a search option was given that
+        cannot be compared with the record
         @throw REST-SCHEMA-RECORD-ERROR the service answered the read of the record with something else than this record
+        @throw INVALID-OPERATION a list is written as a condition; see @ref restschemarecordfilter_lists
         @throw WHERE-ERROR the predicate cannot be evaluated for an update or a delete
         @throw MAX-RECORDS-EXCEEDED more records match than \c max_records allows
     */
     private list<hash<auto>> getTargetIds(*hash<auto> where_cond, *hash<auto> search_options, string what) {
-        if (!where_cond) {
+        *hash<DataProviderExpression> exp;
+        if (where_cond) {
+            exp = where_cond instanceof hash<DataProviderExpression>
+                ? cast<hash<DataProviderExpression>>(where_cond)
+                : RestSchemaRecordFilter::getHashExpression(where_cond);
+        }
+        # a logical operator without operands is empty too: an "and" without them is true for every record
+        if (!exp || RestSchemaRecordWriteCondition::hasEmptyOperator(exp)) {
             throw "REST-SCHEMA-RECORD-ERROR", sprintf("a %s on table %y needs search criteria; without them "
                 "it would apply to every record in the table", what, table.name);
         }
@@ -893,9 +947,6 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
                 ? ()
                 : (id,);
         }
-        hash<DataProviderExpression> exp = where_cond instanceof hash<DataProviderExpression>
-            ? cast<hash<DataProviderExpression>>(where_cond)
-            : RestSchemaRecordFilter::getHashExpression(where_cond);
         RestSchemaRecordWriteCondition cond(filter.getConjuncts(exp), table, getRecordTypeImpl(search_options),
             search_options.template_context);
         list<hash<auto>> rv = ();
@@ -1277,11 +1328,12 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         hash<auto!> rv = {};
         *softlist<string> names = what == "create"
             ? (table.create_scope_options ?? table.scope_options) : table.scope_options;
-        hash<string, AbstractDataField> fields = action_set.getOperationEx(action).getRequestFields();
+        # an action without parameters has no request fields at all
+        *hash<string, AbstractDataField> fields = action_set.getOperationEx(action).getRequestFields();
         hash<string, hash<DataProviderOptionInfo>> declared = getListingOptions(names, True,
             what == "create" ? table.create_action : NOTHING);
         foreach string name in (names) {
-            if (!fields.hasKey(name)) {
+            if (!fields{name}) {
                 continue;
             }
             bool required = declared{name}.required || fields{name}.getType().isMandatory()
@@ -1374,18 +1426,27 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
 
     #! Returns a provider executing one of the table's actions
     private RestSchemaActionDataProvider getLister(string action) {
-        return new RestSchemaActionDataProvider(action_set, action_set.getOperationEx(action), rest, router);
+        RestSchemaActionDataProvider lister(action_set, action_set.getOperationEx(action), rest, router);
+        if (*LoggerInterface l = logger) {
+            Logger::LoggerWrapper::setLoggerOf(lister, l, self);
+        }
+        return lister;
     }
 
     #! Returns the search options the table accepts
-    private hash<string, hash<DataProviderOptionInfo>> getSearchOptions() {
+    /** @return the options that identify the collection to work in, the further options of the listing that a search
+        passes through, and the options of every table, such as \c limit
+    */
+    hash<string, hash<DataProviderOptionInfo>> getSearchOptions() {
         hash<string, hash<DataProviderOptionInfo>> rv = getListingOptions(table.scope_options, True);
         rv += getListingOptions(table.search_options, False);
         return rv + TableSearchOptions;
     }
 
     #! Returns the create options the table accepts
-    private *hash<string, hash<DataProviderOptionInfo>> getCreateOptions() {
+    /** @return the options that identify the collection to create a record in, or @ref nothing if the table needs none
+    */
+    *hash<string, hash<DataProviderOptionInfo>> getCreateOptions() {
         return getListingOptions(table.create_scope_options ?? table.scope_options, True,
             table.create_action) ?: NOTHING;
     }

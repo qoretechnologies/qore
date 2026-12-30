@@ -981,13 +981,12 @@ string expected_entries =
     "fast entries, generic class: 0\n"
     "fast entries, recursion: 0\n"
     "fast entries, runaway recursion: -\n"
-    # the type of an argument that is an int operator is not known without a check
-    "fast entries, mutual recursion: 1\n"
+    # the difference of two ints is passed as an int
+    "fast entries, mutual recursion: 101\n"
     "fast entries, mutual runaway recursion: -\n"
     "fast entries, loop: 50\n"
-    # an element of a typed list is taken with the type of the list, which is no check of the element; the call over a
-    # list<auto> checks each element itself
-    "fast entries, map over a typed list: 0\n"
+    # each element is checked for the type of the parameter when the call runs
+    "fast entries, map over a typed list: 4\n"
     "fast entries, map over a typed list, the argument a call: 4\n"
     "fast entries, map over a list<auto>: 4\n"
     "fast entries, map over a list<auto> parameter: 3\n"
@@ -996,12 +995,12 @@ string expected_entries =
     "fast entries, map, a float element: 1\n"
     "fast entries, map, a bool element: 1\n"
     "fast entries, map, an int outside of the inline range: 2\n"
-    "fast entries, map, a float parameter: 0\n"
+    "fast entries, map, a float parameter: 3\n"
     "fast entries, map, a bool parameter: 3\n"
     "fast entries, map, a container parameter: 0\n"
     "fast entries, map over a list<*int> parameter: 3\n"
     "fast entries, map over a list<*int> parameter, a NOTHING element: 1\n"
-    "fast entries, hash member argument: 0\n"
+    "fast entries, hash member argument: 1\n"
     "fast entries, several variants: 0\n"
     "fast entries, unresolved, subclass: 0\n"
     "fast entries, unresolved, override of another return type: 0\n"

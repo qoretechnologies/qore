@@ -41,7 +41,7 @@
 %requires DataProvider >= 3.11
 
 module ShipStationRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling ShipStation REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -85,6 +85,10 @@ printf("Stores: %Y\n", result.body);
     @endcode
 
     @section shipstationrestclientrelnotes Release Notes
+
+    @subsection shipstationrestclientv1_2 ShipStationRestClient v1.2
+    - the asynchronous client also sends a request again after an HTTP 429 response if errors are passed through
+      (\c error_passthru), as the synchronous client does
 
     @subsection shipstationrestclientv1_1 ShipStationRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -607,38 +611,52 @@ public class ShipStationRestClientIo inherits RestClientIo::RestClientIo, ShipSt
         date start_time = now_us();
         date current_delay = InitialRetryDelay;
         while (True) {
+            *date retry_delay;
             try {
-                return RestClientIo::restDoRequestIntern(method, target.path, body, hdr, False, NOTHING,
-                    NOTHING, request_context);
+                hash<RestClient::RestResponseInfo> response = RestClientIo::restDoRequestIntern(method, target.path,
+                    body, hdr, False, NOTHING, NOTHING, request_context);
+                # a 429 response is returned if errors are passed through
+                if (response.status_code != 429
+                    || !exists (retry_delay = getNextDelay(start_time, response.headers, \current_delay))) {
+                    return response;
+                }
             } catch (hash<ExceptionInfo> ex) {
-                # nothing is retried while a data provider requests example data in this thread (see
-                # DataProvider::DataProviderRetryUtil::runWithoutRetries())
                 if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.status_code != 429
-                        || DataProvider::DataProviderRetryUtil::retriesSuppressed()) {
+                    || !exists (retry_delay = getNextDelay(start_time, ex.arg.headers, \current_delay))) {
                     rethrow;
-                }
-                date elapsed = now_us() - start_time;
-                if (elapsed >= MaxRetryTime) {
-                    rethrow;
-                }
-                date retry_delay = getRetryDelay(ex.arg.headers, current_delay);
-                if (elapsed + retry_delay > MaxRetryTime) {
-                    retry_delay = MaxRetryTime - elapsed;
-                    if (retry_delay <= 0s) {
-                        rethrow;
-                    }
-                }
-
-                # Wait before retrying
-                sleep(retry_delay);
-
-                # Increase delay for next retry (exponential backoff)
-                current_delay = current_delay * 2;
-                if (current_delay > MaxRetryDelay) {
-                    current_delay = MaxRetryDelay;
                 }
             }
+
+            # Wait before retrying
+            sleep(retry_delay);
         }
+    }
+
+    #! Returns the time to wait before a request that was rejected with HTTP 429 is sent again
+    /** @param start_time when the request was sent for the first time
+        @param headers the headers of the response
+        @param current_delay the delay without a header in the response; it is increased for the next retry
+
+        @return the time to wait, or @ref nothing if the request is not sent again
+    */
+    private *date getNextDelay(date start_time, *hash<auto> headers, reference<date> current_delay) {
+        date elapsed = now_us() - start_time;
+        # nothing is retried while a data provider requests example data in this thread (see
+        # DataProvider::DataProviderRetryUtil::runWithoutRetries())
+        if (elapsed >= MaxRetryTime || DataProvider::DataProviderRetryUtil::retriesSuppressed()) {
+            return;
+        }
+        date retry_delay = getRetryDelay(headers, current_delay);
+        if (elapsed + retry_delay > MaxRetryTime) {
+            retry_delay = MaxRetryTime - elapsed;
+        }
+
+        # Increase delay for next retry (exponential backoff)
+        current_delay = current_delay * 2;
+        if (current_delay > MaxRetryDelay) {
+            current_delay = MaxRetryDelay;
+        }
+        return retry_delay;
     }
 
     #! Returns the retry delay based on response headers or exponential backoff

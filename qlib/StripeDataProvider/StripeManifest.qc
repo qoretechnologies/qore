@@ -318,6 +318,28 @@ public class StripeManifest {
                 "groups": (GroupConnect,),
                 "field_order": ("account", "email", "business_profile", "metadata"),
                 "fields": {
+                    "account_token": <RestSchemaFieldOverlayInfo>{
+                        "sensitive": True,
+                    },
+                    "settings": <RestSchemaFieldOverlayInfo>{
+                        "fields": {
+                            "paypay_payments": <RestSchemaFieldOverlayInfo>{
+                                "fields": {
+                                    "site": <RestSchemaFieldOverlayInfo>{
+                                        "fields": {
+                                            "in_development": <RestSchemaFieldOverlayInfo>{
+                                                "fields": {
+                                                    "password": <RestSchemaFieldOverlayInfo>{
+                                                        "sensitive": True,
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
                     "account": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Connected account",
                         "supports_custom_values": True,
@@ -483,6 +505,9 @@ public class StripeManifest {
                 "groups": (GroupConnect,),
                 "field_order": ("account", "first_name", "last_name", "email", "relationship"),
                 "fields": {
+                    "person_token": <RestSchemaFieldOverlayInfo>{
+                        "sensitive": True,
+                    },
                     "account": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Connected account",
                         "supports_custom_values": True,
@@ -549,6 +574,9 @@ public class StripeManifest {
                 "groups": (GroupCharges,),
                 "field_order": ("amount", "currency", "customer", "source", "description"),
                 "fields": {
+                    "card": <RestSchemaFieldOverlayInfo>{
+                        "sensitive": True,
+                    },
                     "amount": <RestSchemaFieldOverlayInfo>{
                         "short_desc": "The amount in the currency's smallest unit",
                         "preselected": True,
@@ -667,6 +695,9 @@ public class StripeManifest {
                 "groups": (GroupCustomers,),
                 "field_order": ("customer", "email", "name", "description", "metadata"),
                 "fields": {
+                    "card": <RestSchemaFieldOverlayInfo>{
+                        "sensitive": True,
+                    },
                     "customer": <RestSchemaFieldOverlayInfo>{
                         "supports_custom_values": True,
                         "ref_data": RefCustomer,
@@ -781,6 +812,9 @@ public class StripeManifest {
                 "groups": (GroupCustomers,),
                 "field_order": ("customer", "source", "metadata"),
                 "fields": {
+                    "card": <RestSchemaFieldOverlayInfo>{
+                        "sensitive": True,
+                    },
                     "customer": <RestSchemaFieldOverlayInfo>{
                         "supports_custom_values": True,
                         "ref_data": RefCustomer,
@@ -974,6 +1008,17 @@ public class StripeManifest {
                 "groups": (GroupPaymentIntents,),
                 "field_order": ("amount", "currency", "customer", "description", "metadata"),
                 "fields": {
+                    "payment_method_options": <RestSchemaFieldOverlayInfo>{
+                        "fields": {
+                            "card": <RestSchemaFieldOverlayInfo>{
+                                "fields": {
+                                    "cvc_token": <RestSchemaFieldOverlayInfo>{
+                                        "sensitive": True,
+                                    },
+                                },
+                            },
+                        },
+                    },
                     "amount": <RestSchemaFieldOverlayInfo>{
                         "short_desc": "The amount in the currency's smallest unit",
                         "preselected": True,

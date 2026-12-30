@@ -132,6 +132,51 @@ static bool checkEncoding(const std::string& name, const std::vector<uint8_t>& s
     return ok;
 }
 
+//! metadata with a PROGRAM_METADATA section made by the caller
+static bool makeProgramMetadata(void (*fill)(QoreAOTBinaryWriter&), std::vector<uint8_t>& sealed) {
+    QoreAOTBinaryWriter writer;
+    fill(writer);
+    QoreAOTBinaryHeader header{};
+    header.magic = QORE_AOT_BINARY_MAGIC;
+    header.version = QORE_AOT_BINARY_VERSION;
+    if (!writer.finalize(header, sealed)) {
+        fprintf(stderr, "cannot finalize the metadata with a PROGRAM_METADATA section\n");
+        return false;
+    }
+    return true;
+}
+
+//! checks the class name that is read from a PROGRAM_METADATA section, or that a damaged section is refused
+/** qore#10439: a link reads the section from script objects
+    @param expect the class name, or nullptr if the section is damaged
+*/
+static bool checkProgramMetadata(const std::string& label, void (*fill)(QoreAOTBinaryWriter&), const char* expect) {
+    ++count;
+    std::vector<uint8_t> sealed;
+    if (!makeProgramMetadata(fill, sealed)) {
+        return false;
+    }
+    QoreAOTBinaryReader reader;
+    std::string error;
+    if (!reader.open(sealed.data(), static_cast<uint32_t>(sealed.size()), error)) {
+        fprintf(stderr, "%s: cannot open: %s\n", label.c_str(), error.c_str());
+        return false;
+    }
+    // no section is written without a class
+    if (expect && !*expect && reader.findSection(QoreAOTSectionType::PROGRAM_METADATA)) {
+        fprintf(stderr, "%s: a section was written\n", label.c_str());
+        return false;
+    }
+    std::string name;
+    const bool ok = readProgramMetadata(reader, name, error);
+    if (ok != (expect != nullptr) || (expect && name != expect)
+            || (!expect && error.find("PROGRAM_METADATA") == std::string::npos)) {
+        fprintf(stderr, "%s: read=%d name='%s' error='%s'\n", label.c_str(), ok, name.c_str(), error.c_str());
+        return false;
+    }
+    return true;
+}
+
 int main() {
     qore_init(QL_MIT, "UTF-8", false, QLO_DISABLE_SIGNAL_HANDLING);
     bool ok = true;
@@ -160,6 +205,41 @@ int main() {
     }
     ok = checkEncoding("zlib", zlib) && ok;
     ok = checkEncoding("zstd", zstd) && ok;
+
+    // the class of %exec-class: written, not written without a class, and in sections that end too early
+    ok = checkProgramMetadata("class", [](QoreAOTBinaryWriter& w) {
+        serializeProgramMetadata(w, "App");
+    }, "App") && ok;
+    ok = checkProgramMetadata("no class", [](QoreAOTBinaryWriter& w) {
+        serializeProgramMetadata(w, "");
+    }, "") && ok;
+    ok = checkProgramMetadata("empty section", [](QoreAOTBinaryWriter& w) {
+        w.endSection(w.beginSection(QoreAOTSectionType::PROGRAM_METADATA));
+        // the data after the section is not a part of it
+        uint32_t next = w.beginSection(QoreAOTSectionType::TOPLEVEL);
+        w.writeU32(1);
+        w.writeU32(1);
+        w.endSection(next);
+    }, nullptr) && ok;
+    ok = checkProgramMetadata("section without the name", [](QoreAOTBinaryWriter& w) {
+        uint32_t section = w.beginSection(QoreAOTSectionType::PROGRAM_METADATA);
+        w.writeU8(1);
+        w.endSection(section);
+        uint32_t next = w.beginSection(QoreAOTSectionType::TOPLEVEL);
+        w.writeU32(0);
+        w.writeU32(0);
+        w.endSection(next);
+    }, nullptr) && ok;
+    ok = checkProgramMetadata("section with a part of the name reference", [](QoreAOTBinaryWriter& w) {
+        uint32_t section = w.beginSection(QoreAOTSectionType::PROGRAM_METADATA);
+        w.writeU8(1);
+        w.writeU8(0);
+        w.endSection(section);
+        uint32_t next = w.beginSection(QoreAOTSectionType::TOPLEVEL);
+        w.writeU32(0);
+        w.writeU32(0);
+        w.endSection(next);
+    }, nullptr) && ok;
 
     qore_cleanup();
     if (ok) {

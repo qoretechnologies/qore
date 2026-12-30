@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore TallyDataProvider module definition
 
-/** TallyHttpHeaderDataType.qc Copyright 2026 Qore Technologies, s.r.o.
+/* TallyHttpHeaderDataType.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -43,6 +43,7 @@ public class TallyHttpHeaderDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "example_value": "my-value",
+                "sensitive": True,
             },
         };
     }

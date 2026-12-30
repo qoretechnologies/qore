@@ -7,6 +7,8 @@
 
     @section bug_fixes_3_0_language Language and Parsing
 
+    - The parser accepts line breaks and comments inside the angle brackets of
+      @ref data_type_declarations "built-in complex types" without including them in the type name.
     - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
       (\c PARSE-STACK-LIMIT-EXCEEDED); their nesting had no limit.
     - Code with a refused variable declaration always gives its parse error.
@@ -362,6 +364,8 @@
       @ref member_initialization; issue #6411)
     - a module blacklisted with @ref Qore::qore_add_module_to_blacklist() "qore_add_module_to_blacklist()" is also
       refused when it is a @ref separated_modules "separated module", however it is loaded (issue #6450)
+    - @ref exec-class "%exec-class" accepts the name of a class with its namespace path, which raised
+      \c CLASS-NOT-FOUND (issue #10439)
     - a line that starts with an unknown parse directive, such as <tt>%%require mymod</tt>, gives an error that names it
       and suggests the closest parse directive, instead of "syntax error, unexpected identifier", and a directive name
       with more after it (<tt>%%requires-x</tt>) is an unknown directive, not a directive with an argument (see
@@ -931,13 +935,24 @@
       @ref Qore::StringOutputStream::getData() "StringOutputStream::getData()" ignoring the constructor's encoding
     - fixed @ref Qore::TransformOutputStream "TransformOutputStream" and
       @ref Qore::TransformInputStream "TransformInputStream" holding back decompressed output that exceeds one buffer
+    - XTS ciphers require an initialization vector of 16 bytes; a shorter one is refused, also the default value.  Data
+      encrypted before without one may not be possible to decrypt.  Key wrapping ciphers require 8 bytes, or 4 with
+      padding (see @ref initialization_vectors)
     - tags and additional authenticated data work with all authenticated ciphers, such as \c "chacha20-poly1305" and
       \c "aes-256-ccm" (see @ref authenticated_encryption)
     - an encryption transform or a bzip2 compression transform (see @ref Qore::Transform "Transform") that is used for a
       second stream raises an exception
     - a stream reader, a transform stream or an encoding conversion stream raises \c STREAM-IN-USE-ERROR if another
       thread, or a method of the stream that it uses, calls it in the middle of a call
+    - a stream in memory or of a file raises \c STREAM-IN-USE-ERROR if it is called while another call of it runs, for
+      example by two transform streams that use it in two threads
     - the line iterators give their current line only in the thread that created them, as documented
+    - an output stream that has been closed is refused with \c OUTPUT-STREAM-CLOSED-ERROR by each method that writes the
+      data that it receives to a stream, such as those of @ref Qore::HTTPClient "HTTPClient",
+      @ref Qore::Socket "Socket" and @ref Qore::FtpClient "FtpClient"; a transform stream that has been closed also
+      refuses a write of no data
+    - the \c write() method of the stream of a transfer of an @ref Qore::FtpClient "FtpClient" object can use the methods
+      of that object that do not need its connection; the others raise \c FTP-IN-USE-ERROR
     - the @ref yamlintro "yaml" module's @ref Qore::YAML::parse_yaml() "parse_yaml()" parsed a string in another
       encoding than UTF-8 as UTF-8, which raised a parse error; it is converted to UTF-8
       (<a href="https://github.com/qoretechnologies/qore/issues/872">issue 872</a>)
@@ -951,7 +966,8 @@
       beyond the documented limits raise \c SPRINTF-ERROR
     - fixed splitting quoted fields with @ref Qore::AbstractLineIterator::getSplitLine() "getSplitLine()" and
       @ref Qore::zzz8stringzzz9::split() "<string>::split()"; the new \c quote_escape parameter selects RFC 4180
-      splitting
+      splitting; the error of a field that is never closed names the line where its record starts, not line 0; and a
+      field with many lines is split in linear time, not in a time that grows with the square of its lines
     - fixed reading lines in encodings that are not ASCII-compatible, such as UTF-16, ending only at
       <tt>&quot;\\n&quot;</tt>
     - with a single-byte default encoding (ex: \c ISO-8859-1), @ref Qore::format_number() "format_number()",
@@ -1119,6 +1135,10 @@
       "thread resources" saved; use a global variable for a value that handlers share
     - a thread that a @ref signal_handling "signal handler" starts leaves signals to their handlers like every other
       thread, where a signal whose handler was set later could end the process
+    - a @ref signal_handling "signal handler" that is set in a child process that native code created with \c fork(),
+      or in a child of that process, is called, where the signal could end the child
+      (@ref signal_handler_native_fork "handlers in such a child"; <a
+      href="https://github.com/qoretechnologies/qore/issues/10415">issue 10415</a>)
     - an object that a signal handler deletes is marked as being destroyed, so that a second deletion while its
       destructor runs is refused with \c DOUBLE-DELETE-EXCEPTION instead of running the destructor again
       (@ref signal_handler_object_deletion "deleting objects in signal handlers"; <a
@@ -1153,6 +1173,9 @@
     - fixed heap corruption when threads used the process environment at the same time: %Qore serializes all its
       access to the environment, which binary modules can join with \c QoreEnvironmentReadLock and
       \c QoreEnvironmentValue
+    - a @ref Qore::Thread::ThreadPool "ThreadPool" that the parent process created raises \c THREADPOOL-ERROR in a child
+      process of @ref Qore::fork() "fork()", and its destructor returns at once; both could hang (see
+      @ref threadpool_fork "Child Processes")
     - fixed child processes of @ref Qore::fork() "fork()" hanging when other threads ran in the parent; binary modules
       register fork handlers for their own locks with \c qore_register_fork_handler(), and can make a child end with
       \c _exit() with \c qore_fork_child_exit_quickly()
@@ -1198,6 +1221,8 @@
     - Two threads that remove members of objects held in members of each other's objects, or merge an object into such a
       member or a hash in it with <tt>+=</tt>, no longer wait for each other's locks for ever: the lock of the object
       that holds the member is released first (#9672).
+    - Storing an iterator where a list is expected no longer waits for ever if the iterator uses the target from another
+      thread, or if two iterators read each other's targets (#9672).
     - the destructor of an object that only a module option (see @ref set_module_option() "set_module_option()") holds
       when the script ends now runs instead of raising \c PROGRAM-ERROR and ending the process with exit code 3 (<a
       href="https://github.com/qoretechnologies/qore/issues/9830">issue 9830</a>)
@@ -1334,6 +1359,8 @@
       every execution mode and in compiled code, with a catchable \c MEMORY-ALLOCATION-ERROR exception, where the
       process ended with a segmentation fault or \c std::terminate() (@ref exception_memory "allocation failures";
       <a href="https://github.com/qoretechnologies/qore/issues/7466">issue 7466</a>)
+    - @ref Qore::get_random_bytes() "get_random_bytes()" supports results of 2 GiB and more, and ends when its thread is
+      cancelled
     - an object or a closure of a recursive graph read through a weak reference while another thread decides to collect
       the graph keeps the whole graph, instead of the graph being collected while the value is held (see
       @ref closure_var_collection "collection of the variables of closures"; <a
@@ -1393,9 +1420,9 @@
       @ref remove "remove" and @ref delete "delete" operators on a member of an object reached through a member of the
       object itself, as in <tt>t.o = t; t.o += {"a": 2};</tt>
       (<a href="https://github.com/qoretechnologies/qore/issues/7107">issue 7107</a>)
-    - the destructor of an object released at the stack limit runs on a slice of the stack reserved below the limit, and
-      that of a builtin class at any limit, with one exception; it raised \c STACK-LIMIT-EXCEEDED and did not run, so
-      that a file, lock or connection stayed open (see @ref destructors_at_stack_limit "destructors at the stack limit";
+    - the destructor of an object released at the stack limit, also at that of a sandbox, runs on a slice of the stack
+      reserved below the limit, and that of a builtin class at any limit, with one exception; it did not run, so that a
+      file, lock or connection stayed open (see @ref destructors_at_stack_limit "destructors at the stack limit";
       <a href="https://github.com/qoretechnologies/qore/issues/6861">issue 6861</a>)
     - the text that the library appends to the description of an exception (such as the command of a failed
       @ref Qore::Program::issueModuleCmd() "module command", cut at its first end of line or 200 characters) is
@@ -1660,6 +1687,8 @@
 
     @section bug_fixes_3_0_http HTTP, Sockets and Network Clients
 
+    - @ref Qore::Socket::shutdown() "Socket::shutdown()" works while another thread uses the socket, whose call it ends,
+      instead of waiting for that call
     - @ref restclientintro "RestClient" can log in at the server of \c oauth2_alt_token_url with
       \c oauth2_token_use_basic_auth or \c oauth2_token_auth_secret_only, which raised a \c RUNTIME-TYPE-ERROR
       exception (@ref restclientv2_41 "RestClient 2.41"; #10235).
@@ -1792,9 +1821,9 @@
       reused connection, and raises \c HTTP1-CONNECTION-CLOSED for a request that is not idempotent; a \c 408 on a
       reused connection is not returned as the answer to the request
     - a TLS @ref Qore::Socket "Socket" stays open when a write fails because the peer closed the connection, so the
-      data the peer sent before can still be read (see @ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE "Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE"), and
-      \c SOCKET-SSL-ERROR for a network failure has the error number as its argument; such a connection is closed
-      without a TLS \c close_notify alert
+      data the peer sent before can still be read (see @ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE
+      "Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE"), \c SOCKET-SSL-ERROR for a network failure has the error number as
+      its argument, and such a connection is closed without a TLS \c close_notify alert
     - fixed @ref Qore::Socket::readServerSentEvent() "Socket::readServerSentEvent()" with a content encoding
       returning only the first event of a compressed stream and rejecting the \c deflate, \c x-deflate, \c x-gzip and
       \c x-bzip2 HTTP content codings
@@ -2004,6 +2033,18 @@
       <a href="https://github.com/qoretechnologies/qore/issues/10079">10079</a>)
     - @ref Qore::parse_datasource() "parse_datasource()" now parses a datasource string with a user name but no
       password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
+    - opening an Oracle table by a name such as \c Orders now raises \c TABLE-ERROR if there is a table whose quoted
+      name is <tt>"Orders"</tt>; before, the table \c ORDERS was opened silently if there was one too (see
+      @ref oracle117 "OracleSqlUtilBase v1.17",
+      <a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+    - PostgreSQL tables and other objects whose names have capital letters are now found and used by these names;
+      before, the description could be that of <tt>"Orders"</tt> while the SQL used \c orders (see
+      @ref pgsqlsqlutilbasev1_35 "PgsqlSqlUtilBase v1.35",
+      <a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
+    - PostgreSQL columns whose catalog names have capital letters are now quoted in generated SQL and preserve their
+      case in @ref PgsqlSqlUtilBase::PgsqlTable::getRecordType() "getRecordType()" while all-lowercase tables and
+      aliases emit unchanged SQL (see @ref pgsqlsqlutilbasev1_35 "PgsqlSqlUtilBase v1.35",
+      <a href="https://github.com/qoretechnologies/qore/issues/10444">issue 10444</a>)
     - PostgreSQL bulk inserts, upserts and updates now raise an error for a value that is too long for the column,
       as in a single-row operation (see @ref pgsqlsqlutilbasev1_25 "PgsqlSqlUtilBase v1.25",
       <a href="https://github.com/qoretechnologies/qore/issues/9820">issue 9820</a>)
@@ -2265,6 +2306,10 @@
       @ref openapi3dataproviderintro "OpenApi3DataProvider" 1.2, @ref swaggerdataproviderintro "SwaggerDataProvider" 1.6,
       @ref restschemadataproviderintro "RestSchemaDataProvider" 2.6, @ref asyncapidataproviderintro "AsyncApiDataProvider" 1.4,
       and @ref restschemaactionsintro "RestSchemaActions" 1.1 are frozen and published when owned by a published schema (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>, <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - a type that refers to itself could not be registered with
+      @ref DataProvider::DataProvider::registerType() "DataProvider::registerType()"; the fields of each such type are
+      stored once, and the entries below them are made when they are read
+      (<a href="https://github.com/qoretechnologies/qore/issues/10289">issue 10289</a>)
     - a type registration in the @ref dataproviderintro "DataProvider" type cache that failed left the entries of its
       path in the cache, so that the path was reported as an intermediate node and its type loader was no longer
       called (see @ref DataProvider::DataProviderTypeCache::registerType() "DataProviderTypeCache::registerType()")
@@ -2392,6 +2437,11 @@
       parsed or is not a hash gave it, and it can hold credentials; they no longer do, and a \c PERMISSION-DENIED one
       names the restricted functional domains (see @ref FileLocationHandler::FileLocationHandler::checkOptions() "FileLocationHandler::FileLocationHandler::checkOptions()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - conditions of updates and deletes with many nested parts are checked faster
+    - fixed updates that were lost although they reported success when they followed a search on the same datasource
+      that was still open or whose object was kept: the end of the search commits them; see
+      @ref dbdataprovider_search_transactions "Searches and Transactions"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
 
     @section bug_fixes_3_0_modules Standard Modules
 
@@ -2442,6 +2492,12 @@
       previously crashed (issue #9232)
     - the \c %%E field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" without a variable name
       (\c %%E instead of \c %%E{NAME}) formats as an empty string instead of crashing the process.
+    - the \c %%x field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" formats an exception without
+      the @ref utilintro "Util" module as well, calls no function of the program that logs, and shows objects with
+      their public members only
+    - a @ref Qore::Logger::LoggerPattern "LoggerPattern" can have non-ASCII text before a field, counts the minimum
+      width of a field in characters, and raises \c LOGGER-ERROR for a larger minimum width than
+      @ref Qore::sprintf() "sprintf()" accepts
     - if @ref exception_memory "allocation fails" while the declarations of a user module are merged into a %Program,
       the %Program gets none of them and can load that module again; it got a part of them and took the module for
       loaded (<a href="https://github.com/qoretechnologies/qore/issues/9292">issue 9292</a>)
@@ -2491,6 +2547,13 @@
 
     @section bug_fixes_3_0_sandboxing Sandboxing and Restricted Code
 
+    - the @ref Qore::SandboxManager::shareObject() "shared-object" write gate now refuses direct writes, removals, and
+      deletions from code with any functional-domain restriction on shared objects that this %Program did not create;
+      writes and update scopes inside an unsandboxed user module's own methods stay allowed, as a module decides what
+      its callers may change (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>)
+    - when an object of a sandbox is released, its destructors share one time limit instead of having one each (see
+      @ref sandbox_program_deletion_limit;
+      <a href="https://github.com/qoretechnologies/qore/issues/9788">issue 9788</a>)
     - security fix: @ref function_param_no_argument "a call without arguments" of a builtin with an untyped first
       parameter and others that accept no value (@ref Qore::Serializable::serialize() "Serializable::serialize()") or
       with only variable arguments (@ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()") no longer crashes the
@@ -2765,6 +2828,10 @@
     - the C++ API's \c QoreProgramContextHelper switches the thread-local data of the Program with the current
       Program; it never creates the data or runs the Program's thread initialization code
       (<a href="https://github.com/qoretechnologies/qore/issues/6537">issue 6537</a>)
+    - @ref Qore::Socket::verifyPeerCertificate() "Socket::verifyPeerCertificate()" and the method of
+      @ref Qore::FtpClient "FtpClient" return a code for every failed verification; some, such as a weak key, gave no
+      value, as if the connection did not use TLS
+      (<a href="https://github.com/qoretechnologies/qore/issues/9702">issue 9702</a>)
     - the C++ API \c QoreURL::parse() and the \c QoreURL constructor with an \c ExceptionSink and a \c std::string
       argument read memory that had been freed
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)

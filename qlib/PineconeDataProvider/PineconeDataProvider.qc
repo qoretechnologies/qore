@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore PineconeDataProvider class definitions
 
-/** PineconeDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* PineconeDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -214,6 +214,19 @@ public class PineconeDataProvider inherits DataProvider::AbstractDataProvider {
             "url": options.url ?? PineconeRestClient::PineconeRestClientBase::DefaultControlPlaneUrl,
             "apikey": options.apikey,
         } + HttpClientIo::http_client_tls_client_options(options.tls_options));
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 

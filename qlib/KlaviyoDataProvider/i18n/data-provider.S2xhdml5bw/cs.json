@@ -10747,6 +10747,30 @@
           "source": "Fires for each profile created in the account.\n\nThe event carries the profile with its attributes beside its identity, which is the same shape **Get Profile** and **List Profiles** return.\n\nA profile that is edited later does **not** fire this again: the feed is positioned by `created`.",
           "message": "Spustí se pro každý profil vytvořený v účtu.\n\nUdálost přenáší profil s jeho atributy i identitou, což je stejná struktura, jakou vracejí akce **Get Profile** a **List Profiles**.\n\nProfil, který je později upraven, tento trigger znovu **nespustí**: kanál je řazen podle `created`."
         },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Klaviyo, v sekundách (minimálně 60).\n\nKlaviyo omezuje počet požadavků na účet a tento limit sdílí vše ostatní, co se s těmito přihlašovacími údaji provádí; právě to minimum chrání."
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "Doručovat záznamy od tohoto času"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "Doručovat záznamy od tohoto času.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v účtu je"
+        },
         "app.S2xhdml5bw.action.bmV3X2V2ZW50.display_name": {
           "source": "New event",
           "message": "Nová událost"
@@ -10758,6 +10782,42 @@
         "app.S2xhdml5bw.action.bmV3X2V2ZW50.desc": {
           "source": "Fires for each event recorded against the chosen metric.\n\n`metric` is required and names the metric by **ID** - a feed of every event in the account would be unusably large, and a workflow reacting to \"Placed Order\" does not want \"Viewed Product\".\n\nThe event carries the event record with its attributes beside its identity. The feed is positioned by `datetime`, which is when the event happened rather than when Klaviyo received it.",
           "message": "Spustí se pro každou událost zaznamenanou pro vybranou metriku.\n\nParametr `metric` je povinný a identifikuje metriku pomocí **ID** – kanál se všemi událostmi v účtu by byl nepoužitelně velký a workflow reagující na „Placed Order“ nepotřebuje „Viewed Product“.\n\nUdálost nese záznam události s jejími atributy vedle její identity. Kanál je řazen podle `datetime`, což představuje čas vzniku události, nikoli čas jejího přijetí službou Klaviyo."
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Klaviyo, v sekundách (minimálně 60).\n\nKlaviyo omezuje počet požadavků na účet a tento limit sdílí vše ostatní, co se s těmito přihlašovacími údaji provádí; právě to minimum chrání."
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "Doručovat záznamy od tohoto času"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "Doručovat záznamy od tohoto času.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v účtu je"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.display_name": {
+          "source": "Metric",
+          "message": "Metrika"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.short_desc": {
+          "source": "The metric whose events to report",
+          "message": "Metrika, jejíž události se mají hlásit"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.desc": {
+          "source": "The metric whose events to report, by ID",
+          "message": "Metrika, jejíž události se mají hlásit, zadaná pomocí ID"
         },
         "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.display_name": {
           "source": "Profile added to list",
@@ -10771,6 +10831,42 @@
           "source": "Fires for each profile added to the chosen list.\n\nThe feed is positioned by `joined_group_at`, so this fires when the profile **joins the list** rather than when the profile itself was created - a profile that has existed for a year fires this the moment it is added.\n\nThe event carries the profile with its attributes beside its identity.",
           "message": "Spustí se pro každý profil přidaný do vybraného seznamu.\n\nKanál je řazen podle `joined_group_at`, takže se spustí ve chvíli, kdy se profil **připojí k seznamu**, nikoli při vytvoření samotného profilu – u profilu, který existuje již rok, se trigger spustí v okamžiku jeho přidání.\n\nUdálost přenáší profil s jeho atributy i identitou."
         },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Klaviyo, v sekundách (minimálně 60).\n\nKlaviyo omezuje počet požadavků na účet a tento limit sdílí vše ostatní, co se s těmito přihlašovacími údaji provádí; právě to minimum chrání."
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "Doručovat záznamy od tohoto času"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "Doručovat záznamy od tohoto času.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v účtu je"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.display_name": {
+          "source": "List",
+          "message": "Seznam"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.short_desc": {
+          "source": "The list whose new members to report",
+          "message": "Seznam, jehož noví členové se mají hlásit"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.desc": {
+          "source": "The list whose new members to report",
+          "message": "Seznam, jehož noví členové se mají hlásit"
+        },
         "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.display_name": {
           "source": "Profile added to segment",
           "message": "Profil přidán do segmentu"
@@ -10782,6 +10878,42 @@
         "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.desc": {
           "source": "Fires for each profile that enters the chosen segment.\n\nA segment is a rule Klaviyo evaluates continuously, so a profile enters one by **coming to match it** - editing a profile, or an event it records, can be what does that. The feed is positioned by `joined_group_at`.\n\nThe event carries the profile with its attributes beside its identity.",
           "message": "Spustí se pro každý profil, který vstoupí do vybraného segmentu.\n\nSegment je pravidlo, které Klaviyo průběžně vyhodnocuje, takže profil do něj vstoupí tím, že **začne splňovat podmínky** – k tomu může dojít úpravou profilu nebo zaznamenáním události. Kanál je řazen podle `joined_group_at`.\n\nUdálost přenáší profil s jeho atributy i identitou."
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Klaviyo, v sekundách (minimálně 60).\n\nKlaviyo omezuje počet požadavků na účet a tento limit sdílí vše ostatní, co se s těmito přihlašovacími údaji provádí; právě to minimum chrání."
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "Doručovat záznamy od tohoto času"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "Doručovat záznamy od tohoto času.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v účtu je"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.display_name": {
+          "source": "Segment",
+          "message": "Segment"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.short_desc": {
+          "source": "The segment whose new members to report",
+          "message": "Segment, jehož noví členové se mají hlásit"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.desc": {
+          "source": "The segment whose new members to report",
+          "message": "Segment, jehož noví členové se mají hlásit"
         }
       }
     }

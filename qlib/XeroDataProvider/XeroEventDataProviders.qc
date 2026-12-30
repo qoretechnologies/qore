@@ -79,8 +79,7 @@ public class XeroWatchDataProviderBase inherits DataProvider::AbstractTimestampW
                 "short_desc": "Deliver records changed at or after this time",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Deliver records changed at or after this time.\n\n"
-                    "Without it the cursor starts at the moment the subscription starts, so nothing "
-                    "already in the organisation is delivered",
+                    "Without it, only records that are changed after the event is started are delivered.",
             },
         };
 
@@ -248,6 +247,19 @@ public class XeroWatchDataProviderBase inherits DataProvider::AbstractTimestampW
     #! Returns the name of the array in the response envelope
     private string getEventEnvelope() {
         return "";
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 
@@ -898,20 +910,35 @@ public class XeroEventsDataProvider inherits DataProvider::AbstractDataProvider 
     }
 
     #! Returns the given event provider or @ref nothing if the event is unknown
-    /** The child returned here is a <b>template</b>: it carries the event's option declarations, and the
-        values are supplied when a subscription is created.
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::createEventProvider()).  It is also created to list the
+        events, before any value is set.
     */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = EventMap{name};
         if (!cls) {
             return;
         }
-        return cast<AbstractDataProvider>(cls.newObject(rest));
+        return DataProviderActionCatalog::createEventProvider(cls, rest);
     }
 
     #! Returns data provider static info
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return ProviderInfo;
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

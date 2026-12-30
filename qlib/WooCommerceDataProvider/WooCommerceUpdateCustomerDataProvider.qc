@@ -75,6 +75,7 @@ public class WooCommerceUpdateCustomerRequestDataType inherits HashDataType {
                 "display_name": "Password",
                 "type": StringOrNothingType,
                 "desc": "The customer's password",
+                "sensitive": True,
             },
             "meta_data": {
                 "display_name": "Meta data",

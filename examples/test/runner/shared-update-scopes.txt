@@ -8,6 +8,7 @@ helper qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::c
 caller-input qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check  # the classes of the hierarchy: its holders keep the check in a private:internal member and give their own classes
 trusted-state qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::decide  # DataProviderSandboxState, which only the catalog changes, for code that may register process-wide
 self-derived qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getPatternRegex
+self-derived qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::checkNumericConstraints  # the decimal limits of the type's own constraints, calculated at the first check after a deserialization (qore#10429)
 derived-state qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::freeze
 derived-state qlib/DataProvider/AbstractDataField.qc AbstractDataField::freeze  # its own frozen and shared_object flags, when it is frozen as a shared object (qore#9085)
 self-derived qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
@@ -55,6 +56,8 @@ self-derived qlib/Swagger.qm PathComponent::add  # the Regex of a path template 
 self-derived qlib/Swagger.qm SwaggerSchema::getType
 derived-state qlib/Swagger.qm SwaggerSchema::applyCachedType
 derived-state qlib/Swagger.qm SwaggerSchema::undoCachedType
+derived-state qlib/Swagger.qm SwaggerSchema::applyResponseType
+derived-state qlib/Swagger.qm SwaggerSchema::undoResponseType
 caller-input qlib/Swagger.qm SwaggerSchema::getResponseDataType  # the type: a shared document caches the response copy of a shared type only, keyed by its identity; another type takes the per-Program cache
 caller-input qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientCreatorProofRegistry::issue  # the proof that records itself from its private:internal constructor: stores only the proof's unique hash (a string) and the register's own serial number, no object, code or other value of the caller
 caller-input qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientCreatorProofRegistry::withdraw  # the proof and its serial number, from the proof's destructor: only removes the record of that hash, and only if it holds that serial number; stores nothing

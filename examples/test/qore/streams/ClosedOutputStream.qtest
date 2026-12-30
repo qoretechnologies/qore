@@ -1,0 +1,103 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-timeout: 300
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires Logger
+
+%exec-class ClosedOutputStreamTest
+
+const Text = strmul("some data\n", 20);
+
+class BodyHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "gzip") {
+            return makeResponse({"Content-Encoding": "gzip"}, 200, gzip(Text));
+        }
+        return makeResponse(200, Text);
+    }
+}
+
+#! A stream that was closed is refused by each method that writes the data that it receives to a stream
+class ClosedOutputStreamTest inherits QUnit::Test {
+    constructor() : Test("ClosedOutputStream", "1.0", \ARGV) {
+        addTestCase("HTTPClient", \httpTest());
+        addTestCase("Socket", \socketTest());
+        addTestCase("a write without data", \emptyTest());
+        set_return_value(main());
+    }
+
+    #! Returns closed streams of each class whose data is in memory, and of a stream that writes to one
+    private list<OutputStream> getClosed() {
+        list<OutputStream> l = (new BinaryOutputStream(), new StringOutputStream(),
+            new TransformOutputStream(new BinaryOutputStream(), get_compressor(COMPRESSION_ALG_ZLIB)));
+        map $1.close(), l;
+        return l;
+    }
+
+    httpTest() {
+        HttpServer s(<HttpServerOptionInfo>{"logger": new Logger("local", LoggerLevel::getLevelError())});
+        on_exit s.stop();
+        int port = s.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        s.setDefaultHandler("body", new BodyHandler());
+
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": 60s});
+        foreach string path in ("plain", "gzip") {
+            foreach OutputStream os in (getClosed()) {
+                string label = path + " " + os.className();
+                try {
+                    hc.send(os, NOTHING, "GET", path);
+                    fail(label);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("OUTPUT-STREAM-CLOSED-ERROR", ex.err, label);
+                }
+                # the client can be used further
+                BinaryOutputStream good();
+                hc.send(good, NOTHING, "GET", path);
+                assertEq(binary(Text), good.getData(), label + ": the next request");
+            }
+        }
+    }
+
+    socketTest() {
+        Socket s();
+        s.bindINET("127.0.0.1", "0");
+        s.listen();
+        foreach OutputStream os in (getClosed()) {
+            Socket c();
+            c.connect("127.0.0.1:" + s.getSocketInfo().port, 60s);
+            Socket a = s.accept(60s);
+            string label = os.className();
+
+            a.send(Text);
+            assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \c.recvToOutputStream(), (os, Text.size(), 60s), label);
+
+            Socket c2();
+            c2.connect("127.0.0.1:" + s.getSocketInfo().port, 60s);
+            a = s.accept(60s);
+            a.send(sprintf("%x\r\n%s\r\n0\r\n\r\n", Text.size(), Text));
+            assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \c2.readHTTPChunkedBodyToOutputStream(), (os, 60s),
+                label + " chunked");
+        }
+    }
+
+    emptyTest() {
+        foreach OutputStream os in (getClosed()) {
+            assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \os.write(), binary(), os.className());
+        }
+        # it changes nothing in an open stream
+        BinaryOutputStream inner();
+        TransformOutputStream os(inner, get_compressor(COMPRESSION_ALG_ZLIB));
+        os.write(binary());
+        os.write(binary(Text));
+        os.write(binary());
+        os.close();
+        assertEq(binary(Text), uncompress_to_binary(inner.getData()));
+    }
+}

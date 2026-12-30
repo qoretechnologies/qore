@@ -1751,7 +1751,7 @@ sse.setEventQueue();
     private validateIncomingEvent(hash<auto> event) {
         if (asyncapi_validator && asyncapi_channel) {
             auto payload = exists event.data ? event.data : NOTHING;
-            asyncapi_validator.validateIncomingMessage(asyncapi_channel, \payload, getAsyncApiHeaders(event));
+            asyncapi_validator.validateClientIncomingMessage(asyncapi_channel, \payload, getAsyncApiHeaders(event));
             if (exists event.data) {
                 event.data = payload;
             }

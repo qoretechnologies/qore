@@ -144,6 +144,37 @@ class SwaggerPathParametersTest inherits QUnit::Test {
             (StringArray, {"a": ("a",), "a,b": ("a", "b"), "a%2Cb,c": ("a,b", "c")}, ()),
             ({"type": "array", "items": {"type": "boolean"}}, {"true,false": (True, False)}, ("true,x",)),
         );
+
+        #! Schema, the accepted texts of a header with their values, and the refused texts
+        const Headers = (
+            ({"type": "integer"}, {"5": 5, "-5": -5, "+7": 7},
+                ("abc", "1abc", "", "5.0", "9223372036854775808", "%35", "2024-01-02")),
+            ({"type": "number"}, {"1.5": 1.5, "2e1": 20.0}, ("x", "nan", "")),
+            ({"type": "boolean"}, {"true": True, "false": False}, ("maybe", "")),
+            ({"type": "string"}, {"a,b": "a,b", "%41": "%41"}, ()),
+            (IntArray, {"3": (3,), "3,4": (3, 4), " 3 , 4": (3, 4)}, ("a", "3,b", "3,,4")),
+            (IntArray + {"collectionFormat": "pipes"}, {"3|4": (3, 4)}, ("3,4", "3|b")),
+            (IntArray + {"collectionFormat": "ssv"}, {"3 4": (3, 4)}, ("3,4",)),
+        );
+
+        #! Header parameters declared without items: the declaration, the received field and its value
+        /** Those with another type than array are arrays with the parse option LM_LAX_COLLECTIONFORMAT
+        */
+        const NoItems = (
+            ({"type": "array"}, "3, 4", ("3", "4")),
+            ({"type": "array"}, ("3", "4, 5"), ("3", "4", "5")),
+            ({"type": "array"}, "", ()),
+            ({"type": "array", "items": {"type": "array"}}, "3,4", (("3",), ("4",))),
+            ({"type": "array", "items": {"type": "array"}}, ("3", "4"), (("3",), ("4",))),
+            ({"type": "array", "items": {"type": "array"}}, "", ()),
+            ({"type": "array", "items": {"type": "array", "collectionFormat": "pipes"}}, "3|4,5", (("3", "4"), ("5",))),
+            ({"type": "string", "collectionFormat": "csv"}, "a,b", ("a", "b")),
+            ({"type": "string", "collectionFormat": "csv"}, ("a", "b"), ("a", "b")),
+            ({"type": "string", "collectionFormat": "csv"}, "", ()),
+            ({"type": "integer", "collectionFormat": "csv"}, "3,4", ("3", "4")),
+            ({"type": "integer", "collectionFormat": "csv"}, ("3", "4"), ("3", "4")),
+            ({"type": "integer", "collectionFormat": "csv"}, "", ()),
+        );
     }
 
     constructor() : Test("SwaggerPathParametersTest", "1.0", \ARGV) {
@@ -152,11 +183,33 @@ class SwaggerPathParametersTest inherits QUnit::Test {
         addTestCase("dates for integers", \integerDateTest());
         addTestCase("empty query values", \emptyQueryTest());
         addTestCase("arrays", \arrayTest());
+        addTestCase("header parameters", \headerTest());
+        addTestCase("header fields in several lines", \headerLinesTest());
+        addTestCase("arrays in arrays of header parameters", \nestedHeaderTest());
+        foreach string name in ("X-V", "x-v") {
+            foreach list<auto> row in (NoItems) {
+                addTestCase(sprintf("%s without items: %y %y", name, row[0], row[1]), \noItemsServerTest(),
+                    (name, row[0], row[1], row[2]));
+                if (row[1].typeCode() == NT_STRING) {
+                    addTestCase(sprintf("%s without items: %y client text %y", name, row[0], row[1]),
+                        \noItemsClientTest(), (name, row[0], row[1]));
+                    addTestCase(sprintf("%s without items: %y client value %y", name, row[0], row[2]),
+                        \noItemsClientTest(), (name, row[0], row[2]));
+                }
+            }
+        }
+        addTestCase("required header parameters", \requiredHeaderTest());
+        addTestCase("unknown query parameters", \unknownQueryTest());
+        addTestCase("undescribed status codes", \undescribedStatusTest());
+        addTestCase("a scalar beside a query array", \mixedTest());
+        addTestCase("empty and escaped query items", \emptyItemsTest());
+        addTestCase("query operation overrides path", \overrideTest());
+        addTestCase("query delimiters and encoded data", \queryWireTest());
         addTestCase("server and client", \serverTest());
         set_return_value(main());
     }
 
-    private SwaggerSchema getSchema(string loc, hash<auto> declaration) {
+    private SwaggerSchema getSchema(string loc, hash<auto> declaration, int parse_flags = 0) {
         return new SwaggerSchema("", {
             "swagger": "2.0",
             "info": {"title": "parameters", "version": "1"},
@@ -164,7 +217,7 @@ class SwaggerPathParametersTest inherits QUnit::Test {
                 "parameters": ({"name": "v", "in": loc, "required": loc == "path"} + declaration,),
                 "responses": {"200": {"description": "ok"}},
             }}},
-        });
+        }, {"parse_flags": parse_flags});
     }
 
     #! Returns the code of the exception that a call raises, if any
@@ -197,6 +250,79 @@ class SwaggerPathParametersTest inherits QUnit::Test {
         }
     }
 
+    private SwaggerSchema mixedSchema(hash<auto> scalar) {
+        hash<auto> array = {"type": "array", "items": {"type": "string"}};
+        return new SwaggerSchema("", {
+            "swagger": "2.0",
+            "info": {"title": "collections", "version": "1"},
+            "paths": {"/a": {
+                "parameters": ({"name": "v", "in": "query", "type": "array", "items": array.items,
+                    "collectionFormat": "pipes"},),
+                "get": {
+                    "parameters": (
+                        {"name": "v", "in": "query", "type": "array", "items": array.items},
+                        {"name": "n", "in": "query"} + scalar,
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+            }},
+        });
+    }
+
+    mixedTest() {
+        foreach list<auto> row in (
+            ({"type": "integer"}, "5"), ({"type": "number"}, "1.5"), ({"type": "boolean"}, "true", "1"),
+            ({"type": "string"}, "a%2Cb"), ({"type": "string", "format": "date"}, "2026-03-04"),
+            ({"type": "string", "format": "date-time"}, "2026-03-04T05:06:07Z",
+                "2026-03-04T05%3A06%3A07%2B00%3A00")
+        ) {
+            SwaggerSchema schema = mixedSchema(row[0]);
+            foreach string sep in ("&", ";") {
+                string uri = schema.processRequest("GET", "/a?v=a,b" + sep + "n=" + row[1]).uri_path;
+                assertEq("/a?v=a,b" + sep + "n=" + (row[2] ?? row[1]), uri, row[1]);
+            }
+        }
+    }
+
+    overrideTest() {
+        SwaggerSchema schema = mixedSchema({"type": "integer"});
+        assertEq("/a?v=a,b", schema.processRequest("GET", "/a?v=a,b").uri_path);
+    }
+
+    emptyItemsTest() {
+        hash<auto> array = {"type": "array", "items": {"type": "integer"}};
+        assertEq("/a?", getSchema("query", array).processRequest("GET", "/a?v=").uri_path);
+        assertEq("/a?n=5", mixedSchema({"type": "integer"}).processRequest("GET", "/a?v=&n=5").uri_path);
+        check(getSchema("query", array), "/a?v=", {"": (), "1,": (1,), "1%2C2": (1, 2)}, (), "integer");
+        check(getSchema("query", array + {"collectionFormat": "pipes"}), "/a?v=",
+            {"1%7C2": (1, 2)}, ("1,2",), "pipes");
+        check(getSchema("query", array + {"collectionFormat": "multi"}), "/a?v=",
+            {"1&v=2": (1, 2)}, ("1,2",), "multi");
+        array.items = {"type": "number"};
+        check(getSchema("query", array), "/a?v=", {"1%2c2": (1.0, 2.0)}, (), "number");
+        array.items = {"type": "boolean"};
+        check(getSchema("query", array), "/a?v=", {"true%2Cfalse": (True, False)}, (), "boolean");
+        array.items = {"type": "string", "format": "date"};
+        check(getSchema("query", array), "/a?v=", {"2026-03-04%2C2026-03-05":
+            (date("2026-03-04"), date("2026-03-05"))}, (), "date");
+        array.items = {"type": "string"};
+        check(getSchema("query", array), "/a?v=", {"": (), "a,": ("a",)}, (), "string");
+    }
+
+    queryWireTest() {
+        hash<auto> array = {"type": "array", "items": {"type": "string"}};
+        check(getSchema("query", array), "/a?v=", {"a%2Cb,c": ("a,b", "c")}, (), "csv");
+        foreach hash<auto> i in ({"pipes": "a%7Cb", "ssv": "a%20b", "tsv": "a%09b", "multi": "a&v=b"}.pairIterator()) {
+            check(getSchema("query", array + {"collectionFormat": i.key}), "/a?v=", {i.value: ("a", "b")}, (), i.key);
+        }
+        check(getSchema("query", array + {"collectionFormat": "multi"}), "/a?v=", {"a,b": ("a,b",)}, (), "multi");
+        auto schema = getSchema("query", array + {"collectionFormat": "pipes"});
+        string uri = schema.processRequest("GET", "/a?v=a%2Cb%7Cc").uri_path;
+        assertEq("/a?v=a%2Cb%7Cc", uri);
+        hash<auto> hdr;
+        assertEq(("a,b", "c"), schema.parseRequest("GET", uri, NOTHING, \hdr).query.v);
+    }
+
     scalarTest(string loc) {
         foreach hash<auto> i in (Scalars.pairIterator()) {
             check(getSchema(loc, i.value.schema), loc == "path" ? "/a/" : "/a?v=", i.value.ok,
@@ -224,6 +350,194 @@ class SwaggerPathParametersTest inherits QUnit::Test {
     arrayTest() {
         foreach list<auto> row in (Arrays) {
             check(getSchema("path", row[0]), "/a/", row[1], row[2], sprintf("array %y", row[0].collectionFormat));
+        }
+    }
+
+    #! Header parameters are converted like path parameters and found without regard to the case of their names
+    headerTest() {
+        foreach list<auto> row in (Headers) {
+            SwaggerSchema schema = getSchema("header", row[0]);
+            string label = sprintf("%y", row[0]);
+            foreach hash<auto> i in ((row[1] + (map {$1: Refused}, row[2])).pairIterator()) {
+                *string expected = i.value === Refused ? Refused : NOTHING;
+                foreach string name in ("v", "V") {
+                    # the fields of a request are under "headers", or at the top level of a hash made by user code
+                    foreach bool fields in (True, False) {
+                        hash<auto> hdr = fields ? {"headers": {name: i.key}} : {name: i.key};
+                        string text = sprintf("%s %s %y fields: %y", label, name, i.key, fields);
+                        assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }),
+                            "server " + text);
+                        if (!expected) {
+                            auto value = fields ? hdr.headers{name} : hdr{name};
+                            assertEq(i.value, value, "server " + text);
+                            assertEq(i.value.typeCode(), value.typeCode(), "server type " + text);
+                        }
+                    }
+                    # a client gives the text or the value
+                    assertEq(expected, getError(sub () {
+                        schema.processRequest("GET", "/a", NOTHING, {name: i.key});
+                    }), "client " + label + " " + i.key);
+                    if (!expected) {
+                        assertNothing(getError(sub () {
+                            schema.processRequest("GET", "/a", NOTHING, {name: i.value});
+                        }), "client value " + label + " " + i.key);
+                    }
+                }
+            }
+        }
+
+        # the lines of a field have the elements of one array
+        hash<auto> hdr = {"headers": {"v": ("3", "4, 5")}};
+        getSchema("header", IntArray).parseRequest("GET", "/a", NOTHING, \hdr);
+        assertEq((3, 4, 5), hdr.headers.v);
+    }
+
+    #! The lines of a field are one text for a parameter that is not an array
+    headerLinesTest() {
+        list<auto> rows = (
+            ({"type": "string"}, ("a", "b"), "a, b"),
+            ({"type": "string"}, ("a", "b, c", "d"), "a, b, c, d"),
+            ({"type": "string", "maxLength": 3}, ("a", "b"), Refused),
+            ({"type": "integer"}, ("3", "4"), Refused),
+            ({"type": "number"}, ("3", "4"), Refused),
+            ({"type": "boolean"}, ("true", "true"), Refused),
+        );
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%y %y", row[0], row[1]);
+            SwaggerSchema schema = getSchema("header", row[0]);
+            foreach bool fields in (True, False) {
+                hash<auto> hdr = fields ? {"headers": {"v": row[1]}} : {"v": row[1]};
+                *string expected = row[2] === Refused ? Refused : NOTHING;
+                assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), label);
+                if (!expected) {
+                    assertEq(row[2], fields ? hdr.headers.v : hdr.v, label);
+                }
+            }
+        }
+
+        # a client gives one value or text; it does not join a list
+        SwaggerSchema schema = getSchema("header", {"type": "string"});
+        assertEq(Refused, getError(sub () {
+            schema.processRequest("GET", "/a", NOTHING, {"v": ("a", "b")});
+        }), "client");
+    }
+
+    #! An array in an array of a header field is split at its own separator
+    nestedHeaderTest() {
+        hash<auto> inner = {"type": "array", "collectionFormat": "pipes", "items": {"type": "integer"}};
+        SwaggerSchema schema = getSchema("header", {"type": "array", "items": inner});
+        foreach hash<auto> i in ({"3|4,5": ((3, 4), (5,)), "3": ((3,),), "3|x,5": Refused}.pairIterator()) {
+            *string expected = i.value === Refused ? Refused : NOTHING;
+            hash<auto> hdr = {"headers": {"v": i.key}};
+            assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }),
+                "server " + i.key);
+            if (!expected) {
+                assertEq(i.value, hdr.headers.v, "server " + i.key);
+            }
+            assertEq(expected, getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"v": i.key}); }),
+                "client " + i.key);
+        }
+    }
+
+    #! The elements of an array declared without items are strings
+    noItemsServerTest(string name, hash<auto> declaration, auto received, auto value) {
+        SwaggerSchema schema = getSchema("header", {"name": name} + declaration, LM_LAX_COLLECTIONFORMAT);
+        foreach bool fields in (True, False) {
+            hash<auto> hdr = fields ? {"headers": {"x-v": received}} : {"x-v": received};
+            assertNothing(getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }), "accepted");
+            assertEq(value, fields ? hdr.headers."x-v" : hdr."x-v", "value");
+        }
+    }
+
+    #! A client can give the value or its text
+    noItemsClientTest(string name, hash<auto> declaration, auto value) {
+        SwaggerSchema schema = getSchema("header", {"name": name} + declaration, LM_LAX_COLLECTIONFORMAT);
+        assertNothing(getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"x-v": value}); }), "accepted");
+    }
+
+    #! A required header parameter is found by its name in any case, and is missing without the field
+    requiredHeaderTest() {
+        SwaggerSchema schema("", {
+            "swagger": "2.0", "produces": ("application/json",), "info": {"title": "headers", "version": "1"},
+            "paths": {"/a": {
+                "parameters": ({"name": "X-Limit", "in": "header", "required": True, "type": "integer"},),
+                "get": {"responses": {"200": {"description": "ok"}}},
+            }},
+        });
+        foreach hash<auto> i in ({"x-limit": NOTHING, "X-Limit": NOTHING, "x-other": Refused}.pairIterator()) {
+            hash<auto> hdr = {"headers": {i.key: "5"}};
+            assertEq(i.value, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }),
+                "server " + i.key);
+            assertEq(i.value, getError(sub () { schema.processRequest("GET", "/a", NOTHING, {i.key: "5"}); }),
+                "client " + i.key);
+        }
+    }
+
+    #! The error for an unknown query parameter names the declared query parameters of the operation and of its path
+    unknownQueryTest() {
+        SwaggerSchema schema("", {
+            "swagger": "2.0", "produces": ("application/json",), "info": {"title": "query", "version": "1"},
+            "paths": {"/orders/{id}": {
+                "parameters": (
+                    {"name": "id", "in": "path", "required": True, "type": "integer"},
+                    {"name": "limit", "in": "query", "type": "string"},
+                ),
+                "get": {
+                    "parameters": (
+                        {"name": "status", "in": "query", "type": "string"},
+                        {"name": "x-trace", "in": "header", "type": "string"},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                },
+                "put": {"responses": {"200": {"description": "ok"}}},
+            }, "/items/{id}": {"get": {
+                "parameters": ({"name": "id", "in": "path", "required": True, "type": "integer"},),
+                "responses": {"200": {"description": "ok"}},
+            }}},
+        });
+        hash<auto> hdr = {};
+        foreach list<auto> row in (
+            ("GET", "/orders/1", ("limit", "status")), ("PUT", "/orders/1", ("limit",)), ("GET", "/items/1", ()),
+        ) {
+            string label = row[0] + " " + row[1];
+            string path = row[1] + "?colour=red";
+            foreach code c in (
+                sub () { schema.parseRequest(row[0], path, NOTHING, \hdr); },
+                sub () { schema.processRequest(row[0], path); },
+            ) {
+                try {
+                    c();
+                    fail(label);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(Refused, ex.err, label);
+                    assertRegex("No query parameter named \"colour\"", ex.desc, label);
+                    string names = (ex.desc =~ x/known query parameters: (.*)$/)[0];
+                    *list<*string> found = (names =~ x/"([^"]+)"/g);
+                    assertEq(row[2], sort(found ?? ()), label);
+                }
+            }
+        }
+    }
+
+    #! A response is checked if its status code or a default response is described
+    undescribedStatusTest() {
+        hash<auto> described = {
+            "description": "a number",
+            "schema": {"type": "object", "properties": {"id": {"type": "integer"}}},
+        };
+        foreach bool has_default in (False, True) {
+            SwaggerSchema schema("", {
+                "swagger": "2.0", "produces": ("application/json",), "info": {"title": "responses", "version": "1"},
+                "paths": {"/a": {"get": {
+                    "responses": {"200": described} + (has_default ? {"default": described} : {}),
+                }}},
+            });
+            foreach int code in (200, 418) {
+                *string expected = code == 200 || has_default ? Refused : NOTHING;
+                assertEq(expected, getError(sub () {
+                    schema.processResponse("GET", "/a", code, {"id": "abc"});
+                }), sprintf("status %d, default response: %y", code, has_default));
+            }
         }
     }
 

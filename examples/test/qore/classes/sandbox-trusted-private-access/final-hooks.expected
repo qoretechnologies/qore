@@ -18,6 +18,11 @@ DataProvider::Observable::getObserverCount other return type: PARSE-EXCEPTION: c
 DataProvider::Observable::getObserverCount private: PARSE-EXCEPTION: child class method X::getObserverCount() cannot override parent class method final Observable::getObserverCount()
 DataProvider::Observable::getObserverCount other parameters: parse OK
 DataProvider::Observable::getObserverCount static: parse OK
+DataProvider::Observable::hasListeners same signature: PARSE-EXCEPTION: child class method X::hasListeners(*object<::DataProvider::Observer> except) cannot override parent class method final Observable::hasListeners(*object<::DataProvider::Observer> except)
+DataProvider::Observable::hasListeners other return type: PARSE-EXCEPTION: child class method X::hasListeners(*object<::DataProvider::Observer> except) cannot override parent class method final Observable::hasListeners(*object<::DataProvider::Observer> except)
+DataProvider::Observable::hasListeners private: PARSE-EXCEPTION: child class method X::hasListeners(*object<::DataProvider::Observer> except) cannot override parent class method final Observable::hasListeners(*object<::DataProvider::Observer> except)
+DataProvider::Observable::hasListeners other parameters: parse OK
+DataProvider::Observable::hasListeners static: parse OK
 HttpServer::AbstractStreamRequest::getContext same signature: PARSE-EXCEPTION: child class method X::getContext() cannot override parent class method final AbstractStreamRequest::getContext()
 HttpServer::AbstractStreamRequest::getContext other return type: PARSE-EXCEPTION: child class method X::getContext() cannot override parent class method final AbstractStreamRequest::getContext()
 HttpServer::AbstractStreamRequest::getContext private: PARSE-EXCEPTION: child class method X::getContext() cannot override parent class method final AbstractStreamRequest::getContext()

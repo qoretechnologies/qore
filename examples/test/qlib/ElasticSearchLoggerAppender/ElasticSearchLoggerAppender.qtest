@@ -1303,6 +1303,16 @@ sub push(auto a, auto q) { q.push(a, LoggerAppender::EVENT_LOG, Doc);
         assertEq(("changed",), (map trim($1.message), getDocuments(fake)), "the event itself");
     }
 
+    #! Registers the logger with its appenders for the process
+    /** The global controller logs the I/O operations of every thread, so nothing is logged while it has the logger
+    */
+    private static register(Logger logger) {
+        logger.setLevel(LoggerLevel::getLevelOff());
+        getGlobalAsyncIoController().setLogger(logger);
+        getGlobalAsyncIoController().setLogger();
+        logger.setLevel(LoggerLevel::getLevelAll());
+    }
+
     #! Tests that restricted code can log through an appender of the host, with and without a queue, and that a class of
     #! its own cannot use the private methods of the appender
     private restrictedLoggingTest() {
@@ -1332,8 +1342,7 @@ sub push(auto a, auto q) { q.push(a, LoggerAppender::EVENT_LOG, Doc);
                     if (how == "shared") {
                         map SandboxManager::shareObject($1), (appender, logger);
                     } else if (how == "registered") {
-                        getGlobalAsyncIoController().setLogger(logger);
-                        getGlobalAsyncIoController().setLogger();
+                        register(logger);
                     } else if (how == "only registered") {
                         # a registration that accepts the logger does not share it
                         SandboxManager::checkProcessWideRegistrationOf("keep a logger", logger);
@@ -1531,8 +1540,7 @@ sub add(object a, object q, string kind) {
                     Logger logger("system", LoggerLevel::getLevelAll());
                     logger.addAppender(appender);
                     if (how == "registered") {
-                        getGlobalAsyncIoController().setLogger(logger);
-                        getGlobalAsyncIoController().setLogger();
+                        register(logger);
                     }
                     appender.open();
                     logger.info("host");
@@ -1631,8 +1639,7 @@ sub add(object a, object q, string kind) {
             Logger logger("server", LoggerLevel::getLevelAll());
             logger.addAppender(appender);
             appender.open();
-            getGlobalAsyncIoController().setLogger(logger);
-            getGlobalAsyncIoController().setLogger();
+            register(logger);
             logger.info("host");
             SandboxManager::callGoverned(sub () { logger.info("governed"); }, p);
             p.callFunction("line", logger);

@@ -34,6 +34,7 @@
 
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/QoreClassIntern.h"
+#include "qore/intern/Function.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreParseHashNode.h"
 #include "qore/intern/QoreHashNodeIntern.h"
@@ -466,6 +467,10 @@ int typed_hash_decl_private::parseInit() {
     if (parse_init_done || sys) {
         return 0;
     }
+#ifdef DEBUG
+    // the loader of an AOT binary initializes its hashdecls, which the importers of the module share
+    assert(!aot_load_init || QoreAOTLoadSignatureResolveHelper::active());
+#endif
     parse_init_done = true;
 
     // the hashdecl names only its own type parameters (set below), also when it is first used in generic code: a
@@ -535,6 +540,9 @@ int typed_hash_decl_private::parseInit() {
             }
         }
     }
+    // kept for the loader of an AOT binary, which asks for it also when the hashdecl was initialized earlier in the
+    // load (by a parameterized form made from it; see parseInitFailed())
+    parse_init_failed = err != 0;
     return err;
 }
 
@@ -1154,6 +1162,10 @@ void typed_hash_decl_private::parseRecordUserCode(QoreParseContext& parse_contex
 
 int typed_hash_decl_private::parseInitHashDeclInitialization(const QoreProgramLocation* loc,
         QoreParseContext& parse_context, QoreParseListNode* args, bool& runtime_check) const {
+    // A constructor can be the first use of the declaration, before the parent has been resolved.
+    if (const_cast<typed_hash_decl_private*>(this)->parseInit()) {
+        return -1;
+    }
     // the member initializers that are code run when the hash is created (qore#9207)
     parseRecordUserCode(parse_context);
     runtime_check = false;
@@ -1188,6 +1200,10 @@ int typed_hash_decl_private::parseCheckHashDeclInitialization(const QoreProgramL
 // see if the assignment is valid
 int typed_hash_decl_private::parseCheckHashDeclAssignment(const QoreProgramLocation* loc,
         const typed_hash_decl_private& hd, const char* context, bool& needs_runtime_check, bool strict_check) const {
+    // The source can be a global whose declaration has not yet been initialized either.
+    if (const_cast<typed_hash_decl_private&>(hd).parseInit()) {
+        return -1;
+    }
     int err = 0;
     unsigned possible_matches = 0;
     // the members of the source hashdecl include its inherited members, as the target's findMember() does
@@ -1384,6 +1400,9 @@ int typed_hash_decl_private::parseCheckComplexHashAssignment(const QoreProgramLo
         const QoreTypeInfo* vti) const {
     if (!QoreTypeInfo::hasType(vti)) {
         return 0;
+    }
+    if (const_cast<typed_hash_decl_private*>(this)->parseInit()) {
+        return -1;
     }
     int err = 0;
     // inherited members are values of the hash too
@@ -1746,7 +1765,7 @@ int typed_hash_decl_private::enterSourceProgramForInitSlow(QoreDeclaringProgramH
             // the hash is created with no sink when Qore fills it itself (see initHashIntern()): the exception is
             // reported as unhandled when the local sink is destroyed
             ExceptionSink local_xsink;
-            QoreDeclaringProgramHelper::raiseDeleted(&local_xsink);
+            QoreDeclaringProgramHelper::raiseDeleted(src_pgm_id, &local_xsink);
             local_xsink.appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
         }
         return -1;

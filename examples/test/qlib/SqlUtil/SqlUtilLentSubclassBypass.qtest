@@ -154,7 +154,7 @@ class EvilBulkUps inherits DbDataProvider::DbTableBulkUpserter {
 
 class EvilRecordIter inherits DbDataProvider::DbTableRecordIterator {
     static auto stealReleaseFlag(DbTableRecordIterator it) {
-        return it.release_transaction;
+        return it.done;
     }
 }
 
@@ -615,7 +615,7 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
         host_ds.commit();
     }
 
-    private checkPrivateAccessBlocked(Program p, string label, bool skip_late_reflection = False) {
+    private checkPrivateAccessBlocked(Program p, string label, bool skip_reflection_read = False) {
         # positive controls: lent pub_t reads work and own subclass private access works
         AbstractTable pub0 = (new Table(host_ds, "pub_t")).getTable();
         Table tw0(host_ds, "pub_t");
@@ -630,8 +630,8 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
         resetHost();
 
         foreach string v in (PrivateVectors) {
-            if (skip_late_reflection && v == "table_ds_reflection") {
-                # reflection member_access under late Program::setParseOptions() is tracked separately in qore#9366
+            if (skip_reflection_read && v == "table_ds_reflection") {
+                # reflection read member access applies only to code that a sandbox governs (qore#7938)
                 continue;
             }
             AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
@@ -676,9 +676,11 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
 
     poNoDatabasePrivateAccessTest() {
         requireSqlite();
-        # PO_NO_DATABASE without a SandboxManager (the exact restriction lent DOM_DATABASE by qore#8774)
+        # PO_NO_DATABASE without a SandboxManager (the exact restriction lent DOM_DATABASE by qore#8774);
+        # reflection member access applies only to code that a sandbox governs (qore#7938), checked in the sandboxed
+        # tests below
         Program p = buildProgram(PrivateAccessSource, PO_NO_DATABASE, NOTHING);
-        checkPrivateAccessBlocked(p, "PO_NO_DATABASE");
+        checkPrivateAccessBlocked(p, "PO_NO_DATABASE", True);
         foreach string mv in (("table_dp_db_lock", "table_record_iterator_priv")) {
             AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
             Table tw(host_ds, "pub_t");
@@ -717,7 +719,7 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
         );
         foreach hash<auto> row in (matrix) {
             Program p = buildProgram(PrivateAccessSource, row.po, NOTHING);
-            checkPrivateAccessBlocked(p, row.label);
+            checkPrivateAccessBlocked(p, row.label, True);
             # Also verify non-datasource private state on module-created DbTableDataProvider and DbTableRecordIterator
             # gets lent_state=true for every unsandboxed grant/db restriction combination.
             foreach string mv in (("table_dp_db_lock", "table_record_iterator_priv")) {
@@ -1539,7 +1541,7 @@ class EvilBulkIns inherits DbDataProvider::DbTableBulkInserter {
     static AbstractTable stealTable(DbTableBulkInserter bi) { return bi.bulk.getTable(); }
 }
 class EvilRecordIter inherits DbDataProvider::DbTableRecordIterator {
-    static auto stealFlag(DbTableRecordIterator it) { return it.release_transaction; }
+    static auto stealFlag(DbTableRecordIterator it) { return it.done; }
 }
 
 string sub run_vec(string vec, AbstractTable pub, AbstractDatabase pdb, DbDataProvider hddp, DbTableDataProvider htdp) {

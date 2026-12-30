@@ -765,6 +765,9 @@ public class ConnectHelper {
     /** @param content_type the Content-Type header value
         @return a hash with \c codec_name and \c streaming keys, or NOTHING
         if the content type is not a valid Connect content type
+
+        @since %Connect 1.26 all YAML types (@ref Mime::YamlMimeTypes "YamlMimeTypes") are read as
+        \c application/yaml
     */
     static *hash<auto> parseContentType(string content_type) {
         # Strip parameters (;charset=... etc)
@@ -774,6 +777,13 @@ public class ConnectHelper {
         }
         content_type = content_type.lwr();
 
+        # the data stream and REST clients of Qore send unary requests with "text/x-yaml"
+        if (YamlMimeTypes{content_type}) {
+            return {
+                "codec_name": "yaml",
+                "streaming": False,
+            };
+        }
         # Check datagram prefix first (longest match)
         if (content_type =~ /^application\/connect\+datagram\+/) {
             string codec_name = content_type.substr(ConnectDatagramContentTypePrefix.size());

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AsyncApiOperationDataProvider module definition
 
-/** AsyncApiOperationDataProvider.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
+/* AsyncApiOperationDataProvider.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -178,8 +178,24 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         return desc;
     }
 
+    #! Returns True if this operation represents a client-to-server send under the document's perspective
+    private bool isClientSend() {
+        return schema.resolveClientPerspective() == AsyncApi::AsyncApiPerspective::Server
+            ? op.action == "receive"
+            : op.action == "send";
+    }
+
+    #! Returns True if this operation represents a server-to-client receive under the document's perspective
+    private bool isClientReceive() {
+        return schema.resolveClientPerspective() == AsyncApi::AsyncApiPerspective::Server
+            ? op.action == "send"
+            : op.action == "receive";
+    }
+
     #! Returns data provider static info
     private hash<DataProviderInfo> getStaticInfoImpl() {
+        bool can_send = isClientSend();
+        bool can_recv = isClientReceive();
         return <DataProviderInfo>{
             "type": "AsyncApiOperationDataProvider",
             "supports_read": False,
@@ -191,10 +207,10 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
             "supports_bulk_create": False,
             "supports_bulk_upsert": False,
             "supports_children": False,
-            "supports_request": op.action == "send",
-            "supports_messages": op.action == "send" ? DataProvider::MSG_Async : DataProvider::MSG_None,
-            "send_message_options": op.action == "send" ? SendMessageOptions : NOTHING,
-            "supports_observable": op.action == "receive",
+            "supports_request": can_send,
+            "supports_messages": can_send ? DataProvider::MSG_Async : DataProvider::MSG_None,
+            "send_message_options": can_send ? SendMessageOptions : NOTHING,
+            "supports_observable": can_recv,
             "transaction_management": False,
             "children_can_support_apis": False,
             "children_can_support_records": False,
@@ -206,7 +222,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         reconnects the transport while keeping the existing subscription handle.
     */
     observersReady() {
-        if (op.action != "receive") {
+        if (!isClientReceive()) {
             return;
         }
         if (!transport) {
@@ -235,7 +251,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
 
     #! Returns True while the receive operation has an active subscription on a connected transport
     bool isActive() {
-        if (op.action != "receive" || !subscription) {
+        if (!isClientReceive() || !subscription) {
             return False;
         }
         return transport ? transport.isConnected() : False;
@@ -244,7 +260,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     # process-wide registry getter (qore#8245)
     #! Returns the description of a request message, if any
     private *AbstractDataProviderType getRequestTypeImpl() {
-        if (op.action != "send") {
+        if (!isClientSend()) {
             return;
         }
         if (message_type) {
@@ -311,27 +327,71 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         return types.size() == 1 ? types[0] : new QoreUnionDataType(types);
     }
 
+    #! Returns True if the schema object is registered under components.schemas under its own name
+    private bool isComponentSchema(AsyncApi::SchemaObject schemaObj) {
+        if (!schemaObj.name.val() || !schema.components || !schema.components.schemas.hasKey(schemaObj.name)) {
+            return False;
+        }
+        return get_object_unique_hash(schema.components.schemas{schemaObj.name})
+            == get_object_unique_hash(schemaObj);
+    }
+
     #! Returns a data provider type from a schema object
     private *AbstractDataProviderType getTypeFromSchema(AsyncApi::SchemaObject schemaObj, *string type_name) {
+        hash<string, AbstractDataProviderType> seen = {};
+        return getTypeFromSchemaIntern(schemaObj, type_name, \seen);
+    }
+
+    #! Recursively builds a data provider type from a schema object, preserving recursive references
+    private *AbstractDataProviderType getTypeFromSchemaIntern(AsyncApi::SchemaObject schemaObj, *string type_name,
+            reference<hash<string, AbstractDataProviderType>> seen) {
+        string key = get_object_unique_hash(schemaObj);
+        if (seen.hasKey(key)) {
+            return seen{key};
+        }
         string type = schemaObj.type ?? "object";
         switch (type) {
             case "object": {
                 HashDataType rv(sprintf("%s: %s", operation_id, type_name ?? "message"));
+                seen{key} = rv;
+                rv.beginBuildingFields();
+                bool built = False;
+                on_exit rv.finishBuildingFields(built);
                 if (schemaObj.properties) {
                     foreach hash<auto> i in (schemaObj.properties.pairIterator()) {
                         bool is_required = schemaObj.required{i.key} ?? False;
-                        AbstractDataProviderType prop_type = getPropertyType(i.key, i.value, is_required);
+                        AbstractDataProviderType prop_type = getPropertyType(i.key, i.value, is_required, \seen);
                         rv.addField(new QoreDataField(i.key, i.value.desc ?? "", prop_type));
                     }
                 }
+                if (schemaObj.additionalProperties.typeCode() == NT_BOOLEAN) {
+                    if (schemaObj.additionalProperties) {
+                        rv.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
+                    } else {
+                        rv.setDefaultOtherFieldType();
+                    }
+                } else if (schemaObj.additionalProperties instanceof AsyncApi::SchemaObject) {
+                    AsyncApi::SchemaObject other_schema = cast<AsyncApi::SchemaObject>(schemaObj.additionalProperties);
+                    string other_name = isComponentSchema(other_schema)
+                        ? other_schema.name
+                        : (type_name ? type_name + " additionalProperties" : "additionalProperties");
+                    *AbstractDataProviderType other_type = getTypeFromSchemaIntern(other_schema, other_name, \seen);
+                    rv.setDefaultOtherFieldType(other_type ?? AbstractDataProviderTypeMap."auto");
+                }
+                built = True;
                 return rv;
             }
             case "array":
                 if (schemaObj.items) {
-                    *AbstractDataProviderType element_type = getTypeFromSchema(schemaObj.items,
-                        type_name ? type_name + " item" : "item");
+                    seen{key} = AbstractDataProviderTypeMap."list";
+                    string item_name = isComponentSchema(schemaObj.items)
+                        ? schemaObj.items.name
+                        : (type_name ? type_name + " item" : "item");
+                    *AbstractDataProviderType element_type = getTypeFromSchemaIntern(schemaObj.items, item_name, \seen);
                     if (element_type) {
-                        return new ListDataType(element_type, True);
+                        ListDataType rv(element_type, True);
+                        seen{key} = rv;
+                        return rv;
                     }
                 }
                 return AbstractDataProviderTypeMap."list";
@@ -350,8 +410,10 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     }
 
     #! Returns the type for a property
-    private AbstractDataProviderType getPropertyType(string name, AsyncApi::SchemaObject prop, bool required) {
-        *AbstractDataProviderType type = getTypeFromSchema(prop, name);
+    private AbstractDataProviderType getPropertyType(string name, AsyncApi::SchemaObject prop, bool required,
+            reference<hash<string, AbstractDataProviderType>> seen) {
+        string prop_type_name = isComponentSchema(prop) ? prop.name : name;
+        *AbstractDataProviderType type = getTypeFromSchemaIntern(prop, prop_type_name, \seen);
         if (!type) {
             type = AbstractDataProviderTypeMap."auto";
         }
@@ -364,7 +426,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     #! Returns a hash of all supported observable events
     private hash<string, hash<DataProviderMessageInfo>> getEventTypesImpl() {
         hash<string, hash<DataProviderMessageInfo>> rv = {};
-        if (op.action == "receive" && op.messages) {
+        if (isClientReceive() && op.messages) {
             foreach AsyncApi::MessageObject msg in (op.messages) {
                 string msg_name = msg.name ?? operation_id;
                 *AbstractDataProviderType msg_type;
@@ -413,7 +475,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     #! Returns a hash of all supported outbound messages
     private hash<string, hash<DataProviderMessageInfo>> getMessageTypesImpl() {
         hash<string, hash<DataProviderMessageInfo>> rv = {};
-        if (op.action == "send" && op.messages) {
+        if (isClientSend() && op.messages) {
             foreach AsyncApi::MessageObject msg in (op.messages) {
                 string msg_name = msg.name ?? operation_id;
                 *AbstractDataProviderType msg_type;
@@ -439,9 +501,9 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         @throw TRANSPORT-ERROR if no transport is configured
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        if (op.action != "send") {
-            throw "INVALID-OPERATION", sprintf("Operation %y is a 'receive' operation and does not support "
-                "sending messages", operation_id);
+        if (!isClientSend()) {
+            throw "INVALID-OPERATION", sprintf("Operation %y (%s) does not support sending messages from the client",
+                operation_id, op.action);
         }
 
         sendOperationMessage(req, request_options);
@@ -472,7 +534,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
 
         # validate the message
         hash<auto> headers = options ? options : {};
-        schema.validateOutgoingMessage(channel_name, \msg, \headers);
+        schema.validateClientOutgoingMessage(channel_name, \msg, \headers);
 
         # send via transport
         transport.send(channel_name, msg, headers);

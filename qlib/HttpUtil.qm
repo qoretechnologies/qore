@@ -28,7 +28,7 @@
 %modern
 
 module HttpUtil {
-    version = "1.5";
+    version = "1.7";
     desc = "Shared HTTP client and server utilities: cookies (RFC 6265) and redirects (RFC 9110)";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -67,6 +67,9 @@ module HttpUtil {
     @ref HttpUtil::http_accept_quality() "http_accept_quality()" gives the quality value that the media ranges of an
     \c Accept field give a media type (content negotiation, RFC 9110 section 12.5.1).
 
+    @ref HttpUtil::http_get_remote_error() "http_get_remote_error()" tells for an error that a server reports in the
+    body of its answer whether its code can be the code of an exception; the REST and DataStream clients use it.
+
     @section httputil_message_fields The Fields of an HTTP Message Hash
 
     The hash of an HTTP message, such as the header hash of a request that @ref Qore::Socket::readHTTPHeader()
@@ -103,6 +106,14 @@ list<string> types = http_get_list_field_elements(hdr, "accept");
     @endcode
 
     @section httputilrelnotes Release Notes
+
+    @subsection httputil_1_7 HttpUtil 1.7
+    - added @ref HttpUtil::http_get_remote_error() "http_get_remote_error()", which tells whether the code of an error
+      that a server reports can be the code of an exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/10238">issue 10238</a>)
+
+    @subsection httputil_1_6 HttpUtil 1.6
+    - @ref HttpUtil::format_set_cookie() "format_set_cookie()" writes the expiry time of a cookie in GMT
 
     @subsection httputil_1_5 HttpUtil 1.5
     - @ref HttpUtil::HttpRedirectFollower "HttpRedirectFollower" masks diagnostic URLs with
@@ -143,6 +154,115 @@ list<string> types = http_get_list_field_elements(hdr, "accept");
 
 #! Main namespace for shared HTTP utilities
 public namespace HttpUtil {
+
+#! The forms that the code of an error that a server reports can have
+/** The codes that tell that the calling code itself was stopped are never the code of a server's error, in both forms:
+    \c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED, \c LLM-CANCELLED, \c SANDBOX-TIMEOUT, \c SANDBOX-MEMORY-LIMIT and
+    \c STACK-LIMIT-EXCEEDED.
+
+    @since HttpUtil 1.7
+*/
+public enum RemoteErrorCodeForm {
+    #! The usual form of an exception code: a capital letter, then capital letters, digits, hyphens and underscores
+    /** Also the codes of the database drivers: \c DBI and one to three such names, each after a colon (ex:
+        \c DBI:PGSQL:ERROR), and the names of exception classes that services in other languages report: a letter,
+        then letters, digits, underscores and dots, with \c Error or \c Exception at the end (ex: \c ValueError,
+        \c java.lang.IllegalStateException)
+    */
+    Standard = 0,
+
+    #! The forms that web services document for their error codes
+    /** A letter, then letters, digits, dots, hyphens and underscores (ex: \c itemNotFound, \c Request_BadRequest,
+        \c invalid_grant), or a hexadecimal number (ex: \c 0x80060888)
+    */
+    Service = 1,
+}
+
+#! An error that a server reports in the body of its answer, as a client raises it
+/** @since HttpUtil 1.7
+
+    @see @ref http_get_remote_error()
+*/
+public hashdecl RemoteErrorInfo {
+    #! The code for the exception; not set if the server's text cannot be a code
+    *string code;
+
+    #! The description for the exception; it begins with the server's text if that cannot be a code
+    auto desc;
+}
+
+#! The maximum length of the code of an error that a server reports, in characters
+/** @since HttpUtil 1.7
+*/
+public const RemoteErrorCodeMaxLength = 128;
+
+#! The codes that are never the code of a server's error; module-private
+/** They tell that the thread or its request was cancelled, its %Program interrupted, or a limit of its sandbox or
+    stack reached, and clients and pools decide on them (qore#10238).  A code on which our own code decides about the
+    thread, the sandbox or a stop is never taken from a remote answer; add the next one here.
+*/
+const CallerEndErrors = {
+    "THREAD-CANCELLED": True,
+    "PROGRAM-INTERRUPTED": True,
+    "LLM-CANCELLED": True,
+    "SANDBOX-TIMEOUT": True,
+    "SANDBOX-MEMORY-LIMIT": True,
+    "STACK-LIMIT-EXCEEDED": True,
+};
+
+#! Returns the code and the description to raise for an error that a server reports in the body of its answer
+/** Handlers decide on the code of an exception, so it is a short, fixed identifier.  A server can report any text as
+    the code of an error; one that has not the form of a code (see @ref RemoteErrorCodeForm), or is longer than
+    @ref RemoteErrorCodeMaxLength, is put into the description, and the client raises a code of its own.  The same
+    applies to a code that tells that the calling code itself was stopped, such as \c THREAD-CANCELLED.
+
+    @par Example:
+    @code{.py}
+hash<RemoteErrorInfo> error = http_get_remote_error(body.err, body.desc);
+throw error.code ?? "REST-RESPONSE-ERROR", error.desc, body.arg;
+    @endcode
+
+    @param err the code that the server reports
+    @param desc the description that the server reports
+    @param form the form that a code has
+
+    @return the code, if \a err is one, with \a desc as it is; otherwise only a description with both
+
+    @throw ENCODING-CONVERSION-ERROR \a err is no code, and \a desc cannot be converted to its encoding; not raised for
+    two strings of one body, as they have the same encoding
+
+    @since HttpUtil 1.7
+*/
+public hash<RemoteErrorInfo> sub http_get_remote_error(auto err, auto desc,
+        RemoteErrorCodeForm form = RemoteErrorCodeForm::Standard) {
+    string text;
+    if (err.typeCode() == NT_STRING) {
+        if (!err.isEncodingValid()) {
+            text = "<error code not valid in its encoding>";
+        } else {
+            if (err.length() <= RemoteErrorCodeMaxLength
+                && (form == RemoteErrorCodeForm::Service
+                    ? err =~ /\A(?:[A-Za-z][A-Za-z0-9._-]*|0x[0-9A-Fa-f]+)\z/
+                    : (err =~ /\A(?:[A-Z][A-Z0-9_-]*|DBI(?::[A-Z][A-Z0-9_-]*){1,3})\z/
+                        || err =~ /\A(?:[A-Za-z][A-Za-z0-9_.]*)?(?:Error|Exception)\z/))
+                # only a text of one of the forms above can be a hash key in every case (no NUL character)
+                && !CallerEndErrors{err}) {
+                return <RemoteErrorInfo>{"code": err, "desc": desc};
+            }
+            text = err;
+        }
+    } else {
+        text = sprintf("%y", err);
+    }
+    switch (desc.typeCode()) {
+        case NT_NOTHING:
+        case NT_NULL:
+            return <RemoteErrorInfo>{"desc": text};
+        case NT_STRING:
+            return <RemoteErrorInfo>{"desc": desc.empty() ? text : text + ": " + desc};
+    }
+    return <RemoteErrorInfo>{"desc": sprintf("%s: %y", text, desc)};
+}
 
 #! The names of the keys that the readers of an HTTP message set in its hash themselves
 /** A header or trailer field with one of these names is given only under the \c "headers" or \c "trailers" key of
@@ -700,7 +820,7 @@ public *hash<CookieInfo> sub parse_cookie(string cookie_str, string default_doma
 }
 
 #! Formats a CookieInfo into a Set-Cookie header string
-/** @param cookie the cookie to format
+/** @param cookie the cookie to format; \c max_age is written if it is set, otherwise \c expires, in GMT
     @return the Set-Cookie header value string
 
     @throw COOKIE-ERROR if the cookie name is empty
@@ -728,7 +848,8 @@ public string sub format_set_cookie(hash<CookieInfo> cookie) {
     if (exists cookie.max_age) {
         hdr += sprintf("; Max-Age=%d", cookie.max_age);
     } else if (cookie.expires.typeCode() == NT_DATE) {
-        hdr += sprintf("; Expires=%s", cookie.expires.format("Dy, DD Mon YYYY HH:mm:SS GMT"));
+        # the letters of "GMT" cannot be in the mask, as "M" there is the month
+        hdr += sprintf("; Expires=%s GMT", gmtime(cookie.expires).format("Dy, DD Mon YYYY HH:mm:SS"));
     }
 
     return hdr;

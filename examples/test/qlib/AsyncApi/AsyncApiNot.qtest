@@ -1,0 +1,375 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncApi
+%requires json
+
+%include ../RestSchemaValidator/NotSchemaRows.qc
+
+%exec-class AsyncApiNotTest
+
+#! A schema with a "not" whose evaluation always ends with the same error
+class EndedSchema inherits SchemaObject {
+    private {
+        string err;
+    }
+
+    constructor(AsyncApi3Schema api, string err) : SchemaObject("a", {"not": {"type": "string"}}, api) {
+        self.err = err;
+    }
+
+    private int getNotResult(bool request, auto value) {
+        throw err, "ended";
+    }
+}
+
+#! A "not" refuses the values that its schema accepts, and no other ones
+class AsyncApiNotTest inherits QUnit::Test {
+    private {
+        #! Rows for AsyncAPI schemas only
+        const Rows = (
+            ("required in anyOf", {"not": {"anyOf": ({"required": ("a",)},)}}, ({"b": 1},), ({"a": 1},)),
+            ("const of a list", {"not": {"const": (1, 2)}}, ((1,), "a"), ((1, 2),)),
+            ("types of an enumeration", {"not": {"enum": ("a", 5)}}, ("5", "b"), ("a", 5)),
+            # AsyncAPI does not have "prefixItems"
+            ("positions", {"not": {"type": "array", "prefixItems": ({"type": "string"},)}}, (), ((1,), ("a",))),
+            ("reference to a reference", {"not": {"$ref": "#/components/schemas/link"}}, (5,), ("a",)),
+            # the keywords beside a reference are not used
+            ("beside a reference", {"not": {"$ref": "#/components/schemas/text", "maxLength": 2}}, (5,), ("a", "abc")),
+            # a limit: a reference to a place outside of the components is not resolved, so the "not" is ignored and
+            # refuses nothing
+            ("other reference", {"not": {"$ref": "#/definitions/text"}}, (5, "a"), ()),
+        );
+
+        #! Raw text frames: the message, its texts with the results, and headers
+        const FrameRows = (
+            ({"payload": {"type": "object", "not": {"required": ("a",)}}},
+                {"{\"b\": 1}": NotSchemaRows::Valid, "{\"a\": 1}": NotSchemaRows::Invalid}),
+            ({"payload": {"type": "object"} + NotSchemaRows::UndecidedNot}, {"{\"b\": 1}": NotSchemaRows::Undecided}),
+            ({"payload": {"type": "string", "not": {"enum": ("a",)}}},
+                {"b": NotSchemaRows::Valid, "a": NotSchemaRows::Invalid}),
+            ({"payload": NotSchemaRows::UndecidedNot, "contentType": "text/plain"}, {"a": NotSchemaRows::Undecided}),
+            # the headers can refuse a message whose payload is not decided
+            ({"payload": NotSchemaRows::UndecidedNot, "contentType": "text/plain", "headers": {"not": {}}},
+                {"a": NotSchemaRows::Invalid}, {"h": "x"}),
+            # without a type and a content type, the text of a number is a number or a text
+            ({"payload": {"not": {"type": "number"}}}, {"5": NotSchemaRows::Valid, "a": NotSchemaRows::Valid}),
+            ({"payload": {"not": {"enum": (5, "5")}}},
+                {"5": NotSchemaRows::Invalid, "6": NotSchemaRows::Valid, "a": NotSchemaRows::Valid}),
+            # a "not" that refuses every text, and those that allow some texts
+            ({"payload": {"not": {"type": "string", "title": "text"}}},
+                {"5": NotSchemaRows::Valid, "a": NotSchemaRows::Invalid, "\"a\"": NotSchemaRows::Invalid}),
+            ({"payload": {"not": {"type": "string", "minLength": 3}}},
+                {"5": NotSchemaRows::Valid, "ab": NotSchemaRows::Valid, "abc": NotSchemaRows::Invalid}),
+            ({"payload": {"not": {"type": "string", "if": {"const": "a"}, "then": {"maxLength": 0}}}},
+                {"5": NotSchemaRows::Valid, "a": NotSchemaRows::Valid, "b": NotSchemaRows::Invalid}),
+            # the number is not decided, and the text is accepted
+            ({"payload": {"not": {"type": "number", "multipleOf": 2}}}, {"1e31": NotSchemaRows::Valid}),
+            # the number is not decided, and the text is refused
+            ({"payload": {"not": {"multipleOf": 2}}}, {"1e31": NotSchemaRows::Undecided, "4": NotSchemaRows::Invalid,
+                "5": NotSchemaRows::Valid, "a": NotSchemaRows::Invalid}),
+        );
+
+        #! Values that are refused, as AsyncAPI does not have the keyword
+        const OtherVersion = ("dependentRequired: {a: 1} is valid",);
+    }
+
+    constructor() : Test("AsyncApi not", "1.0", \ARGV) {
+        addTestCase("values", \valueTest());
+        addTestCase("not in not", \nestedTest());
+        addTestCase("published document", \publishedTest());
+        addTestCase("values as they are sent and received", \convertedTest());
+        addTestCase("dates without a format", \dateTest());
+        addTestCase("alternatives with not", \alternativeTest());
+        addTestCase("data of an older version", \olderDataTest());
+        addTestCase("messages", \messageTest());
+        addTestCase("raw text frames", \frameTest());
+        addTestCase("arrays of themselves", \listTest());
+        addTestCase("properties without a value", \sentTest());
+        addTestCase("ended checks", \endedTest());
+        set_return_value(main());
+    }
+
+    private static AsyncApi3Schema load(hash<auto> schemas, auto payload = {}) {
+        list<auto> messages = ({"$ref": "#/channels/c/messages/m"},);
+        return AsyncApi3Loader::fromString(make_json({
+            "asyncapi": "3.0.0",
+            "info": {"title": "test", "version": "1"},
+            "channels": {"c": {"address": "c", "messages": {"m": {"payload": payload}}}},
+            "operations": {
+                "in": {"action": "receive", "channel": {"$ref": "#/channels/c"}, "messages": messages},
+                "out": {"action": "send", "channel": {"$ref": "#/channels/c"}, "messages": messages},
+            },
+            "components": {"schemas": schemas},
+        }), True);
+    }
+
+    private static string check(SchemaObject schema, bool send, auto value) {
+        try {
+            schema.check(send, send, "c", "o", "value", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            return NotSchemaRows::getResult(ex);
+        }
+        return NotSchemaRows::Valid;
+    }
+
+    private checkRows(list<auto> rows) {
+        AsyncApi3Schema api = load(NotSchemaRows::Schemas + {"link": {"$ref": "#/components/schemas/text"}} + (map
+            {"r" + $#: $1[1]}, rows));
+        hash<string, SchemaObject> schemas = map {make_json($1[1]): api.components.schemas{"r" + $#}}, rows;
+        # a wrong row does not hide those after it
+        list<string> wrong = ();
+        NotSchemaRows::run(rows, sub (string label, hash<auto> desc, auto value, string expected) {
+            foreach bool send in (True, False) {
+                string result = check(schemas{make_json(desc)}, send, value);
+                if (result != (inlist(label, OtherVersion) ? NotSchemaRows::Invalid : expected)) {
+                    push wrong, sprintf("%s, %s: %s", label, send ? "sent" : "received", result);
+                }
+            }
+        });
+        assertEq((), wrong);
+    }
+
+    private valueTest() {
+        checkRows(NotSchemaRows::Rows);
+        checkRows(Rows);
+    }
+
+    private nestedTest() {
+        checkRows(NotSchemaRows::NestedRows);
+    }
+
+    #! A value is judged as it is received, or as it is sent
+    private convertedTest() {
+        hash<auto> result = NotSchemaRows::runSent(
+            hash<auto> sub (hash<auto> schemas) { return load(schemas).components.schemas; },
+            string sub (object schema, bool send, reference<auto> value) {
+                try {
+                    schema.check(send, send, "c", "o", "value", \value);
+                } catch (hash<ExceptionInfo> ex) {
+                    return NotSchemaRows::getResult(ex);
+                }
+                return NotSchemaRows::Valid;
+            });
+        assertEq((), result.wrong);
+        # the check refuses some values in other places without a "not", too
+        hash<string, int> sent = (map {$1: 11}, keys NotSchemaRows::Places) + {
+            "first in allOf": 6, "same schema in allOf": 11, "member of allOf": 6,
+            "alternative": 6,
+        };
+        assertEq(sent, result.sent, "values that are sent as the row says");
+    }
+
+    #! The document has the schemas that a "not" refers to when it is read
+    private publishedTest() {
+        AsyncApi3Schema api = load(NotSchemaRows::Schemas + {"a": {"not": {"$ref": "#/components/schemas/text"}}});
+        SchemaObject schema = api.components.schemas.a;
+        SandboxManager::freezePublishedObjects(api, ());
+        assertEq(("#/components/schemas/text",), keys api.getNotSchemas());
+        assertEq(NotSchemaRows::Invalid, check(schema, False, "a"));
+    }
+
+    #! A single value for an array is a list with one element, once for each schema
+    private listTest() {
+        hash<auto> ref = map {$1: {"$ref": "#/components/schemas/" + $1}}, ("same", "tree", "full", "node", "nodes");
+        hash<auto> two = {"type": "array", "minItems": 2};
+        hash<string, SchemaObject> schemas = load({
+            "same": {"type": "array", "items": ref.same, "not": two},
+            "tree": {"type": "array", "items": {"oneOf": (ref.tree, {"type": "string"})}, "not": two},
+            "full": {"type": "array", "items": {"oneOf": (ref.full, {"type": "string"})}, "not": {"type": "array"}},
+            "either": {"anyOf": (ref.same, ref.tree), "not": {"type": "integer"}},
+            "node": {"type": "object", "properties": {"nodes": ref.nodes}},
+            # an object is between the two lists
+            "nodes": {"type": "array", "items": ref.node,
+                "not": {"type": "array", "minItems": 1, "items": {"properties": {"nodes": {"type": "object"}}}}},
+        }).components.schemas;
+        list<auto> rows = (
+            ("same", "a", NotSchemaRows::Invalid),
+            ("same", (), NotSchemaRows::Valid),
+            ("same", ((),), NotSchemaRows::Valid),
+            ("same", ((), ()), NotSchemaRows::Invalid),
+            ("tree", "a", NotSchemaRows::Valid),
+            ("tree", {"x": 1}, NotSchemaRows::Invalid),
+            ("full", "a", NotSchemaRows::Invalid),
+            # the refusal by the first schema changes nothing for the second one
+            ("either", "a", NotSchemaRows::Valid),
+            ("either", {"x": 1}, NotSchemaRows::Invalid),
+            ("nodes", {"nodes": {"nodes": ()}}, NotSchemaRows::Valid),
+        );
+        foreach list<auto> row in (rows) {
+            foreach bool send in (True, False) {
+                assertEq(row[2], check(schemas{row[0]}, send, row[1]), sprintf("%y, send: %y", row, send));
+            }
+        }
+    }
+
+    #! A document that an older version of the module serialized can be used
+    private olderDataTest() {
+        AsyncApi3Schema api = NotSchemaRows::restoreOlder(load(NotSchemaRows::OlderSchemas),
+            ("not_source", "not_schemas", "uses_not"));
+        foreach bool send in (True, False) {
+            foreach list<auto> row in (NotSchemaRows::OlderRows) {
+                assertEq(row[2], check(api.components.schemas{row[0]}, send, row[1]),
+                    sprintf("%y, send: %y", row, send));
+            }
+        }
+        # a schema that is made for the restored document has the source of its "not"
+        SchemaObject later = new SchemaObject("later", {"type": "string", "not": {"enum": ("a",)}}, api);
+        assertEq(NotSchemaRows::Invalid, check(later, False, "a"));
+        assertEq(NotSchemaRows::Valid, check(later, False, "b"));
+    }
+
+    #! A date value in a property without a format, sent and received
+    private dateTest() {
+        list<auto> rows = NotSchemaRows::DateRows;
+        hash<string, SchemaObject> schemas = load((map {"r" + $#: $1[1]}, rows)).components.schemas;
+        foreach list<auto> row in (rows) {
+            assertEq(row[4][0], check(schemas{"r" + $#}, True, row[2]), row[0] + ", sent");
+            assertEq(row[4][1], check(schemas{"r" + $#}, False, row[2]), row[0] + ", received");
+        }
+    }
+
+    private alternativeTest() {
+        hash<string, SchemaObject> schemas = load(NotSchemaRows::UndecidedAlternatives
+            + {"a": NotSchemaRows::ExcludedAlternative}).components.schemas;
+        foreach bool send in (True, False) {
+            # both alternatives match
+            assertEq(NotSchemaRows::Invalid, check(schemas.a, send, ("a",)));
+            # the first alternative refuses the value
+            assertEq(NotSchemaRows::Valid, check(schemas.a, send, (1,)));
+            # a "oneOf" needs the result of every alternative, an "anyOf" only one that accepts the text
+            assertEq(NotSchemaRows::Undecided, check(schemas.one, send, "a"));
+            assertEq(NotSchemaRows::Valid, check(schemas.any, send, "a"));
+            # no other alternative accepts the number
+            assertEq(NotSchemaRows::Undecided, check(schemas.one, send, 1));
+            assertEq(NotSchemaRows::Undecided, check(schemas.any, send, 1));
+        }
+    }
+
+    private messageTest() {
+        AsyncApi3Schema api = load(NotSchemaRows::Schemas, {"not": {"$ref": "#/components/schemas/text"}});
+        foreach hash<auto> row in ({"v": 5, "r": NotSchemaRows::Valid}, {"v": "a", "r": NotSchemaRows::Invalid}) {
+            auto value = row.v;
+            hash<auto> headers = {};
+            string received = NotSchemaRows::Valid;
+            string sent = NotSchemaRows::Valid;
+            try {
+                api.validateIncomingMessage("c", \value, {});
+            } catch (hash<ExceptionInfo> ex) {
+                received = NotSchemaRows::getResult(ex);
+            }
+            try {
+                api.validateOutgoingMessage("c", \value, \headers);
+            } catch (hash<ExceptionInfo> ex) {
+                sent = NotSchemaRows::getResult(ex);
+            }
+            assertEq(row.r, received, sprintf("%y received", row.v));
+            assertEq(row.r, sent, sprintf("%y sent", row.v));
+            assertEq(row.v, value, "the message is not changed");
+        }
+    }
+
+    #! A raw text frame is judged for a client and a server, with each perspective of the document
+    private frameTest() {
+        list<string> wrong = ();
+        foreach list<auto> row in (FrameRows) {
+            foreach *string perspective in ((NOTHING, "client", "server")) {
+                foreach string action in ("send", "receive") {
+                    # the messages of the other action are all refused
+                    AsyncApi3Schema api = loadFrames(row[0], perspective, action);
+                    foreach hash<auto> text in (row[1].pairIterator()) {
+                        foreach hash<auto> result in (checkFrame(api, text.key, row[2] ?? {}).pairIterator()) {
+                            bool swapped = perspective == (result.key =~ /^client/ ? "server" : "client");
+                            string checked = (result.key =~ /incoming/) != swapped ? "receive" : "send";
+                            if (result.value != (checked == action ? text.value : NotSchemaRows::Invalid)) {
+                                push wrong, sprintf("%y, %y, perspective %y, %s, %s: %s", row[0], text.key, perspective,
+                                    action, result.key, result.value);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertEq((), wrong);
+    }
+
+    #! Returns a document with a message for an action; the message of the other action is refused
+    private static AsyncApi3Schema loadFrames(hash<auto> message, *string perspective, string action) {
+        hash<auto> operations = map {$1: {"action": $1, "channel": {"$ref": "#/channels/c"},
+            "messages": ({"$ref": "#/channels/c/messages/" + ($1 == action ? "m" : "other")},)}}, ("send", "receive");
+        return AsyncApi3Loader::fromString(make_json({
+            "asyncapi": "3.0.0",
+            "info": {"title": "test", "version": "1"},
+            "channels": {"c": {"address": "c", "messages": {"m": message, "other": {"payload": {"not": {}}}}}},
+            "operations": operations,
+            "components": {"schemas": NotSchemaRows::Schemas},
+        } + (perspective ? {"x-qore-perspective": perspective} : {})), True);
+    }
+
+    #! Returns the results of a text for a client and a server
+    private hash<string, string> checkFrame(AsyncApi3Schema api, string text, hash<auto> headers) {
+        hash<string, code> checks = {
+            "client, incoming": sub (reference<auto> msg) {
+                api.validateClientIncomingMessage("c", \msg, headers, True);
+            },
+            "client, outgoing": sub (reference<auto> msg) {
+                hash<auto> h = headers;
+                api.validateClientOutgoingMessage("c", \msg, \h, True);
+            },
+            "server, incoming": sub (reference<auto> msg) {
+                api.validateServerIncomingMessage("c", \msg, headers, NOTHING, True);
+            },
+            "server, outgoing": sub (reference<auto> msg) {
+                hash<auto> h = headers;
+                api.validateServerOutgoingMessage("c", \msg, \h, NOTHING, True);
+            },
+        };
+        hash<string, string> rv = {};
+        foreach hash<auto> i in (checks.pairIterator()) {
+            auto msg = text;
+            code check = i.value;
+            try {
+                check(\msg);
+                rv{i.key} = NotSchemaRows::Valid;
+            } catch (hash<ExceptionInfo> ex) {
+                rv{i.key} = NotSchemaRows::getResult(ex);
+            }
+            if (msg !== text) {
+                rv{i.key} += ", text changed";
+            }
+        }
+        return rv;
+    }
+
+    #! A property without a value is sent as null
+    private sentTest() {
+        AsyncApi3Schema api = load({}, {"type": "object", "properties": {"a": {"type": "string"}},
+            "not": {"required": ("a",)}});
+        hash<auto> headers = {};
+        auto value = {"a": NOTHING, "b": 1};
+        assertThrows(NotSchemaRows::Invalid, \api.validateOutgoingMessage(), ("c", \value, \headers));
+        assertThrows(NotSchemaRows::Invalid, \api.validateIncomingMessage(), ("c", \value, {}));
+        value = {"b": NOTHING};
+        api.validateOutgoingMessage("c", \value, \headers);
+        assertEq("{\"b\":null}", make_json(value));
+        api.validateIncomingMessage("c", \value, {});
+    }
+
+    #! A check that is ended says nothing about the value
+    private endedTest() {
+        AsyncApi3Schema api = load({});
+        foreach string err in ("STACK-LIMIT-EXCEEDED", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT",
+                "SANDBOX-MEMORY-LIMIT") {
+            SchemaObject schema = new EndedSchema(api, err);
+            foreach bool send in (True, False) {
+                assertEq(err, check(schema, send, "a"));
+                assertEq(NotSchemaRows::Valid, check(new SchemaObject("value", {"not": {"type": "integer"}}, api), send,
+                    "a"));
+            }
+        }
+    }
+}

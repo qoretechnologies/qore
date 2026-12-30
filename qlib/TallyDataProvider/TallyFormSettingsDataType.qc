@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore TallyDataProvider module definition
 
-/** TallyFormSettingsDataType.qc Copyright 2026 Qore Technologies, s.r.o.
+/* TallyFormSettingsDataType.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -199,6 +199,7 @@ public class TallyFormSettingsDataType inherits HashDataType {
                 "short_desc": "Form access password",
                 "desc": "Optional password required to access the form",
                 "type": AbstractDataProviderTypeMap."*string",
+                "sensitive": True,
             },
             "submissionsDataRetentionDuration": {
                 "display_name": "Data retention duration",

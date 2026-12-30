@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file SensitiveOptionAudit.qc the audit of the options that hold credentials and are not declared sensitive
 
-/** SensitiveOptionAudit.qc Copyright 2026 Qore Technologies, s.r.o.
+/* SensitiveOptionAudit.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -212,6 +212,18 @@ public class SensitiveOptionAudit {
             "number": True,
             "softint": True,
             "timeout": True,
+        };
+
+        #! The names of the types of plain values by their type codes
+        const PlainTypeNames = {
+            NT_BOOLEAN: "bool",
+            NT_DATE: "date",
+            NT_FLOAT: "float",
+            NT_HASH: "hash",
+            NT_INT: "int",
+            NT_LIST: "list",
+            NT_NUMBER: "number",
+            NT_STRING: "string",
         };
 
         #! Words that, joined, make a name hold a credential whatever its last word
@@ -466,8 +478,13 @@ public class SensitiveOptionAudit {
             string name;
             if (t.typeCode() == NT_STRING) {
                 name = t;
+            } else if (t instanceof QoreUnionDataType) {
+                rv += SensitiveOptionAudit::getTypeNames(cast<QoreUnionDataType>(t).getUnionTypes());
+                continue;
             } else if (t instanceof AbstractDataProviderType) {
-                name = cast<AbstractDataProviderType>(t).getName();
+                AbstractDataProviderType dtype = cast<AbstractDataProviderType>(t);
+                # a type of plain values can have any name, such as the one of the schema that describes it
+                name = PlainTypeNames{dtype.getBaseTypeCode()} ?? dtype.getName();
             } else {
                 continue;
             }

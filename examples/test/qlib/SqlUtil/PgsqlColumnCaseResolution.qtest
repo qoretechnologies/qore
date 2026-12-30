@@ -1,0 +1,510 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires PgsqlSqlUtil
+%requires MysqlSqlUtil
+%requires MssqlSqlUtilBase
+%requires Sqlite3SqlUtil
+%requires DbDataProvider
+%requires ./PgsqlTestIsolation.qm
+%requires ./TestRunIsolation.qm
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class PgsqlColumnCaseResolutionTest
+
+public class PgsqlColumnCaseResolutionTest inherits QUnit::Test {
+    private {
+        *Datasource ds;
+        bool m_live = False;
+    }
+
+    constructor() : Test("PgsqlColumnCaseResolutionTest", "1.0") {
+        addTestCase("Lowercase table SQL text unchanged & folded uppercase input works", \lowercaseUnchangedTest());
+        addTestCase("Mixed-case Fee and fee in one statement (DML, upsert, join, orderby, columnar)", \mixedFeeAndLowerFeeTest());
+        addTestCase("Single mixed-case column createdAt and DbDataProvider end-to-end", \createdAtAndDataProviderTest());
+        addTestCase("Aliases (cop_as Total -> total) and subqueries", \aliasesAndSubqueriesTest());
+        addTestCase("Rollback, refused rename, modify, drop, and table copy", \rollbackRenameDropCopyTest());
+        addTestCase("Quoted, unknown, and adversarial column names (quote, semicolon, NUL)", \adversarialNamesTest());
+        addTestCase("Foreign keys, indexes, PK, unique constraints, and column comments", \ddlAndForeignKeysTest());
+        addTestCase("getRecordType() preserves PostgreSQL catalog case", \recordTypeTest());
+        addTestCase("MySQL, MSSQL, SQLite getColumnSqlName() unchanged", \otherDriversUnchangedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoPgsql
+        *string connstr = ENV.QORE_DB_CONNSTR_PGSQL ?? ENV.QORE_DB_CONNSTR;
+        if (!connstr || connstr !~ /^pgsql:/) {
+            return;
+        }
+        PgsqlRunSchema::setup(connstr, "PgsqlColumnCaseResolution");
+        m_live = True;
+        ds = new Datasource(connstr);
+        ds.open();
+        ds.execRaw("set search_path to " + PgsqlRunSchema::getName());
+        ds.commit();
+%endif
+    }
+
+    globalTearDown() {
+        if (ds) {
+            try { ds.rollback(); } catch () {}
+            ds.close();
+        }
+        if (m_live) {
+            PgsqlRunSchema::teardown();
+        }
+    }
+
+    private requirePg() {
+        if (!ds) {
+            testSkip("no PostgreSQL datasource configured (QORE_DB_CONNSTR_PGSQL)");
+        }
+    }
+
+    private execDdl(string sql) {
+        on_success ds.commit();
+        on_error ds.rollback();
+        ds.execRaw(sql);
+    }
+
+    lowercaseUnchangedTest() {
+        requirePg();
+        execDdl("create table plain_lc (id int primary key, fee numeric(8,2), note text)");
+        on_exit execDdl("drop table if exists plain_lc");
+
+        Database db(ds);
+        AbstractTable t = db.getTable("plain_lc");
+        t.describe();
+
+        # Exact SQL text for all-lowercase table must remain unquoted byte-for-byte
+        assertEq("id", t.getColumnSqlName("id"));
+        assertEq("fee", t.getColumnSqlName("fee"));
+        assertEq("FEE", t.getColumnSqlName("FEE"));
+        assertEq("note", t.getColumnSqlName("note"));
+
+        list<auto> args;
+        string sel_sql = t.getSelectSql({"columns": ("id", "fee", "note"), "where": {"id": 1}, "orderby": ("fee",)}, \args);
+        assertEq(sprintf("select id, fee, note from %s where id = %%v order by fee", t.getSqlName()), sel_sql);
+        hash<SqlCommandInfo> upd_cmd = t.getUpdateSql({"fee": 3.5n}, {"id": 1});
+        assertEq(sprintf("update %s set fee = %%v where id = %%v", t.getSqlName()), upd_cmd.sql);
+
+        # Uppercase input for lowercase column ("FEE" for fee) goes on working in PostgreSQL
+        {
+            on_exit ds.rollback();
+            cast<PgsqlTable>(t).copyInsert({"id": (1,), "FEE": (2.5n,), "note": ("a",)});
+            list<hash<auto>> rows = t.selectRows({"where": {"fee": 2.5n}, "columns": ("id", "fee")});
+            assertEq(1, rows.size());
+            assertEq(2.5n, rows[0].fee);
+        }
+    }
+
+    mixedFeeAndLowerFeeTest() {
+        requirePg();
+        execDdl("create table mixed_cols (id int primary key, \"Fee\" numeric(8,2), fee numeric(8,2))");
+        execDdl("create table mixed_other (id int primary key, ref_id int, \"Fee\" numeric(8,2), fee numeric(8,2))");
+        on_exit {
+            execDdl("drop table if exists mixed_other");
+            execDdl("drop table if exists mixed_cols");
+        }
+
+        Database db(ds);
+        AbstractTable m = db.getTable("mixed_cols");
+        AbstractTable o = db.getTable("mixed_other");
+        m.describe();
+        o.describe();
+
+        assertEq("\"Fee\"", m.getColumnSqlName("Fee"));
+        assertEq("fee", m.getColumnSqlName("fee"));
+        assertEq("FEE", m.getColumnSqlName("FEE"));
+
+        # 1. Insert, select, where, columns, update, returning with BOTH "Fee" and "fee" in one statement
+        {
+            on_exit ds.rollback();
+            m.insert({"id": 1, "Fee": 2.50n, "fee": 9.25n});
+            list<hash<auto>> rows = m.selectRows({
+                "columns": ("id", "Fee", "fee"),
+                "where": {"Fee": 2.50n, "fee": 9.25n},
+                "orderby": ("Fee", "fee"),
+            });
+            assertEq(1, rows.size());
+            assertEq(2.50n, rows[0]."Fee");
+            assertEq(9.25n, rows[0].fee);
+
+            # Update both columns in one statement
+            int n = m.update({"Fee": 3.75n, "fee": 8.25n}, {"Fee": 2.50n, "fee": 9.25n});
+            assertEq(1, n);
+            rows = m.selectRows({"where": {"id": 1}});
+            assertEq(3.75n, rows[0]."Fee");
+            assertEq(8.25n, rows[0].fee);
+
+            # Returning both columns
+            hash<auto> ret = m.insert({"id": 2, "Fee": 1.10n, "fee": 2.20n}, {"returning": ("id", "Fee", "fee")});
+            assertEq(1.10n, ret."Fee");
+            assertEq(2.20n, ret.fee);
+
+            # Upsert (EXCLUDED) with both columns in one statement
+            m.upsert({"id": 1, "Fee": 4.40n, "fee": 5.50n});
+            hash<auto> urow = m.selectRow({"where": {"id": 1}});
+            assertEq(4.40n, urow."Fee");
+            assertEq(5.50n, urow.fee);
+
+            # Join of two mixed-case tables with dotted aliases ("o.Fee", "o.fee")
+            o.insert({"id": 10, "ref_id": 1, "Fee": 11.25n, "fee": 22.75n});
+            list<hash<auto>> jrows = m.selectRows({
+                "columns": ("id", "Fee", "fee", cop_as("o.Fee", "o_upper_fee"), cop_as("o.fee", "o_lower_fee")),
+                "join": join_inner(o, "o", {"id": "ref_id"}),
+                "where": {"Fee": 4.40n, "o.Fee": 11.25n, "o.fee": 22.75n},
+                "orderby": ("Fee", "o.Fee"),
+                "desc": True,
+            });
+            assertEq(1, jrows.size());
+            assertEq(4.40n, jrows[0]."Fee");
+            assertEq(5.50n, jrows[0].fee);
+            assertEq(11.25n, jrows[0].o_upper_fee);
+            assertEq(22.75n, jrows[0].o_lower_fee);
+        }
+
+        # 2. Columnar / bulk insert (copyInsert) on a FRESH table before describe()
+        {
+            on_exit ds.rollback();
+            AbstractTable m_fresh = db.getTable("mixed_cols");
+            m_fresh.bulkInsert({
+                "id": (101, 102),
+                "Fee": (10.50n, 20.50n),
+                "fee": (1.25n, 2.25n),
+            });
+            hash<auto> col_res = m_fresh.select({
+                "columns": ("id", "Fee", "fee"),
+                "orderby": ("id",),
+            });
+            assertEq((101, 102), col_res.id);
+            assertEq((10.50n, 20.50n), col_res."Fee");
+            assertEq((1.25n, 2.25n), col_res.fee);
+
+            # Bulk upsert closure with both columns
+            code bulk_up = m_fresh.getBulkUpsertClosure({"id": (101,), "Fee": (0n,), "fee": (0n,)});
+            bulk_up({"id": (101, 103), "Fee": (99.25n, 30.75n), "fee": (88.50n, 3.25n)});
+            list<hash<auto>> after_up = m_fresh.selectRows({"orderby": ("id",)});
+            assertEq(3, after_up.size());
+            assertEq(99.25n, after_up[0]."Fee");
+            assertEq(88.50n, after_up[0].fee);
+            assertEq(30.75n, after_up[2]."Fee");
+            assertEq(3.25n, after_up[2].fee);
+        }
+    }
+
+    createdAtAndDataProviderTest() {
+        requirePg();
+        execDdl("create table only_camel (id int primary key, \"createdAt\" text)");
+        on_exit execDdl("drop table if exists only_camel");
+
+        Database db(ds);
+        AbstractTable t = db.getTable("only_camel");
+        {
+            on_exit ds.rollback();
+            t.insert({"id": 1, "createdAt": "2026-12-29"});
+            hash<auto> r = t.selectRow({"where": {"createdAt": "2026-12-29"}});
+            assertEq("2026-12-29", r."createdAt");
+            t.update({"createdAt": "2026-12-30"}, {"id": 1});
+            assertEq("2026-12-30", t.selectRow({"where": {"id": 1}})."createdAt");
+            assertEq(1, t.del({"createdAt": "2026-12-30"}));
+        }
+
+        # DbDataProvider end-to-end
+        {
+            on_exit ds.rollback();
+            DbDataProvider dp(ds);
+            AbstractDataProvider tp = dp.getChildProviderEx("tables").getChildProviderEx("only_camel");
+            tp.createRecord({"id": 7, "createdAt": "dp-ok"});
+            list<hash<auto>> recs = map $1, tp.searchRecords({"createdAt": "dp-ok"});
+            assertEq(1, recs.size());
+            assertEq("dp-ok", recs[0]."createdAt");
+            assertEq(1, tp.updateRecords({"createdAt": "dp-upd"}, {"id": 7}));
+            recs = map $1, tp.searchRecords({"id": 7});
+            assertEq("dp-upd", recs[0]."createdAt");
+        }
+    }
+
+    aliasesAndSubqueriesTest() {
+        requirePg();
+        execDdl("create table alias_tbl (id int primary key, \"Fee\" numeric(8,2), fee numeric(8,2))");
+        on_exit execDdl("drop table if exists alias_tbl");
+
+        Database db(ds);
+        AbstractTable t = db.getTable("alias_tbl");
+        {
+            on_exit ds.rollback();
+            t.insert({"id": 1, "Fee": 7.50n, "fee": 1.25n});
+
+            # cop_as("Fee", "Total") must keep unquoted alias Total -> PG folds result key to "total"
+            hash<auto> r1 = t.selectRow({"columns": (cop_as("Fee", "Total"),)});
+            assertTrue(r1.hasKey("total"), "unquoted alias Total folds to key total as before");
+            assertFalse(r1.hasKey("Total"));
+            assertEq(7.50n, r1.total);
+
+            # Program-quoted alias "\"Total\"" stays exact case "Total"
+            hash<auto> r2 = t.selectRow({"columns": (cop_as("Fee", "\"Total\""),)});
+            assertTrue(r2.hasKey("Total"));
+            assertEq(7.50n, r2."Total");
+
+            # Superquery selecting a mixed-case column from inner query
+            hash<auto> r3 = t.selectRow({
+                "columns": ("id", "Fee"),
+                "superquery": {
+                    "columns": ("id", "Fee"),
+                    "where": {"Fee": 7.50n},
+                },
+            });
+            assertEq(7.50n, r3."Fee");
+
+            # Superquery where inner query aliases a column with "Fee" (unquoted alias -> PG folds to fee)
+            hash<auto> r4 = t.selectRow({
+                "columns": (cop_as("id", "Fee"),),
+                "superquery": {
+                    "columns": ("Fee",),
+                    "where": {"Fee": 1},
+                },
+            });
+            assertEq(1, r4.fee);
+        }
+    }
+
+    rollbackRenameDropCopyTest() {
+        requirePg();
+        execDdl("create table mut_tbl (id int primary key, \"Fee\" numeric(8,2), other int)");
+        on_exit execDdl("drop table if exists mut_tbl");
+
+        Database db(ds);
+        AbstractTable t = db.getTable("mut_tbl");
+        t.describe();
+        assertEq("\"Fee\"", t.getColumnSqlName("Fee"));
+
+        # 1. Refused rename leaves map intact
+        assertThrows("DBI:PGSQL:ERROR", sub () {
+            t.renameColumn("Fee", "other");
+        });
+        assertEq("\"Fee\"", t.getColumnSqlName("Fee"));
+
+        # 2. Rolled-back rename does not leave stale map
+        {
+            string rsql = t.getRenameColumnSql("Fee", "fee_renamed", {"sql_callback_executed": True});
+            ds.execRaw(rsql);
+            assertEq("fee_renamed", t.getColumnSqlName("fee_renamed"));
+            t.rollback();
+            # After rollback, table re-describes from catalog -> "Fee" is back and quoted
+            t.describe();
+            assertEq("\"Fee\"", t.getColumnSqlName("Fee"));
+        }
+
+        # 3. Rolled-back addColumn does not leave stale column/map
+        {
+            list<auto> asql = t.getAddColumnSql("extraCol", {"qore_type": Type::Int}, True,
+                {"sql_callback_executed": True});
+            map ds.execRaw($1), asql;
+            t.rollback();
+            t.describe();
+            assertFalse(t.describe().hasKey("extraCol"));
+            assertEq("\"Fee\"", t.getColumnSqlName("Fee"));
+        }
+
+        # 4. modifyColumn on mixed-case column preserves quoting
+        t.modifyColumn("Fee", {"qore_type": Type::Number, "size": 10, "scale": 2}, True);
+        assertEq("\"Fee\"", t.getColumnSqlName("Fee"));
+
+        # 5. Table copy has an independent map
+        AbstractTable tcopy = t.copy();
+        assertEq("\"Fee\"", tcopy.getColumnSqlName("Fee"));
+        t.renameColumn("Fee", "fee_final");
+        assertEq("fee_final", t.getColumnSqlName("fee_final"));
+        assertEq("\"Fee\"", tcopy.getColumnSqlName("Fee"));
+
+        # 6. Drop + recreate with different case clears stale map
+        t.dropCommit();
+        execDdl("create table mut_tbl (id int primary key, fee numeric(8,2))");
+        t.describe();
+        assertEq("fee", t.getColumnSqlName("fee"));
+        assertEq("Fee", t.getColumnSqlName("Fee"));
+    }
+
+    adversarialNamesTest() {
+        requirePg();
+        execDdl("create table adv_tbl (id int primary key, \"Fee\" int, fee int)");
+        on_exit execDdl("drop table if exists adv_tbl");
+
+        Database db(ds);
+        AbstractTable t = db.getTable("adv_tbl");
+        t.describe();
+
+        # Already-quoted exact column name is returned as given
+        assertEq("\"Fee\"", t.getColumnSqlName("\"Fee\""));
+        assertEq("\"fee\"", t.getColumnSqlName("\"fee\""));
+
+        # Already-quoted name NOT in description goes through pgsql_get_sql_identifier() guard
+        assertEq("\"\"\"NotACol\"\"\"", t.getColumnSqlName("\"NotACol\""));
+
+        # Embedded double quote and semicolon go through identifier guard
+        assertEq("\"a\"\"b\"", t.getColumnSqlName("a\"b"));
+        assertEq("\"\"\"Fee\"\"; drop table x\"", t.getColumnSqlName("\"Fee\"; drop table x"));
+
+        # NUL byte in name is rejected by identifier guard
+        assertThrows("IDENTIFIER-ERROR", sub () {
+            t.getColumnSqlName("\"Fee\0\"");
+        });
+        assertThrows("IDENTIFIER-ERROR", sub () {
+            t.getColumnSqlName("Fee\0bad");
+        });
+
+        # Trailing newline in catalog column name must be quoted (\z, not $; qore#10444)
+        execDdl("create table adv_nl_tbl (id int primary key, fee int, \"fee\n\" int)");
+        on_exit execDdl("drop table if exists adv_nl_tbl");
+        AbstractTable tnl = db.getTable("adv_nl_tbl");
+        tnl.describe();
+        assertEq("fee", tnl.getColumnSqlName("fee"));
+        assertEq("\"fee\n\"", tnl.getColumnSqlName("fee\n"));
+        {
+            on_exit ds.rollback();
+            tnl.insert({"id": 2, "fee\n": 2});
+            hash<auto> r = tnl.selectRow({"where": {"id": 2}});
+            assertEq(NULL, r.fee);
+            assertEq(2, r."fee\n");
+
+            tnl.insert({"id": 3, "fee": 10, "fee\n": 20});
+            hash<auto> r2 = tnl.selectRow({"where": {"id": 3}});
+            assertEq(10, r2.fee);
+            assertEq(20, r2."fee\n");
+        }
+    }
+
+    ddlAndForeignKeysTest() {
+        requirePg();
+        execDdl("create table fk_parent (\"ParentId\" int primary key, \"Fee\" int)");
+        execDdl("create table fk_child (id int primary key, \"ChildRef\" int references fk_parent(\"ParentId\"), fee int)");
+        execDdl("create index idx_child_ref on fk_child (\"ChildRef\")");
+        execDdl("comment on column fk_parent.\"Fee\" is 'parent fee'");
+        on_exit {
+            execDdl("drop table if exists fk_child");
+            execDdl("drop table if exists fk_parent");
+        }
+
+        Database db(ds);
+        AbstractTable parent = db.getTable("fk_parent");
+        AbstractTable child = db.getTable("fk_child");
+        parent.describe();
+        child.describe();
+
+        # Primary key DDL quotes "ParentId"
+        AbstractPrimaryKey pk = parent.getPrimaryKey();
+        assertRegex("\"ParentId\"", pk.getCreateSql(parent.getSqlName()));
+
+        # Foreign key DDL uses child's map for local column and parent's description for target column
+        ForeignConstraints fks = child.getForeignConstraints();
+        assertEq(1, fks.size());
+        AbstractForeignConstraint fk = fks{fks.keys()[0]};
+        string fk_sql = fk.getCreateSql(child.getSqlName());
+        assertRegex("\\(\"ChildRef\"\\).*references .*\\(\"ParentId\"\\)", fk_sql);
+
+        # Index DDL quotes "ChildRef"
+        Indexes idxs = child.getIndexes();
+        assertTrue(idxs.hasKey("idx_child_ref"));
+        assertRegex("\\(\"ChildRef\"\\)", idxs.idx_child_ref.getCreateSql(child.getSqlName()));
+
+        # Column comment DDL quotes "Fee"
+        list<auto> misc_sql = parent.getCreateMiscSql();
+        assertTrue(misc_sql.size() > 0);
+        bool found_comment = False;
+        foreach string s in (misc_sql) {
+            if (s =~ /comment on column .*\."Fee" is/) {
+                found_comment = True;
+            }
+        }
+        assertTrue(found_comment, "column comment DDL quotes mixed-case column \"Fee\"");
+    }
+
+    recordTypeTest() {
+        requirePg();
+        execDdl("create table rt_mixed (id int primary key, \"Fee\" numeric(8,2), fee numeric(8,2))");
+        execDdl("create table rt_lower (id int primary key, fee numeric(8,2))");
+        on_exit {
+            execDdl("drop table if exists rt_mixed");
+            execDdl("drop table if exists rt_lower");
+        }
+
+        Database db(ds);
+        AbstractTable tm = db.getTable("rt_mixed");
+        *hash<string, AbstractDataField> rtm = tm.getRecordType();
+        assertEq(("id", "Fee", "fee"), keys rtm);
+
+        AbstractTable tl = db.getTable("rt_lower");
+        *hash<string, AbstractDataField> rtl = tl.getRecordType();
+        assertEq(("id", "fee"), keys rtl);
+    }
+
+    otherDriversUnchangedTest() {
+        # Verify MySQL, MSSQL, and SQLite getColumnSqlName() behavior is unchanged
+        StubDatasource my_ds("mysql");
+        MysqlTable my_t(my_ds, "t");
+        assertEq("Fee", my_t.getColumnSqlName("Fee"));
+
+        StubDatasource ms_ds("freetds");
+        MssqlTable ms_t(ms_ds, "dbo.t");
+        assertEq("Fee", ms_t.getColumnSqlName("Fee"));
+
+        StubDatasource sq_ds("sqlite3");
+        Sqlite3Table sq_t(sq_ds, "t");
+        assertEq("Fee", sq_t.getColumnSqlName("Fee"));
+    }
+}
+
+class StubDatasource inherits AbstractDatasource {
+    private {
+        string drv;
+    }
+
+    constructor(string drv) {
+        self.drv = drv;
+    }
+
+    string getDriverName() { return drv; }
+    *string getUserName() { return "u"; }
+    *string getPassword() { return NOTHING; }
+    *string getDBName() { return "db"; }
+    *string getDBEncoding() { return "UTF8"; }
+    *string getOSEncoding() { return "UTF8"; }
+    *string getHostName() { return "127.0.0.1"; }
+    *int getPort() { return 0; }
+    auto getClientVersion() { return "1.0"; }
+    auto getServerVersion() { return "1.0"; }
+    hash<auto> getConfigHash() { return {}; }
+    string getConfigString() { return drv + ":u@db"; }
+    auto select(string sql, ...) { return NOTHING; }
+    auto selectRows(string sql, ...) { return NOTHING; }
+    *hash<auto> selectRow(string sql, ...) { return {"schema": "dbo"}; }
+    auto vselect(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return NOTHING; }
+    *hash<auto> vselectRow(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto selectTyped(string sql, ...) { return NOTHING; }
+    auto selectRowsTyped(string sql, ...) { return NOTHING; }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto exec(string sql, ...) { return NOTHING; }
+    auto vexec(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto execRaw(string sql) { return NOTHING; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    AbstractSQLStatement getSQLStatement() { throw "UNIMPLEMENTED"; }
+}

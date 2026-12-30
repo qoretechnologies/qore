@@ -1,0 +1,192 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) WebSocket connections
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The http3_mode option of WebSocketClient decides if HTTP/3 is used (qore#10418)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketClientHttp3ModeTest
+
+#! Hang guard for blocking waits
+const HangGuard = 60s;
+
+#! How often a UDP port is looked for that has the number of a free TCP port
+const MaxPortAttempts = 50;
+
+#! The values of http3_mode that disable HTTP/3
+const DisabledValues = ("disabled", "Disabled", "0", 0);
+
+class EchoHandler inherits WebSocketHandler {
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+}
+
+class EchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    gotMessage(data msg) {
+        send("echo: " + msg);
+    }
+}
+
+public class WebSocketClientHttp3ModeTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        #! Offers HTTP/1.1, HTTP/2 and HTTP/3
+        int all_port;
+        #! Offers HTTP/1.1 and HTTP/2
+        int h2_port;
+        #! Offers HTTP/1.1
+        int h1_port;
+        #! Has the UDP port with the number of h2_port, so each HTTP/3 attempt sends it a datagram
+        Socket udp;
+    }
+
+    constructor() : Test("WebSocketClientHttp3Mode", "1.0") {
+        addTestCase("a disabled HTTP/3 is not tried", \disabledTest());
+        addTestCase("a disabled HTTP/3 leaves the choice between HTTP/2 and HTTP/1.1", \versionTest());
+        addTestCase("an automatic HTTP/3 is tried", \autoTest());
+        addTestCase("a required HTTP/3 is used", \requiredTest());
+        addTestCase("a disabled HTTP/3 cannot be the version", \contradictionTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("echo", new EchoHandler());
+        all_port = addListener("auto", 0, True);
+        h1_port = addListener("1.1", 0, False);
+        for (int i = 1; ; ++i) {
+            udp = new Socket();
+            udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+            h2_port = udp.getSocketInfo().port;
+            try {
+                addListener("auto", h2_port, False);
+                break;
+            } catch (hash<ExceptionInfo> ex) {
+                # another process has the TCP port
+                if (i == MaxPortAttempts) {
+                    rethrow;
+                }
+            }
+        }
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        delete server;
+        udp.close();
+    }
+
+    disabledTest() {
+        foreach auto mode in (DisabledValues) {
+            WebSocketClient client = checkEcho(h2_port, {"http3_mode": mode});
+            assertTrue(client.isHttp2(), sprintf("%y: HTTP/2", mode));
+            client.reconnect();
+            client.disconnect();
+            assertFalse(udp.isDataAvailable(0), sprintf("%y: no datagram was sent", mode));
+        }
+        # with a server that offers it
+        foreach auto mode in (DisabledValues) {
+            WebSocketClient client = checkEcho(all_port, {"http3_mode": mode});
+            assertFalse(client.isHttp3(), sprintf("%y: not HTTP/3", mode));
+            client.disconnect();
+        }
+    }
+
+    versionTest() {
+        foreach hash<auto> i in ((
+            {"port": h1_port, "http2": False},
+            {"port": all_port, "http2": True},
+            {"port": all_port, "http_version": "2.0", "http2": True},
+            {"port": all_port, "http_version": "1.1", "http2": False},
+        )) {
+            WebSocketClient client = checkEcho(i.port, {"http3_mode": "disabled"}
+                + (i.http_version ? {"http_version": i.http_version} : {}));
+            assertEq(i.http2, client.isHttp2(), sprintf("%y: HTTP/2", i));
+            assertFalse(client.isHttp3(), sprintf("%y: HTTP/3", i));
+            client.disconnect();
+        }
+    }
+
+    autoTest() {
+        foreach auto mode in ((NOTHING, "auto", "1", 1)) {
+            WebSocketClient client = checkEcho(h2_port, exists mode ? {"http3_mode": mode} : {});
+            assertTrue(udp.isDataAvailable(HangGuard), sprintf("%y: HTTP/3 was tried", mode));
+            client.disconnect();
+            while (udp.isDataAvailable(0)) {
+                udp.recv();
+            }
+            client = checkEcho(all_port, exists mode ? {"http3_mode": mode} : {});
+            assertTrue(client.isHttp2() || client.isHttp3(), sprintf("%y: the server offers all versions", mode));
+            client.disconnect();
+        }
+    }
+
+    requiredTest() {
+        foreach auto mode in (("required", "2", 2)) {
+            WebSocketClient client = checkEcho(all_port, {"http3_mode": mode});
+            assertTrue(client.isHttp3(), sprintf("%y", mode));
+            client.disconnect();
+        }
+    }
+
+    contradictionTest() {
+        foreach auto mode in (DisabledValues) {
+            assertThrows("WEBSOCKET-ERROR", "exclude each other", sub () {
+                getClient(new Queue(), all_port, {"http3_mode": mode, "http_version": "3.0"});
+            }, NOTHING, sprintf("%y", mode));
+        }
+        # the other values go with it
+        foreach auto mode in (("auto", "required")) {
+            WebSocketClient client = checkEcho(all_port, {"http3_mode": mode, "http_version": "3.0"});
+            assertTrue(client.isHttp3(), mode);
+            client.disconnect();
+        }
+    }
+
+    private int addListener(string http_version, int port, bool enable_h3) {
+        return server.addListener(<HttpListenerOptionInfo>{
+            "service": port,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": http_version,
+            "enable_h3": enable_h3,
+        }).port;
+    }
+
+    private static WebSocketClient getClient(Queue messages, int port, hash<auto> opts) {
+        return new WebSocketClient(sub (*data msg) { if (msg) { messages.push(msg); } }, {
+            "url": sprintf("wss://127.0.0.1:%d", port),
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        } + opts);
+    }
+
+    #! Returns a connected client after a message and its answer
+    private WebSocketClient checkEcho(int port, hash<auto> opts) {
+        Queue messages();
+        WebSocketClient client = getClient(messages, port, opts);
+        client.connect();
+        client.send("hello");
+        assertEq("echo: hello", messages.get(HangGuard), sprintf("%y", opts));
+        return client;
+    }
+}

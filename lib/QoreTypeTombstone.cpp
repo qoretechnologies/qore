@@ -58,6 +58,7 @@
 #include "qore/intern/QoreForkHandlers.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cinttypes>
 #include <cstdint>
 #include <map>
@@ -75,9 +76,12 @@ struct QoreTombstoneRegistry {
     std::map<std::string, QoreEnumDecl*> enums;
     //! the tombstone declarations: classes, hashdecls (including concrete declarations of generic tombstones) and enums
     std::set<const void*> tombs;
-    //! the fingerprints of declarations that refer back to nothing outside them, interned: a fingerprint names one by
-    //! its ID, so that its length does not grow with the paths by which it reaches a declaration
+    //! the fingerprints of groups of declarations that refer to each other, interned: a fingerprint names a declaration
+    //! by the ID of its group and its place in it, so that its length does not grow with the paths by which it reaches
+    //! a declaration
     std::map<std::string, size_t> fp_ids;
+    //! the number of times that a declaration was written to a fingerprint
+    size_t fp_written = 0;
     //! true once library cleanup has freed the tombstones
     bool freed = false;
     //! making a tombstone takes leaf locks only; a child of fork() gets the lock free (qore#7549)
@@ -96,10 +100,9 @@ static QoreTombstoneRegistry& tombstone_registry() {
 
 //! the deepest nesting of declarations and types followed when a tombstone is made; deeper ones are not tombstoned
 /** A declaration whose tombstone cannot be made is kept until library cleanup (QoreTypeOwner::type_owner_unfreeable),
-    as before issue #6419.  A fingerprint that fails stops at once: the declarations on its path are not memoized, so
-    a walk that went on would follow every path of a hierarchy that reaches a class by many paths (a chain of
-    diamonds).  It is lower than the depth of the walks that find what a type names (QORE_TYPE_WALK_MAX_DEPTH in
-    QoreTypeInfo.cpp) on purpose: those decide which declarations are kept, and this one only what is kept longer
+    as before issue #6419.  A fingerprint that fails stops at once.  It is lower than the depth of the walks that find
+    what a type names (QORE_TYPE_WALK_MAX_DEPTH in QoreTypeInfo.cpp) on purpose: those decide which declarations are
+    kept, and this one only what is kept longer
 */
 constexpr int QORE_TOMBSTONE_MAX_DEPTH = 64;
 
@@ -191,10 +194,8 @@ public:
             failed = true;
             return;
         }
-        stack.push_back(p);
         size_t memo_start = fp.size();
-        size_t outer_min_ref = min_ref;
-        min_ref = SIZE_MAX;
+        size_t outer_min_ref = fpEnter({p, p, nullptr});
         fp += "C{";
         fp_str(fp, p->path);
         fp_str(fp, p->name);
@@ -250,8 +251,7 @@ public:
             }
         }
         fp += '}';
-        memoLeave(fp, p, memo_start, outer_min_ref);
-        stack.pop_back();
+        fpLeave(fp, p, memo_start, outer_min_ref);
     }
 
     DLLLOCAL void fpHashDeclRef(std::string& fp, const typed_hash_decl_private* p, int depth) {
@@ -270,10 +270,8 @@ public:
             failed = true;
             return;
         }
-        stack.push_back(p);
         size_t memo_start = fp.size();
-        size_t outer_min_ref = min_ref;
-        min_ref = SIZE_MAX;
+        size_t outer_min_ref = fpEnter({p, nullptr, p});
         if (p->parameterized_base) {
             fp += "HP{";
             fpHashDeclRef(fp, typed_hash_decl_private::get(*p->parameterized_base), depth + 1);
@@ -283,8 +281,7 @@ public:
                 fpType(fp, arg, u, depth + 1);
             }
             fp += '}';
-            memoLeave(fp, p, memo_start, outer_min_ref);
-            stack.pop_back();
+            fpLeave(fp, p, memo_start, outer_min_ref);
             return;
         }
         fp += "H{";
@@ -314,8 +311,7 @@ public:
             fp += ')';
         }
         fp += '}';
-        memoLeave(fp, p, memo_start, outer_min_ref);
-        stack.pop_back();
+        fpLeave(fp, p, memo_start, outer_min_ref);
     }
 
     DLLLOCAL void fpEnumRef(std::string& fp, const qore_enum_decl_private* p) {
@@ -378,27 +374,65 @@ private:
         cached.push_back(&o);
     }
 
-    //! the declarations whose fingerprints are being made, for references back to them
-    std::vector<const void*> stack;
-    //! the lowest position on the stack that the fingerprint being made refers back to
-    size_t min_ref = SIZE_MAX;
-    //! the fingerprints of declarations that refer back to nothing outside them, so that they can be reused at any
-    //! depth (a hierarchy that reaches a declaration by many paths is fingerprinted once)
-    std::map<const void*, std::string> memo;
+    // A fingerprint is made in a walk that writes each declaration once, where it is first reached, and then names it.
+    // Declarations that refer to each other are a group, which is closed when the walk leaves the first one of the
+    // group that it reached: nothing in the group refers to a declaration that was reached before and is not closed
+    // (the strongly connected components of the declarations, as Tarjan's algorithm finds them).  A group is then
+    // written again from the first one of its declarations by name, so that its text does not depend on the one by
+    // which it was reached; a declaration is written at most twice
 
-    //! Appends a reference back to a declaration on the stack, or its fingerprint if it is known; returns true if one
-    //! was appended
-    /** A reference back is the distance from the top of the stack, so that the fingerprint of a declaration that
-        refers back only to declarations inside it does not depend on the depth that it is made at
+    //! A class or a hashdecl that was reached
+    struct FpDecl {
+        const void* p;
+        const qore_class_private* cls;
+        const typed_hash_decl_private* hd;
+
+        //! Returns true if the group of the declaration can be written from it
+        /** The concrete declaration of a generic hashdecl has the name of the generic one, and its type arguments can
+            name the type parameters of the declaration that names it, which is then reached before it
+        */
+        DLLLOCAL bool canStart() const {
+            return cls || !hd->parameterized_base;
+        }
+
+        //! Compares two declarations by kind, path and name
+        DLLLOCAL int compare(const FpDecl& other) const {
+            if (!cls != !other.cls) {
+                return cls ? -1 : 1;
+            }
+            int rc = cls ? cls->path.compare(other.cls->path) : hd->path.compare(other.hd->path);
+            return rc ? rc : (cls ? cls->name.compare(other.cls->name) : hd->name.compare(other.hd->name));
+        }
+    };
+
+    //! the declarations that were reached and whose group is not closed, in the order in which they were reached
+    std::vector<FpDecl> reached;
+    //! the positions of the declarations in \c reached
+    std::map<const void*, size_t> positions;
+    //! the lowest position that the fingerprint being made refers to
+    size_t min_ref = SIZE_MAX;
+    //! the names of the declarations of closed groups, which are valid in any fingerprint
+    std::map<const void*, std::string> memo;
+    //! true while a group is written again from the first one of its declarations
+    bool rewriting = false;
+
+    //! Appends the fingerprint of a class or a hashdecl
+    DLLLOCAL void fpDeclRef(std::string& fp, const FpDecl& d, int depth) {
+        if (d.cls) {
+            fpClassRef(fp, d.cls, depth);
+        } else {
+            fpHashDeclRef(fp, d.hd, depth);
+        }
+    }
+
+    //! Appends the name of a declaration that was reached before; returns true if one was appended
+    /** The name of a declaration whose group is not closed is the number of declarations that were reached after it and
+        are not closed, so that the fingerprint of a group does not depend on what was reached before the group
     */
     DLLLOCAL bool refOrMemo(std::string& fp, const void* p) {
-        for (size_t i = 0, e = stack.size(); i < e; ++i) {
-            if (stack[i] == p) {
-                fp += '#';
-                fp += std::to_string(e - 1 - i);
-                min_ref = std::min(min_ref, i);
-                return true;
-            }
+        if (fpReached(fp, p, "#")) {
+            fp += ';';
+            return true;
         }
         auto i = memo.find(p);
         if (i != memo.end()) {
@@ -408,18 +442,100 @@ private:
         return false;
     }
 
-    //! Replaces the fingerprint of the declaration on top of the stack with its interned ID if it refers back to
-    //! nothing below it
-    DLLLOCAL void memoLeave(std::string& fp, const void* p, size_t start, size_t outer_min_ref) {
-        if (min_ref >= stack.size() - 1 && !failed) {
-            auto i = r.fp_ids.emplace(fp.substr(start), r.fp_ids.size()).first;
-            fp.resize(start);
-            std::string id = "@" + std::to_string(i->second) + ";";
-            fp += id;
-            memo[p] = id;
+    //! Appends the given text and the name of a declaration whose group is not closed; returns false if it is not one
+    DLLLOCAL bool fpReached(std::string& fp, const void* p, const char* kind) {
+        auto i = positions.find(p);
+        if (i == positions.end()) {
+            return false;
         }
-        min_ref = std::min(min_ref, outer_min_ref);
+        fp += kind;
+        fp += std::to_string(reached.size() - 1 - i->second);
+        min_ref = std::min(min_ref, i->second);
+        return true;
     }
+
+    //! Records that a declaration is reached; returns the state to give to fpLeave()
+    DLLLOCAL size_t fpEnter(const FpDecl& d) {
+        ++r.fp_written;
+        positions[d.p] = reached.size();
+        reached.push_back(d);
+        size_t outer_min_ref = min_ref;
+        min_ref = SIZE_MAX;
+        return outer_min_ref;
+    }
+
+    //! Closes the group of a declaration that was written, if it is the first one of its group
+    /** The fingerprint of the group is replaced with its interned ID, and each declaration of the group is named by the
+        ID and its place in the group, which together stand for all that can be reached from it
+    */
+    DLLLOCAL void fpLeave(std::string& fp, const void* p, size_t start, size_t outer_min_ref) {
+        if (failed) {
+            return;
+        }
+        size_t pos = positions[p];
+        if (min_ref < pos) {
+            // the declaration belongs to the group of one that was reached before
+            min_ref = std::min(min_ref, outer_min_ref);
+            return;
+        }
+        const FpDecl* first = rewriting ? nullptr : firstOfGroup(pos);
+        if (first && first->p != p) {
+            FpDecl d = *first;
+            fpForget(pos);
+            fp.resize(start);
+            min_ref = SIZE_MAX;
+            rewriting = true;
+            // the text is the name of the first declaration; the names of all of them are recorded
+            std::string text;
+            fpDeclRef(text, d, 0);
+            rewriting = false;
+            if (failed) {
+                return;
+            }
+            assert(memo.count(p));
+        } else {
+            auto i = r.fp_ids.emplace(fp.substr(start), r.fp_ids.size()).first;
+            std::string id = "@" + std::to_string(i->second) + ".";
+            for (size_t j = pos, e = reached.size(); j < e; ++j) {
+                memo[reached[j].p] = id + std::to_string(j - pos) + ";";
+            }
+            fpForget(pos);
+        }
+        fp.resize(start);
+        fp += memo[p];
+        min_ref = outer_min_ref;
+    }
+
+    //! Returns the first declaration by name of the group that starts at the given position
+    /** Returns nullptr if two of them have the same name: the group is then not written again, and its text depends on
+        the declaration by which it was reached
+    */
+    DLLLOCAL const FpDecl* firstOfGroup(size_t pos) const {
+        const FpDecl* rv = nullptr;
+        bool unique = true;
+        for (size_t i = pos, e = reached.size(); i < e; ++i) {
+            if (!reached[i].canStart()) {
+                continue;
+            }
+            int rc = rv ? reached[i].compare(*rv) : -1;
+            if (rc < 0) {
+                rv = &reached[i];
+                unique = true;
+            } else if (!rc) {
+                unique = false;
+            }
+        }
+        return unique ? rv : nullptr;
+    }
+
+    //! Removes the declarations from the given position on from those that were reached
+    DLLLOCAL void fpForget(size_t pos) {
+        for (size_t i = pos, e = reached.size(); i < e; ++i) {
+            positions.erase(reached[i].p);
+        }
+        reached.erase(reached.begin() + pos, reached.end());
+    }
+
     //! the tombstones made by this request, by declaration
     std::map<const void*, void*> building;
     std::vector<std::string> new_classes, new_hashdecls, new_enums;
@@ -576,17 +692,12 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
             // that is freed with its declaration (see tombType())
             return;
         }
-        for (size_t i = 0, e = stack.size(); i < e; ++i) {
-            if (stack[i] == owner) {
-                user = true;
-                fp += tpi->isOrNothing() ? "T*" : "T";
-                // relative to the top of the stack, as a reference back (see refOrMemo())
-                fp += std::to_string(stack.size() - 1 - i);
-                min_ref = std::min(min_ref, i);
-                fp += '.';
-                fp += std::to_string(tpi->getIndex());
-                return;
-            }
+        // named as any other reference to its owner
+        if (fpReached(fp, owner, tpi->isOrNothing() ? "T*" : "T")) {
+            user = true;
+            fp += '.';
+            fp += std::to_string(tpi->getIndex());
+            return;
         }
         // the type parameter of a declaration that is not being fingerprinted
         failed = true;
@@ -865,12 +976,8 @@ QoreClass* QoreTombstoneBuilder::tombClass(const QoreClass* qc, int depth) {
         return nullptr;
     }
     std::string fp;
-    {
-        std::vector<const void*> saved;
-        saved.swap(stack);
-        fpClassRef(fp, p, 0);
-        stack.swap(saved);
-    }
+    assert(reached.empty());
+    fpClassRef(fp, p, 0);
     if (failed) {
         return nullptr;
     }
@@ -977,12 +1084,8 @@ TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int d
         return const_cast<TypedHashDecl*>(rv);
     }
     std::string fp;
-    {
-        std::vector<const void*> saved;
-        saved.swap(stack);
-        fpHashDeclRef(fp, p, 0);
-        stack.swap(saved);
-    }
+    assert(reached.empty());
+    fpHashDeclRef(fp, p, 0);
     if (failed) {
         return nullptr;
     }
@@ -1122,12 +1225,13 @@ bool qore_is_type_tombstone(const void* decl) {
     return r.tombs.count(decl) > 0;
 }
 
-void qore_type_tombstone_counts(size_t& classes, size_t& hashdecls, size_t& enums) {
+void qore_type_tombstone_counts(size_t& classes, size_t& hashdecls, size_t& enums, size_t& written) {
     QoreTombstoneRegistry& r = tombstone_registry();
     std::lock_guard<std::mutex> lock(r.m);
     classes = r.classes.size();
     hashdecls = r.hashdecls.size();
     enums = r.enums.size();
+    written = r.fp_written;
 }
 
 void qore_free_type_tombstones() {

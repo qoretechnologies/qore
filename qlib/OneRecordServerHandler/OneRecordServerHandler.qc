@@ -311,7 +311,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                 if (method == "GET") {
                     return handleGetLogisticsEvent(cx, hdr, event_match[0], event_match[1]);
                 }
-                return makeErrorResponse(405, "Method Not Allowed", "method not allowed");
+                return methodNotAllowed("GET");
             }
 
             # Route: /logistics-objects/{id}/logistics-events
@@ -323,7 +323,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                 if (method == "POST") {
                     return handleCreateLogisticsEvent(cx, hdr, events_match[0], body);
                 }
-                return makeErrorResponse(405, "Method Not Allowed", "method not allowed");
+                return methodNotAllowed("GET, POST");
             }
 
             # Route: /logistics-objects/{id}/audit-trail
@@ -332,7 +332,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                 if (method == "GET") {
                     return handleGetAuditTrail(cx, hdr, audit_match[0]);
                 }
-                return makeErrorResponse(405, "Method Not Allowed", "method not allowed");
+                return methodNotAllowed("GET");
             }
 
             # Route: /logistics-objects/{id}
@@ -345,7 +345,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                     case "PATCH": return handleSubmitChangeRequest(cx, hdr, id, body);
                     case "POST": return handleSubmitVerificationRequest(cx, hdr, id, body);
                 }
-                return makeErrorResponse(405, "Method Not Allowed", "method not allowed");
+                return methodNotAllowed("GET, HEAD, PATCH, POST");
             }
 
             # Route: /action-requests/{id}
@@ -358,7 +358,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                     case "PATCH": return handleUpdateActionRequestStatus(cx, hdr, id);
                     case "DELETE": return handleRevokeActionRequest(cx, hdr, id);
                 }
-                return makeErrorResponse(405, "Method Not Allowed", "method not allowed");
+                return methodNotAllowed("GET, HEAD, PATCH, DELETE");
             }
 
             # Route: /subscriptions
@@ -369,7 +369,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                 if (method == "GET") {
                     return handleListSubscriptions(cx, hdr);
                 }
-                return makeErrorResponse(405, "Method Not Allowed", "method not allowed");
+                return methodNotAllowed("GET, POST");
             }
 
             # Route: /notifications
@@ -1325,6 +1325,12 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
             headers += extra_headers;
         }
         return AbstractHttpRequestHandler::makeResponse(code, make_json(body), headers);
+    }
+
+    private hash<HttpResponseInfo> methodNotAllowed(string methods) {
+        hash<HttpResponseInfo> response = makeErrorResponse(405, "Method Not Allowed", "method not allowed");
+        response.hdr.Allow = methods;
+        return response;
     }
 
     #! Creates a JSON-LD error response

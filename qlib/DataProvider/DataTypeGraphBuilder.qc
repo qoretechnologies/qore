@@ -2,7 +2,7 @@
 #! Qore DataTypeGraphBuilder class definition
 
 
-/** DataTypeGraphBuilder.qc Copyright 2026 Qore Technologies, s.r.o.
+/* DataTypeGraphBuilder.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -25,6 +25,52 @@
 
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
+#! Identifies types, so that code that follows the types that a type refers to finds each type once
+/** The type of a member of a @ref hashdecl "hashdecl" is a new object each time that it is read, so a hashdecl that
+    refers to itself, directly or through other hashdecls, has no end of type objects.  The types that only a hashdecl
+    describes are the same type here if they have the same hashdecl and the same name, as in a
+    @ref DataProvider::DataTypeGraphBuilder "DataTypeGraphBuilder"; every other type is only the same as itself.
+
+    @par Example:
+    @code{.py}
+sub count_types(AbstractDataProviderType type, DataTypeIdentities ids, reference<hash<string, int>> counts) {
+    if (counts{ids.get(type)}++) {
+        return;
+    }
+    map count_types($1.getType(), ids, \counts), type.getFields().iterator();
+}
+    @endcode
+
+    @note An object can be used by several threads at the same time
+
+    @since DataProvider 3.69
+*/
+public class DataTypeIdentities {
+    private {
+        #! The types of hashdecls that were identified
+        hash<Priv::TypeIdentities> identities = <Priv::TypeIdentities>{};
+
+        #! Serializes the calls, as each one can add a hashdecl
+        Mutex lck();
+    }
+
+    #! Returns a string that identifies the type among the types that this object identifies
+    /** @param type the type to identify
+
+        @return the identity of the type, which is only valid with others of the same object
+    */
+    string get(AbstractDataProviderType type) {
+        AutoLock al(lck);
+        *hash<Priv::TypeIdentities> outer = Priv::type_identities;
+        Priv::type_identities = identities;
+        on_exit {
+            identities = Priv::type_identities;
+            Priv::type_identities = outer;
+        }
+        return Priv::get_described_identity(type);
+    }
+}
+
 #! Describes types with one type table, in which each type with fields and each union type is described once
 /** Each type with fields and each union type that an added type refers to, directly or through other types, is
     described once in the type table under a key, and every reference to it is a description that gives the key in

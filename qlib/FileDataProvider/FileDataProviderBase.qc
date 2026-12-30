@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore FileDataProviderBase class definition
 
-/** FileDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* FileDataProviderBase.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -49,7 +49,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Any root directory for relative paths or for sandboxing access; environment variables "
                     "(`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an "
-                    "undefined variable becomes an empty string and `$$` gives a literal dollar sign",
+                    "undefined variable becomes an empty string and `$` has no escape syntax",
             },
         };
     }

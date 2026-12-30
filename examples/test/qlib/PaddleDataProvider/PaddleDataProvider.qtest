@@ -1205,6 +1205,14 @@ public class PaddleDataProviderTest inherits QUnit::Test {
                 any_native = True;
             }
             assertTrue(tp.getRecordType().size() > 0, sprintf("table %y has columns", t.name));
+            # a page has the maximum size of the listing in Paddle's schema: a larger one is refused
+            OpenApi3::OperationObject op = aset.getOperationEx(t.list_action).getOperation();
+            assertEq(op.parameters.per_page.getSchema().maximum.toInt(), t.paging.max_size,
+                sprintf("table %y: records in a page", t.name));
+            rest.reset();
+            rest.push_response({"body": {"data": ()}});
+            assertEq((), (map $1, tp.searchRecords()), sprintf("table %y is searched", t.name));
+            assertRegex("per_page=" + t.paging.max_size, rest.last().path, t.name);
             # a scope option identifies the collection and is required
             map assertTrue(info.search_options{$1}.required,
                 sprintf("table %y requires the %y scope option", t.name, $1)), t.scope_options;

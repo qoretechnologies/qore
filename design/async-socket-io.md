@@ -55,7 +55,7 @@ code; one that waits on the controller (`HttpClientConnectionManager::closeAll()
 whose callbacks in turn issue controller commands) can never be satisfied on the I/O thread, which stalls it and
 every other controller user, including shutdown.  The I/O thread therefore never drops such references itself:
 `PollInfo::cleanup()`, abandoned submissions, results that are dropped in `deliverResult()`, owner-barrier discards
-in `QoreCallDispatcher::enqueue()` and timer user data go through `AsyncIoControllerPriv::releaseOffIoThread()`,
+in `QoreCallDispatchLane::enqueue()` and timer user data go through `AsyncIoControllerPriv::releaseOffIoThread()`,
 which hands them to a callback worker as a `DT_RELEASE` item.  A release item is not owner-tracked, so no owner
 barrier waits for or discards it; it is released on the calling thread only when the dispatcher is stopping (after
 the I/O threads have exited) or the objects' program is shutting down.  Builtin objects whose destruction is pure
@@ -147,6 +147,48 @@ to their public `HTTPCLIENT-TIMEOUT` error. Explicit Future cancellation still p
   - Submit operations via `submit()` or `exec()`.
   - Callback dispatcher workers execute Qore callbacks; Queue waiters receive results through the result Queue.
   - `submit()` increments `submit_seq` under the lock before waking the I/O thread.
+
+- **Delivery threads of an application** (`AsyncSocketIo::ApplicationDelivery`,
+  `qlib/AsyncSocketIo/ApplicationDelivery.qc`)
+  - Code of an application that is called for an event (a message callback or observer of a `WebSocketClient`, an
+    observer of an `SseObservable`) can take any time, so it does not run on the callback workers: they serve every
+    client and server of the process.
+  - One `ThreadPool` for each application: the isolation domain of the sandbox, one for all sandboxes without a domain,
+    one for each Program of other code.  The two limits are constants of the class; there is no limit for all
+    applications together.
+  - The registry keeps the pool as long as the application has an object of the class or a delivery that has not ended.
+    A pool released with the last object would let an application that makes new clients while its callbacks run exceed
+    its limit.
+  - The threads of a pool that is not used any more are ended by a thread of the module (`endThreads()`): the thread
+    data of a delivery is released after the delivery has ended, and the code that deletes the last object (a callback
+    worker, or a thread that holds a lock) must not wait for a destructor of the application.  There is one such thread
+    for an application: a second pool made meanwhile is ended after the first, so an application that holds its old
+    threads has those of two pools at most.  At the end of the process, `stop()` waits for these threads, and pools
+    released later are ended by the releasing thread, as the static data of the module is destroyed then.
+  - The registry changes a pool through a capability of the module (`SandboxManager::createTrustedBuildCall()`): the
+    threads do not count against the thread limit of the sandbox whose client happens to be first.  Each change runs
+    in `defer_thread_cancel()`, as the capability does not lift the caller's limits: its time limit and interruption
+    cannot end a change halfway.  The delivery itself runs with the call context of the code that submitted it.
+  - A delivery that waits can be taken back.  The destructor of the client does so: with all threads of the application
+    in use, a destructor on another thread would otherwise wait until one of their callbacks returns.
+  - The destructor of a `WebSocketClient` on a thread that runs a delivery (`onDeliveryThread()`) waits for no other
+    callback: two callbacks that delete each other's client would otherwise wait for each other.  It can return while
+    another thread is in a section of the client, so each section keeps its mutex in a local variable.
+  - `SseObservable::stopEvents()` does wait for a running observer of its stream, on every thread: two observers must
+    not stop each other's stream.
+  - A pool made before `fork()` has no threads in the child: the registry forgets it there with the deliveries of the
+    parent, and makes a new one for the first delivery.
+  - A delivery task that wants to give way to others keeps the delivery slot of its connection or stream until the next
+    task is submitted, and goes on itself if the submission fails.
+  - At the end of the process, the module's `del` code ends the threads, also those of deliveries that follow each
+    other, until `MaxStopTime` has passed; it waits for a delivery that has begun without a limit.  A cancellation of
+    the main thread that is pending then is deferred, as it would end these waits (qore#10197).  The data of the
+    modules is destroyed after it, and a destructor can still connect a client: its deliveries get new threads.
+  - The callback of a raw frame stays on the callback workers: it decides on the frame for the operation.
+  - `SseObservable` has one delivery task at a time (`delivery_active`).  Its poll operation only asks for one
+    (`scheduleDrain()`), and never calls an observer; the task reads the queue of the stream (`drainEvents()`) and ends
+    the stream (`finishNotifier()`), also if the poll operation ended first (`pollEnded()`).  `stopEvents()` takes a
+    task back that has not begun and does its work, so that it needs no thread of the application.
 
 ### Logging is the one Qore call made on the I/O thread
 
@@ -437,11 +479,12 @@ caller, as the counters do not say which operations a target covers.
 ### flushCallbacks() and waitOutsideCallback()
 
 `flushCallbacks()` (`QoreCallDispatcher::waitForIdle()`) waits until no callback item is queued and no worker runs
-one, with three exceptions, all of callbacks that cannot end before the flush returns:
+one, in both lanes at one moment (see [Two lanes](#two-lanes)), with three exceptions, all of callbacks that cannot
+end before the flush returns:
 
 - the callback of the calling worker, when a callback flushes (qore#6508);
-- for a callback caller, the callbacks of the other workers that flush at the same time (`callback_idle_waiters`,
-  qore#7509);
+- for a callback caller, the callbacks of the other workers of its lane that flush at the same time
+  (`callback_idle_waiters`, qore#7509);
 - for the thread that a callback names in `AsyncIoController::waitOutsideCallback()`, that callback while it waits
   (`outside_waits`, qore#8182).
 
@@ -1179,6 +1222,66 @@ Ordinary caller threads keep the facade, which additionally flushes synchronousl
 thread — required by the SSE per-chunk latency fix in
 `QoreSocketObjectHttp2EnqueuePollOperation::continuePoll()`'s `StreamData` branch.
 
+### Steps made for another thread
+
+The steps of the HTTP/2 server, HTTP/3 server and HTTP/2 client operations read and write the session of their socket,
+which the I/O thread owns.  When a program calls `continuePoll()` of such an operation itself, the call hands the whole
+step to the I/O thread as one internal operation (`qore_socket_object_private::continuePollOnIoThread()`) and waits for
+it.  It holds no lock of the operation meanwhile: the I/O thread takes these locks when it continues, renews or aborts
+the operation, if the operation is submitted too.  Two calls are served one after the other.  The check is at the start
+of the native `continuePoll()`, so that it also covers a step made through a `DelegatingPollOperation` or a
+`PollPipeline`.
+
+- **on the I/O thread**, the step runs directly;
+- **in a continuePoll worker**, the step is refused with `SOCKET-SYNC-ON-IO-THREAD-ERROR` before it changes anything;
+- a step that is canceled before the I/O thread makes it (another thread closed the socket, or the I/O thread stopped)
+  returns nothing if the operation has ended, and otherwise raises `SOCKET-CLOSED`, as other synchronous calls do.
+
+The network policy for the connection of the HTTP/2 client operation is taken from the code that creates the operation.
+An operation that was created without a sandbox therefore connects with the authority of its creator also when code in a
+sandbox makes the step, as it does when that code gives it to `submit()`.
+
+The exceptions of the step are kept in the internal operation and raised on the waiting thread.  An exception that a
+destructor raises when such a reference is released is treated as in a step of the controller
+(`QorePollStepReleaseErrors`): raised, discarded, or, where the release has an `ExceptionSink` of its own, reported as
+unhandled, and then the waiting thread still gets the poll information.
+
+The references that such a step gives up are kept there as well, and the waiting thread releases them when it has the
+result (`QorePollStepRelease.h`): the release can run a destructor of the program, which must not run on the I/O thread.
+If the waiting thread has given up, they are released with the internal operation: by that thread, or by a callback
+worker if the controller drops its own reference later.  A step uses `qore_poll_step_release()` for the Queues and
+notifiers of the registered streams (also the Queue of a WebSocket frame state), the actions of requests, and the
+notifiers that wait for a connection.  In the steps of the controller this releases at once, as before.  Not kept for
+the waiting thread:
+
+- the bodies of streamed responses: only streams of the library are read by the I/O thread
+  (`InputStream::isIoThreadSafe()`), whose release runs no code of the program;
+- the reference of the client connection that a step holds while it tells the connection that it is ready, draining,
+  idle or closed (`fireReadyCallback()`, `handleReading()`, `qore_http_poll_idle_close_allowed()` and
+  `closeConnectionPriv()` of the HTTP/2 client operation, and `AbstractHttpPollConnectionPriv::setClosed()`, which holds
+  one of its own while `onClosedHook()` runs).  It can be the last one, and then the connection is destroyed there.  The
+  connection of an operation that a program can continue is the private data of an `AbstractHttpPollConnection` or
+  `HttpClientConnectionBase` object, which holds no object of the program after its notifiers have been taken.  The
+  connections implemented in C++ (`Http2ClientConnection`) hold their socket and their operation, and with it the
+  actions of its requests, but give the operation to no program: only the controller makes its steps, in which this
+  release is as it was;
+- the event sink of a request (`HttpClientEventSink`), whose last reference releases the event and warning Queues of an
+  `HTTPClient` object with their arguments, in `handleReading()` and `syncClientSendProgress()`: only requests on the
+  connections implemented in C++ have one;
+- a reference for which there is no memory to keep it.
+
+`onClosedHook()` itself releases nothing: `HttpClientConnectionBase` tells its connection manager, whose
+`onConnectionClosed()` records the connection and wakes the waiting threads.  The manager gives its reference up on the
+thread that asks for a connection later (`processClosedConnections()`).  A binary module can override this hook;
+what its implementation releases is not covered here.
+
+In a child process created with `fork()`, the step is made by the I/O thread of the controller that the child creates.
+The child shares the connection with its parent: its step reads what the peer has sent, and sends what the copied
+session holds unsent, and a close of the socket in the child shuts the connection down for both.  Only a step that finds
+nothing to read or to send leaves the connection of the parent as it is.
+
+### Waits that stay guarded
+
 Operations that genuinely block stay guarded and must **not** grow a fast path —
 `Socket::waitForHttp2StreamDrain()` and `Socket::waitForQuicClientStreamDrain()` being the
 examples.  A continuePoll worker that hits `HTTP2-FLOW-CONTROL` therefore cannot wait for drain
@@ -1413,8 +1516,9 @@ HEADERS or DATA) and `QuicStreamInfo::fin_received` (set in `h3EndHeadersCallbac
   the socket while the operation waited for it (`endWithError()`, called by the asynchronous I/O controller, which
   does not continue the operation after that).  It ends every registered stream (`endStream()`): the data that the
   stream still has goes first, then a body that the client completed ends with NOTHING, and any other with the error;
-  a Queue that is registered after that gets the same at once.  The frame state of a WebSocket stream takes the rest of
-  the data only on the I/O thread: when another thread aborts the operation, the stream ends without it.
+  a Queue that is registered after that gets the same at once.  The frame state of a WebSocket stream decodes the rest
+  of the data first; when another thread than the I/O thread ends the operation, the control frames in it are not
+  answered.
   A bounded Queue takes more than its maximum only for a completed body.  The operation keeps the session of its
   connection: the session leaves the socket when the connection is closed, and the socket can have another one then.
   A registration that replaces another one takes over the stream and the data held back for it; the Queue that it
@@ -1735,12 +1839,16 @@ Representative bridges:
   to the caller until TLS negotiation has completed.
   `QoreSocket::acceptAndReplace()` also accepts and swaps the accepted descriptor
   into the target socket in one controller operation.
-  Lifecycle calls such as `bind*()`, `listen()`, `shutdown()`, and `close()` use
-  controller-backed execution.  Close runs a socket-scoped controller cancel that waits
-  for any deferred worker `continuePoll()` aborts and then closes the descriptor on the
-  socket's I/O thread (one command when the socket has one candidate thread; see
-  [I/O Thread Routing](#io-thread-routing)); direct helpers remain direct only after
-  ownership has moved to the I/O thread.
+  Lifecycle calls such as `bind*()`, `listen()`, `shutdownWrite()`, and `close()` use
+  controller-backed execution. `shutdown()` does not: it shuts the descriptor down in the
+  calling thread with only the close lock held (`qore_socket_private::shutdown_direct()`),
+  so that it works while another thread uses the socket, in a cancelled thread and on an
+  I/O thread; the operations in progress then end by the state of their descriptor. Close
+  runs a socket-scoped controller cancel that waits for any deferred worker
+  `continuePoll()` aborts and then closes the descriptor on the socket's I/O thread (one
+  command when the socket has one candidate thread; see [I/O Thread
+  Routing](#io-thread-routing)); direct helpers remain direct only after ownership has
+  moved to the I/O thread.
   Calls that only read or set an option of the socket (the *config actions* of
   `SocketSetupPollOperation`: `setNoDelay()`, `getNoDelay()`, the timeouts, `getPort()`,
   the maximum body sizes, the SSL verify mode, ...) and `getPeerInfo()` / `getSocketInfo()`
@@ -2191,9 +2299,51 @@ runs the dispatcher with a single worker held by a blocked `abort()` and marks a
 hook `dbg_async_io_mark_owner_shutting_down()`.  The discard at a program shutdown has no test of its own: it takes the
 same path as an owner's, from a check of `shutting_down_programs` beside that of `shutting_down_owners`.
 
-### QoreCallDispatcher Worker Loop Ordering Contract
+### Two lanes
 
-`QoreCallDispatcher::workerLoop` at `lib/AsyncIoControllerPriv.cpp` processes async work items
+`QoreCallDispatcher` splits the work over two lanes (`QoreCallDispatchLane`), each with its own queue, worker threads,
+lock (`m`) and lock for the Qore-level `continuePoll()` calls (`qore_continue_poll_lock`):
+
+- `governed`: the items whose submitter was governed by a `SandboxManager` (`AsyncIoSandboxContext::manager`);
+- `host`: all others, and the items without a context: releases (`DT_RELEASE`) and native tasks.  A context with a
+  policy manager alone is one of host code that runs with the policy of a caller
+  (`SandboxManager::createTrustedBuildCall()`), such as the connections, timers and watches of a host's connection
+  manager that a request of a sandbox starts and that all users of the manager share.
+
+A callback or a step of sandboxed code that takes long, or that queues much work, thus takes no worker, queue lock or
+step lock that the work of the host needs.  The steps of each lane run one at a time, as before; a step of the host and
+one of governed code can run at the same time.  `setMaxCallbackWorkers(n)` sets the limit of each lane.
+
+What covers the work of the whole controller covers both lanes:
+
+- **Lock order:** where both lanes are locked, the governed lane's lock is taken first, so that no thread waits for it
+  while it holds the host lane's.  Nothing else is locked under them.
+- **General flush** (`waitForIdle()`, `waitForAppIdle()`): `waitForLanes()` waits until the governed lane has no work,
+  then checks the host lane with both locks held, and begins again if that has work.  Only a callback of the governed
+  lane waits for its own lane alone: a callback of the host that flushes waits for it, and each would wait for the
+  other.
+- **Flush of a server that stops** (`AsyncIoController::flushHostCallbacks(owners)`): waits for the host lane as a
+  general flush does, but in the governed lane only for the callbacks of the given owners (`ownersIdleLocked()`): a
+  callback of a sandbox that has nothing to do with the server can take any time.  Called by governed code it is a
+  general flush.  The callbacks of an owner are counted in its entry of `active_per_owner` (`OwnerCount::callbacks`)
+  from the time that they are queued until their references have been released, so one that runs for no application
+  (the code of a thread that a module started) is waited for too, and a worker allocates nothing to count it.
+  `asyncio_flush_host_callbacks.qtest` checks it.
+- **Program marks:** `markProgramShuttingDown()` marks and drains both lanes in one critical section; all memory is
+  reserved before the first change, so a failure to allocate leaves both queues and marks as they were.
+- **Owner marks and the waits for a Program or an owner** take one lane after the other: the marks are set in both
+  before the first wait, and a marked Program or owner starts no callback in either.
+- **A step that is dropped** (its Program or its owner ended before a worker ran it) still sends a result to the I/O
+  thread, `AsyncIoStepEnd::Discarded`, and the operation ends as canceled.
+- **Stop:** both lanes stop taking work, the workers of both end and the queues of both are taken before the first item
+  that is left is released, as a destructor that a release runs can flush the callbacks.
+
+`qore/classes/AsyncIoController/asyncio_sandbox_lane.qtest` checks the lanes with one worker each, and
+`asyncio_steps_serialized.qtest` that the host's steps run one at a time.
+
+### QoreCallDispatchLane Worker Loop Ordering Contract
+
+`QoreCallDispatchLane::workerLoop` at `lib/AsyncIoControllerPriv.cpp` processes async work items
 on a pool of worker threads.  Each item carries a `QoreProgram* pgm` reference (taken by
 `enqueue()` to keep the Program alive while the worker processes the task) and is counted in
 `active_per_program[pgm]` for the duration of processing.
@@ -2242,8 +2392,8 @@ involve every I/O thread (`cancelByOwner()`, `cancelByProgram()`, `cancelBySocke
 The `QORE_IO_THREADS` environment variable, read when the controller is created, sets any positive count, and
 `AsyncIoController::setMaxIoThreads(n)` does so while the controller is stopped (`n = 0` restores the default).
 Sockets are spread over the threads by the hash of their route key (see [I/O Thread Routing](#io-thread-routing)),
-so the load of one busy connection stays on one thread.  The callback worker pool is sized separately
-(`setMaxCallbackWorkers()`).
+so the load of one busy connection stays on one thread.  The callback worker pools are sized separately
+(`setMaxCallbackWorkers()`, for each of the [two lanes](#two-lanes)).
 
 Any changes to queue or EventNotifier handling must preserve the acknowledge-and-recheck loop in `processCommands()` and the post-processCommands re-check protocol described
 above. Any changes to HTTP/2 frame processing must preserve the flush-after-receive pattern and the extended

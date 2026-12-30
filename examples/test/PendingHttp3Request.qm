@@ -38,7 +38,8 @@ module PendingHttp3Request {
 #! an HTTP/3 server operation that has read the request of a client that waits for its response
 public class PendingRequest {
     public {
-        Http3ServerPollOperation op;
+        #! not set if an operation of the socket itself reads the requests
+        *Http3ServerPollOperation op;
         int session_id;
         #! the stream of the request
         int stream_id;
@@ -47,6 +48,8 @@ public class PendingRequest {
 
     private {
         Socket udp();
+        #! the operation that reads the requests: \ref op or one of the socket itself
+        AbstractPollOperation reader;
         list<HttpClientIo::HttpClientConnectionManager> mgrs();
         Counter clients();
         Queue responses();
@@ -54,8 +57,10 @@ public class PendingRequest {
 
     #! starts the operation and reads the request of the first client
     /** @param tunnels True if the server accepts extended CONNECT requests (@ref openTunnel())
+        @param own_steps True if an operation of the socket itself reads the requests: its steps run on the thread that
+        calls them, those of an Http3ServerPollOperation on the I/O thread
     */
-    constructor(bool tunnels = False) {
+    constructor(bool tunnels = False, bool own_steps = False) {
         udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
         if (tunnels) {
             udp.setHttp3ConnectProtocolEnabled();
@@ -63,11 +68,15 @@ public class PendingRequest {
         udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
         udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
         port = udp.getSocketInfo(False).port;
-        op = new Http3ServerPollOperation(udp, 1s);
+        if (own_steps) {
+            reader = udp.startPollQuicAccept();
+        } else {
+            op = new Http3ServerPollOperation(udp, 1s);
+            reader = op;
+        }
         startClient();
-        run(bool sub () { return op.goalReached(); });
-        # the operation reads the next request then
-        hash<auto> req = op.getOutput();
+        run(bool sub () { return reader.goalReached(); });
+        hash<auto> req = takeRequest();
         session_id = req.session_id;
         stream_id = req.stream_id;
     }
@@ -96,8 +105,18 @@ public class PendingRequest {
                 # the request ends with the connection
             }
         }();
-        run(bool sub () { return op.goalReached(); });
-        return op.getOutput().stream_id;
+        run(bool sub () { return reader.goalReached(); });
+        return takeRequest().stream_id;
+    }
+
+    #! returns the request that has been read; the operation reads the next one then
+    private hash<auto> takeRequest() {
+        hash<auto> req = reader.getOutput();
+        # an operation of the socket has the request until its next step
+        if (!op) {
+            reader.continuePoll();
+        }
+        return req;
     }
 
     #! returns the number of requests that have not ended
@@ -142,12 +161,12 @@ public class PendingRequest {
                 started.push(ex);
             }
         }();
-        run(bool sub () { return op.goalReached() || started.size(); });
+        run(bool sub () { return reader.goalReached() || started.size(); });
         if (*hash<ExceptionInfo> ex = started.get(60s)) {
             throw ex.err, ex.desc;
         }
-        run(bool sub () { return op.goalReached(); });
-        return {"stream": stream, "id": op.getOutput().stream_id};
+        run(bool sub () { return reader.goalReached(); });
+        return {"stream": stream, "id": takeRequest().stream_id};
     }
 
     #! returns the connection of the first client, whose request is on the stream \ref stream_id
@@ -159,6 +178,11 @@ public class PendingRequest {
     #! closes the connection of the first client
     closeFirstClient() {
         mgrs[0].closeAll();
+    }
+
+    #! returns the server's socket
+    Socket getSocket() {
+        return udp;
     }
 
     #! closes the server's socket: the next step of the operation fails
@@ -184,9 +208,9 @@ public class PendingRequest {
         int deadline = clock_get_monotonic_us() + 60000000;
         while (!stop()) {
             if (clock_get_monotonic_us() > deadline) {
-                throw "TEST-TIMEOUT", sprintf("state: %s", op.getState());
+                throw "TEST-TIMEOUT", sprintf("state: %s", reader.getState());
             }
-            *hash<SocketPollInfo> info = op.continuePoll();
+            *hash<SocketPollInfo> info = reader.continuePoll();
             if (info && !stop()) {
                 Socket::poll((info,), 100ms);
             }
@@ -199,6 +223,8 @@ public class PendingRequest {
         # there is no operation in the member after it was deleted
         if (op) {
             op.abort();
+        } else if (reader) {
+            reader.abort();
         }
         clients.waitForZero(60s);
         udp.close();

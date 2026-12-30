@@ -98,6 +98,18 @@
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {
           "source": "The Mailgun API key for authentication.\n\n**To obtain your API key:**\n1. Log in to your Mailgun account at https://app.mailgun.com\n2. Go to Settings > API Security\n3. Create a new API key or copy your existing private key\n\n**Note:** Keep your API key secure and never share it publicly.",
           "message": "The Mailgun API key for authentication.\n\n**To obtain your API key:**\n1. Log in to your Mailgun account at https://app.mailgun.com\n2. Go to Settings > API Security\n3. Create a new API key or copy your existing private key\n\n**Note:** Keep your API key secure and never share it publicly."
+        },
+        "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.d2ViaG9va19zaWduaW5nX2tleQ.display_name": {
+          "source": "Webhook signing key",
+          "message": "Webhook signing key"
+        },
+        "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.d2ViaG9va19zaWduaW5nX2tleQ.short_desc": {
+          "source": "The key with which Mailgun signs the events for triggers",
+          "message": "The key with which Mailgun signs the events for triggers"
+        },
+        "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.d2ViaG9va19zaWduaW5nX2tleQ.desc": {
+          "source": "The key with which Mailgun signs the events that it sends. Triggers use it to make sure that an event is from Mailgun, and refuse every other event.\n\n**To obtain your webhook signing key:**\n1. Log in to your Mailgun account at https://app.mailgun.com\n2. Go to Settings > API Security\n3. Copy the **HTTP webhook signing key**\n\nWithout a value, the API key is used, which is only right for accounts where both keys are the same.\n\nTriggers that are running use a new key as soon as the connection is saved. After a change of the region, the domain, or the account, start them again.",
+          "message": "The key with which Mailgun signs the events that it sends. Triggers use it to make sure that an event is from Mailgun, and refuse every other event.\n\n**To obtain your webhook signing key:**\n1. Log in to your Mailgun account at https://app.mailgun.com\n2. Go to Settings > API Security\n3. Copy the **HTTP webhook signing key**\n\nWithout a value, the API key is used, which is only right for accounts where both keys are the same.\n\nTriggers that are running use a new key as soon as the connection is saved. After a change of the region, the domain, or the account, start them again."
         }
       }
     }

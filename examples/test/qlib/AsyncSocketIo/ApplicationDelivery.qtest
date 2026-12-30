@@ -1,0 +1,707 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-exec-mode: parent - runs its checks in its own process, and a child that ends while deliveries wait
+# test-platform: macos - thread pools of the module, also in a child process created with fork()
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+%requires ../../TestSocketRecv.qm
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class ApplicationDeliveryTest
+
+#! Data of a delivery whose release takes as long as the test wants
+class HeldData {
+    private {
+        Counter released;
+        Counter go;
+    }
+
+    constructor(Counter released, Counter go) {
+        self.released = released;
+        self.go = go;
+    }
+
+    destructor() {
+        released.dec();
+        go.waitForZero();
+    }
+}
+
+thread_local *HeldData held_data;
+
+#! Tests of the class that runs the deliveries of an application on threads of its own
+class ApplicationDeliveryTest inherits QUnit::Test {
+    public {
+        #! a hang guard only, never a timing assertion
+        const HangGuard = 20s;
+
+        const Limit = AsyncSocketIo::ApplicationDelivery::MaxSandboxedThreads;
+
+        const Source = "%modern
+%requires AsyncSocketIo
+
+our ApplicationDelivery delivery = new ApplicationDelivery();
+
+hash<string, DeliveryTicket> tickets = {};
+
+ApplicationDelivery sub get() {
+    return delivery;
+}
+
+*string sub submit(string name, code run, code dropped) {
+    try {
+        tickets{name} = delivery.submit(sub () { run(name); }, dropped);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+bool sub cancel(string name) {
+    return tickets{name}.cancel();
+}
+
+sub release() {
+    remove delivery;
+}
+
+# copies must not change the number of the objects that the pool counts
+list<string> sub copies() {
+    list<string> rv = ();
+    foreach object obj in ((delivery, tickets.firstValue())) {
+        try {
+            object o = obj.copy();
+            delete o;
+            rv += \"copied\";
+        } catch (hash<ExceptionInfo> ex) {
+            rv += ex.err;
+        }
+    }
+    return rv;
+}
+
+sub renew() {
+    delivery = new ApplicationDelivery();
+}
+
+sub submitCode(code run) {
+    delivery.submit(run, sub () {});
+}
+
+code sub getRenew() {
+    return sub () { renew(); };
+}
+
+# the sandbox of a thread's creator governs its code too
+sub call(code c) {
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        c();
+    }();
+    done.waitForZero();
+}
+";
+    }
+
+    private {
+        #! the deliveries that have begun
+        Queue begun();
+        Counter hold();
+    }
+
+    constructor() : Test("ApplicationDelivery", "1.0", \ARGV) {
+        addTestCase("the order of deliveries and the limit", \orderTest());
+        addTestCase("a delivery is taken back", \cancelTest());
+        addTestCase("the pool is kept while a delivery runs", \keepTest());
+        addTestCase("the last object is deleted while the data of a delivery is released", \releaseTest());
+        addTestCase("the threads of an application that deletes its last object again and again", \renewTest());
+        addTestCase("the threads that deliver", \threadTest());
+        addTestCase("objects are not copied", \copyTest());
+        addTestCase("an exception of a delivery", \exceptionTest());
+        addTestCase("a delivery gives its thread to another one", \turnTest());
+        addTestCase("the application is gone", \goneTest());
+        addTestCase("a delivery runs under the sandbox of the application", \sandboxTest());
+        addTestCase("code of two applications together", \mixedTest());
+        addTestCase("code that may not control threads", \restrictedTest());
+        addTestCase("a child process", \forkTest());
+        addTestCase("the end of the process", \endTest());
+        addTestCase("deliveries that follow each other at the end of the process", \endChainTest());
+        addTestCase("a cancelled thread at the end of the process", \endCancelledTest());
+        addTestCase("a delivery of a destructor at the end of the process", \endDestructorTest());
+        addTestCase("threads that are released at the end of the process", \endReleaseTest());
+        set_return_value(main());
+    }
+
+    private Program getApp(string domain) {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setIsolationDomain(domain);
+        p.setSandboxManager(sm);
+        p.parse(Source, "app");
+        p.run();
+        return p;
+    }
+
+    private run(string name) {
+        # before the test goes on, which makes a new counter for the next deliveries that are held
+        Counter held = hold;
+        begun.push(name);
+        if (name =~ /^held/) {
+            held.waitForZero(HangGuard);
+        }
+    }
+
+    private *string submit(Program p, string name) {
+        return p.callFunction("submit", name, \run(), sub () { begun.push("dropped " + name); });
+    }
+
+    #! Uses all threads of the application
+    private fill(Program p, int n = Limit) {
+        # a new counter: a thread that wakes up late would wait again for one that is used again
+        hold = new Counter(1);
+        map assertNothing(submit(p, "held" + $1)), xrange(0, n);
+        hash<string, bool> h = map {begun.get(HangGuard): True}, xrange(0, n);
+        assertEq(n, h.size());
+    }
+
+    orderTest() {
+        Program p = getApp("order");
+        fill(p);
+        list<string> names = map "d" + $1, xrange(0, 50);
+        map assertNothing(submit(p, $1)), names;
+        # all threads are held
+        assertEq(0, begun.size());
+        # one thread runs all that wait, in their order
+        hold.dec();
+        hash<string, bool> h = map {begun.get(HangGuard): True}, names;
+        assertEq(sort(names), sort(keys h));
+        # with one free thread, the order is the one of the submission
+        fill(p, Limit - 1);
+        map assertNothing(submit(p, $1)), names;
+        assertEq(names, (map begun.get(HangGuard), names));
+        hold.dec();
+    }
+
+    cancelTest() {
+        Program p = getApp("cancel");
+        fill(p);
+        map assertNothing(submit(p, $1)), ("a", "b", "c");
+        assertTrue(p.callFunction("cancel", "b"), "taken back");
+        assertFalse(p.callFunction("cancel", "b"), "only once");
+        assertFalse(p.callFunction("cancel", "held0"), "it has begun");
+        hold.dec();
+        assertEq(("a", "c"), sort((begun.get(HangGuard), begun.get(HangGuard))));
+        assertNothing(submit(p, "d"));
+        assertEq("d", begun.get(HangGuard), "nothing else has begun");
+    }
+
+    keepTest() {
+        Program p = getApp("keep");
+        fill(p);
+        # the application has no object any more, and makes a new one
+        p.callFunction("release");
+        p.callFunction("renew");
+        assertNothing(submit(p, "new"));
+        # as many as an application that has not used its limit
+        Program p1 = getApp("keep other");
+        assertNothing(submit(p1, "other"));
+        assertEq("other", begun.get(HangGuard));
+        assertEq(0, begun.size(), "the threads in use still count");
+        hold.dec();
+        assertEq("new", begun.get(HangGuard));
+    }
+
+    releaseTest() {
+        # the data of a delivery is released after the delivery has ended: the thread that deletes the last object
+        # does not wait for it
+        Counter released(2);
+        Counter go(1);
+        # also if the case fails: the module waits for its threads when it is unloaded
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        ApplicationDelivery d();
+        for (int i = 0; i < 2; ++i) {
+            d.submit(sub () { held_data = new HeldData(released, go); }, sub () {});
+        }
+        assertEq(0, released.waitForZero(HangGuard), "both deliveries have ended");
+        Counter deleted(1);
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            delete d;
+            deleted.dec();
+        }();
+        int rc = deleted.waitForZero(HangGuard);
+        # a new object works meanwhile
+        ApplicationDelivery d1();
+        d1.submit(sub () { begun.push("new"); }, sub () {});
+        string str = begun.get(HangGuard);
+        go.dec();
+        assertEq(0, ended.waitForZero(HangGuard));
+        assertEq(0, rc, "the deletion does not wait");
+        assertEq("new", str);
+    }
+
+    renewTest() {
+        # the data of each delivery holds its thread: the application has no more than the threads of two pools
+        int max = AsyncSocketIo::ApplicationDelivery::MaxThreads;
+        Counter go(1);
+        # also if the case fails: the module waits for its threads when it is unloaded
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        Counter released(max);
+        code<nothing()> hold = sub () {
+            held_data = new HeldData(released, go);
+        };
+        ApplicationDelivery first();
+        map first.submit(hold, sub () {}), xrange(0, max);
+        # each delivery has ended when its data is released: the threads are ended with the object
+        assertEq(0, released.waitForZero(HangGuard));
+        delete first;
+
+        # the next threads are not ended before the first ones, also if the application has no object meanwhile
+        for (int i = 0; i < max; ++i) {
+            ApplicationDelivery d();
+            released.inc();
+            d.submit(hold, sub () {});
+            assertEq(0, released.waitForZero(HangGuard));
+            delete d;
+        }
+        list<DeliveryTicket> waiting = ();
+        for (int i = 0; i < 20; ++i) {
+            ApplicationDelivery d();
+            waiting += d.submit(sub () {}, sub () {});
+            delete d;
+        }
+        assertEq(20, (select waiting, $1.cancel()).size(), "the other deliveries have no thread");
+        go.dec();
+    }
+
+    copyTest() {
+        Program p = getApp("copy");
+        assertNothing(submit(p, "one"));
+        assertEq("one", begun.get(HangGuard));
+        assertEq(("COPY-ERROR", "COPY-ERROR"), p.callFunction("copies"));
+        # the pool is that of the application still: a new object gets no other one
+        fill(p);
+        p.callFunction("renew");
+        assertNothing(submit(p, "new"));
+        ApplicationDelivery d();
+        d.submit(sub () { begun.push("host"); }, sub () {});
+        assertEq("host", begun.get(HangGuard), "the limit holds");
+        hold.dec();
+        assertEq("new", begun.get(HangGuard));
+    }
+
+    threadTest() {
+        assertFalse(ApplicationDelivery::onDeliveryThread(), "the thread of the test");
+        Queue q();
+        AsyncIoController::submitTask(sub () { q.push(ApplicationDelivery::onDeliveryThread()); });
+        assertEq(False, q.get(HangGuard), "a task of the controller");
+        ApplicationDelivery d();
+        d.submit(sub () {
+            q.push(ApplicationDelivery::onDeliveryThread());
+            # a thread that the delivery starts is none
+            background sub () { q.push(ApplicationDelivery::onDeliveryThread()); }();
+        }, sub () {});
+        assertEq(True, q.get(HangGuard), "a delivery");
+        assertEq(False, q.get(HangGuard), "a thread started in a delivery");
+    }
+
+    exceptionTest() {
+        ApplicationDelivery d();
+        Counter done(1);
+        # the exceptions are those of the test
+        Program p(PO_NEW_STYLE);
+        p.parse("%modern
+sub run(code c) { try { c(); } catch (hash<ExceptionInfo> ex) { throw ex.err, ex.desc; } }", "run");
+        d.submit(sub () {
+            on_exit done.dec();
+            try {
+                p.callFunction("run", sub () { throw "DELIVERY-TEST", "test"; });
+            } catch (hash<ExceptionInfo> ex) {
+                begun.push(ex.err);
+            }
+        }, sub () {});
+        assertEq("DELIVERY-TEST", begun.get(HangGuard));
+        assertEq(0, done.waitForZero(HangGuard));
+        d.submit(sub () { begun.push("next"); }, sub () {});
+        assertEq("next", begun.get(HangGuard));
+    }
+
+    turnTest() {
+        Program p = getApp("turn");
+        ApplicationDelivery d = p.callFunction("get");
+        int past = clock_getmicros_monotonic()
+            - AsyncSocketIo::ApplicationDelivery::MaxTurnTime.durationMicroseconds();
+        assertFalse(d.isTurnOver(past), "no delivery waits");
+        fill(p);
+        assertFalse(d.isTurnOver(past), "still none waits");
+        assertNothing(submit(p, "waits"));
+        assertTrue(d.isTurnOver(past), "a delivery waits");
+        assertFalse(d.isTurnOver(clock_getmicros_monotonic() + 1000000), "the time has not passed");
+        assertNothing(submit(p, "back"));
+        assertTrue(p.callFunction("cancel", "back"));
+        assertTrue(d.isTurnOver(past), "one waits still");
+        assertTrue(p.callFunction("cancel", "waits"));
+        assertFalse(d.isTurnOver(past), "a delivery that was taken back does not wait");
+        assertNothing(submit(p, "waits"));
+        assertTrue(d.isTurnOver(past));
+        hold.dec();
+        assertEq("waits", begun.get(HangGuard));
+    }
+
+    goneTest() {
+        # two Programs of one domain share the pool
+        Program p = getApp("gone");
+        Program p1 = getApp("gone");
+        fill(p);
+        assertNothing(submit(p1, "late"));
+        delete p1;
+        hold.dec();
+        assertEq("dropped late", begun.get(HangGuard));
+        # the thread is free again
+        fill(p);
+        hold.dec();
+        assertEq(0, begun.size());
+    }
+
+    sandboxTest() {
+        Program p = getApp("tenant");
+        # the code of the host that a delivery calls is governed as if the application called it
+        code<nothing()> look = sub () {
+            begun.push(SandboxManager::getCallerIsolationDomain() ?? "none");
+            try {
+                File f();
+                f.open2(get_script_path());
+                begun.push("opened");
+            } catch (hash<ExceptionInfo> ex) {
+                begun.push(ex.err);
+            }
+        };
+        p.callFunction("submitCode", look);
+        assertEq("tenant", begun.get(HangGuard));
+        assertEq("FILESYSTEM-ACCESS-DENIED", begun.get(HangGuard));
+        # a delivery of the host in the meantime is not
+        ApplicationDelivery d();
+        d.submit(look, sub () {});
+        assertEq("none", begun.get(HangGuard));
+        assertEq("opened", begun.get(HangGuard));
+    }
+
+    mixedTest() {
+        # the code of two domains together makes an object: both govern its methods, and such code starts no threads
+        Program p0 = getApp("mixed 0");
+        Program p1 = getApp("mixed 1");
+        p0.callFunction("call", p1.callFunction("getRenew"));
+        assertEq("SANDBOX-ISOLATION-ERROR", submit(p1, "mixed"));
+        # an object of one of them works
+        assertNothing(submit(p0, "first"));
+        assertEq("first", begun.get(HangGuard));
+        p1.callFunction("renew");
+        assertNothing(submit(p1, "second"));
+        assertEq("second", begun.get(HangGuard));
+        assertEq(0, begun.size(), "nothing else has begun");
+    }
+
+    restrictedTest() {
+        ApplicationDelivery d();
+        Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);
+        p.parse("nothing sub f() {} code sub get() { return \\f(); }", "restricted");
+        code f = p.callFunction("get");
+        assertThrows("PERMISSION-DENIED", sub () { d.submit(f, sub () {}); });
+        assertThrows("PERMISSION-DENIED", sub () { d.submit(sub () {}, f); });
+    }
+
+    endTest() {
+        # the script ends while deliveries run and wait: each of them runs, or is reported as dropped
+        TmpFile script("delivery", ".q");
+        script.file.write(sprintf("%%modern
+%%no-child-restrictions
+%%prepend-module-path %y
+%%requires AsyncSocketIo
+ApplicationDelivery d();
+Counter begun(1);
+code<nothing()> first = sub () { begun.dec(); };
+d.submit(first, first);
+for (int i = 0; i < 500; ++i) {
+    d.submit(sub () { stdout.print(\"x\"); }, sub () { stdout.print(\"x\"); });
+}
+begun.waitForZero();
+", get_script_dir() + "/../../../../qlib"));
+        script.file.close();
+        hash<ExecModeHarness::ModeRunResult> h = ExecModeHarness::run_command(sprintf("'%s' -b '%s'",
+            TestInterpreter::qore_interpreter(), script.path));
+        assertEq(0, h.rc, h.stderr);
+        assertEq(strmul("x", 500), trim(h.stdout));
+        assertEq("", trim(h.stderr));
+    }
+
+    #! Runs a script that loads a module with the given code; returns what it wrote
+    /** The name of the module sorts before AsyncSocketIo, so that its \c del code runs first
+    */
+    private string runWithModule(string del_code, string mod_code, *string main_code) {
+        TmpDir dir("app-delivery-");
+        File f();
+        f.open2(dir.path + "/ADeliveryEnd.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n%requires AsyncSocketIo\nmodule ADeliveryEnd {\n    version = \"1.0\"; desc = \"test\"; "
+            "author = \"test\"; url = \"https://qore.org\"; license = \"MIT\"; "
+            "domains = \"TERMINAL_IO,THREAD_CONTROL\";\n"
+            "    del = sub () { " + del_code + " };\n}\npublic namespace ADeliveryEnd {\n" + mod_code + "\n}\n");
+        f.close();
+        string script = dir.path + "/end.q";
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern\n%%prepend-module-path \"%s\"\n%%append-module-path \"%s\"\n"
+            "%%requires ADeliveryEnd\nprint(\"main\");\n%s\n", normalize_dir(get_script_dir() + "/../../../../qlib"),
+            dir.path, main_code ?? ""));
+        f.close();
+        hash<ExecModeHarness::ModeRunResult> h = ExecModeHarness::run_command(sprintf("'%s' -b '%s'",
+            TestInterpreter::qore_interpreter(), script));
+        assertEq(0, h.rc, h.stderr);
+        assertEq("", trim(h.stderr), "nothing on stderr");
+        return h.stdout;
+    }
+
+    # each delivery submits the next one: the threads of a later one are not those that were stopped first
+    endChainTest() {
+        assertEq("main del 2 1 0", runWithModule("print(\" del\"); ADeliveryEnd::Chain::start(2);",
+            "public class Chain {
+    static start(int n) {
+        Chain::next(new ApplicationDelivery(), n);
+    }
+
+    static next(ApplicationDelivery d, int n) {
+        d.submit(sub () {
+            # the module stops its threads meanwhile
+            usleep(100ms);
+            print(\" \" + n);
+            if (n) {
+                Chain::next(d, n - 1);
+            }
+        }, sub () {});
+    }
+}"));
+    }
+
+    # the data of a module is destroyed after the threads were stopped
+    endDestructorTest() {
+        assertEq("main del destructor delivered", runWithModule("print(\" del\");",
+            "public class Source {
+    private {
+        ApplicationDelivery d();
+    }
+
+    destructor() {
+        print(\" destructor\");
+        Counter done(1);
+        d.submit(sub () { print(\" delivered\"); done.dec(); }, sub () { print(\" dropped\"); done.dec(); });
+        done.waitForZero(20s);
+    }
+}
+
+public class Holder {
+    public {
+        static Source source();
+    }
+}"));
+    }
+
+    endReleaseTest() {
+        # the last object is deleted while the data of a delivery is released: the end of the process waits for it
+        assertEq("main del data", runWithModule("Held::start(); print(\" del\"); Held::end();",
+            "public class Held {
+    public {
+        static Counter go(1);
+    }
+    destructor() {
+        go.waitForZero();
+        print(\" data\");
+        flush();
+    }
+    static start() {
+        Counter ended(1);
+        ApplicationDelivery d();
+        d.submit(sub () { data = new Held(); ended.dec(); }, sub () {});
+        ended.waitForZero();
+    }
+    static end() {
+        go.dec();
+    }
+}
+thread_local *Held data;"));
+    }
+
+    # a cancellation of the main thread is pending when the module ends its threads: it waits for them nevertheless
+    endCancelledTest() {
+        string module = "public class Slow {
+    public {
+        static Data data();
+    }
+
+    #! Returns when the delivery runs and has cancelled the calling thread, which does not notice it here
+    /** Called at the end of the process, after its other waits
+    */
+    static start(int n) {
+        int tid = gettid();
+        defer_thread_cancel(sub () {
+            Counter begun(1);
+            Slow::next(new ApplicationDelivery(), n, sub () { cancel_thread(tid); begun.dec(); });
+            begun.waitForZero();
+        });
+    }
+
+    static next(ApplicationDelivery d, int n, *code<nothing()> begin) {
+        d.submit(sub () {
+            if (begin) {
+                begin();
+            }
+            # the end of the process waits meanwhile
+            usleep(300ms);
+            print(\" delivered\");
+            if (n) {
+                Slow::next(d, n - 1);
+            }
+        }, sub () { print(\" dropped\"); });
+    }
+}
+
+public class Data {
+    destructor() {
+        print(\" data\");
+    }
+}";
+        # the data of the module is destroyed after the delivery has ended
+        assertEq("main del delivered data", runWithModule("print(\" del\"); ADeliveryEnd::Slow::start(0);", module));
+        # the next delivery gets new threads, which are ended too
+        assertEq("main del delivered delivered data",
+            runWithModule("print(\" del\"); ADeliveryEnd::Slow::start(1);", module),
+            "deliveries that follow each other");
+
+        # another thread ends the threads of an application without clients: the module waits for it too
+        assertEq("main del data", runWithModule(
+            "ADeliveryEnd::Held::start(); print(\" del\"); ADeliveryEnd::Held::end();",
+            "public class Held {
+    public {
+        static Counter go(1);
+    }
+    destructor() {
+        go.waitForZero();
+        usleep(300ms);
+        print(\" data\");
+        flush();
+    }
+    static start() {
+        int tid = gettid();
+        defer_thread_cancel(sub () {
+            Counter ended(1);
+            ApplicationDelivery d();
+            d.submit(sub () { data = new Held(); cancel_thread(tid); ended.dec(); }, sub () {});
+            ended.waitForZero();
+        });
+    }
+    static end() {
+        defer_thread_cancel(sub () { go.dec(); });
+    }
+}
+thread_local *Held data;"), "threads that are released");
+
+        # a script ending with a pending cancellation on the main thread (from a background thread) still runs
+        # DeliveryPools::stop() cleanly via process-end deferral in qore_cleanup() (qore#10197)
+        assertEq("main script-end del", runWithModule(
+            "print(\" del\");",
+            "public sub run_bg_cancel() {
+    Counter run(1);
+    ApplicationDelivery d();
+    d.submit(sub () { run.dec(); }, sub () {});
+    run.waitForZero();
+    int tid = gettid();
+    defer_thread_cancel(sub () {
+        Counter done(1);
+        background sub () { cancel_thread(tid); done.dec(); }();
+        done.waitForZero();
+    });
+    print(\" script-end\");
+}",
+            "ADeliveryEnd::run_bg_cancel();"), "script ending with pending cancellation from background thread");
+    }
+
+    forkTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        ApplicationDelivery d();
+        d.submit(sub () { begun.push("parent"); }, sub () {});
+        assertEq("parent", begun.get(HangGuard));
+
+        # all threads are used, and a delivery waits
+        int max = AsyncSocketIo::ApplicationDelivery::MaxThreads;
+        Counter held(1);
+        # also if the case fails: the module waits for its deliveries when it is unloaded
+        on_exit if (held.getCount()) {
+            held.dec();
+        }
+        Counter started(max);
+        map d.submit(sub () { started.dec(); held.waitForZero(); }, sub () {}), xrange(0, max);
+        assertEq(0, started.waitForZero(HangGuard));
+        DeliveryTicket waits = d.submit(sub () { begun.push("waited"); }, sub () {});
+        assertTrue(d.isTurnOver(0), "a delivery waits");
+
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        if (!fork()) {
+            list<string> l = ();
+            try {
+                d.submit(sub () { begun.push("old"); }, sub () {});
+                l += begun.get(HangGuard);
+                # the delivery of the parent is not counted here: the next one that waits is seen
+                l += waits.cancel() ? "back" : "begun";
+                Counter child_held(1);
+                on_exit if (child_held.getCount()) {
+                    child_held.dec();
+                }
+                Counter child_started(max);
+                map d.submit(sub () { child_started.dec(); child_held.waitForZero(); }, sub () {}), xrange(0, max);
+                d.submit(sub () {}, sub () {});
+                child_started.waitForZero(HangGuard);
+                l += d.isTurnOver(0) ? "waits" : "none";
+                child_held.dec();
+            } catch (hash<ExceptionInfo> ex) {
+                l += ex.err;
+            }
+            try {
+                ApplicationDelivery d1();
+                d1.submit(sub () { begun.push("child"); }, sub () {});
+                l += begun.get(HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                l += ex.err;
+            }
+            Socket s();
+            s.connect("127.0.0.1:" + port);
+            s.send(l.join(" "));
+            s.close();
+            exit(0);
+        }
+        *Socket s = listener.accept(HangGuard * 3);
+        assertTrue(exists s, "the child reports");
+        # the object of the parent gets threads of its own in the child, as a new one
+        assertEq("old back waits child", TestSocketRecv::recv_until_close(s, HangGuard));
+        held.dec();
+        assertEq("waited", begun.get(HangGuard), "the child took back its own copy only");
+        d.submit(sub () { begun.push("parent again"); }, sub () {});
+        assertEq("parent again", begun.get(HangGuard));
+    }
+}

@@ -1421,6 +1421,133 @@ static int finish_char_literal(const QoreStringNode& str, YYLTYPE* yylloc, int64
     return 0;
 }
 
+//! Check a candidate without changing yytext: a failed match is rescanned by the ordinary rules.
+/** Only builtin heads can start a multiline type. In particular g(a<b, newline c>(d)) must
+    remain a call with two comparisons, even if a generic function a and classes b and c exist.
+    The scanner checks the shape of the argument list, leaving arity and resolution to the parser.
+*/
+static size_t scan_complex_type(const char* text, std::string& type) {
+    const char* p = text;
+    auto skip = [&]() {
+        while (*p) {
+            if (qore_isspace(*p)) {
+                ++p;
+            } else if (*p == '#') {
+                p += strcspn(p, "\r\n");
+            } else if (*p == '/' && p[1] == '*') {
+                const char* end = strstr(p + 2, "*/");
+                if (!end) {
+                    break;
+                }
+                p = end + 2;
+            } else {
+                break;
+            }
+        }
+    };
+    auto take = [&](char ch) {
+        if (*p != ch) {
+            return false;
+        }
+        type += *p++;
+        skip();
+        return true;
+    };
+    // A code type has one return type, then a parameter list. No recursion on source input.
+    enum class Frame { Arguments, ReturnType, Parameters, Cast };
+    std::vector<Frame> stack;
+    while (true) {
+        take('*');
+        bool qualified = false;
+        const char* name;
+        size_t length;
+        if (!strncmp(p, "::", 2)) {
+            qualified = true;
+            p += 2;
+            type += "::";
+            skip();
+        }
+        while (true) {
+            if (!qore_isalpha(*p) && *p != '_') {
+                return 0;
+            }
+            name = p++;
+            while (qore_isalnum(*p) || *p == '_') {
+                ++p;
+            }
+            length = p - name;
+            type.append(name, length);
+            skip();
+            if (strncmp(p, "::", 2)) {
+                break;
+            }
+            qualified = true;
+            p += 2;
+            type += "::";
+            skip();
+        }
+        if (*p == '<') {
+            bool code = !qualified && length == 4 && !strncmp(name, "code", 4);
+            bool cast = stack.empty() && !strncmp(text, "cast<", 5);
+            stack.push_back(cast ? Frame::Cast : code ? Frame::ReturnType : Frame::Arguments);
+            take('<');
+            continue;
+        }
+        take('!');
+        while (!stack.empty()) {
+            Frame frame = stack.back();
+            if (frame == Frame::ReturnType) {
+                if (!take('(')) {
+                    return 0;
+                }
+                stack.back() = Frame::Parameters;
+                if (!strncmp(p, "...", 3)) {
+                    p += 3;
+                    type += "...";
+                    skip();
+                } else if (*p != ')') {
+                    break;
+                }
+                frame = Frame::Parameters;
+            } else if (frame != Frame::Cast && take(',')) {
+                type += ' ';
+                if (frame == Frame::Parameters && !strncmp(p, "...", 3)) {
+                    p += 3;
+                    type += "...";
+                    skip();
+                } else {
+                    break;
+                }
+            }
+            if (frame == Frame::Parameters && !take(')')) {
+                return 0;
+            }
+            if (*p != '>') {
+                return 0;
+            }
+            stack.pop_back();
+            if (stack.empty()) {
+                type += '>';
+                return p + 1 - text;
+            }
+            take('>');
+            take('!');
+        }
+        if (stack.empty()) {
+            return 0;
+        }
+    }
+}
+
+// The two single-line cast rules precede the multiline probe. Keep the original text for forms outside its grammar.
+static char* make_single_line_cast(const char* text, bool optional) {
+    std::string type;
+    if (strpbrk(text, " \t\r") && scan_complex_type(text, type) == strlen(text)) {
+        text = type.c_str();
+    }
+    return make_cast(text + optional);
+}
+
 //! Returns the number of '<' in the string less the number of '>'
 static int angle_depth(const char* p) {
     int depth = 0;
@@ -1811,8 +1938,9 @@ static size_t scan_deprecated_message(const char* text, size_t len, bool& modifi
         fclose(yyin); if (yybs) yy_switch_to_buffer(yybs, yyscanner); \
         /* the including file resumes at the end of its last token (issue #6561) */ \
         if (!yyextra->include_resume_loc.empty()) { \
-            yylloc->last_line = yyextra->include_resume_loc.back().first; \
-            yylloc->last_col = yyextra->include_resume_loc.back().second; \
+            yylloc->last_line = yyextra->include_resume_loc.back().line; \
+            yylloc->last_col = yyextra->include_resume_loc.back().column; \
+            yyextra->no_type_close_before = yyextra->include_resume_loc.back().no_type_close_before; \
             yyextra->include_resume_loc.pop_back(); \
         } \
         /* no token, literal or comment spans an include boundary: the including file resumes where it left */ \
@@ -1837,6 +1965,7 @@ static size_t scan_deprecated_message(const char* text, size_t len, bool& modifi
    is scanned again, without those rules (see QORE_GENERIC_STATIC_REF_CUT()); inclusive: every other rule of INITIAL
    is active */
 %s generic_rescan
+%x type_probe
 
 %x str_state char_dq_state char_sq_state regex_state incl p_def p_ifdef p_ifndef p_if p_skip_to_endif p_skip_to_endif_or_else case_state regex_googleplex regex_negative_universe regex_subst1 regex_subst2 line_comment block_comment1 block_comment2 exec_class_state requires_state regex_trans1 regex_trans2 regex_extract_state disable_warning enable_warning append_path_state append_module_state prepend_module_state module_cmd set_zone try_module try_child_module p_skip_to_endtry angle_state regex_brace_state regex_extract_brace_state regex_subst1_brace regex_subst2_brace_wait regex_subst2_brace regex_trans1_brace regex_trans2_brace_wait regex_trans2_brace find_state
 
@@ -1853,6 +1982,7 @@ DEPR_SKIP       ([ \t\r\n]|#[^\n\r]*[\n\r]|\/\*([^*]|\*+[^*\/])*\*+\/)
 DOTWS           [ \t\r\n]
 WSNL            [ \t\r\n]
 SOFT_IDENTIFIER_FOLLOW \+|-|{WSNL}*(\+\+|--|\+=|-=|\+{WSNL}+|-{WSNL}+|\*=|\/=|%=|&=|\|=|\^=|>>=|<<=|==|!=|<>|<=|>=|<=>|&&|\|\||{WSNL}+(instanceof|in)[^a-zA-Z0-9_]|[=;,\)\]\}\{\*\/%&\|\^<>?:\.\[\~])
+MULTI_HEAD      (hash|list|softlist|reference|date|object|enum|union|code|buffer|cast)
 TYPE_ARG_START  [a-zA-Z_*:?]
 TYPE_ARG_TEXT   [a-zA-Z\*<:_0-9 \t,!().=?]*
 TYPE_ARG_NESTED [a-zA-Z\*<>:_0-9 \t,!().?]*
@@ -2840,8 +2970,8 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                                           // and record the file as a source of what is parsed, for
                                                           // the depfile of an AOT module
                                                           qore_program_private::get(*pgm)->addIncludedFile(fn);
-                                                          yyextra->include_resume_loc.emplace_back(yylloc->last_line,
-                                                             yylloc->last_col);
+                                                          yyextra->include_resume_loc.push_back({yylloc->last_line,
+                                                             yylloc->last_col, yyextra->no_type_close_before});
                                                           try {
                                                              beginParsing(str, (void*)YY_CURRENT_BUFFER);
                                                           } catch (...) {
@@ -2856,6 +2986,7 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                                        // no exception after this: a failure of flex to allocate the
                                                        // buffer is fatal (YY_FATAL_ERROR)
                                                        yy_switch_to_buffer(yy_create_buffer(yyin, YY_BUF_SIZE, yyscanner), yyscanner);
+                                                       yyextra->no_type_close_before = 0;
                                                        yylloc->last_line = 1;
                                                        yylloc->last_col = 0;
                                                        BEGIN(INITIAL);
@@ -3939,8 +4070,8 @@ P{D2}:{D2}(:{D2}(\.{US})?)?             yylval->datetime = makeIso8601Duration(y
 (::{WORD})+                             yylval->string = strdup(yytext); return SCOPED_REF;
 ({WORD}::)+\${WORD}                     yylval->string = make_scoped_vref(yytext); return SCOPED_VREF;
 (::{WORD})?::\${WORD}                   yylval->string = make_scoped_vref(yytext); return SCOPED_VREF;
-cast<{WS}*(::)?({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_cast(yytext); return QORE_CAST;
-cast<\*{WS}*(::)?({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_cast(yytext + 1); return QORE_OR_NOTHING_CAST;
+cast<{WS}*(::)?({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_single_line_cast(yytext, false); return QORE_CAST;
+cast<\*{WS}*(::)?({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_single_line_cast(yytext, true); return QORE_OR_NOTHING_CAST;
 ({WORD}::)+\$\.{WORD}                   yylval->nscope = new NamedScope(strdup(yytext)); yylval->nscope->fixBCCall(); return BASE_CLASS_CALL;
 @[Nn][Aa][Nn]@                          {
 #ifdef NAN
@@ -4102,6 +4233,53 @@ hash\<{WORD}\>\{                        {
                                                "static method call '%s'", yytext);
                                            yylval->string = strdup(yytext);
                                            return SCOPED_REF;
+                                        }
+ /* A token containing only a name and a '<' is otherwise the start of a comparison.
+    A nested type may already have matched through the first '>'. Leave simple matches alone. */
+<INITIAL>{MULTI_HEAD}\<                 |
+<INITIAL>{MULTI_HEAD}{TYPE_ARGS}        {
+                                           if (yytext[yyleng - 1] == '>' && !angle_depth(yytext)) {
+                                               // Even a single line can have a gap that would become part of a name.
+                                               if (qore_isspace(yytext[yyleng - 2]) || strchr(yytext, '\r')) {
+                                                   std::string type;
+                                                   if (scan_complex_type(yytext, type)) {
+                                                       yylval->string = strdup(type.c_str());
+                                                       return ANGLE_IDENTIFIER;
+                                                   }
+                                               }
+                                               yylval->string = strdup(yytext);
+                                               return ANGLE_IDENTIFIER;
+                                           }
+                                           yylloc->revertUpdate();
+                                           yyless(0);
+                                           BEGIN(yylloc->first_line < yyextra->no_type_close_before
+                                               ? generic_rescan : type_probe);
+                                        }
+<type_probe>{WORD}\<({DEPR_SKIP}|[a-zA-Z0-9_:*,!.()<>])* {
+                                           std::string type;
+                                           size_t len = 0;
+                                           if (!strchr(yytext, '>')) {
+                                               // Do not scan the same lines again for each '<' in a long chain.
+                                               yyextra->no_type_close_before = yylloc->last_line;
+                                           } else if (strpbrk(yytext, " \t\r\n#/")) {
+                                               len = scan_complex_type(yytext, type);
+                                           }
+                                           yylloc->revertUpdate();
+                                           yyless(len);
+                                           if (!len) {
+                                               BEGIN(generic_rescan);
+                                               break;
+                                           }
+                                           BEGIN(INITIAL);
+                                           yylloc->update(yylineno, yyleng, yytext);
+                                           set_native_token_info(yylloc, yyextra);
+                                           if (!type.compare(0, 5, "cast<")) {
+                                               bool optional = type[5] == '*';
+                                               yylval->string = make_cast(type.c_str() + optional);
+                                               return optional ? QORE_OR_NOTHING_CAST : QORE_CAST;
+                                           }
+                                           yylval->string = strdup(type.c_str());
+                                           return ANGLE_IDENTIFIER;
                                         }
 ({WORD}::)+{WORD}{TYPE_ARGS} {
                                            yyextra->open_angles = angle_depth(yytext);

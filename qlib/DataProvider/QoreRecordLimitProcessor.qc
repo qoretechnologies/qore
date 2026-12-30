@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreRecordLimitProcessor class definition
 
-/** QoreRecordLimitProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QoreRecordLimitProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -123,7 +123,8 @@ public class QoreRecordLimitProcessor inherits AbstractDataProvider {
         int take = record_count < remaining ? record_count : remaining;
         switch (shape) {
             case DataProviderShape::RowRecords:
-                return records;
+                # a value that is not a list of records is one record
+                return AbstractDataProcessor::isRecordList(records) ? records[0..take - 1] : records;
             case DataProviderShape::DataFrameBlock:
                 return records.head(take);
             case DataProviderShape::BufferColumns:

@@ -71,7 +71,7 @@ class FakeWooCommerceHandler inherits AbstractHttpRequestHandler {
                     "resources."}),
             };
         }
-        if (hdr.path =~ /\/products\/999/) {
+        if (hdr.path =~ /\/products\/(0|999)$/) {
             return <HttpResponseInfo>{
                 "code": 404,
                 "hdr": {"Content-Type": MimeTypeJson},
@@ -83,6 +83,15 @@ class FakeWooCommerceHandler inherits AbstractHttpRequestHandler {
                 "code": 201,
                 "hdr": {"Content-Type": MimeTypeJson},
                 "body": make_json({"id": 10} + parse_json(body.toString())),
+            };
+        }
+        # the ID can be "0", which is not true
+        if (exists (*string id = (hdr.path =~ x/\/(?:orders|customers|coupons)\/(\d+)$/)[0])) {
+            return <HttpResponseInfo>{
+                "code": id == "1" ? 200 : 404,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(id == "1" ? {"id": 1} : {"code": "woocommerce_rest_invalid_id",
+                    "message": "Invalid ID."}),
             };
         }
         if (hdr.path =~ /\/products\/1$/) {
@@ -174,6 +183,7 @@ public class WooCommerceDataProviderTest inherits QUnit::Test {
         addTestCase("action catalog tests", \actionCatalogTests());
         addTestCase("event fake example data", \eventFakeExampleDataTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("one record by its ID", \recordByIdTests());
 
         # Integration tests (require WC_STORE_URL, WC_CONSUMER_KEY, WC_CONSUMER_SECRET)
         addTestCase("integration tests", \integrationTests());
@@ -379,6 +389,51 @@ public class WooCommerceDataProviderTest inherits QUnit::Test {
                 "consumer_secret": "",
             });
         });
+    }
+
+    #! The actions that get one record make one request with its ID
+    recordByIdTests() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeWooCommerceHandler handler();
+        server.setHandler("woocommerce", "", NOTHING, handler);
+        server.setDefaultHandler("woocommerce", handler);
+        WooCommerceRestClient::WooCommerceRestConnection conn("woo", "", "woocommerce://localhost", {}, {
+            "store_url": "http://127.0.0.1:" + port + "/shop",
+            "consumer_key": "ck_test",
+            "consumer_secret": "cs_test",
+        });
+        AbstractDataProvider prov = conn.getDataProvider();
+        foreach hash<auto> i in ({
+            "get-order": "orders",
+            "get-product": "products",
+            "get-customer": "customers",
+            "get-coupon": "coupons",
+        }.pairIterator()) {
+            hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+                WooCommerceDataProvider::AppName, i.key);
+            assertEq(("id",), keys action.options, i.key);
+            AbstractDataProvider dp = prov.getChildProviderPath(action.path);
+            handler.requests = ();
+            assertEq(1, dp.searchSingleRecordWithOptions({"id": 1}).id, i.key);
+            assertEq(("shop/wp-json/wc/v3/" + i.value + "/1",), (map $1.path, handler.requests), i.key);
+
+            # an ID that does not exist is an error, also 0
+            foreach int id in (0, 999) {
+                assertThrows("WOOCOMMERCE-API-ERROR", "Invalid ID", \dp.searchSingleRecordWithOptions(), {"id": id});
+            }
+            # an ID without a value does not find any other record
+            handler.requests = ();
+            assertThrows("SEARCH-OPTION-ERROR", "\"id\"", \dp.searchSingleRecordWithOptions(), {"id": NOTHING});
+            assertEq((), handler.requests, i.key);
+
+            # the list does not change
+            assertEq((1, 2), (map $1.id, dp.searchRecordsWithOptions({})), i.key);
+            assertEq(("shop/wp-json/wc/v3/" + i.value + "?per_page=100",), (map $1.path, handler.requests), i.key);
+        }
     }
 
     #! Requests against a local server

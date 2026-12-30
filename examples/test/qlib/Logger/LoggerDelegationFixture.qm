@@ -106,6 +106,7 @@ public class FixtureForwarder inherits LoggerWrapper {
 
     private {
         *object child;
+        *object second;
     }
 
     #! Sets the object that this object passes its logger on to
@@ -113,11 +114,20 @@ public class FixtureForwarder inherits LoggerWrapper {
         self.child = child;
     }
 
+    #! Sets a second object that this object passes its logger on to
+    setSecond(*object second) {
+        self.second = second;
+    }
+
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
         *object c = child;
         may_give = c ? LoggerWrapper::mayGiveLoggerTo(c, logger, self) : NOTHING;
         LoggerWrapper::setLoggerOf(c, logger, self);
+        *object s = second;
+        if (s) {
+            LoggerWrapper::setLoggerOf(s, logger, self);
+        }
     }
 }
 

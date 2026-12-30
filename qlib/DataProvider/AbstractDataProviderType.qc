@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractDataProviderType class definition
 
-/** AbstractDataProviderType.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* AbstractDataProviderType.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -337,6 +337,24 @@ public hashdecl DataTypeInfo {
         @since DataProvider 3.11
     */
     *hash<string, hash<DataTypeInfo>> type_graph;
+
+    #! @ref True if this description is shortened: it does not say what the type is made of; not set otherwise
+    /** The answer of @ref DataProvider::DpqlActionSession "DpqlActionSession" to \c dpql-set-context describes the type
+        of a field in this way if the type needs too many type descriptions; see
+        @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()".  So does
+        @ref DataProvider::DataProvider::getInfoAsData() "DataProvider::getInfoAsData()" with type information for the
+        types of options, expressions, events and messages.  The description gives the type's name, texts, base type,
+        requiredness, accepted and returned types, tags, and path, if it has one.  It gives no fields, element type,
+        alternatives of a union, type of other fields, allowed values, options, default value or constraints, so a
+        type without \c fields here can have fields.
+
+        The complete type cannot be made from such a description, unless it has the path of a type that is registered
+        in the process:
+        @ref DataProvider::AbstractDataProviderType::get() "AbstractDataProviderType::get()" refuses it otherwise.
+        Code that has the type object describes the complete type with
+        @ref DataProvider::AbstractDataProviderType::getInfoGraph() "AbstractDataProviderType::getInfoGraph()"
+    */
+    *bool shortened;
 }
 
 #! A type graph description, in which each type with fields and each union type is described once
@@ -373,6 +391,11 @@ public hashdecl DataTypeGraphInfo {
     provided by this module, and are part of the type's description, so that a type restored from its description
     with @ref AbstractDataProviderType::get() "AbstractDataProviderType::get()" enforces them too.
 
+    The \c minimum, \c maximum, \c exclusive_minimum and \c exclusive_maximum comparisons use all decimal
+    digits needed to recover a float, both for the value and for the limit. The same applies to numbers
+    indistinguishable from widened floats. For example, the float sum \c 0.1 + \c 0.2 is 0.30000000000000004
+    and exceeds a maximum of 0.3. Only \c multiple_of allows for accumulated float rounding error.
+
     @since DataProvider 3.8
 */
 public hashdecl DataTypeConstraintInfo {
@@ -389,6 +412,10 @@ public hashdecl DataTypeConstraintInfo {
     *softnumber exclusive_maximum;
 
     #! Numbers must be a multiple of this value
+    /** For floats and numbers indistinguishable from widened floats, the quotient may differ from
+        an integer by up to 1e-12 of the quotient's magnitude, capped at one millionth of a step (1e-6).
+        Whole operands are checked exactly.
+    */
     *softnumber multiple_of;
 
     #! The minimum number of characters in a string
@@ -470,6 +497,12 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             constructor and by copy(); see checkChange(), freeze() and DataProviderSandboxState::takeForCallerTenant()
         */
         transient bool tenant_owned = False;
+
+        #! The build that created the type, if only that build changes it
+        /** Set by the constructor and by copy(); see checkChange() and
+            DataProviderSandboxState::runImmutableTypeBuild()
+        */
+        transient *int immutable_build;
     }
 
     private {
@@ -494,6 +527,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         #! Validation constraints, if any
         *hash<DataTypeConstraintInfo> constraints;
+
+        #! Decimal comparison bounds, rebuilt on first use after deserialization
+        transient *hash<string, number> decimal_limits;
 
         #! The compiled pattern of the constraints (\c src: the pattern, \c re: its Regex), if any (qore#6603)
         transient *hash<auto> pattern_cache;
@@ -583,7 +619,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         AbstractDataProviderType rv = self.copy();
         # an empty constraints hash means no constraints
-        rv.constraints = constraints ?: NOTHING;
+        rv.setTypeConstraints(constraints ?: NOTHING);
         rv.pattern_cache = pc;
         return rv;
     }
@@ -774,35 +810,137 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
     }
 
-    #! Checks a numeric value against the numeric constraints of the type
-    private checkNumericConstraints(auto value) {
-        # compare decimal values: a float converted directly to a number carries its binary rounding error
-        number n = value.typeCode() == NT_FLOAT ? number(value.toString()) : number(value);
-        if (exists constraints.minimum && n < constraints.minimum) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
-                constraints.minimum.toString(), n.toString());
-        }
-        if (exists constraints.maximum && n > constraints.maximum) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at most %s; got %s", getName(),
-                constraints.maximum.toString(), n.toString());
-        }
-        if (exists constraints.exclusive_minimum && n <= constraints.exclusive_minimum) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value greater than %s; got %s", getName(),
-                constraints.exclusive_minimum.toString(), n.toString());
-        }
-        if (exists constraints.exclusive_maximum && n >= constraints.exclusive_maximum) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
-                constraints.exclusive_maximum.toString(), n.toString());
-        }
-        if (constraints.multiple_of) {
-            # division of decimal values is not exact, so the quotient is compared with its nearest integer
-            number q = n / constraints.multiple_of;
-            number nearest = number((q + (q < 0 ? -0.5n : 0.5n)).toInt());
-            if (abs(q - nearest) > 0.000000001n * (abs(q) > 1n ? abs(q) : 1n)) {
-                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
-                    constraints.multiple_of.toString(), n.toString());
+    # Keep the original bounds for getConstraints(), descriptions and serialization.
+    private setTypeConstraints(*hash<DataTypeConstraintInfo> data) {
+        constraints = data;
+        decimal_limits = makeDecimalLimits(data);
+    }
+
+    private static hash<string, number> makeDecimalLimits(*hash<DataTypeConstraintInfo> data) {
+        # An empty hash marks a type without bounds. NOTHING means the transient member was not restored.
+        hash<string, number> limits = {};
+        foreach string key in (("minimum", "maximum", "exclusive_minimum", "exclusive_maximum")) {
+            if (exists data{key}) {
+                limits{key} = decimalOperand(data{key});
             }
         }
+        return limits;
+    }
+
+    #! Checks a numeric value against the numeric constraints of the type
+    private checkNumericConstraints(auto value) {
+        *hash<string, number> limits = decimal_limits;
+        if (!exists limits) {
+            # Publish the complete bounds in the same update scope as the compiled pattern.
+            limits = makeDecimalLimits(constraints);
+            if (SandboxManager::isSharedObject(self)) {
+                SandboxManager::updateSharedObject(self, sub () { decimal_limits = limits; });
+            } else {
+                Priv::write_unshared_cache(self, sub () { decimal_limits = limits; });
+            }
+        }
+        if (limits) {
+            number n = decimalOperand(value);
+            if (exists limits.minimum && n < limits.minimum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
+                    constraints.minimum.toString(), n.toString());
+            }
+            if (exists limits.maximum && n > limits.maximum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at most %s; got %s", getName(),
+                    constraints.maximum.toString(), n.toString());
+            }
+            if (exists limits.exclusive_minimum && n <= limits.exclusive_minimum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value greater than %s; got %s", getName(),
+                    constraints.exclusive_minimum.toString(), n.toString());
+            }
+            if (exists limits.exclusive_maximum && n >= limits.exclusive_maximum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
+                    constraints.exclusive_maximum.toString(), n.toString());
+            }
+        }
+        if (constraints.multiple_of && !isMultipleOf(value, constraints.multiple_of, True)) {
+            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
+                constraints.multiple_of.toString(), decimalOperand(value).toString());
+        }
+    }
+
+    #! Returns whether a finite numeric value is a multiple of a finite, nonzero divisor
+    /** Missing operands and a zero divisor return False. The sign of either operand is immaterial.
+        An operand too large for its precision to distinguish consecutive integers also returns False.
+
+        Set \a allow_float_error to True to apply the same bounded rounding allowance for calculated
+        floats as the \c multiple_of data type constraint. The default is False.
+
+        @since DataProvider 3.71
+    */
+    static bool isMultipleOf(auto value, auto divisor, bool allow_float_error = False) {
+        if (!inlist(value.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))
+                || !inlist(divisor.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))) {
+            return False;
+        }
+        number n = abs(decimalOperand(value));
+        number d = abs(decimalOperand(divisor));
+        if (!d || n.nanp() || d.nanp() || n.infp() || d.infp()) {
+            return False;
+        }
+        # At 2^p a p-bit number can no longer distinguish adjacent integers. Reject either
+        # operand there and above, since a rounded input can look like an exact multiple.
+        if (n >= exp2(number(n.prec())) || d >= exp2(number(d.prec()))) {
+            return False;
+        }
+        if (!n) {
+            return True;
+        }
+        if (round(n) == n && round(d) == d) {
+            if (n < 9223372036854775808n && d < 9223372036854775808n) {
+                return !(n.toInt() % d.toInt());
+            }
+            # % narrows to int64. Binary long division keeps the remainder exact: each subtraction
+            # is between numbers within a factor of two, and scaling by powers of two is exact.
+            if (n < d) {
+                return False;
+            }
+            number step = d;
+            number half = n / 2n;
+            while (step <= half) {
+                step *= 2n;
+            }
+            while (step >= d) {
+                if (n >= step) {
+                    n -= step;
+                    if (!n) {
+                        return True;
+                    }
+                }
+                step /= 2n;
+            }
+            return False;
+        }
+        number q = n / d;
+        # Sums of many float amounts accumulate more than a single rounding error.
+        # The optional allowance never exceeds a millionth of a step.
+        if (allow_float_error && isFloatOperand(value, number(value))) {
+            return !q.infp() && q && abs(q - round(q)) <= min(q * 0.000000000001n, 0.000001n);
+        }
+        # MPFR rounds each input and the division to within 2^-p relative error at p bits.
+        # Allow four such errors at the least precision (at least 128 bits for decimal inputs).
+        # Cap the absolute error so a large quotient never admits an appreciable fractional part.
+        number tolerance = q * exp2(number(2 - min(n.prec(), d.prec(), q.prec())));
+        return !q.infp() && q && abs(q - round(q)) <= min(tolerance, 0.000000000001n);
+    }
+
+    # A softnumber can already have been widened from a float. Use the same printed decimal
+    # as for a direct float, without converting arbitrary-precision inputs through double.
+    private static bool isFloatOperand(auto value, number n) {
+        return value.typeCode() == NT_FLOAT || (n != round(n) && number(n.toFloat()) == n);
+    }
+
+    private static number decimalOperand(auto value) {
+        number n = number(value);
+        if (isFloatOperand(value, n)) {
+            return number(n.toFloat().toStringRoundTrip());
+        }
+        return n;
     }
 
     #! Copy and set new tags to the copy
@@ -1015,11 +1153,8 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         on_exit if (!recursive) {
             remove rimap{uh};
         }
-        # the error of the limit names the type that is described and what to use for it, so nothing is added to it
-        on_error rethrow $1.err, $1.err == Priv::TypeInfoLimitError
-            ? $1.desc
-            : sprintf("%s (while reading type %s %s recursive: %y rimap: %y)", $1.desc, getName(), uh, recursive,
-                rimap.size());
+        on_error rethrow $1.err, Priv::get_read_error_desc($1, "type", getName(),
+            sprintf("%s recursive: %y rimap: %y", uh, recursive, rimap.size()));
 
         # info for a type truncated by a cycle depends on the path taken to reach it, so it cannot be memoized;
         # record truncations so that every type on the cycle's path is excluded from the cache as well
@@ -1054,6 +1189,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             if (*AbstractDataProviderType etype = getElementType()) {
                 rv.element_type = etype.getInfo(simple);
             }
+            if (*AbstractDataProviderType dftype = getDefaultFieldTypeForInfo()) {
+                rv.default_field_type_info = dftype.getInfo(simple);
+            }
         }
         if (exists (auto v = getDefaultValue())) {
             rv.default_value = v;
@@ -1066,6 +1204,11 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             imap{ck} = rv;
         }
         return rv;
+    }
+
+    #! Returns any default field type to describe in getInfo() while this type is on the active recursion stack
+    private *AbstractDataProviderType getDefaultFieldTypeForInfo() {
+        return NOTHING;
     }
 
     #! Returns a description of the type in which each type with fields and each union type is described once
@@ -1613,6 +1756,15 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             sharePatternRegex();
             shareHeldValues();
         }
+        # a type that refers to itself is reached again while its fields are being frozen: it is checked below, once all
+        # are (qore#10289)
+        string freezing = get_object_unique_hash(self);
+        if (can_share) {
+            Priv::_freezing{freezing} = True;
+        }
+        on_exit if (can_share) {
+            remove Priv::_freezing{freezing};
+        }
         freezeImpl();
         # a type that is a shared object holds only shared objects: a type or field that sandboxed code created
         # cannot be marked (its methods run under that code's sandbox), and its creator could delete it (qore#7740)
@@ -1724,6 +1876,30 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         return DataProviderSandboxState::runOutsideTenantBuildScope(build);
     }
 
+    #! Runs a type build of a schema that every caller shares, whose types nobody changes afterwards
+    /** For the code of a tenant (see createsTenantTypes()) that asks for a type of a schema that it does not own: the
+        types and fields that the code of the schema modules (see runTenantTypeBuild()) creates in the build are not
+        shared objects, so that the build can complete them, and they belong to no tenant: only the build changes them,
+        and neither the tenant nor any other code changes them once it has ended, also with an exception.  A thread that
+        the build starts is not in it.  For any other caller, the build runs directly
+
+        @param build the build
+
+        @return the value that \a build returns
+
+        @since DataProvider 3.71
+    */
+    static auto runImmutableTypeBuild(code build) {
+        return DataProviderSandboxState::runImmutableTypeBuild(build);
+    }
+
+    #! Returns @ref True if the calling code is not in a build with runImmutableTypeBuild(), but would need one
+    /** @since DataProvider 3.71
+    */
+    static bool needsImmutableTypeBuild() {
+        return SandboxManager::isSandboxed() && DataProviderSandboxState::needsImmutableBuild();
+    }
+
     #! Returns @ref True if a tenant build scope is open on the current thread (see runTenantTypeBuild())
     /** @since DataProvider 3.15
     */
@@ -1744,6 +1920,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     copy() {
         shared_object = SandboxManager::createsSharedObjects();
         tenant_owned = False;
+        remove immutable_build;
         initTenantOwnership();
         frozen = False;
     }
@@ -1754,9 +1931,14 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     */
     private:internal initTenantOwnership() {
         # no call where no tenant build scope is open on the current thread (the cost of the common path)
-        if (Priv::_tenant_build_scope && DataProviderSandboxState::takeForCallerTenant(self)) {
-            tenant_owned = True;
-            shared_object = False;
+        if (Priv::_tenant_build_scope) {
+            if (DataProviderSandboxState::takeForCallerTenant(self)) {
+                tenant_owned = True;
+                shared_object = False;
+            } else if (*int id = DataProviderSandboxState::getImmutableBuildId()) {
+                immutable_build = id;
+                shared_object = False;
+            }
         }
     }
 
@@ -1885,17 +2067,23 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         to that tenant and is not shared: only the tenant and code that no sandbox governs can change it (qore#8966;
         see DataProviderSandboxState::takeForCallerTenant())
 
+        A type that a schema module creates in a build with runImmutableTypeBuild() is changed only by that build, and
+        by nobody once the build has ended.
+
         @param what what is changed, for the error message
 
         @throw SANDBOX-REGISTRATION-ERROR the type is shared, and the caller is restricted or acts for restricted
         code, or a sandbox with an isolation domain (or a mixed or unresolvable one) governs it and did not create the
-        type
+        type; or only the build that created the type changes it
         @throw SANDBOX-OBJECT-ACCESS-ERROR the tenant of an isolation domain owns the type, and the caller's sandbox
         does not own it
 
         @since DataProvider 3.12
     */
     checkChange(string what) {
+        if (immutable_build && !DataProviderSandboxState::isInImmutableBuild(immutable_build)) {
+            DataProviderSandboxState::refuseImmutableChange(sprintf("change the %s of data type %y", what, getName()));
+        }
         if (shared_object || SandboxManager::isSharedObject(self)) {
             if (!DataProviderSandboxState::mayChangeShared(self)) {
                 DataProviderSandboxState::refuseSharedChange(sprintf("change the %s of data type %y", what,
@@ -1906,6 +2094,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             DataProviderSandboxState::checkTenantChange(self, sprintf("change the %s of data type %y", what,
                 getName()));
         }
+    }
+
+    #! Returns @ref True if only the type build that created the type can change it (see checkChange())
+    private final bool isChangedByBuildOnly() {
+        return exists immutable_build;
     }
 
     #! Returns a "soft" type equivalent to the current type
@@ -2390,7 +2583,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         or of a hash type with a described type of other fields has more than 20480 bytes
         @throw TYPE-ARG-ERROR the description has a \c path that is not registered in this process, and no name or
         base type to restore the type from, or it refers to a type graph that it is not part of, or it is nested in
-        more than 256 levels
+        more than 256 levels, or it is shortened (@ref DataProvider::DataTypeInfo::shortened "shortened") and has no
+        \c path that is registered in this process
 
         @note Each type of a description is restored once: a type described again at another place in the
         description, which has the same \c unique_key and name, is the type already restored, and a recursion marker
@@ -2565,6 +2759,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                     "structure to restore it from", info.path);
             }
         }
+        # what the type is made of is not known, so it must not be taken for a type without fields
+        if (info.shortened) {
+            throw "TYPE-ARG-ERROR", sprintf("type %y cannot be restored from its description, which is shortened: it "
+                "does not say what the type is made of", Priv::get_type_text_shown(info.name ?? ""));
+        }
         # class-backed named types (e.g. "file", "email") are identified by their name, even when their description
         # also lists fields
         if (*AbstractDataProviderType adt = AbstractDataProviderType::getNamedClassBackedType(info, \shared)) {
@@ -2578,7 +2777,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             AbstractDataProviderType provisional = AbstractDataProviderTypeMap."auto";
             QoreUnionDataType rv((provisional, provisional), attr ? cast<hash<NameDescInfo>>(attr) : NOTHING);
             if (info.constraints) {
-                rv.constraints = info.constraints;
+                rv.setTypeConstraints(info.constraints);
             }
             if (info.path) {
                 rv.setPath(info.path);
@@ -2607,7 +2806,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             # the type is complete except for its fields before they are restored, and it is known by its key, so
             # that a field that refers back to it, directly or through other types, is the type itself
             if (info.constraints) {
-                rv.constraints = info.constraints;
+                rv.setTypeConstraints(info.constraints);
             }
             if (info.path) {
                 rv.setPath(info.path);
@@ -2655,7 +2854,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 : new ListDataType(info.name, provisional, !info.mandatory, info.options, info.tags,
                     info.default_value, name_desc);
             if (info.constraints) {
-                rv.constraints = info.constraints;
+                rv.setTypeConstraints(info.constraints);
             }
             if (info.path) {
                 rv.setPath(info.path);
@@ -3157,6 +3356,11 @@ thread_local *AbstractDataProviderType iroot;
 #! The number of type descriptions made for it, without those taken from the memo
 thread_local int iwork;
 
+#! The number of type descriptions that can still be made for several descriptions together, if they have a limit
+/** Set by the code that makes the descriptions; it is negative when there are no more
+*/
+thread_local *int ileft;
+
 #! The greatest number of type descriptions made for one description, without those taken from the memo
 const int MaxTypeParts = 10000;
 
@@ -3170,12 +3374,19 @@ const string TypeInfoLimitError = "DATA-TYPE-INFO-ERROR";
     @throw DATA-TYPE-INFO-ERROR the description needs too many type descriptions
 */
 sub count_type_part() {
-    if (tgraph || ++iwork <= MaxTypeParts) {
+    if (tgraph) {
         return;
     }
-    throw TypeInfoLimitError, sprintf("type %y needs more than %d type descriptions to be described as a tree, as "
+    if (exists ileft && --ileft < 0) {
+        throw TypeInfoLimitError, sprintf("type %s needs more type descriptions than can still be made for the types "
+            "that are described together", AbstractDataProvider::getErrorName(iroot.getName()));
+    }
+    if (++iwork <= MaxTypeParts) {
+        return;
+    }
+    throw TypeInfoLimitError, sprintf("type %s needs more than %d type descriptions to be described as a tree, as "
         "types that refer to each other are described again on each path to them; use getInfoGraph(), which describes "
-        "each type once", iroot.getName(), MaxTypeParts);
+        "each type once", AbstractDataProvider::getErrorName(iroot.getName()), MaxTypeParts);
 }
 
 #! Starts the count of the type descriptions if there is none in this thread
@@ -3276,6 +3487,113 @@ hash<DataTypeInfo> sub type_graph_reference(AbstractDataProviderType type, strin
     };
 }
 
+#! Returns a description of a type that does not say what the type is made of
+/** @param type the type
+
+    @return the description with \c shortened set
+*/
+hash<DataTypeInfo> sub get_shortened_info(AbstractDataProviderType type) {
+    hash<DataTypeInfo> rv = <DataTypeInfo>{
+        "name": type.getName(),
+        "display_name": type.getDisplayName(),
+        "short_desc": type.getShortDescription(),
+        "desc": type.getDesc(),
+        "base_type": type.getBaseTypeName(),
+        "mandatory": type.isMandatory(),
+        "types_accepted": keys type.getAcceptTypeHash(),
+        "types_returned": keys type.getReturnTypeHash(),
+        "unique_key": get_object_unique_hash(type),
+        "recursive": False,
+        # what a type is used for, such as an option that is not offered to every client
+        "tags": type.getTags(),
+        "shortened": True,
+    };
+    if (*string path = type.getPath()) {
+        rv.path = path;
+    }
+    return rv;
+}
+
+#! The greatest number of type descriptions made for the types of one answer that describes several types
+/** Half of them, as many as getInfo() makes for one description, can be used for the first type, and half of those
+    that are left for each type after it
+*/
+const MaxAnswerTypes = 2 * MaxTypeParts;
+
+#! Returns the description of one of several types of an answer, shortened if it needs too many type descriptions
+/** Any other error is raised as it is
+
+    @param type the type
+    @param left the number of type descriptions that can still be made for the answer; those made for the type are
+    taken off, also if its description is shortened.  The type can have half of them, so that a large type leaves some
+    for the types after it, and always one, so that a type that refers to no other type is described completely
+*/
+hash<DataTypeInfo> sub get_answer_type_info(AbstractDataProviderType type, reference<int> left) {
+    int allowed = max(left / 2, 1);
+    *int outer = ileft;
+    ileft = allowed;
+    on_exit {
+        # negative if a description was refused
+        left -= allowed - max(ileft, 0);
+        ileft = outer;
+    }
+    try {
+        return type.getInfo();
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != TypeInfoLimitError) {
+            rethrow;
+        }
+    }
+    return get_shortened_info(type);
+}
+
+#! Returns the description of an error with a text added to it
+/** @param desc the description of the error, which is not always a string
+    @param text the text to add
+    @param nodesc the text to use if the error has no description
+
+    @return the description with the text, or @ref nothing if it cannot be written as valid text
+*/
+*string sub get_error_text(auto desc, string text, string nodesc) {
+    if (!exists desc) {
+        return sprintf("%s (%s)", nodesc, text);
+    }
+    try {
+        string rv = desc.typeCode() == NT_STRING
+            ? sprintf("%s (%s)", desc, text)
+            : sprintf("%y (%s)", desc, text);
+        if (rv.isEncodingValid()) {
+            return rv;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "ENCODING-CONVERSION-ERROR") {
+            rethrow;
+        }
+    }
+}
+
+#! Returns the description of an error raised while a type or a field is described
+/** The denial of a sandbox or policy is not changed; the error of the limit names the type that is described and what
+    to use for it, so nothing is added to it, and nothing is added to a description that cannot be written as valid
+    text
+
+    @param ex the error
+    @param what \c "type" or \c "field"
+    @param type_name the name of the type
+    @param more for a field, its name; for a type, more information
+
+    @return the description to raise
+*/
+auto sub get_read_error_desc(hash<ExceptionInfo> ex, string what, string type_name, string more) {
+    if (ex.err == TypeInfoLimitError || dp_is_sandbox_denial_error(ex.err)) {
+        return ex.desc;
+    }
+    return get_error_text(ex.desc, sprintf("while reading %s %s %s", what,
+        AbstractDataProvider::getErrorName(type_name),
+        what == "field" ? AbstractDataProvider::getErrorName(more) : more),
+        sprintf("the %s cannot be described", what)) ?? ex.desc;
+}
+
 #! Memoizes example values for the duration of a single getExampleValue() traversal
 /** Keyed by type object identity and field name; without this, a type object shared by multiple parents in a type
     DAG has its example value rebuilt once per path, which is exponential in the depth of the graph
@@ -3358,6 +3676,11 @@ thread_local *bool _freeze_requires_marking;
 #! The types and fields that the check of the current freeze for a shared type has seen; see check_held_shared()
 thread_local *list<object> _freeze_checked;
 
+#! The types whose types and fields are being frozen in this thread, by unique hash (qore#10289)
+/** AbstractDataProviderType::freeze() checks each of them when all that it holds is frozen
+*/
+thread_local *hash<string, bool> _freezing;
+
 #! Shares the immutable builtin objects of a value that a type that is a shared object is given (qore#8992)
 /** A @ref Qore::TimeZone "TimeZone", a @ref Qore::Regex "Regex", a @ref Qore::Type "Type" and a
     \c TypedHash cannot be changed once created: a shared type shares them when it holds
@@ -3411,7 +3734,8 @@ sub freeze_for_shared(object o) {
 #! Raises an exception if a type or field that the shared type holds is not a shared object
 /** With \a shallow, only the type's own types and fields are checked (each type that it holds checked its own when
     it was marked); otherwise, for the process-wide type cache, the whole graph of the type is checked once per freeze
-    (see freeze_for_shared()), as a type that was frozen before can hold what was added before it was marked
+    (see freeze_for_shared()), as a type that was frozen before can hold what was added before it was marked; a type
+    whose types and fields are still being frozen (see _freezing) is left to its own check, which follows
 
     @throw DATA-PROVIDER-REGISTRATION-DENIED a type or field that the type holds is not a shared object
 */
@@ -3422,6 +3746,9 @@ sub check_held_shared(DataProvider::AbstractDataProviderType t, *bool shallow) {
         if (o instanceof DataProvider::AbstractDataProviderType) {
             DataProvider::AbstractDataProviderType ot = o;
             if (!shallow) {
+                if (_freezing && _freezing{get_object_unique_hash(ot)}) {
+                    continue;
+                }
                 # objects compare by identity
                 if (select _freeze_checked, $1 == ot) {
                     continue;

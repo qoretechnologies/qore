@@ -60,6 +60,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             "data",
             "asyncapi",
             "asyncapi_channel",
+            "asyncapi_perspective",
             "validator",
             "max_queue_size",
             "sse_max_buffer_size",
@@ -121,9 +122,14 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         #! Default AsyncAPI channel assigned to new connections
         *string asyncapi_channel;
+
+        #! Optional explicit AsyncAPI perspective assigned to new connections
+        *enum<AsyncApi::AsyncApiPerspective> asyncapi_perspective;
     }
 
     private:internal {
+        #! False if the object has the getHeartbeatMessage() of this class: its fixed message needs no handler thread
+        bool makes_heartbeat_msg = True;
     }
 
     #! Create the object optionally with the given @ref HttpServer::AbstractAuthenticator "AbstractAuthenticator"
@@ -147,6 +153,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
           validation on all new connections; this takes precedence over \c asyncapi
         - \c asyncapi_channel: the AsyncAPI channel name to use with \c asyncapi or \c validator; required when
           either validation option is configured
+        - \c asyncapi_perspective: optional AsyncAPI perspective (\c "client" or \c "server", see
+          @ref asyncapi_perspective); overrides the document's \c x-qore-perspective mark when set (since
+          %ServerSentEventHandler 1.9)
         - \c max_queue_size: the maximum number of events queued for a connection by this handler before the client
           is dropped; \c 0 (the default) means no limit (see @ref setMaxQueueSize()); has no effect on HTTP/2, where
           the events are bounded in bytes only (see \c sse_max_buffer_size)
@@ -399,7 +408,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         # Create and register the connection
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncPollOp(poll_op);
-        poll_op.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        poll_op.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -437,7 +446,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_conn);
-        sse_conn.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        sse_conn.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
     }
@@ -476,7 +485,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
-        sse_stream.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        sse_stream.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -518,7 +527,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
-        sse_stream.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        sse_stream.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -547,7 +556,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     */
     private registerAndInvokeHooks(ServerSentEventConnection conn, string cid, hash<auto> hdr) {
         if (asyncapi_validator && asyncapi_channel && !conn.getAsyncApiValidator()) {
-            conn.setAsyncApiValidator(asyncapi_validator, asyncapi_channel);
+            conn.setAsyncApiValidator(asyncapi_validator, asyncapi_channel, asyncapi_perspective);
         }
 
         {
@@ -836,8 +845,10 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     /** A subclass can override this method to generate the heartbeat messages of a connection, ex: a JSON-RPC
         request in a \c data event, as the heartbeat of an MCP server.  It is called for each heartbeat of each
         connection on every transport (HTTP/1.x, HTTP/2 and HTTP/3), when the heartbeat interval (see
-        @ref setHeartbeat()) has passed with no event sent, on the thread of the I/O controller that sends the
-        heartbeat, with no lock of the stream held; it can therefore use the connection.
+        @ref setHeartbeat()) has passed with no event sent, on a thread of the handler pool of the server, with no
+        lock of the stream held; it can therefore use the connection.  Only one call runs at a time for a connection:
+        if it does not return in time, or no handler thread is free, the message of the \c heartbeat_msg option is sent
+        (see @ref HttpServerAsyncIo::AbstractSseConnection::setHeartbeatMessageCallback()).
 
         The message is sent as it is returned, in UTF-8 (a message in another encoding is converted): it is any text
         of an event stream, and is not required to be a comment as the \c heartbeat_msg option is, so that the
@@ -890,6 +901,12 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
     #! Common constructor initialization
     private constructorInit(*hash<auto> opts) {
+        try {
+            makes_heartbeat_msg = !Class::getClass(self).findNormalMethod("getHeartbeatMessage").method.getClass()
+                .isEqual(Class::forName("ServerSentEventHandler::ServerSentEventHandler"));
+        } catch (hash<ExceptionInfo> ex) {
+            # the method is called then
+        }
         *string asyncapi_url;
         foreach hash<auto> h in (opts.pairIterator()) {
             switch (h.key) {
@@ -976,6 +993,11 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                     asyncapi_channel = h.value;
                     break;
                 }
+                case "asyncapi_perspective": {
+                    asyncapi_perspective = AsyncApi::AsyncApi3Schema::parsePerspective(h.value,
+                        "SERVERSENTEVENTHANDLER-OPTION-ERROR", h.key);
+                    break;
+                }
                 case "max_queue_size": {
                     if (!h.value.intp() || h.value.toInt() < 0) {
                         throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %s is not a "
@@ -1008,6 +1030,10 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         }
         if (!asyncapi_validator && asyncapi_channel) {
             throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", "option \"asyncapi_channel\" requires \"asyncapi\" or "
+                "\"validator\"";
+        }
+        if (!asyncapi_validator && exists asyncapi_perspective) {
+            throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", "option \"asyncapi_perspective\" requires \"asyncapi\" or "
                 "\"validator\"";
         }
         if (!serializer) {

@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.46
+%requires(reexport) RestClient >= 2.51
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.42
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -36,7 +36,7 @@
 %requires Swagger >= 2.19
 %requires OpenApi3 >= 1.11
 %requires Mime >= 1.7
-%requires HttpUtil >= 1.3
+%requires HttpUtil >= 1.7
 %requires FileLocationHandler
 
 %requires yaml
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.32";
+    version = "1.36";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,44 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_36 Version 1.36
+    - Subclasses can refuse redirects on POST, PUT, PATCH and DELETE without changing how reads follow redirects.
+    - Only HTTP errors (400 and above) can supply typed exceptions. Redirects retain their HTTP status.
+    - For clients that refuse write redirects, a typed error on a write raises REST-REMOTE-ERROR so a response
+      cannot be mistaken for a local transport failure. A generic client can request this with
+      \c isolate_remote_errors for one call. The HTTP status appears only in the description because some
+      upload clients retry a write when the exception argument contains a 429 or 5xx status.
+
+    @subsection restclientio_v1_35 Version 1.35
+    - an error answer with a body of a structured type, such as JSON, whose text is not valid in its encoding raises
+      \c REST-RESPONSE-ERROR with the HTTP status and the body as received, and no longer \c INVALID-ENCODING without
+      the status; with \c allow_any_response, such a body is returned as received, too, and also the one of an answer
+      with a status such as 200, as binary data, which raised \c INVALID-ENCODING before; the synchronous client
+      @ref RestClient::RestClient "RestClient" still raises \c INVALID-ENCODING without the status for them
+
+    @subsection restclientio_v1_34 Version 1.34
+    - added @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()", which
+      returns the body of a response as an input stream when the headers of the response were received
+      (<a href="https://github.com/qoretechnologies/qore/issues/10318">issue 10318</a>)
+    - added @ref RestClientIo::RestClientIo::isDeserializedContentType() "isDeserializedContentType()" and
+      @ref RestClientIo::RestClientIo::deserializeResponseBody() "deserializeResponseBody()", with which a caller
+      treats the data of such a stream as a client without a schema treats a response body
+      (<a href="https://github.com/qoretechnologies/qore/issues/10318">issue 10318</a>)
+    - an error that the server reports with a text that has not the form of an error code raises
+      \c REST-RESPONSE-ERROR with that text in the description; see
+      @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10238">issue 10238</a>)
+
+    @subsection restclientio_v1_33 Version 1.33
+    - @ref RestClientIo::RestClientIo::restDoRequestWithResponseLimit()
+      "RestClientIo::restDoRequestWithResponseLimit()" makes the request with
+      @ref RestClientIo::RestClientIo::restDoRequest() "RestClientIo::restDoRequest()", also where a subclass overrides
+      it: a request of an AWS client with a response size limit was sent without a signature
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
+    - a request with options of its own that a method of a subclass makes while it prepares another request with
+      options has its options; previously they were ignored
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
 
     @subsection restclientio_v1_32 Version 1.32
     - an asynchronous request that fails with an exception whose error code or description is not a string raises it
@@ -760,6 +798,21 @@ public namespace RestClientIo {
         }
     }
 
+    #! The response to a request whose body is read as an input stream
+    /** Returned by @ref RestClientIo::RestClientIo::restDoRawRequestInputStream()
+        "RestClientIo::restDoRawRequestInputStream()"
+
+        @since RestClientIo 1.34
+    */
+    public hashdecl RestInputStreamInfo {
+        #! The body of the response, read from the server as the stream is read
+        Qore::InputStream stream;
+        #! @ref False if the client passes a content encoding of the response through (\c encoding_passthru)
+        bool decoded = True;
+        #! The status, the headers and the way of the response; it has no \c body and no \c response_body_raw
+        hash<RestClient::RestResponseInfo> info;
+    }
+
     #! Options for an explicitly retriable REST request
     public hashdecl RestRetryOptions {
         #! Retries after the initial request (default three); zero disables retries
@@ -1168,6 +1221,7 @@ hash<RestResponseInfo> resp = f.get(30s);
           content encoding is decoded (0, the default, means no limit); a larger body fails the request with
           \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE; see
           @ref HttpClientIo::HttpClientConnectionManagerOptions::max_response_body_size "HttpClientConnectionManagerOptions::max_response_body_size"
+          (the streams of @ref restDoRawRequestInputStream() are not limited)
         - \c assume_encoding: the character encoding assumed for text response bodies whose encoding is not
           determined otherwise (default: ISO-8859-1); see
           @ref Qore::get_http_body_encoding() "get_http_body_encoding()"
@@ -1296,6 +1350,11 @@ hash<RestResponseInfo> resp = f.get(30s);
 
         @anchor restclientio_redirects
         @par Redirects
+        Clients that refuse write redirects stop at the first 3xx for POST, PUT, PATCH and DELETE. The
+        \c error_passthru option alone does not suppress the exception. Explicit \c redirect_passthru on the
+        client or request preserves the normal handling of an unfollowed response, including \c error_passthru.
+        When the client refuses a write redirect, the exception argument contains only \c status_code.
+
         All request APIs follow redirects the same way: the synchronous \c rest*() methods, the asynchronous
         \c rest*Async() methods, the caller-driven poll operations (@ref startPollRequest() and related methods),
         and the SSE APIs (@ref restSseReader(), @ref restSseStream(), and @ref restObserveSse()).  Redirects are
@@ -1395,10 +1454,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             transient Mutex call_options_lock();
 
             #! Per-thread stack of active per-call options (keyed by thread ID string)
-            transient hash<string, list<*hash<auto>>> active_call_options;
-
-            #! Per-thread count of active requests using the top entry of @ref active_call_options
-            transient hash<string, int> options_in_use;
+            /** \c opts, the options, if any; \c in_use, @ref True while the request that they are for is made; and
+                \c nested, @ref True for the entry of a request without options that is made within another one
+            */
+            transient hash<string, list<hash<auto>>> active_call_options;
         }
 
         private {
@@ -1767,6 +1826,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             #! Maximum bytes captured from a failed SSE response body.
             const MaxSseErrorBodyBytes = 1024 * 1024;
 
+            #! The decompression algorithms of the content codings of a response that is read as a stream
+            const ContentCodingAlgorithms = {
+                "gzip": COMPRESSION_ALG_GZIP,
+                "deflate": COMPRESSION_ALG_ZLIB,
+                "bzip2": COMPRESSION_ALG_BZIP2,
+                "br": COMPRESSION_ALG_BROTLI,
+                "zstd": COMPRESSION_ALG_ZSTD,
+            };
+
             #! The MIME type of the AWS binary event stream
             /** @since RestClientIo 1.0 */
             const MimeTypeAwsEventStream = "application/vnd.amazon.eventstream";
@@ -1816,6 +1884,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "allow_any_response",
                 "error_passthru",
                 "pre_encoded_urls",
+                "isolate_remote_errors",
                 "raw_response",
                 "redirect_passthru",
             );
@@ -1825,6 +1894,20 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "allow_any_response",
                 "error_passthru",
                 "raw_response",
+            );
+
+            #! The options that @ref restDoRawRequestInputStream() takes
+            const list<string> StreamCallOptions = (
+                "content_encoding",
+                "data",
+                "encode_chars",
+                "error_passthru",
+                "max_redirects",
+                "pre_encoded_urls",
+                "redirect_passthru",
+                "send_encoding",
+                "sensitive_headers",
+                "timeout",
             );
 
             #! The boolean options of the client other than the TLS options; see getBoolOptions()
@@ -4038,6 +4121,9 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                             rf = mgr.getRedirectFollower(url, path, method, hdr, prepared.serialized_body,
                                 getSensitiveHeaders(), request_max_redirects);
                         }
+                        if (response.status_code >= 300 && response.status_code < 400 && isAppWrite(method)) {
+                            RestClientIo::checkWriteRedirect(response, mgr.getRedirectPassthru());
+                        }
                         if (rf.isFollowed(response.status_code)) {
                             # the body of the redirect response is discarded
                             stream.cancel();
@@ -4184,6 +4270,8 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             - \c raw_response (\c *bool): if @ref True "True", the body of a successful response is returned as the
               @ref binary data that the server sent, whatever its \c Content-Type is, without deserialization, for
               requests that download a file; the body of an error response is deserialized as usual
+            - \c isolate_remote_errors (\c *bool): report typed application errors as REST-REMOTE-ERROR
+              without passing the server's exception code or arguments to the caller
             - \c redirect_passthru (\c *bool)
             - \c send_encoding (\c *string): a \c Content-Encoding header has precedence as with \c content_encoding
             - \c sensitive_headers (\c *softlist<string>)
@@ -4237,6 +4325,130 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             return restDoRawRequest(method, path, body, hdr);
         }
 
+        #! Sends a request and returns the body of its response as an input stream
+        /** The method returns when the headers of the response were received; the body is received from the server as
+            the stream is read, so that a body of any size can be processed without being held in memory.
+
+            The request is made as with @ref restDoRawRequestWithOptions(): redirects are followed, authentication
+            challenges are answered, and a refused token is renewed once, before the method returns.  A client that
+            signs its requests signs this one too.  A response with an error status raises an exception unless
+            \c error_passthru is set.
+
+            @par Example
+            @code{.py}
+hash<RestInputStreamInfo> resp = rest.restDoRawRequestInputStream("GET", "/export/orders.csv", NOTHING,
+    {"Accept": "text/csv"});
+FileOutputStream out("orders.csv");
+while (*binary chunk = resp.stream.read(64 * 1024)) {
+    out.write(chunk);
+}
+            @endcode
+
+            @param method the HTTP method
+            @param path the request path
+            @param body the pre-serialized request body, if any
+            @param hdr additional request headers
+            @param call_opts options for this request; see @ref restDoRequestWithOptions() for their meaning:
+            \c content_encoding, \c data, \c encode_chars, \c error_passthru, \c max_redirects,
+            \c pre_encoded_urls, \c redirect_passthru, \c send_encoding, \c sensitive_headers, \c timeout
+
+            @return the stream of the response's body and the information about the response
+
+            @throw RESTCLIENTIO-OPTION-ERROR an option is not listed above or has an invalid value
+            @throw REST-RESPONSE-ERROR the server returned an error response; at most
+            @ref MaxSseErrorBodyBytes bytes of its body are read for the argument of the exception
+            @throw ENCODING-ERROR the \c Content-Encoding header of the response names an unsupported or malformed
+            coding, or too many codings
+
+            @note
+            - The body is given as received, after its content encoding is decoded: it is neither deserialized nor
+              validated with the schema of the client, and \c rest_body_auth_error_check does not apply, as all of
+              these need the whole body
+            - The size of the stream is not limited; the \c max_response_body_size option of the client applies to
+              bodies that are held in memory
+            - The timeout (the \c timeout option, or that of the client) limits the wait for the headers of the
+              response and then each wait for more data; there is no limit for the whole body.  A read raises
+              \c HTTPCLIENT-TIMEOUT if no data arrived in this time; without a timeout, it waits until data arrives or
+              the connection ends
+            - A stream that is not read to its end holds its connection, or its stream on a shared connection, until
+              it is deleted, which cancels the request
+            - An error that ended the body raises an exception in each read, so that a body that was cut off is never
+              taken for a complete one
+
+            @since RestClientIo 1.34
+        */
+        hash<RestInputStreamInfo> restDoRawRequestInputStream(string method, string path, *data body,
+                *hash<auto> hdr, *hash<auto> call_opts) {
+            if (*hash<auto> unsupported = call_opts - StreamCallOptions) {
+                throw "RESTCLIENTIO-OPTION-ERROR",
+                    sprintf("options %y do not apply to requests whose response is read as a stream; supported "
+                        "options: %y", unsupported.keys(), StreamCallOptions);
+            }
+            if (call_opts) {
+                pushActiveCallOptions(getCheckedCallOptions(call_opts));
+            }
+            on_exit if (call_opts) {
+                popActiveCallOptions();
+            }
+            *Qore::InputStream stream;
+            # not a method of a subclass: a subclass's synchronous requests do not know the stream; what it adds to a
+            # request is added by prepareAsyncRequestAttempt()
+            hash<RestClient::RestResponseInfo> info = RestClientIo::restDoRequestIntern(method, path, body, hdr, True,
+                NOTHING, NOTHING, NOTHING, NOTHING, True, \stream);
+            return <RestInputStreamInfo>{
+                "stream": stream,
+                "decoded": !mgr.getEncodingPassthru()
+                    || !HttpClientIo::HttpClientStreamHandle::getContentCoding(info.headers."content-encoding"),
+                "info": info,
+            };
+        }
+
+        #! Returns @ref True if a client without a schema deserializes a response body of the given content type
+        /** Text (also newline-delimited JSON) and binary data are returned as they are; JSON, YAML, XML, CBOR and
+            URL-encoded forms are deserialized.
+
+            @param content_type the value of a \c Content-Type header
+
+            @return @ref True if a client without a schema deserializes a body of this type
+
+            @since RestClientIo 1.34
+        */
+        static bool isDeserializedContentType(*string content_type) {
+            *string type = content_type.val() ? mime_get_base_type(content_type) : NOTHING;
+            *hash<auto> h = type
+                ? RestSchemaValidator::NullRestSchemaValidator::DataDeserializationSupport{type}
+                : NOTHING;
+            return h && !inlist(h.code, ("text", "ndjson", "bin"));
+        }
+
+        #! Deserializes a response body as a client without a schema does
+        /** For the body of a stream returned by @ref restDoRawRequestInputStream() that was read to its end
+
+            @param body the body after its content encoding was decoded
+            @param headers the headers of the response with lower-case names
+            @param assumed_encoding the encoding of text whose encoding is not determined otherwise
+
+            @return the deserialized data; a body that cannot be deserialized is returned as text, as with the
+            \c allow_any_response option
+
+            @see isDeserializedContentType()
+
+            @since RestClientIo 1.34
+        */
+        static auto deserializeResponseBody(binary body, hash<auto> headers, string assumed_encoding) {
+            hash<auto!> raw = {"status_code": 200, "headers": headers, "body": body};
+            *data text = HttpClientIo::HttpClientStreamHandle::decodeResponseText(raw, assumed_encoding).body;
+            RestSchemaValidator::NullRestSchemaValidator v();
+            try {
+                return v.parseResponse("GET", "/", 200, text, headers).body;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "DESERIALIZATION-ERROR") {
+                    rethrow;
+                }
+            }
+            return text;
+        }
+
         #! Returns per-call options with checked values; see @ref restDoRequestWithOptions()
         private:internal static hash<auto> getCheckedCallOptions(hash<auto> call_opts) {
             if (exists call_opts.timeout && call_opts.timeout <= 0) {
@@ -4264,11 +4476,12 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         #! Pushes per-call options (or NOTHING to suppress them) for the current thread on this instance
         private:internal pushActiveCallOptions(*hash<auto> call_opts) {
             string tid = gettid().toString();
+            hash<auto> entry = {"opts": call_opts, "in_use": False};
             AutoLock al(call_options_lock);
             if (!active_call_options{tid}) {
-                active_call_options{tid} = (call_opts,);
+                active_call_options{tid} = (entry,);
             } else {
-                push active_call_options{tid}, call_opts;
+                push active_call_options{tid}, entry;
             }
         }
 
@@ -4284,7 +4497,7 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         private:internal popActiveCallOptionsIntern() {
             string tid = gettid().toString();
             AutoLock al(call_options_lock);
-            if (*list<*hash<auto>> stack = active_call_options{tid}) {
+            if (*list<hash<auto>> stack = active_call_options{tid}) {
                 if (stack.size() <= 1) {
                     remove active_call_options{tid};
                 } else {
@@ -4295,16 +4508,19 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         }
 
         #! Gives the active call options to the first request; any nested request made within it gets none
+        /** A nested request that is made with options of its own has these */
         private bool enterRequestOptions() {
             string tid = gettid().toString();
             AutoLock al(call_options_lock);
             if (!active_call_options{tid}) {
                 return False;
             }
-            if (options_in_use{tid}) {
-                push active_call_options{tid}, NOTHING;
+            int top = active_call_options{tid}.size() - 1;
+            if (active_call_options{tid}[top].in_use) {
+                push active_call_options{tid}, {"opts": NOTHING, "in_use": True, "nested": True};
+            } else {
+                active_call_options{tid}[top].in_use = True;
             }
-            options_in_use{tid} = (options_in_use{tid} ?? 0) + 1;
             return True;
         }
 
@@ -4321,8 +4537,13 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             string tid = gettid().toString();
             {
                 AutoLock al(call_options_lock);
-                if (--options_in_use{tid} == 0) {
-                    remove options_in_use{tid};
+                int top = (active_call_options{tid} ?? ()).size() - 1;
+                if (top < 0) {
+                    return;
+                }
+                if (!active_call_options{tid}[top].nested) {
+                    # the options are those of all requests that the call makes one after the other
+                    active_call_options{tid}[top].in_use = False;
                     return;
                 }
             }
@@ -4336,8 +4557,25 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             }
             string tid = gettid().toString();
             AutoLock al(call_options_lock);
-            *list<*hash<auto>> stack = active_call_options{tid};
-            return stack ? stack[stack.size() - 1] : NOTHING;
+            *list<hash<auto>> stack = active_call_options{tid};
+            return stack ? stack[stack.size() - 1].opts : NOTHING;
+        }
+
+        #! Returns the options of the call that the current thread makes, if its request has not begun
+        /** A request that is made for another one, as by a method that prepares it, does not have the options of the
+            other one
+
+            @since RestClientIo 1.33
+        */
+        final private *hash<auto> getPendingCallOptions() {
+            string tid = gettid().toString();
+            AutoLock al(call_options_lock);
+            *list<hash<auto>> stack = active_call_options{tid};
+            if (!stack) {
+                return NOTHING;
+            }
+            hash<auto> top = stack[stack.size() - 1];
+            return top.in_use ? NOTHING : top.opts;
         }
 
         #! Sends a request with an explicit target; see RestClient::AbstractRestClient::restDoRequestTarget()
@@ -4626,6 +4864,10 @@ hash<RestResponseInfo> response = future.get();
             received and after its content encoding is decoded, instead of the \c max_response_body_size option of
             the client; the request fails as soon as the limit is exceeded
 
+            The request is made with @ref restDoRequest(), also where a subclass overrides it, so it is prepared and
+            signed as there.  The \c max_response_body_size option in
+            @ref RestClient::RestRequestContext::call_options "RestRequestContext.call_options" has the limit.
+
             @param method HTTP method
             @param path request path
             @param body request body
@@ -4645,6 +4887,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @endcode
 
             @since RestClientIo 1.0
+            @since RestClientIo 1.33 the request is made with @ref restDoRequest(), also where a subclass overrides it
         */
         hash<RestClient::RestResponseInfo> restDoRequestWithResponseLimit(string method, string path, auto body,
                 int max_response_bytes, *hash<auto> hdr) {
@@ -4652,7 +4895,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 throw "RESTCLIENTIO-OPTION-ERROR", sprintf("max_response_bytes must be greater than zero; got %d",
                     max_response_bytes);
             }
-            return restDoRequestIntern(method, path, body, hdr, False, NOTHING, max_response_bytes);
+            # a subclass's own restDoRequest() is called too, as with restDoRequestWithOptions()
+            # (qoretechnologies/qore#10003)
+            hash<auto!> call_opts = {} + getPendingCallOptions();
+            call_opts.max_response_body_size = max_response_bytes;
+            pushActiveCallOptions(call_opts);
+            on_exit popActiveCallOptions();
+            return restDoRequest(method, path, body, hdr);
         }
 
         #! Sends a REST request with a pre-serialized body; skips validator \c processRequest
@@ -4718,11 +4967,46 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             return restDoRequestIntern(method, path, body, hdr, False, NOTHING, NOTHING, NOTHING, 0);
         }
 
+        #! Whether a write must stop at the first redirect, even when errors are returned to the caller
+        /** Override for an app whose writes must never be repeated at a redirect target. A resumable upload
+            may explicitly request an unfollowed 308 acknowledgement with redirect_passthru.
+        */
+        private bool rejectWriteRedirects() {
+            return False;
+        }
+
+        private bool isAppWrite(string method) {
+            return rejectWriteRedirects() && method =~ /^(POST|PUT|PATCH|DELETE)$/i;
+        }
+
+        #! Checks an asynchronous redirect and returns whether the normal redirect follower may handle it
+        /** @throw REST-RESPONSE-ERROR a write to an app received a redirect
+        */
+        bool allowAsyncRedirect(string method, hash<auto> response, *bool passthru) {
+            if (!isAppWrite(method)) {
+                return True;
+            }
+            RestClientIo::checkWriteRedirect(response, passthru ?? mgr.getRedirectPassthru());
+            return False;
+        }
+
+        private static checkWriteRedirect(hash<auto> response, bool passthru) {
+            int status = response.status_code;
+            if (status >= 300 && status < 400 && !passthru) {
+                throw "REST-RESPONSE-ERROR", sprintf("HTTP %d redirect refused. The app may have acted.", status),
+                    {"status_code": status};
+            }
+        }
+
         #! Internal: shared request path for @ref restDoRequest() and @ref restDoRawRequest()
+        /** With \a keep_stream, the response is returned without its body when its headers were received, and
+            \a response_stream is set to the stream of the body
+        */
         private hash<RestClient::RestResponseInfo> restDoRequestIntern(string method, string path,
                 auto body, *hash<auto> hdr, bool raw,
                 *timeout request_timeout_ms, *int max_response_bytes,
-                *hash<RestClient::RestRequestContext> request_context, *int max_redirects) {
+                *hash<RestClient::RestRequestContext> request_context, *int max_redirects, bool keep_stream = False,
+                *reference<*Qore::InputStream> response_stream) {
             # the redirect that already answered the request, if the target of the redirect refused the authentication
             *hash<RestClient::RefusedRedirectInfo> refused;
             # if the errors of the request say that it was already answered
@@ -4741,13 +5025,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # secret URL path segments and per-call sensitive headers are masked in every exception that leaves
             on_error {
                 *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
-                    *hash<auto> masked = maskDiagnosticException(ex);
-                    if (call_extra_sens) {
-                        hash<string, bool> extra = getSensitiveHeaderSet() + call_extra_sens;
-                        return RestClient::RestDiagnostics::redact(masked ?? ex, hdr, extra,
-                            getRedactedValueHeaderSet());
-                    }
-                    return masked;
+                    return maskRequestException(ex, hdr, call_extra_sens);
                 });
                 if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
@@ -4762,9 +5040,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             ensureToken();
 
             # 1. Snapshot config state and serialize body (or skip serialization for raw)
-            hash<auto> prepared = raw
-                ? prepareRawRequest(method, \path, body, \hdr, request_context)
-                : prepareRequest(method, \path, body, \hdr, request_context);
+            hash<auto> prepared = prepareRequestAttempt(method, \path, body, \hdr, raw, request_context, keep_stream);
             request_context = prepared.request_context;
             *auto negotiate_context = prepared.negotiate_context;
 
@@ -4798,8 +5074,19 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (exists call_opts.redirect_passthru) {
                 req_opts.redirect_passthru = call_opts.redirect_passthru;
             }
-            hash<auto> raw_resp = mgr.request(url, method, path, hdr,
-                prepared.serialized_body, req_to, False, req_opts);
+            bool stop_redirect = !exists max_redirects && isAppWrite(method);
+            *bool allow_resume;
+            if (stop_redirect) {
+                allow_resume = call_opts.redirect_passthru ?? mgr.getRedirectPassthru();
+                req_opts.redirect_passthru = True;
+            }
+            hash<auto> raw_resp = keep_stream
+                ? startStreamedRequest(method, path, hdr, prepared.serialized_body, req_to, req_opts)
+                : mgr.request(url, method, path, hdr, prepared.serialized_body, req_to, False, req_opts);
+            if (stop_redirect) {
+                on_error remove raw_resp.body_stream;
+                RestClientIo::checkWriteRedirect(raw_resp, allow_resume);
+            }
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw_resp.redirects);
             add_note = refused && isRefusedResponse(raw_resp);
@@ -4808,18 +5095,22 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (raw_resp.status_code == 401 && (!refused || refused.repeat)
                     && tryNegotiateAuthRetry(raw_resp.headers, \hdr, \negotiate_context)) {
                 raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
-                    False, req_opts);
+                    False, req_opts, NOTHING, NOTHING, keep_stream, allow_resume);
             }
 
             # 3b. If 401 and the client has a user name and password, answer a Basic or Digest challenge once
             if (raw_resp.status_code == 401 && (!refused || refused.repeat)
                     && tryHttpAuthRetry(raw_resp.headers, \hdr)) {
                 raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
-                    False, req_opts);
+                    False, req_opts, NOTHING, NOTHING, keep_stream, allow_resume);
             }
 
             # 4. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
-            if ((!refused || refused.same_origin) && canRenewToken(raw_resp, hdr)) {
+            # a subclass can decide by the body of the response if the token was rejected
+            if (keep_stream && raw_resp.status_code >= 300 && canRetryAuth()) {
+                loadStreamedErrorBody(\raw_resp);
+            }
+            if ((!refused || refused.same_origin) && canRenewToken(raw_resp - "body_stream", hdr)) {
                 try {
                     refreshTokenForRequest(hdr);
                 } catch () {
@@ -4828,6 +5119,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         rethrow;
                     }
                     # If refresh fails, return the original 401 response
+                    if (keep_stream) {
+                        return finishStreamedRequest(raw_resp, prepared, method, path, hdr, call_extra_sens,
+                            \response_stream);
+                    }
                     return buildResponse(raw_resp, prepared.error_passthru,
                         prepared.allow_any_response, method, path, hdr,
                         prepared.serialized_body, prepared.request_context);
@@ -4836,12 +5131,20 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     # Remove the stale request header so it cannot override the refreshed default.
                     hdr -= getAuthHeaderName();
                     raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
-                        False, req_opts);
+                        False, req_opts, NOTHING, NOTHING, keep_stream, allow_resume);
                 }
             }
 
+            if (keep_stream && refused && raw_resp.status_code >= 300) {
+                loadStreamedErrorBody(\raw_resp);
+            }
             add_note = refused && (add_note || isRefusedResponse(raw_resp));
             processFinalNegotiateResponse(raw_resp.headers, negotiate_context);
+
+            if (keep_stream) {
+                return finishStreamedRequest(raw_resp, prepared, method, path, hdr, call_extra_sens,
+                    \response_stream);
+            }
 
             # 5. Deserialize
             hash<RestClient::RestResponseInfo> resp = buildResponse(raw_resp, prepared.error_passthru,
@@ -4869,7 +5172,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         hdr -= getAuthHeaderName();
                         add_note = exists refused;
                         raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
-                            False, req_opts);
+                            False, req_opts, NOTHING, NOTHING, keep_stream, allow_resume);
                         return buildResponse(raw_resp, prepared.error_passthru,
                             prepared.allow_any_response, method, path, hdr,
                             prepared.serialized_body, prepared.request_context);
@@ -4882,6 +5185,119 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
 
             return resp;
+        }
+
+        #! Masks the secret URL path segments and the sensitive headers of a request in an exception
+        /** @param ex the exception
+            @param hdr the headers of the request
+            @param call_extra_sens the lower-case names of the sensitive headers given with the request, if any
+
+            @return the masked exception, or @ref nothing if there is nothing to mask
+        */
+        private *hash<auto> maskRequestException(hash<ExceptionInfo> ex, *hash<auto> hdr,
+                *hash<string, bool> call_extra_sens) {
+            *hash<auto> masked = maskDiagnosticException(ex);
+            if (call_extra_sens) {
+                hash<string, bool> extra = getSensitiveHeaderSet() + call_extra_sens;
+                return RestClient::RestDiagnostics::redact(masked ?? ex, hdr, extra, getRedactedValueHeaderSet());
+            }
+            return masked;
+        }
+
+        #! Sends a request and returns its response as soon as the headers were received
+        /** The request is made as by @ref HttpClientIo::HttpClientConnectionManager::request()
+
+            @return the response without a body; the \c body_stream key has the stream of the body as received
+        */
+        private:internal hash<auto> startStreamedRequest(string method, string path, *hash<auto> hdr, *data body,
+                *timeout timeout_ms, *hash<HttpClientIo::HttpClientRequestOptions> req_opts) {
+            # the same default headers as with a response that is read into memory, also Accept-Encoding
+            HttpClientIo::HttpClientRequestPollOperation op(mgr, url, method, mgr.addDefaultHeaders(hdr), body,
+                    <HttpClientIo::HttpClientRequestPollOptions>{
+                "path": path,
+                "goal": sprintf("%s %s", method, maskDiagnosticPath(path)),
+                "keep_stream": True,
+                "timeout": timeout_ms ?? 0,
+                "credentials": req_opts.credentials,
+                "cookie_jar": req_opts.cookie_jar,
+                "cookies": req_opts.cookies ?? True,
+                "sensitive_headers": req_opts.sensitive_headers,
+                "max_redirects": exists req_opts.max_redirects
+                    ? mgr.getRequestMaxRedirects(req_opts.max_redirects)
+                    : NOTHING,
+                "redirect_passthru": req_opts.redirect_passthru,
+            });
+            HttpClientIo::HttpCancellableFuture future = op.startAsync();
+            hash<auto> rv = {};
+            {
+                # the request is not left behind if this thread is interrupted
+                on_error defer_thread_cancel(sub () { future.cancel(); });
+                rv += future.get();
+            }
+            rv.body_stream = new RestClientIoBodyInputStream(op.getStream(), op.getInitialBody(),
+                op.isStreamComplete(), timeout_ms ?? getTimeout());
+            return rv;
+        }
+
+        #! Reads the body of an error response whose stream was kept; the stream still gives the whole body
+        private:internal loadStreamedErrorBody(reference<hash<auto>> raw) {
+            if (raw.hasKey("body")) {
+                return;
+            }
+            binary received = raw.body_stream.preview(MaxSseErrorBodyBytes);
+            if (!received) {
+                raw.body = NOTHING;
+                return;
+            }
+            # what can be decoded of a body that was cut off is given, as the status is the error to report
+            binary body = binary();
+            try {
+                Qore::InputStream stream = getDecodedStream(new BinaryInputStream(received), raw.headers);
+                while (body.size() < MaxSseErrorBodyBytes) {
+                    *binary chunk = stream.read(MaxSseErrorBodyBytes - body.size());
+                    if (!chunk) {
+                        break;
+                    }
+                    body += chunk;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                log(LoggerLevel::DEBUG, "cannot decode the body of the error response: %s",
+                    log_get_masked_exception_summary(ex));
+            }
+            raw.body = body;
+        }
+
+        #! Returns a stream that decodes the content encoding of a response, unless the client passes it through
+        private:internal Qore::InputStream getDecodedStream(Qore::InputStream stream, *hash<auto> headers) {
+            if (mgr.getEncodingPassthru()) {
+                return stream;
+            }
+            list<string> codings = HttpClientIo::HttpClientStreamHandle::getContentCodings(
+                headers."content-encoding");
+            # RFC 9110 section 8.4: the codings are decoded in reverse order
+            for (int i = codings.size() - 1; i >= 0; --i) {
+                stream = new TransformInputStream(stream, get_decompressor(ContentCodingAlgorithms{codings[i]}));
+            }
+            return stream;
+        }
+
+        #! Returns the information about a response and gives the stream of its body, or raises its error
+        private:internal hash<RestClient::RestResponseInfo> finishStreamedRequest(hash<auto> raw,
+                hash<auto> prepared, string method, string path, *hash<auto> hdr,
+                *hash<string, bool> call_extra_sens, *reference<*Qore::InputStream> response_stream) {
+            if (raw.status_code >= 300 && !prepared.error_passthru) {
+                loadStreamedErrorBody(\raw);
+                # this raises the error of the response
+                return buildResponse(raw - "body_stream", False, prepared.allow_any_response, method, path, hdr,
+                    prepared.serialized_body, prepared.request_context);
+            }
+            RestClientIoBodyInputStream body_stream = raw.body_stream;
+            body_stream.setClient(self, *hash<auto> sub (hash<ExceptionInfo> ex) {
+                return maskRequestException(ex, hdr, call_extra_sens);
+            });
+            response_stream = getDecodedStream(body_stream, raw.headers);
+            return buildResponse(raw - ("body", "body_stream"), True, True, method, path, hdr,
+                prepared.serialized_body, prepared.request_context);
         }
 
         #! Sends a request again after its authentication was renewed
@@ -4902,6 +5318,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @param req_opts the options of the request
             @param shdr the header for the signature of a signed request
             @param signer the callback that signs a signed request
+            @param keep_stream if the response is returned with the stream of its body; see
+            @ref restDoRawRequestInputStream()
+            @param allow_resume if present, pass through a write redirect only when explicitly requested
 
             @return the response; its redirects include those followed before if \a refused was set
 
@@ -4910,7 +5329,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         private hash<auto> retryRequest(string method, reference<string> path, auto body, reference<*hash<auto>> hdr,
                 bool raw, reference<hash<auto>> prepared, reference<*hash<RestClient::RefusedRedirectInfo>> refused,
                 hash<auto> response, *timeout timeout_ms, bool decode_text,
-                *hash<HttpClientIo::HttpClientRequestOptions> req_opts, *string shdr, *code signer) {
+                *hash<HttpClientIo::HttpClientRequestOptions> req_opts, *string shdr, *code signer,
+                bool keep_stream = False, *bool allow_resume) {
             hash<RestClient::RestRequestContext> request_context = prepared.request_context;
             string send_method = method;
             string send_path;
@@ -4923,18 +5343,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 request_context.path_is_encoded = True;
                 request_context.validator = new RestSchemaValidator::NullRestSchemaValidator();
                 remove request_context.validator_base_path;
+                # the default headers of the client can describe a body too: they are left out before a subclass signs
+                request_context.redirected = True;
                 hdr = RestClient::RedirectedRequest::removeBodyHeaders(hdr);
-                if (raw) {
-                    prepareRawRequest(send_method, \send_path, NOTHING, \hdr, request_context);
-                } else {
-                    prepareRequest(send_method, \send_path, NOTHING, \hdr, request_context);
-                }
-                # the default headers of the client can describe a body too
+                prepareRequestAttempt(send_method, \send_path, NOTHING, \hdr, raw, request_context, keep_stream);
+                # a subclass can have added such headers itself
                 hdr = RestClient::RedirectedRequest::removeBodyHeaders(hdr);
             } else {
-                prepared = raw
-                    ? prepareRawRequest(method, \path, body, \hdr, request_context)
-                    : prepareRequest(method, \path, body, \hdr, request_context);
+                prepared = prepareRequestAttempt(method, \path, body, \hdr, raw, request_context, keep_stream);
                 send_path = path;
                 send_body = prepared.serialized_body;
             }
@@ -4943,14 +5359,37 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 hdr -= (select keys hdr, $1.lwr() == shdr.lwr());
                 hdr{shdr} = signer({"path": send_path, "body": send_body, "hdr": hdr});
             }
-            hash<auto> rv = mgr.request(url, send_method, send_path, hdr, send_body, timeout_ms, decode_text,
-                req_opts);
+            hash<auto> rv = keep_stream
+                ? startStreamedRequest(send_method, send_path, hdr, send_body, timeout_ms, req_opts)
+                : mgr.request(url, send_method, send_path, hdr, send_body, timeout_ms, decode_text, req_opts);
+            if (exists allow_resume) {
+                on_error remove rv.body_stream;
+                RestClientIo::checkWriteRedirect(rv, allow_resume);
+            }
             if (refused) {
                 rv.redirects = response.redirects + (rv.redirects ?? ());
             } else {
                 refused = RestClient::RedirectedRequest::getRefused(method, rv.redirects);
             }
             return rv;
+        }
+
+        #! Prepares a request that this class sends itself
+        /** A subclass that adds to each request, such as a signature, does it in its own synchronous methods and in
+            @ref prepareAsyncRequestAttempt().  Its synchronous methods do not know a request whose response is read as
+            a stream, so such a request is prepared as an asynchronous one.
+        */
+        private:internal hash<auto> prepareRequestAttempt(string method, reference<string> path, auto body,
+                reference<*hash<auto>> hdr, bool raw, *hash<RestClient::RestRequestContext> request_context,
+                bool keep_stream) {
+            if (keep_stream) {
+                *auto negotiate_context;
+                return prepareAsyncRequestAttempt(method, \path, body, \hdr, raw, \negotiate_context, NOTHING, NOTHING,
+                    request_context);
+            }
+            return raw
+                ? prepareRawRequest(method, \path, body, \hdr, request_context)
+                : prepareRequest(method, \path, body, \hdr, request_context);
         }
 
         #! Returns the header name used to carry authentication tokens (lowercased)
@@ -5637,6 +6076,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             log(LoggerLevel::DEBUG, "startPollRequest() %s %s%s", method,
                 maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
+            *hash<auto> call_opts = getPendingCallOptions();
             bool entered = enterRequestOptions();
             on_exit leaveRequestOptions(entered);
 
@@ -5644,10 +6084,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 ensureRequestToken();
             }
 
-            if (!request_context && getActiveCallOptions()) {
+            if (!request_context && call_opts) {
                 # the request is prepared when the operation is polled, which can be in another thread: the options of
                 # this thread go with the request
-                request_context = resolveRequestTarget(<RestClient::RestRequestTarget>{"path": path}, method);
+                AutoReadLock al(config_lock);
+                request_context = resolveRequestTargetIntern(<RestClient::RestRequestTarget>{"path": path}, method,
+                    call_opts);
             }
 
             Promise p();
@@ -6369,8 +6811,16 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             # 3. Make HTTP request
-            hash<auto> raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions(shdr));
+            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions(shdr);
+            *bool allow_resume;
+            if (isAppWrite(method)) {
+                req_opts.redirect_passthru = True;
+                allow_resume = mgr.getRedirectPassthru();
+            }
+            hash<auto> raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False, req_opts);
+            if (exists allow_resume) {
+                RestClientIo::checkWriteRedirect(raw, allow_resume);
+            }
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw.redirects);
             add_note = refused && isRefusedResponse(raw);
@@ -6379,7 +6829,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (raw.status_code == 401 && (!refused || refused.repeat)
                     && tryNegotiateAuthRetry(raw.headers, \hdr, \negotiate_context)) {
                 raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
-                    getCookieRequestOptions(shdr), shdr, signer);
+                    req_opts, shdr, signer, False, allow_resume);
                 request_context = prepared.request_context;
             }
 
@@ -6400,7 +6850,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     # Strip stale auth header from hdr (see restDoRequest comment)
                     hdr -= getAuthHeaderName();
                     raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
-                        getCookieRequestOptions(shdr), shdr, signer);
+                        req_opts, shdr, signer, False, allow_resume);
                     request_context = prepared.request_context;
                 }
             }
@@ -6433,7 +6883,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         hdr -= getAuthHeaderName();
                         add_note = exists refused;
                         raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
-                            getCookieRequestOptions(shdr), shdr, signer);
+                            req_opts, shdr, signer, False, allow_resume);
                         request_context = prepared.request_context;
                         return buildResponse(raw, prepared.error_passthru,
                             prepared.allow_any_response, method, path, hdr,
@@ -6568,13 +7018,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
             }
             AutoReadLock al(config_lock);
-            return resolveRequestTargetIntern(target, method);
+            return resolveRequestTargetIntern(target, method, getPendingCallOptions());
         }
 
         #! Caller holds config_lock; resolving never mutates client configuration
         private hash<RestClient::RestRequestContext> resolveRequestTargetIntern(
-                hash<RestClient::RestRequestTarget> target, string method) {
-            *hash<auto> call_opts = getActiveCallOptions();
+                hash<RestClient::RestRequestTarget> target, string method, *hash<auto> call_opts) {
             bool req_pre_encoded = exists call_opts.pre_encoded_urls
                 ? call_opts.pre_encoded_urls
                 : pre_encoded_urls;
@@ -6650,7 +7099,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 req_error_passthru = error_passthru;
                 req_allow_any_response = allow_any_response;
                 if (!request_context) {
-                    request_context = resolveRequestTargetIntern(<RestClient::RestRequestTarget>{"path": path}, method);
+                    request_context = resolveRequestTargetIntern(<RestClient::RestRequestTarget>{"path": path}, method,
+                        getActiveCallOptions());
                 }
                 # the request keeps its validator and the base path given with it, also if the client gets another
                 # validator meanwhile
@@ -6784,6 +7234,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     hdr."content-encoding" = req_seh.ce;
                     serialized_body = req_seh.func(serialized_body);
                 }
+            }
+
+            if (request_context.redirected) {
+                hdr = RestClient::RedirectedRequest::removeBodyHeaders(hdr);
             }
 
             # the credentials of the client answer a Digest challenge received earlier
@@ -7403,14 +7857,25 @@ rest.addSensitiveHeaders("Qorus-Token");
             # the caller downloads a file: its content type describes the file and not an answer of the API, so the
             # octets are returned without decoding or deserialization
             bool raw_response = call_opts.raw_response && raw.status_code < 300;
+            # True for a body of a structured type whose text is not valid in its encoding, which is kept as it is
+            bool invalid_text;
             if (resp_body && resp_body.typeCode() == NT_BINARY && !content_encoded && !raw_response) {
-                resp_body = HttpClientIo::HttpClientStreamHandle::decodeResponseText(raw,
-                    call_opts.assume_encoding ?? assume_encoding).body;
+                try {
+                    resp_body = HttpClientIo::HttpClientStreamHandle::decodeResponseText(raw,
+                        call_opts.assume_encoding ?? assume_encoding).body;
+                } catch (hash<ExceptionInfo> ex) {
+                    # as for a body that cannot be deserialized below: the error would hide the HTTP status
+                    if (ex.err != "INVALID-ENCODING"
+                            || (!req_allow_any_response && (req_error_passthru || raw.status_code < 300))) {
+                        rethrow;
+                    }
+                    invalid_text = True;
+                }
             }
             *data response_body_raw = raw.body;
             if (raw_response) {
                 resp_body = exists raw.body ? binary(raw.body) : binary();
-            } else if (exists resp_body && content_type && !content_encoded) {
+            } else if (exists resp_body && content_type && !content_encoded && !invalid_text) {
                 try {
                     hash<RestSchemaValidator::RestResponseClientInfo> parsed = RestClientIo::runInValidatorView(
                         resp_validator, resp_view_base_path,
@@ -7437,16 +7902,27 @@ rest.addSensitiveHeaders("Qorus-Token");
                 # (e.g. SQLUTIL-ERROR) instead of generic REST-RESPONSE-ERROR.
                 # Mirrors the behaviour of the synchronous
                 # @ref RestClient::RestClient "RestClient" class.
-                if (resp_body.typeCode() == NT_HASH && resp_body.err) {
+                # Any other text that a server gives is not the code of an exception (qore#10238)
+                string response_desc = sprintf("HTTP %d response received", raw.status_code);
+                if (raw.status_code >= 400 && resp_body.typeCode() == NT_HASH && resp_body.err) {
                     auto desc = resp_body.desc;
                     if (desc.typeCode() == NT_STRING) {
                         trim desc;
                     }
-                    RestClient::RestDiagnostics::noteRemoteError(resp_body.arg);
-                    throw resp_body.err, desc, resp_body.arg;
+                    hash<RemoteErrorInfo> error = http_get_remote_error(resp_body.err, desc);
+                    if (error.code) {
+                        # Keep a received application error distinct from a failed connection. Retry handlers
+                        # also inspect the argument, so do not pass through a server-supplied argument here.
+                        if (isAppWrite(method) || call_opts.isolate_remote_errors) {
+                            throw "REST-REMOTE-ERROR", response_desc;
+                        }
+                        RestClient::RestDiagnostics::noteRemoteError(resp_body.arg);
+                        throw error.code, error.desc, resp_body.arg;
+                    }
+                    response_desc += ": " + error.desc;
                 }
                 throw "REST-RESPONSE-ERROR",
-                    sprintf("HTTP %d response received", raw.status_code),
+                    response_desc,
                     <RestClient::RestResponseInfo>{
                         "status_code": raw.status_code,
                         "headers": raw.headers,
@@ -10134,6 +10610,184 @@ class RestClientIoSseStreamReader inherits HttpClientStreamingIo::SseStreamReade
     }
 }
 
+#! The body of a response that is read as it is received; see RestClientIo::restDoRawRequestInputStream()
+/** Not exported.  The content encoding is not decoded.  The request is cancelled when the object is deleted before the
+    end of the body was read.
+*/
+final class RestClientIoBodyInputStream inherits Qore::InputStream {
+    private:internal {
+        #! The stream of the response
+        HttpClientIo::HttpClientStreamHandle stream;
+        #! Data received and not read yet
+        list<binary> pending = ();
+        #! True once the end of the body, or an error that ended it, was received
+        bool done;
+        #! The error that ended the body, if any
+        *hash<ExceptionInfo> error;
+        #! The error that ended the body, if it is an error of the stream
+        *hash<auto> stream_error;
+        #! The longest wait for data in milliseconds; 0 means no limit
+        int timeout_ms;
+        #! The client, whose connections end when it is deleted: the stream keeps it until the body was read
+        *RestClientIo client;
+        #! Masks an exception as the errors of the request are masked
+        *code<*hash<auto>(hash<ExceptionInfo>)> mask;
+        #! The unique hash of the object that holds the stream: the destructor of a copy does not cancel it
+        string holder_id;
+    }
+
+    #! Creates the object
+    /** @param stream the stream of the response, whose headers were received
+        @param initial_body the data received with the headers
+        @param done if the end of the body was received
+        @param timeout_ms the longest wait for data in milliseconds; 0 means no limit
+    */
+    constructor(HttpClientIo::HttpClientStreamHandle stream, list<binary> initial_body, bool done, int timeout_ms) {
+        holder_id = get_object_unique_hash(self);
+        self.stream = stream;
+        pending = select initial_body, $1.size();
+        self.done = done;
+        self.timeout_ms = timeout_ms;
+    }
+
+    #! Cancels the request if the body was not received to its end
+    destructor() {
+        if (!done && get_object_unique_hash(self) == holder_id) {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                # the stream is given up in any case
+            }
+        }
+    }
+
+    #! The stream has one reader
+    copy() {
+        throw "COPY-ERROR", "the stream of a response cannot be copied";
+    }
+
+    #! Sets the client to keep and the closure that masks the exceptions raised while the body is read
+    /** The client that made the request sets them once, before it returns the stream
+
+        @throw INVALID-OPERATION the client is set already
+    */
+    setClient(RestClientIo client, code<*hash<auto>(hash<ExceptionInfo>)> mask) {
+        if (self.client) {
+            throw "INVALID-OPERATION", "the client of the stream of a response is set already";
+        }
+        self.client = client;
+        self.mask = mask;
+    }
+
+    #! Returns the start of the body, which is still read by read()
+    /** An error that ends the body here is raised by read() when the data before it was read
+
+        @param limit data is received until the size of the data is at least this limit; not more is returned
+    */
+    binary preview(int limit) {
+        int size = pending ? (foldl $1 + $2, (map $1.size(), pending)) : 0;
+        try {
+            while (size < limit && !done) {
+                size += fill();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a timeout does not end the body: read() waits again
+        }
+        binary rv = binary();
+        map rv += $1, pending;
+        return rv.size() > limit ? rv.substr(0, limit) : rv;
+    }
+
+    #! Reads data from the body
+    /** @param limit the maximum number of bytes to read
+
+        @return the data read, or @ref nothing at the end of the body
+
+        @throw HTTPCLIENT-TIMEOUT no data was received within the timeout
+    */
+    *binary read(int limit) {
+        if (!waitData()) {
+            return;
+        }
+        binary b = shift pending;
+        if (limit > 0 && b.size() > limit) {
+            unshift pending, b.substr(limit);
+            b = b.substr(0, limit);
+        }
+        return b;
+    }
+
+    #! Returns the next byte without reading it, or -1 at the end of the body
+    /** @throw HTTPCLIENT-TIMEOUT no data was received within the timeout
+    */
+    int peek() {
+        return waitData() ? pending[0][0] : -1;
+    }
+
+    #! Waits for data; returns False at the end of the body
+    private:internal bool waitData() {
+        on_error {
+            *code<*hash<auto>(hash<ExceptionInfo>)> m = mask;
+            if (m) {
+                *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, m);
+                if (exists mex) {
+                    set_masked_chain(mex.next);
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
+        }
+        while (!pending && !done) {
+            fill();
+        }
+        if (pending) {
+            return True;
+        }
+        # an error is raised by each read, so that a body that was cut off is never taken for a complete one
+        if (stream_error) {
+            throw stream_error.err ?? "HTTPCLIENT-RECEIVE-ERROR",
+                stream_error.desc ?? "the connection ended before the end of the response", stream_error;
+        }
+        if (error) {
+            throw error.err, error.desc, error.arg;
+        }
+        return False;
+    }
+
+    #! Receives the next item of the stream; returns the size of the data received
+    private:internal int fill() {
+        auto item;
+        try {
+            item = stream.readData(timeout_ms > 0 ? timeout_ms : NOTHING);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "THREAD-CANCELLED") {
+                error = ex;
+                done = True;
+            }
+            rethrow;
+        }
+        if (!exists item) {
+            throw "HTTPCLIENT-TIMEOUT", sprintf("no response data received within %d ms", timeout_ms);
+        }
+        auto data = item;
+        if (item.typeCode() == NT_HASH) {
+            if (item.error) {
+                stream_error = item.error;
+                done = True;
+                return 0;
+            }
+            data = item.body;
+            if (item.end_stream) {
+                done = True;
+            }
+        }
+        if (!exists data || !data.size()) {
+            return 0;
+        }
+        pending += binary(data);
+        return data.size();
+    }
+}
+
 #! The code that started the request that the current thread submits; see RestClientIoStarterScope (qore#9992)
 thread_local *HttpClientIo::HttpClientOwnerIdentity rest_client_io_starter;
 
@@ -10789,7 +11443,10 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                         signer_header ? rcio.getSensitiveHeaders() + signer_header : rcio.getSensitiveHeaders(),
                         rcio.getRequestMaxRedirects());
                 }
-                if (rf.isFollowed(resp.status_code)) {
+                # Timed requests use this follower rather than the manager's synchronous request path.
+                if ((resp.status_code < 300 || resp.status_code >= 400
+                        || rcio.allowAsyncRedirect(method, resp, request_context.call_options.redirect_passthru))
+                        && rf.isFollowed(resp.status_code)) {
                     rf.follow(resp.status_code, resp.status_message, resp.headers ?? {});
                     # the next request goes to the origin of the redirect target
                     connector = new RestClientIoAsyncConnector(rcio, NOTHING, rf);
@@ -11555,7 +12212,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body,
                 rcio.getSensitiveHeaders(), rcio.getRequestMaxRedirects());
         }
-        if (rf.isFollowed(status_code)) {
+        if ((status_code < 300 || status_code >= 400 || rcio.allowAsyncRedirect(method, response, NOTHING))
+                && rf.isFollowed(status_code)) {
             rf.follow(status_code, response.status_message, response_headers);
             # the body of the redirect response is discarded, and the next request goes to the origin of the
             # redirect target

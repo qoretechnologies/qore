@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.35
+%requires SqlUtil >= 3.39
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -189,6 +189,10 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev18 MssqlSqlUtilBase v1.8
+    - startsWith, endsWith and contains now match literal text in values and columns
+      (see @ref SqlUtil::sqlutil_text_match() "literal text comparisons", qore#10435)
 
     @subsection MssqlSqlUtilBasev17 MssqlSqlUtilBase v1.7
     - inserts and upserts with \c MERGE bind values as the table of the driver gives them
@@ -2584,38 +2588,17 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             },
             DP_OP_CONTAINS: DefaultExpressionMap{DP_OP_CONTAINS} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."string");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."string");
-                    if (args[2]) {
-                        return sprintf("%s LIKE '%%' + %s + '%%'", exp0, exp1);
-                    }
-                    return sprintf("%s COLLATE Latin1_General_CS_AS LIKE '%%' + %s + '%%'", exp0, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_CONTAINS, "mssql");
                 },
             },
             DP_OP_STARTS_WITH: DefaultExpressionMap{DP_OP_STARTS_WITH} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."any");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."any");
-                    if (args[2]) {
-                        return sprintf("%s LIKE %s + '%%'", exp0, exp1);
-                    }
-                    return sprintf("%s COLLATE Latin1_General_CS_AS LIKE %s + '%%'", exp0, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_STARTS_WITH, "mssql");
                 },
             },
             DP_OP_ENDS_WITH: DefaultExpressionMap{DP_OP_ENDS_WITH} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."any");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."any");
-                    if (args[2]) {
-                        return sprintf("%s LIKE '%%' + %s", exp0, exp1);
-                    }
-                    return sprintf("%s COLLATE Latin1_General_CS_AS LIKE '%%' + %s", exp0, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_ENDS_WITH, "mssql");
                 },
             },
             DP_OP_REPLACE: DefaultExpressionMap{DP_OP_REPLACE} + {

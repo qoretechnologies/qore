@@ -669,7 +669,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         SSLCertificate cert(TestCert);
         SSLPrivateKey key(TestCert);
 
-        # the outcome of the TLS handshake of each connection to the TLS listener: True if it completed (qore#7121)
+        # the client port and the outcome of the TLS handshake of each connection that the TLS listener takes:
+        # "completed" is True if the handshake completed (qore#7121)
         Queue tls_done();
         # while set, the TLS listener holds the handshake of a connection until the client's request has failed (see
         # tls_gate), so that the connect deadline passes in the ALPN negotiation (qore#7121)
@@ -696,10 +697,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     # no connection within the accept timeout
                     continue;
                 }
+                # also a connection of the test's client that has given up already
                 if (TestConnectionCount::rejectForeign(s)) {
                     continue;
                 }
                 if (tls) {
+                    int client_port = s.getPeerInfo(False).port;
                     if (hold_tls) {
                         tls_gate.get();
                     }
@@ -713,7 +716,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     } catch (hash<ExceptionInfo> ex) {
                         # the client gave up first
                     }
-                    tls_done.push(done);
+                    tls_done.push({"port": client_port, "completed": done});
                 }
                 accepted.push(s);
             }
@@ -752,6 +755,29 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 "http_version": "2.0"}, "err": "HTTP2-CONNECT-TIMEOUT", "label": "h2 over TLS"},
         );
         string tls_url = sprintf("https://127.0.0.1:%d", tls_port);
+
+        # returns whether the TLS handshake of the client's connection completed, when the client has closed it.  On a
+        # stalled host the deadline can pass before the connection reaches the listener or before the listener takes it,
+        # and it has no outcome then; the listener takes connections in their order, so the outcome of a connection made
+        # here, after the client's, shows that no other will come
+        code<bool()> tls_completed_by_client = bool sub () {
+            Socket marker();
+            on_exit marker.close();
+            marker.connect(sprintf("127.0.0.1:%d", tls_port));
+            # not a TLS record, so that its handshake ends at once
+            marker.send("marker, not a TLS client\r\n");
+            int marker_port = marker.getSocketInfo(False).port;
+            bool completed = False;
+            while (True) {
+                hash<auto> outcome = getResult(tls_done);
+                if (outcome.port == marker_port) {
+                    return completed;
+                }
+                if (outcome.completed) {
+                    completed = True;
+                }
+            }
+        };
         foreach hash<auto> c in (cases) {
             foreach string api in (("sync", "async")) {
                 string msg = sprintf("%s %s", c.label ?? c.opts.http_version ?? "negotiate", api);
@@ -779,13 +805,17 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     # the client's connection is closed, so that a handshake that did not complete ends at once
                     delete hc;
                     if (c.hold) {
+                        # only the client's handshake is held
+                        hold_tls = False;
                         tls_gate.push(True);
                     }
                     # whether the TLS handshake completed: the client completes it before the server does, and a client
                     # whose deadline passed in the negotiation does not complete it, so the outcome tells the phase in
                     # which the deadline passed
-                    bool tls_completed = getResult(tls_done);
+                    bool tls_completed = tls_completed_by_client();
                     if (c.hold) {
+                        # not used if the listener did not take the client's connection before
+                        tls_gate.clear();
                         assertFalse(tls_completed, msg + ": the handshake was held");
                     }
                     if (c.negotiated) {

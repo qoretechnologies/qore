@@ -9,6 +9,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
+%requires FsUtil
 %requires QUnit
 %requires Util
 
@@ -73,12 +74,34 @@ class HookOutputStream inherits OutputStream {
     }
 }
 
+#! An input stream whose peek() method returns the given number
+class PeekInputStream inherits InputStream {
+    private {
+        int value;
+    }
+
+    constructor(int value) {
+        self.value = value;
+    }
+
+    *binary read(int limit) {
+        return <0d>;
+    }
+
+    int peek() {
+        return value;
+    }
+}
+
 public class StreamInUseTest inherits QUnit::Test {
     private {
         const Err = "STREAM-IN-USE-ERROR";
 
         # lines, and enough data for every method
         const Text = strmul("0123456789\n", 40);
+
+        # the size of what is written at once to a stream in memory
+        const PieceSize = 1000;
     }
 
     constructor() : Test("streams in use", "1.0") {
@@ -92,6 +115,11 @@ public class StreamInUseTest inherits QUnit::Test {
         addTestCase("the method in an error", \methodNameTest());
         addTestCase("one after another", \ordinaryTest());
         addTestCase("streams that close early", \closedTest());
+        addTestCase("two streams that write to one in memory", \sharedOutputTest());
+        addTestCase("two streams that read from one in memory", \sharedInputTest());
+        addTestCase("a stream that is closed or emptied during a transfer", \ownerTest());
+        addTestCase("a file that is written", \fileTest());
+        addTestCase("a byte that is not possible", \peekTest());
         set_return_value(main());
     }
 
@@ -246,6 +274,8 @@ public class StreamInUseTest inherits QUnit::Test {
             int refused = 0;
             os.hook = sub () {
                 assertThrows(Err, \s.write(), <01>);
+                # also a write that changes nothing
+                assertThrows(Err, \s.write(), binary());
                 assertThrows(Err, \s.close());
                 ++refused;
             };
@@ -468,5 +498,236 @@ public class StreamInUseTest inherits QUnit::Test {
         s2.write(<01>);
         bos.close();
         assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \s2.close());
+    }
+
+    #! Runs the code in a thread of its own, which the stream is handed to; returns a queue with the result
+    private static Queue inThread(StreamBase stream, code c) {
+        Queue rv();
+        stream.unassignThread();
+        background sub () {
+            try {
+                stream.reassignThread();
+                rv.push({"value": c()});
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        return rv;
+    }
+
+    #! Writes the piece again and again, and returns the number of writes that were not refused
+    private static int writeMany(OutputStream os, binary piece) {
+        int written = 0;
+        for (int i = 0; i < 5000; ++i) {
+            try {
+                os.write(piece);
+                ++written;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != Err) {
+                    rethrow;
+                }
+            }
+        }
+        return written;
+    }
+
+    #! Checks that the data has each piece as a whole, and as many as were written
+    private checkPieces(string data, hash<string, int> expected, string label) {
+        hash<string, int> found = map {$1.key: 0}, expected.pairIterator();
+        int whole = 0;
+        for (int i = 0; i < data.size(); i += PieceSize) {
+            string piece = data.substr(i, PieceSize);
+            if (piece == strmul(piece[0], PieceSize)) {
+                ++whole;
+            }
+            ++found{piece[0]};
+        }
+        assertEq(data.size(), whole * PieceSize, label);
+        assertEq(expected, found, label);
+    }
+
+    private hash<string, code> getOutputs() {
+        return {
+            "BinaryOutputStream": OutputStream sub () { return new BinaryOutputStream(); },
+            "StringOutputStream": OutputStream sub () { return new StringOutputStream("ISO-8859-1"); },
+        };
+    }
+
+    private static string getText(auto data) {
+        return data.typeCode() == NT_BINARY ? binary_to_string(data, "ISO-8859-1") : data;
+    }
+
+    private OutputStream getOuter(OutputStream os) {
+        return new EncodingConversionOutputStream(os, "ISO-8859-15", "ISO-8859-1");
+    }
+
+    #! The data of a stream in memory: its base class has no such method
+    private static auto getData(OutputStream os) {
+        return call_object_method(os, "getData");
+    }
+
+    sharedOutputTest() {
+        foreach hash<auto> i in (getOutputs().pairIterator()) {
+            # each write is refused or complete, however the calls of the threads fall
+            OutputStream os = i.value();
+            list<OutputStream> outer = map getOuter(os), xrange(2);
+            list<string> letters = ("a", "b");
+            list<Queue> queues = map StreamInUseTest::inThread(outer[$1],
+                StreamInUseTest::getWriter(outer[$1], letters[$1])), xrange(2);
+            # the owner takes what is there meanwhile
+            string data = "";
+            int done = 0;
+            hash<string, int> written;
+            while (done < 2) {
+                try {
+                    data += getText(getData(os));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(Err, ex.err, i.key);
+                }
+                if (queues[done].size()) {
+                    hash<auto> h = queues[done].get();
+                    assertEq(NOTHING, h.err, h.desc);
+                    written{letters[done++]} = h.value;
+                }
+            }
+            data += getText(getData(os));
+            checkPieces(data, written, i.key);
+
+            # with one stream, nothing is refused, whatever thread has it
+            os = i.value();
+            OutputStream one = getOuter(os);
+            hash<auto> h = inThread(one, getWriter(one, "c")).get();
+            assertEq({"value": 5000}, h, i.key);
+            checkPieces(getText(getData(os)), {"c": 5000}, i.key);
+        }
+    }
+
+    private static code getWriter(OutputStream os, string letter) {
+        binary piece = binary(strmul(letter, PieceSize));
+        return int sub () { return StreamInUseTest::writeMany(os, piece); };
+    }
+
+    private static code getInputReader(InputStream is) {
+        return string sub () {
+            string rv = "";
+            while (True) {
+                try {
+                    *binary b = is.read(PieceSize);
+                    if (!b) {
+                        return rv;
+                    }
+                    rv += binary_to_string(b, "ISO-8859-1");
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != Err) {
+                        rethrow;
+                    }
+                }
+            }
+        };
+    }
+
+    sharedInputTest() {
+        # each byte is read once, by one of the two
+        string text = foldl $1 + $2, (map sprintf("%07d\n", $1), xrange(100000));
+        foreach hash<auto> i in ({
+            "BinaryInputStream": new BinaryInputStream(binary(text)),
+            "StringInputStream": new StringInputStream(text),
+        }.pairIterator()) {
+            list<InputStream> outer = map new EncodingConversionInputStream(i.value, "ISO-8859-15", "ISO-8859-1"),
+                xrange(2);
+            list<Queue> queues = map StreamInUseTest::inThread($1, StreamInUseTest::getInputReader($1)), outer;
+            int size = 0;
+            foreach Queue q in (queues) {
+                hash<auto> h = q.get();
+                assertEq(NOTHING, h.err, h.desc);
+                size += h.value.size();
+            }
+            assertEq(text.size(), size, i.key);
+            assertEq(NOTHING, i.value.read(1), i.key);
+        }
+    }
+
+    ownerTest() {
+        foreach hash<auto> i in (getOutputs().pairIterator()) {
+            # the thread that takes the stream over is not the one that writes
+            OutputStream os = i.value();
+            OutputStream outer = getOuter(os);
+            os.unassignThread();
+            Counter started(1);
+            code writer = getWriter(outer, "a");
+            Queue q = inThread(outer, int sub () { started.dec(); return writer(); });
+            started.waitForZero();
+            Queue closed();
+            background sub () {
+                os.reassignThread();
+                while (True) {
+                    try {
+                        os.close();
+                        break;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err != StreamInUseTest::Err) {
+                            closed.push(ex.err);
+                            return;
+                        }
+                    }
+                }
+                try {
+                    auto x = StreamInUseTest::getData(os);
+                    closed.push(x.typeCode());
+                } catch (hash<ExceptionInfo> ex) {
+                    closed.push(ex.err);
+                }
+            }();
+            assertEq("OUTPUT-STREAM-CLOSED-ERROR", closed.get(), i.key);
+            # the writer has ended before, or its next write is refused
+            hash<auto> h = q.get();
+            assertTrue(h.err == "OUTPUT-STREAM-CLOSED-ERROR" || h.value > 0, sprintf("%s: %y", i.key, h));
+        }
+    }
+
+    fileTest() {
+        TmpDir dir();
+        string path = dir.path + "/fifo";
+        try {
+            mkfifo(path);
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("no named pipes: " + ex.err);
+            return;
+        }
+        # the first open does not wait for a writer
+        FileInputStream is(path, -1, True);
+        FileOutputStream os(path);
+        OutputStream outer = getOuter(os);
+        # more than fits into a pipe, so the write goes on until the last part of it has been read
+        binary data = binary(strmul("a", 4 * 1024 * 1024));
+        Queue q = inThread(os, nothing sub () { os.write(data); os.unassignThread(); });
+        assertEq(<61>, is.readWithTimeout(1, 300000));
+        assertThrows(Err, \outer.write(), <62>);
+        int size = 1;
+        while (size < data.size()) {
+            *binary b = is.readWithTimeout(65536, 300000);
+            if (!b || b != binary(strmul("a", b.size()))) {
+                break;
+            }
+            size += b.size();
+        }
+        assertEq(data.size(), size);
+        assertEq({"value": NOTHING}, q.get());
+        # the stream can be used again
+        os.reassignThread();
+        os.write(<62>);
+        assertEq(<62>, is.readWithTimeout(1, 300000));
+        os.close();
+        assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \outer.write(), <62>);
+    }
+
+    peekTest() {
+        # -1 is the end; a stream written in Qore can return anything else
+        foreach int value in ((-2, -100, 256, MAXINT)) {
+            PeekInputStream is(value);
+            # the byte after a carriage return is looked at
+            assertThrows("INPUT-STREAM-ERROR", sprintf("::peek\\(\\) returned %d;", value),
+                \(new StreamReader(is, "UTF-8")).readLine());
+        }
     }
 }

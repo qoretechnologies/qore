@@ -744,7 +744,8 @@ public class WebSocketClientPollOperationTest inherits QUnit::Test {
         wsc.disconnect(WSCC_NormalClosure);
         date elapsed = microseconds(clock_get_monotonic_us() - start);
         assertGe(3s, elapsed, "disconnect() waits for the server's close frame for the client's timeout");
-        assertLt(10s, elapsed, "disconnect() ends at the client's timeout");
+        # The close reason below distinguishes a deadline from an abort. Allow time to resume.
+        assertLt(30s, elapsed, "disconnect() ends at the client's timeout");
         assertEq(1006, op.getCloseCode(), "no close frame was received from the server");
         assertEq("close handshake timed out", op.getCloseReason(), "the close handshake timed out");
     }

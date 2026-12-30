@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) ZohoBooksRestClient
 %requires json
 %requires Logger >= 1.12
@@ -38,7 +38,7 @@
 module ZohoBooksDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.8";
     desc = "User module providing a data provider API for Zoho Books accounting and invoicing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1433,6 +1433,12 @@ map printf("Invoice: %s - %s\n", $1.invoice_number, $1.total),
     @endcode
 
     @section zohobooksdataproviderrelnotes Release Notes
+
+    @subsection zohobooksdataproviderv1_8 ZohoBooksDataProvider v1.8
+    - the triggers use the poll interval of their form; before, they always used the default interval.  A trigger with
+      a shorter interval sends more requests, and these count against the daily limit of the organization
+    - the triggers watch the organization of their form; before, they ignored it.  They go on where they are, and with
+      another organization they start at the current time
 
     @subsection zohobooksdataproviderv1_6 ZohoBooksDataProvider v1.6
     - the lists in the forms are read again when another organization is chosen

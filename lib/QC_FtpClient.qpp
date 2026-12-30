@@ -101,6 +101,10 @@ hashdecl FtpEntryInfo {
     so that the next method that needs a connection makes a new one instead of reading the reply of the failed
     transfer.
 
+    A @ref Qore::OutputStream "OutputStream" that a transfer is written to can be implemented in %Qore.  While its
+    \c write() method runs, the transfer uses the connection of this object: every method of this object that needs
+    or closes the connection raises \c FTP-IN-USE-ERROR if it is called by that method.
+
     This class supports posting network events to a Queue, either events on the control or data channels or both can be monitored. See @ref event_handling for more information.
 
     The events raised by this object are listed in the following table:
@@ -115,6 +119,13 @@ hashdecl FtpEntryInfo {
     FtpClient objects have a default socket I/O timeout value of 60 seconds.  The following methods can be used to set or retrieve the socket I/O timeout value:
     - @ref Qore::FtpClient::getTimeout() "FtpClient::getTimeout()"
     - @ref Qore::FtpClient::setTimeout() "FtpClient::setTimeout()"
+
+    @section ftpclient_response_limit Maximum Size of the Data Received into Memory
+
+    By default, a file or a directory listing that is returned as a value can have any size.
+    @ref Qore::FtpClient::setMaxResponseBodySize() "FtpClient::setMaxResponseBodySize()" sets a maximum size in bytes: the
+    data are counted while they are received, and no more are read when there are too many.  Files that are written to a
+    local file or to an output stream are not limited.
 
     @note This class is not available with the @ref PO_NO_NETWORK parse option.
 */
@@ -217,9 +228,15 @@ nothing FtpClient::connect() {
     @code{.py}
 ftp.disconnect();
     @endcode
+
+    @throw FTP-IN-USE-ERROR the method is called by the \c write() method of the stream that a transfer of this object
+    writes to
 */
 nothing FtpClient::disconnect() {
-   f->disconnect();
+    if (f->disconnect()) {
+        xsink->raiseException("FTP-IN-USE-ERROR", "the connection of this FtpClient object is used by the transfer "
+            "that writes to the stream that makes this call");
+    }
 }
 
 //! Returns a list of files from the FTP server in the server's long format in the current working directory or @ref nothing if the path cannot be found
@@ -235,6 +252,8 @@ nothing FtpClient::disconnect() {
 
     @throw FTP-RECEIVE-ERROR Incomplete message received on control port
     @throw FTP-LIST-ERROR FTP server returned an error in response to the LIST command
+    @throw FTP-RESPONSE-BODY-TOO-LARGE the listing is larger than the maximum size (see
+    @ref Qore::FtpClient::setMaxResponseBodySize() "setMaxResponseBodySize()")
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 
@@ -260,6 +279,8 @@ nothing FtpClient::disconnect() {
 
     @throw FTP-RECEIVE-ERROR Incomplete message received on control port
     @throw FTP-LIST-ERROR FTP server returned an error in response to the LIST command, or the remote path contains a NUL, CR or LF character (since %Qore 3.0)
+    @throw FTP-RESPONSE-BODY-TOO-LARGE the listing is larger than the maximum size (see
+    @ref Qore::FtpClient::setMaxResponseBodySize() "setMaxResponseBodySize()")
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 
@@ -285,6 +306,8 @@ nothing FtpClient::disconnect() {
 
     @throw FTP-RECEIVE-ERROR Incomplete message received on control port
     @throw FTP-LIST-ERROR FTP server returned an error in response to the NLST command
+    @throw FTP-RESPONSE-BODY-TOO-LARGE the listing is larger than the maximum size (see
+    @ref Qore::FtpClient::setMaxResponseBodySize() "setMaxResponseBodySize()")
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 
@@ -309,6 +332,8 @@ nothing FtpClient::disconnect() {
 
     @throw FTP-RECEIVE-ERROR Incomplete message received on control port
     @throw FTP-LIST-ERROR FTP server returned an error in response to the LIST command, or the remote path contains a NUL, CR or LF character (since %Qore 3.0)
+    @throw FTP-RESPONSE-BODY-TOO-LARGE the listing is larger than the maximum size (see
+    @ref Qore::FtpClient::setMaxResponseBodySize() "setMaxResponseBodySize()")
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 
@@ -335,6 +360,9 @@ hash<string, string> FtpClient::getFeatures() {
 /** An omitted path lists the current working directory. Each entry includes its pathname and the facts the server
     supplied, such as type, size, modify and perm. An empty directory gives an empty list. Invalid entries raise
     FTP-FACTS-ERROR. Server refusals raise a transfer error.
+
+    @throw FTP-RESPONSE-BODY-TOO-LARGE the listing is larger than the maximum size (see
+    @ref Qore::FtpClient::setMaxResponseBodySize() "setMaxResponseBodySize()")
 
     @since %Qore 3.0
 */
@@ -558,9 +586,17 @@ ftp.get("file.txt", new FileOutputStream("/tmp/file-1.txt"));
     @throw FTP-RECEIVE-ERROR Incomplete message received on control port
     @throw FTP-FILE-OPEN-ERROR Could not create the local file
     @throw FTP-GET-ERROR There was an error retrieving the file, or the remote path contains a NUL, CR or LF character (since %Qore 3.0)
+    @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
+    @throw FTP-IN-USE-ERROR the method is called by the \c write() method of the stream that a transfer of this object
+    writes to
 
     @note the output stream can be of any class, including a class implemented in %Qore that inherits
     @ref Qore::OutputStream "OutputStream"; a stream that is not I/O-thread safe is written in the calling thread
+
+    @note the \c write() method of a stream that is implemented in %Qore can call the methods of this object that do
+    not use the connection; the others raise \c FTP-IN-USE-ERROR, as the transfer uses it.  If the method deletes this
+    object, the transfer ends with \c OBJECT-ALREADY-DELETED.  It must not wait for another thread that uses this
+    object: that thread waits for the end of the transfer.
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 
@@ -595,9 +631,17 @@ ftp.get("file.iso", new FileOutputStream(local_path, True), offset);
     @throw FTP-RECEIVE-ERROR Incomplete message received on control port
     @throw FTP-RESTART-ERROR The server does not support restarting the transfer at the given offset
     @throw FTP-GET-ERROR There was an error retrieving the file, or \a offset is negative, or the remote path contains a NUL, CR or LF character (since %Qore 3.0)
+    @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
+    @throw FTP-IN-USE-ERROR the method is called by the \c write() method of the stream that a transfer of this object
+    writes to
 
     @note the output stream can be of any class, including a class implemented in %Qore that inherits
     @ref Qore::OutputStream "OutputStream"; a stream that is not I/O-thread safe is written in the calling thread
+
+    @note the \c write() method of a stream that is implemented in %Qore can call the methods of this object that do
+    not use the connection; the others raise \c FTP-IN-USE-ERROR, as the transfer uses it.  If the method deletes this
+    object, the transfer ends with \c OBJECT-ALREADY-DELETED.  It must not wait for another thread that uses this
+    object: that thread waits for the end of the transfer.
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 
@@ -703,6 +747,8 @@ string str = ftp.getAsString("file.txt");
     @throw FTP-RECEIVE-ERROR Incomplete message received on control port
     @throw FTP-FILE-OPEN-ERROR Could not create the local file
     @throw FTP-GET-ERROR There was an error retrieving the file, or the remote path contains a NUL, CR or LF character (since %Qore 3.0)
+    @throw FTP-RESPONSE-BODY-TOO-LARGE the file is larger than the maximum size (see
+    @ref Qore::FtpClient::setMaxResponseBodySize() "setMaxResponseBodySize()")
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 
@@ -734,6 +780,8 @@ binary b = ftp.getAsBinary("file.pdf");
     @throw FTP-RECEIVE-ERROR Incomplete message received on control port
     @throw FTP-FILE-OPEN-ERROR Could not create the local file
     @throw FTP-GET-ERROR There was an error retrieving the file, or the remote path contains a NUL, CR or LF character (since %Qore 3.0)
+    @throw FTP-RESPONSE-BODY-TOO-LARGE the file is larger than the maximum size (see
+    @ref Qore::FtpClient::setMaxResponseBodySize() "setMaxResponseBodySize()")
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 
@@ -1288,6 +1336,45 @@ nothing FtpClient::setSslTrustStore(*SSLTrustStore[QoreSSLTrustStore] store) [fl
     rs.end();
 }
 
+//! Sets the maximum size in bytes of a file or a directory listing that is received into memory
+/** @par Example:
+    @code{.py}
+ftp.setMaxResponseBodySize(10 * 1024 * 1024);
+# raises FTP-RESPONSE-BODY-TOO-LARGE if the file is larger than 10 MiB
+binary data = ftp.getAsBinary("data.bin");
+    @endcode
+
+    The limit applies to @ref Qore::FtpClient::getAsBinary() "getAsBinary()",
+    @ref Qore::FtpClient::getAsString() "getAsString()", @ref Qore::FtpClient::list() "list()",
+    @ref Qore::FtpClient::nlst() "nlst()" and @ref Qore::FtpClient::mlsd() "mlsd()".  If the server sends more, no more
+    data are read, the connection is closed, and the call raises \c FTP-RESPONSE-BODY-TOO-LARGE; the next call connects
+    again.  A file that is written to a local file or to an output stream is not limited.
+
+    @param size the maximum size in bytes; 0 (the default): no limit
+
+    @throw FTP-OPTION-ERROR the size is negative; the limit is not changed
+
+    @note A transfer that has already started keeps the limit that it started with
+
+    @see @ref Qore::FtpClient::getMaxResponseBodySize() "FtpClient::getMaxResponseBodySize()"
+
+    @since %Qore 3.0
+*/
+nothing FtpClient::setMaxResponseBodySize(int size) [flags=NAMED_ARGS] {
+    f->setMaxResponseBodySize(size, xsink);
+}
+
+//! Returns the maximum size in bytes of a file or a directory listing that is received into memory
+/** @return the maximum size in bytes; 0 = no limit
+
+    @see @ref Qore::FtpClient::setMaxResponseBodySize() "FtpClient::setMaxResponseBodySize()"
+
+    @since %Qore 3.0
+*/
+int FtpClient::getMaxResponseBodySize() [flags=CONSTANT] {
+    return f->getMaxResponseBodySize();
+}
+
 //! Returns the name of the cipher for an encrypted connection or @ref nothing if an encrypted connection is not established
 /** @return the name of the cipher for an encrypted connection or @ref nothing if an encrypted connection is not established
 
@@ -1323,10 +1410,16 @@ if (ftp.isSecure())
     @code{.py}
 if (ftp.isSecure() && (*string str = ftp.verifyPeerCertificate())) {
     printf("certificate: %s: %s\n", str, X509_VerificationReasons{str});
+}
     @endcode
+
+    @throw THREAD-CANCELLED the thread was cancelled before the result was available; nothing is changed
  */
-*string FtpClient::verifyPeerCertificate() [flags=CONSTANT] {
-    const char *c = getSSLCVCode(f->verifyPeerCertificate());
+*string FtpClient::verifyPeerCertificate() [flags=RET_VALUE_ONLY] {
+    const char* c = getSSLCVCode(qore_ftp_client_ops(f).verifyPeerCertificate(xsink));
+    if (*xsink) {
+        return QoreValue();
+    }
     return c ? new QoreStringNode(c) : nullptr;
 }
 

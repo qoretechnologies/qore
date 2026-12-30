@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore GoogleCloudStorageDataProvider module definition
 
-/** GoogleCloudStorageTransferDataProviders.qc Copyright 2026 Qore Technologies, s.r.o.
+/* GoogleCloudStorageTransferDataProviders.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -343,17 +343,24 @@ public class GoogleCloudStorageUploadObjectDataProvider inherits GoogleCloudStor
         @return the response, also if its status is 308
     */
     private hash<auto> putResumableChunk(string session, binary chunk, string content_type, string range) {
+        hash<auto> resp;
         try {
-            return doGcsRawRequest("PUT", session, NOTHING, chunk, content_type, {
+            resp = doGcsRawRequest("PUT", session, NOTHING, chunk, content_type, {
                 "Content-Range": range,
             }, {"redirect_passthru": True});
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == ResumeIncompleteStatusCode) {
-                debug("GCS resumable chunk %y answered with HTTP 308 Resume Incomplete", range);
-                return ex.arg;
+            int status = ex.arg.typeCode() == NT_HASH ? ex.arg.status_code ?? 0 : 0;
+            if (ex.err != "REST-RESPONSE-ERROR" || (status != ResumeIncompleteStatusCode
+                    && !(status >= 300 && status < 400 && exists ex.arg.headers.location))) {
+                rethrow;
             }
-            rethrow;
+            resp = ex.arg;
         }
+        if (resp.status_code >= 300 && resp.status_code < 400 && exists resp.headers.location) {
+            throw "REST-RESPONSE-ERROR", sprintf("HTTP %d redirect refused. The app may have acted.", resp.status_code),
+                {"status_code": resp.status_code};
+        }
+        return resp;
     }
 
     #! Returns the number of bytes that the service holds after a chunk

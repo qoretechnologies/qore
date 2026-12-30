@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractTable class definition
 
-/** AbstractTable.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* AbstractTable.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -1999,20 +1999,36 @@ table.rename("new_name");
         doRenameIntern(new_name, table_cache);
     }
 
+    #! Hook called whenever AbstractTable changes its table name (rename / align rename / rollback of rename)
+    private onTableRenamed(string new_name) {
+        name = new_name;
+    }
+
+    #! Captures table name state before an in-memory rename so doRenameIntern() can restore it on error (qore#10432)
+    private hash<auto> saveTableNameState() {
+        return {"name": name};
+    }
+
+    #! Restores table name state captured by saveTableNameState() if a rename fails (qore#10432)
+    private restoreTableNameState(hash<auto> state) {
+        name = state.name;
+    }
+
     # renames the object without the database; private:internal: it is not part of the drivers' contract, and a subclass
     # that code declared itself (also code without a sandbox that may not access a database) does not call it on an
     # object that it was lent (qore#8947)
     private:internal doRenameIntern(string new_name, *Tables table_cache) {
         if (!table_cache) {
-            name = new_name;
+            onTableRenamed(new_name);
             return;
         }
         # the object is renamed before the cache, so that the cache gives the foreign constraints that reference the
         # table its new name and its new SQL name; the old name is restored if the cache refuses the rename
         string old_name = name;
         string old_sql_name = getSqlName();
-        name = new_name;
-        on_error name = old_name;
+        hash<auto> old_state = saveTableNameState();
+        onTableRenamed(new_name);
+        on_error restoreTableNameState(old_state);
         table_cache.tableRenamed(old_name, new_name, old_sql_name);
     }
 
@@ -2606,6 +2622,9 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
                 getDesc(), cname, DataProvider::AbstractDataProvider::getErrorValue(opt));
 
         AbstractColumn c = makeColumn(cname, opt, nullable);
+
+        # resolve catalog name if open before generating ALTER TABLE SQL (qore#10432)
+        prepareCatalogName();
 
         # add column in table if the table is already known to be in the database
         lsql = c.getAddColumnSql(self);
@@ -4350,6 +4369,9 @@ printf("%s;\n", sql);
         # get the new constraint object
         AbstractCheckConstraint cc = addCheckConstraintImpl(cname, src, opt);
 
+        # resolve catalog name if open before generating ALTER TABLE SQL (qore#10432)
+        prepareCatalogName();
+
         # get the sql creation string
         sql = cc.getCreateSql(getSqlName());
 
@@ -5542,6 +5564,8 @@ table.insert(row);
             on_exit l.unlock();
 
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         foreach string k in (keys row) {
             if (!columns.hasKey(k))
@@ -5570,6 +5594,20 @@ table.insert(row);
         @since %SqlUtil 3.11.0
     */
     private string getColumnValuePlaceholder(string column) {
+        return "%v";
+    }
+
+    #! Returns the placeholder of a value that a key column is compared with, in find() and in an upsert
+    /** The default implementation returns \c "%v"; a driver whose database does not compare a string with the type of a
+        column by itself overrides it (ex: PostgreSQL's \c uuid)
+
+        @param column the name of the column
+
+        @return the placeholder for the value in SQL
+
+        @since %SqlUtil 3.37
+    */
+    private string getKeyValuePlaceholder(string column) {
         return "%v";
     }
 
@@ -5894,6 +5932,8 @@ string sql = target.getInsertFromSelectSql(("id", "name"), source,
             on_exit l.unlock();
 
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
 
         if (!cols) {
@@ -7461,7 +7501,9 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
                     continue;
                 }
                 *string ct = casts{col} ? getDeleteOthersKeyCastType(casts{col}, v) : NOTHING;
-                cond += cn + " = " + (ct ? getKeyCastExpr("%v", ct) : "%v");
+                cond += cn + " = " + (ct
+                    ? getKeyCastExpr("%v", ct)
+                    : (v.typeCode() == NT_STRING ? getKeyValuePlaceholder(col) : "%v"));
                 bound{col} = v;
             }
             args += getRowBindArgs(bound);
@@ -7742,6 +7784,7 @@ int cnt = table.rowCount();
         @see emptyData()
     */
     softint rowCount() {
+        prepareCatalogName();
         return ds.selectRow("select count(1) cnt from %s", getSqlName()).cnt;
     }
 
@@ -8481,6 +8524,8 @@ string sql = table.getSelectSql(sh, \args);
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
 
         # issue #3544: a recursive query selects from its common table expression
@@ -8541,11 +8586,11 @@ string sql = table.getSelectSql(sh, \args);
                                 getName(), $# + 1, info.query_hash.columns.lsize(), ex.desc), ex.arg;
                         }
                         if (info.query_hash.superquery && cv.cop == COP_AS && cv.arg) {
-                            subquery_column_map{cv.arg} = True;
+                            subquery_column_map{cv.arg} = False;
                             # an alias given as a delimited identifier (issue #2163) is also known by its name
                             *string name = getDelimitedAliasName(cv.arg);
                             if (exists name) {
-                                subquery_column_map{name} = True;
+                                subquery_column_map{name} = False;
                             }
                         }
                     }
@@ -8700,7 +8745,8 @@ string sql = table.getSelectSql(sh, \args);
                 "args": info.args,
             };
             on_success info.args = join_info.args;
-            jel += jt.getWhereClauseListIntern(\join_info, jh.cond, an);
+            # the condition names columns of the joined table
+            jel += t.getWhereClauseListIntern(\join_info, jh.cond, an);
         }
 
         return sprintf(" %s join %s%s on (%s)", JopMap{jh.jop}, t.getSelectSqlName(jh.opt),
@@ -10477,6 +10523,8 @@ string sql = table.getSelectSql(sh, \args);
         *string table_prefix = (column_name =~ x/(\w+)\..+/)[0];
         # the table or alias of the column for SQL
         *string table_prefix_sql;
+        # the table whose column SQL name map governs this column (qore#10444)
+        AbstractTable col_table = self;
         if (table_prefix) {
             if (!info.join_map{table_prefix}) {
                 throw "COLUMN-ERROR", sprintf("%s: query references unknown alias %y in %y; known aliases in this "
@@ -10485,17 +10533,18 @@ string sql = table.getSelectSql(sh, \args);
                         ? DataProvider::AbstractDataProvider::getErrorNames(keys info.join_map)
                         : "null");
             }
+            col_table = info.join_map{table_prefix};
             # remove table alias from column name
             splice column_name, 0, table_prefix.length() + 1;
             # the alias is an identifier in SQL, as in the join
             table_prefix_sql = getSqlIdentifier(table_prefix);
 
-            if (column_name != "*" && !info.join_map{table_prefix}.describeIntern().hasKey(column_name)
+            if (column_name != "*" && !col_table.describeIntern().hasKey(column_name)
                 && !info.pseudo_column_map{column_name})
                 throw "COLUMN-ERROR", sprintf("%s: query references unknown column \"%s.%s\" (%y is aliased to "
                     "table %y); known columns: %y", getDesc(), table_prefix, column_name, table_prefix,
-                    info.join_map{table_prefix}.getMessageName(),
-                    keys info.join_map{table_prefix}.describeIntern());
+                    col_table.getMessageName(),
+                    keys col_table.describeIntern());
         } else if (info.pseudo_column_map{column_name} && !(prefer_column && columns.hasKey(column_name))) {
             if (info.pseudo_column_map{column_name}.typeCode() == NT_STRING) {
                 # substitute aliases with their actual definition
@@ -10514,7 +10563,7 @@ string sql = table.getSelectSql(sh, \args);
             # issue #4214: use table prefixes in a join for pseudocolumns
             return use_prefix ? sprintf("%s.%s", getSqlName(), column_name) : column_name;
         } else if (info.subquery_column_map) {
-            if (!info.subquery_column_map{column_name} && !info.pseudo_column_map{column_name}) {
+            if (!info.subquery_column_map.hasKey(column_name) && !info.pseudo_column_map{column_name}) {
                 throw "COLUMN-ERROR", sprintf("%s: query references unknown column %y; known columns from subquery: "
                     "%y", getDesc(), column_name, keys info.subquery_column_map);
             }
@@ -10532,7 +10581,12 @@ string sql = table.getSelectSql(sh, \args);
 
         # ensure that reserved words and names that are not ordinary names are properly quoted
         if (column_name != "*") {
-            column_name = getColumnSqlName(column_name);
+            if (!table_prefix && info.subquery_column_map && info.subquery_column_map.hasKey(column_name)
+                    && !info.subquery_column_map{column_name}) {
+                column_name = getAliasSqlName(column_name);
+            } else {
+                column_name = col_table.getColumnSqlName(column_name);
+            }
         }
 
         return use_prefix ? sprintf("%s.%s", table_prefix_sql, column_name) : column_name;
@@ -10744,6 +10798,8 @@ string sql = table.getSelectSql(sh, \args);
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         if (cond instanceof hash<DataProviderExpression>) {
             return getWhereExpressionConditionIntern(\info, cast<hash<DataProviderExpression>>(cond), cprefix);
@@ -11511,6 +11567,7 @@ int dcnt = table.delDpql('@status == "inactive"');
 
     private int delIntern(*hash<auto> cond, *reference<string> sql, *hash<auto> opt, *reference<softlist<auto>> args) {
         validateDataOptionsIntern("delete", \opt);
+        prepareCatalogName();
         # make query
         sql = sprintf("delete from %s", getSqlName());
         if (cond) {
@@ -11935,6 +11992,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             throw "UPDATE-ERROR", sprintf("%s: the set hash is empty", getDesc());
         }
 
+        prepareCatalogName();
         # make query
         string sql = sprintf("update %s set ", getSqlName());
 
@@ -12289,7 +12347,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
     */
     private string getUpsertValuePlaceholder(Columns cols, hash<auto> example_row, string col) {
         *string ct = getUpsertKeyCastType(cols, example_row, col);
-        return ct ? getKeyCastExpr("%v", ct) : "%v";
+        return ct ? getKeyCastExpr("%v", ct) : getKeyValuePlaceholder(col);
     }
 
     #! returns the type that an upsert converts the bound value of a key column to, or @ref nothing (issue #6676)
@@ -12375,6 +12433,8 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         if (!primaryKey) {
             getPrimaryKeyIntern();
@@ -12476,6 +12536,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         }
 
         # make sql
+        prepareCatalogName();
         string sql = sprintf("update %s set ", getSqlName());
         sql += foldl $1 + ", " + $2, (map getColumnSqlName($1) + " = " + getColumnValuePlaceholder($1), updc);
         sql += " where ";
@@ -14364,6 +14425,8 @@ bool has_id = table.hasColumn("id");
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         return columns;
     }
@@ -14708,8 +14771,10 @@ string sql = table.getCreateTableSql();
         on_exit if (acquire) {
             l.unlock();
         }
-        if (inDb)
+        if (inDb) {
+            prepareCatalogName();
             return True;
+        }
         return checkExistenceImpl();
     }
 
@@ -15801,9 +15866,11 @@ string sql = table.getCreateTableSql();
     }
 
     private clearPartitionCache() {
-        l.lock();
-        on_exit l.unlock();
-        clearPartitionsUnlocked();
+        defer_thread_cancel(sub () {
+            l.lock();
+            on_exit l.unlock();
+            clearPartitionsUnlocked();
+        });
     }
 
     private assertNontransactionalPartitionExecution() {
@@ -16222,8 +16289,13 @@ list<auto> l = table.getAlignSql(table2);
         return preserved_checks;
     }
 
+    #! Returns True if this table and the template table \a t name the same table for alignment (no rename needed)
+    private bool sameTableNameForAlign(AbstractTable t) {
+        return name == t.name;
+    }
+
     private:internal alignRenameTableUnlocked(AbstractTable t, *hash<auto> opt, reference<list<auto>> l) {
-        if (name != t.name) {
+        if (!sameTableNameForAlign(t)) {
             # the comment of the table is read under its name before the rename: it is compared below, after the
             # name has changed (issue #6721)
             if (supportsTableComments()) {
@@ -16241,7 +16313,7 @@ list<auto> l = table.getAlignSql(table2);
             if (opt.sql_callback_executed) {
                 doRenameIntern(t.name, opt.db_table_cache);
             } else {
-                name = t.name;
+                onTableRenamed(t.name);
             }
         }
     }
@@ -17117,7 +17189,8 @@ string sql = table.getAlignSqlString(table2);
     *hash find(auto id) {
         string cname = getPrimaryKeyColumn();
 
-        return ds.selectRow("select * from %s where %s = %v", getSqlName(), getColumnSqlName(cname), id);
+        return ds.vselectRow(sprintf("select * from %s where %s = %s", getSqlName(), getColumnSqlName(cname),
+            id.typeCode() == NT_STRING ? getKeyValuePlaceholder(cname) : "%v"), (id,));
     }
 
     #! finds rows in the table with the given primary key values; if no row matches any primary key value passed then @ref nothing is returned
@@ -17196,7 +17269,8 @@ string sql = table.getAlignSqlString(table2);
         # only a column that takes a list as its value can be compared with one
         sql += foldl $1 + " and " + $2, (map row{$1} instanceof list<auto>
             ? getFindListSql($1, row{$1})
-            : sprintf("%s = %v", getColumnSqlName($1)), keys row);
+            : sprintf("%s = %s", getColumnSqlName($1),
+                row{$1}.typeCode() == NT_STRING ? getKeyValuePlaceholder($1) : "%v"), keys row);
         return ds.vselectRow(sql, getRowBindArgs(row));
     }
 
@@ -17482,7 +17556,8 @@ string sql = table.getAlignSqlString(table2);
             desc += "; " + append_desc;
         }
 
-        return new SqlUtilColumnField(column.name.lwr(), desc, type, column.def_val);
+        # the value of the default, not its SQL text; the database evaluates a default that is an expression
+        return new SqlUtilColumnField(column.name.lwr(), desc, type, column.getDefaultLiteral());
     }
 
     #! returns the data type for the given column
@@ -17640,6 +17715,9 @@ string sql = table.getAlignSqlString(table2);
         @since %SqlUtil 3.2.0
     */
     bool bulkLoadBegin(hash<auto> data, *hash<auto> options) {
+        if (!columns) {
+            describeIntern();
+        }
         return ds.bulkLoadBegin(getSqlName(), cast<list<string>>(getColumnSqlNames(keys data)), options);
     }
 
@@ -18434,8 +18512,10 @@ on_exit printf("SQL> %s\n", sql);
     }
 
     private getColumnsUnlocked() {
-        if (columns)
+        if (columns) {
+            prepareCatalogName();
             return;
+        }
         if (manual) {
             columns @= new Columns();
             return;
@@ -18446,6 +18526,7 @@ on_exit printf("SQL> %s\n", sql);
 
     private getPrimaryKeyUnlocked() {
         if (primaryKey) {
+            prepareCatalogName();
             return;
         }
         if (manual) {
@@ -18584,12 +18665,15 @@ on_exit printf("SQL> %s\n", sql);
     }
 
     private getTriggersUnlocked() {
-        if (triggers)
+        if (triggers) {
+            prepareCatalogName();
             return;
+        }
         if (manual) {
             triggers @= new Triggers();
             return;
         }
+        prepareCatalogName();
         triggers @= getTriggersImpl();
         inDb = True;
     }
@@ -18612,7 +18696,12 @@ on_exit printf("SQL> %s\n", sql);
             getDesc(), ds.getDriverName());
     }
 
+    #! Hook called before SQL generation uses getSqlName() when metadata is already cached (qore#10432)
+    private prepareCatalogName() {
+    }
+
     private string getTruncateSqlImpl() {
+        prepareCatalogName();
         return sprintf("truncate table %s", getSqlName());
     }
 

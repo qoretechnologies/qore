@@ -34,6 +34,7 @@
 
 #include <stdint.h>
 #include "qore/InputStream.h"
+#include "qore/intern/QoreInUseMark.h"
 
 /**
  * @brief Private data for the Qore::StringInputStream class.
@@ -52,7 +53,10 @@ public:
 
     DLLLOCAL int64 read(void *ptr, int64 limit, ExceptionSink *xsink) override {
         assert(limit > 0);
-        // the offset is read once, so that it is never higher than the size
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        if (!call) {
+            return -1;
+        }
         const size_t start = offset;
         if (start >= src->size()) {
             return 0;
@@ -64,6 +68,10 @@ public:
     }
 
     DLLLOCAL int64 peek(ExceptionSink* xsink) override {
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        if (!call) {
+            return -2;
+        }
         const size_t start = offset;
         if (start >= src->size()) { // No more data.
             return -1;
@@ -75,6 +83,10 @@ public:
     DLLLOCAL const QoreEncoding* getEncoding() const {
         return src->getEncoding();
     }
+
+protected:
+    //! held by each call that uses the position: other streams can read from this one, each in a thread of its own
+    QoreInUseMark mark;
 
 private:
     SimpleRefHolder<QoreStringNode> src;
