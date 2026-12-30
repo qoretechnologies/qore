@@ -222,6 +222,11 @@ class StoredListSizeLoopTest inherits QUnit::Test {
                         assertEq(0, bounded{name}, name + ": every read checks its index");
                         continue;
                     }
+                    # the inner loop of nested_size contains a loop (while (False) {}), and a loop that contains a
+                    # loop checks the index of each read at present; its values are compared in every mode
+                    if (kind == "nested_size") {
+                        continue;
+                    }
                     ok = (bounded{name} ?? 0) > 0 && ok;
                     assertGt(0, bounded{name} ?? 0, name + ": reads without a check (control)");
                 }

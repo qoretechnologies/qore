@@ -300,9 +300,8 @@ sub result_types() {
     printf("%s %s\n", (map $1 + no_value(), li).fullType(), (map $1, li, no_value() == 1 || $1 > 1).fullType());
 }
 
-# an override that returns ints for a declared float: the values are converted in every mode; the AST interpreter
-# gives the list the type of the values before their conversion, the compiled code the declared type, as the direct
-# form of the loop does (the label lines are checked per mode by the test)
+# an override that returns ints for a declared float: the values are converted in every mode, and the list has the
+# common type of its values as they are stored (the label lines are checked per mode by the test)
 class FloatBase {
     float m(auto x) {
         return 1.0;

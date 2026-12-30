@@ -70,13 +70,13 @@ class FunctionalWeakElementsTest inherits QUnit::Test {
     }
 
     #! Returns the output of a run without the label lines of converted_type(), which are checked for \a mode
-    /** The values that an override gives for a declared float are converted to float in every mode; the AST
-        interpreter labels the list with the type of the values before their conversion (list<int>), the compiled
-        code with the declared type, as the direct form of the loop does (list<float>)
+    /** The values that an override gives for a declared float are converted to float in every mode, and the result
+        of map and of map with select has the common type of its values as they are stored (list<float>) in every
+        mode
     */
     private string checkLabel(string out, string mode) {
         list<string> lines = out.split("\n");
-        string type = mode == "ast" ? "list<int>" : "list<float>";
+        string type = "list<float>";
         *list<string> label = (select lines, $1 =~ /^converted (select )?label: /);
         assertEq(("converted label: " + type, "converted select label: " + type), label, mode + ": the labels");
         return (select lines, $1 !~ /^converted (select )?label: /).join("\n");
