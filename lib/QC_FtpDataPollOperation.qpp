@@ -99,14 +99,14 @@ FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
 
 FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
         QoreSocketObject* data_sock, SocketPollOperationBase* connect_op,
-        bool secure_data, BinaryNode* send_data)
+        bool secure_data, SimpleRefHolder<BinaryNode>& send_data)
     : SocketPollOperationBase(self),
       data_sock(ftp_data_ref_sock(data_sock)),
       sock_obj(ftp_data_keep_sock_object(self)),
       current_op(connect_op),
       direction(FtpDataDirection::SEND),
       secure_data(secure_data),
-      send_data(send_data) {
+      send_data(send_data.release()) {
 }
 
 FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
@@ -133,6 +133,9 @@ FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
       send_input_stream(send_input_stream) {
 }
 
+// The constructors for an already-connected socket start nothing: the first step starts the transfer, so that a failure
+// is raised by the operation as after a connection of its own
+
 // Adopt-socket constructor: receive mode, already-connected socket
 FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
         QoreSocketObject* data_sock, bool secure_data, bool recv_mode, int64 max_recv_size)
@@ -143,57 +146,17 @@ FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
       secure_data(secure_data),
       recv_data(new BinaryNode),
       max_recv_size(max_recv_size) {
-    assert(recv_mode);
-    assert(max_recv_size >= 0);
-    // No connect_op — socket is already connected (from accept)
-    ExceptionSink xsink;
-    if (secure_data) {
-        data_state = FtpDataState::SSL_UPGRADE;
-        data_sock->ref();
-        current_op = new SocketUpgradeClientSslPollOperation(&xsink, data_sock, true);
-        if (xsink) {
-            if (current_op) {
-                current_op->deref(&xsink);
-                current_op = nullptr;
-            }
-            closeAndSetClosed(&xsink);
-        } else {
-            current_op->setSelf(*this->self);
-        }
-    } else {
-        // Start receiving immediately
-        startRecvData(&xsink);
-    }
 }
 
 // Adopt-socket constructor: send mode, already-connected socket
 FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
-        QoreSocketObject* data_sock, bool secure_data, BinaryNode* send_data)
+        QoreSocketObject* data_sock, bool secure_data, SimpleRefHolder<BinaryNode>& send_data)
     : SocketPollOperationBase(self),
       data_sock(ftp_data_ref_sock(data_sock)),
       sock_obj(ftp_data_keep_sock_object(self)),
       direction(FtpDataDirection::SEND),
-      data_state(secure_data ? FtpDataState::SSL_UPGRADE : FtpDataState::SENDING),
       secure_data(secure_data),
-      send_data(send_data) {
-    if (secure_data) {
-        ExceptionSink xsink;
-        data_sock->ref();
-        current_op = new SocketUpgradeClientSslPollOperation(&xsink, data_sock, true);
-        if (xsink) {
-            if (current_op) {
-                current_op->deref(&xsink);
-                current_op = nullptr;
-            }
-            closeAndSetClosed(&xsink);
-        } else {
-            current_op->setSelf(*this->self);
-        }
-    } else {
-        // Start sending immediately
-        ExceptionSink xsink;
-        startSendData(&xsink);
-    }
+      send_data(send_data.release()) {
 }
 
 // Adopt-socket constructor: receive-to-stream mode, already-connected socket
@@ -205,23 +168,6 @@ FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
       direction(FtpDataDirection::RECEIVE),
       secure_data(secure_data),
       recv_output_stream(recv_output_stream) {
-    ExceptionSink xsink;
-    if (secure_data) {
-        data_state = FtpDataState::SSL_UPGRADE;
-        data_sock->ref();
-        current_op = new SocketUpgradeClientSslPollOperation(&xsink, data_sock, true);
-        if (xsink) {
-            if (current_op) {
-                current_op->deref(&xsink);
-                current_op = nullptr;
-            }
-            closeAndSetClosed(&xsink);
-        } else {
-            current_op->setSelf(*this->self);
-        }
-    } else {
-        startRecvData(&xsink);
-    }
 }
 
 // Adopt-socket constructor: send-from-stream mode, already-connected socket
@@ -231,26 +177,8 @@ FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
       data_sock(ftp_data_ref_sock(data_sock)),
       sock_obj(ftp_data_keep_sock_object(self)),
       direction(FtpDataDirection::SEND),
-      data_state(secure_data ? FtpDataState::SSL_UPGRADE : FtpDataState::SENDING),
       secure_data(secure_data),
       send_input_stream(send_input_stream) {
-    if (secure_data) {
-        ExceptionSink xsink;
-        data_sock->ref();
-        current_op = new SocketUpgradeClientSslPollOperation(&xsink, data_sock, true);
-        if (xsink) {
-            if (current_op) {
-                current_op->deref(&xsink);
-                current_op = nullptr;
-            }
-            closeAndSetClosed(&xsink);
-        } else {
-            current_op->setSelf(*this->self);
-        }
-    } else {
-        ExceptionSink xsink;
-        startSendData(&xsink);
-    }
 }
 
 FtpDataPollOperationPriv::~FtpDataPollOperationPriv() {
@@ -498,23 +426,25 @@ QoreHashNode* FtpDataPollOperationPriv::continuePoll(ExceptionSink* xsink) {
 }
 
 QoreHashNode* FtpDataPollOperationPriv::handleConnecting(ExceptionSink* xsink) {
-    assert(current_op);
-    ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
-    if (poll_xsink) {
-        xsink->assimilate(poll_xsink);
-        closeAndSetClosed(xsink);
-        return nullptr;
+    // an accepted socket is connected already
+    if (current_op) {
+        ExceptionSink poll_xsink;
+        QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+        if (poll_xsink) {
+            xsink->assimilate(poll_xsink);
+            closeAndSetClosed(xsink);
+            return nullptr;
+        }
+        if (poll_info) {
+            return poll_info;
+        }
+        if (!current_op->goalReached()) {
+            xsink->raiseException("FTP-DATA-CONNECT-ERROR", "data channel connection failed");
+            closeAndSetClosed(xsink);
+            return nullptr;
+        }
+        releaseCurrentOp(xsink);
     }
-    if (poll_info) {
-        return poll_info;
-    }
-    if (!current_op->goalReached()) {
-        xsink->raiseException("FTP-DATA-CONNECT-ERROR", "data channel connection failed");
-        closeAndSetClosed(xsink);
-        return nullptr;
-    }
-    releaseCurrentOp(xsink);
 
     // If FTPS data, do TLS upgrade
     if (secure_data) {
@@ -919,8 +849,8 @@ FtpDataPollOperation::constructor(string host, int port, binary data, bool secur
         return;
     }
 
-    // Ref data for the priv
-    BinaryNode* send_bin = data->binRefSelf();
+    // Ref data for the priv, which takes it over
+    SimpleRefHolder<BinaryNode> send_bin(data->binRefSelf());
     // NOTE: data_sock in the priv is a raw (non-owning) pointer
     self->setPrivate(CID_FTPDATAPOLLOPERATION,
         new FtpDataPollOperationPriv(self, sock_priv, connect_op, (bool)secure_data, send_bin));

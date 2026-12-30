@@ -88,11 +88,11 @@ public:
         @param data_sock the data socket (ref'd by caller, ownership transferred)
         @param connect_op the in-progress connect operation (ref'd by caller, ownership transferred)
         @param secure_data true to upgrade data channel to TLS after connect
-        @param send_data the data to send (ref'd by caller, ownership transferred)
+        @param send_data the data to send; taken over from the holder when they are stored
     */
     DLLLOCAL FtpDataPollOperationPriv(QoreObject* self, QoreSocketObject* data_sock,
         SocketPollOperationBase* connect_op, bool secure_data,
-        BinaryNode* send_data);
+        SimpleRefHolder<BinaryNode>& send_data);
 
     //! Creates a receive-to-stream data poll operation
     /** @param self the QoreObject wrapping this private data
@@ -118,7 +118,7 @@ public:
 
     //! Creates a receive data poll operation on an already-connected socket (adopt-socket)
     /** Used for PORT mode where the socket comes from SocketAcceptPollOperation.
-        Starts directly in RECEIVING state (no CONNECTING phase).
+        The first step starts the transfer, as after a connection; the constructor starts nothing.
         @param self the QoreObject wrapping this private data
         @param data_sock the already-connected data socket (not ref'd — raw pointer)
         @param secure_data true to upgrade to TLS before transfer
@@ -132,10 +132,10 @@ public:
     /** @param self the QoreObject wrapping this private data
         @param data_sock the already-connected data socket (not ref'd — raw pointer)
         @param secure_data true to upgrade to TLS before transfer
-        @param send_data the data to send (ref'd by caller, ownership transferred)
+        @param send_data the data to send; taken over from the holder when they are stored
     */
     DLLLOCAL FtpDataPollOperationPriv(QoreObject* self, QoreSocketObject* data_sock,
-        bool secure_data, BinaryNode* send_data);
+        bool secure_data, SimpleRefHolder<BinaryNode>& send_data);
 
     //! Creates a receive-to-stream data poll operation on an already-connected socket (adopt-socket)
     /** @param self the QoreObject wrapping this private data
