@@ -2616,7 +2616,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::SensitiveOptionEntries::MaximumParts "MaximumParts" parts for sensitive as a whole; a list or
       hash counts in each place where it is used
     - added @ref DataProvider::WebhookDelivery::logDeletionError() "WebhookDelivery::logDeletionError()", which logs
-      that a service did not delete a webhook; one that the service does not have any more is no error
+      that a service did not delete a webhook; one that the service does not have any more, or does not show to the
+      login, is a warning
+    - the error of @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()" at the end
+      of a trigger has the number of the webhooks that are left in the infrastructure
     - the errors and log lines of @ref DataProvider::WebhookTriggerState "WebhookTriggerState" show an ID or an address
       only if it is a plain ID or the plain address of a server;
       @ref DataProvider::WebhookTriggerState::getShownRegistration() "WebhookTriggerState::getShownRegistration()"

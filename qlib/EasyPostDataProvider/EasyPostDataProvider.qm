@@ -1302,6 +1302,12 @@ module EasyPostDataProvider {
       \c REST-RESPONSE-ERROR, and no more \c EASYPOST-API-ERROR; a registration whose answer is lost is not made again
     - a request that is stopped by a cancelled thread, or by a limit of a sandbox, raises that error as it is and no
       \c EASYPOST-API-ERROR
+    - for classes that inherit @ref EasyPostDataProvider::EasyPostBaseEventDataProvider "EasyPostBaseEventDataProvider":
+      \c handleWebhookEvent() has the secret of the webhook as its second argument, the members \c webhook_info,
+      \c webhook_id and \c webhook_secret are replaced by \c state, and \c verifyHmacSignature(), \c getRawBody() and
+      \c getSignatureHeader() are gone;
+      \c stopEventsIntern() has the argument \c last, with which the destructor calls it
+    - a delivery with two signature headers has no event: it is dropped with a line in the log
 
     @subsection easypostdataproviderv1_3 EasyPostDataProvider v1.3
     - the triggers ask for the signature and the body as EasyPost sent it, so that they can verify a delivery; before, a

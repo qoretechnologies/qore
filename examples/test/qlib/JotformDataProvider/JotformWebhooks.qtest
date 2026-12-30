@@ -19,6 +19,16 @@
 
 %exec-class JotformWebhooksTest
 
+#! A trigger that gives the data of a payment to the test
+class PaymentReader inherits JotformPaymentEventDataProvider {
+    constructor(JotformRestClientIo rest) : JotformPaymentEventDataProvider(rest) {
+    }
+
+    *hash<auto> read(hash<auto> submission) {
+        return getEventFields(submission);
+    }
+}
+
 #! The JotForm API, with one form and its webhooks and submissions
 class ApiHandler inherits AbstractHttpRequestHandler {
     public {
@@ -342,6 +352,7 @@ class JotformWebhooksTest inherits QUnit::Test {
         addTestCase("a client that returns errors as answers", \passthruTest());
         addTestCase("answers with a status in their body, and without a form", \bodyStatusTest());
         addTestCase("the payment of a submission", \paymentTest());
+        addTestCase("details of a payment that are too large for a sandbox", \largePaymentTest());
         set_return_value(main());
     }
 
@@ -1530,6 +1541,47 @@ sub run(string limit, code call) { use_up(limit); call(); }
             assertEq(i[2], event.paymentCurrency);
             assertEq(i[3], event.paymentStatus);
             assertEq(i[4], event.transactionID);
+        }
+    }
+
+    #! Details that are too large for the memory limit are so each time: the event comes without them
+    largePaymentTest() {
+        MemoryAppender appender();
+        Logger logger("test", LoggerLevel::getLevelWarn());
+        logger.addAppender(appender);
+        PaymentReader reader(new JotformClient({"url": "http://127.0.0.1:1", "apikey": "invented"}));
+        reader.setLogger(logger);
+        # each number has two bytes in the text, and more in the list that is made of it
+        string details = "{\"total\":\"3.00\",\"items\":[" + strmul("1,", 200000) + "1]}";
+        hash<auto> submission = {"answers": {"7": {"type": "control_square",
+            "answer": {"paymentArray": details, "transactionid": "TX-4"}}}};
+        *hash<auto> payment;
+        # with enough memory
+        assertNothing(runWithMemory(100000000, sub () { payment = reader.read(submission); }));
+        assertEq("3.00", payment.paymentAmount);
+        assertEq("", appender.text);
+        remove payment;
+        assertNothing(runWithMemory(1000000, sub () { payment = reader.read(submission); }));
+        assertEq({"paymentType": "square", "transactionID": "TX-4"}, map {$1.key: $1.value}, payment.pairIterator(),
+            exists $1.value);
+        assertRegex("cannot read the details of a payment", appender.text);
+        assertEq(-1, appender.text.find("1,1"), appender.text);
+    }
+
+    #! Runs a function in a sandbox with a memory limit; returns the exception that it raised
+    private *hash<ExceptionInfo> runWithMemory(int bytes, code call) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("sub run(code call) { call(); }", "sandbox");
+        sm.setMemoryLimit(bytes);
+        on_exit sm.setMemoryLimit(0);
+        try {
+            p.callFunction("run", call);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
         }
     }
 
