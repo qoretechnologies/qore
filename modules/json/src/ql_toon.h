@@ -28,5 +28,8 @@
 #define _QORE_QL_TOON_H
 
 DLLLOCAL void init_toon_functions(QoreNamespace& ns);
+#ifdef DEBUG
+DLLLOCAL int64 qore_toon_dbg_last_peek_steps();
+#endif
 
 #endif // _QORE_QL_TOON_H

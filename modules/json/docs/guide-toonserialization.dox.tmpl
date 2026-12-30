@@ -25,8 +25,9 @@
         leading-\c "+" numeric-like strings, and root strings starting with U+FEFF are always quoted so newer \
         readers do not lose data
     |\c int|number|canonical decimal
-    |\c float|number|canonical decimal (no exponent for \c 0 and \c 1e-6 <= |n| < 1e21, no trailing zeros; shortest \
-        round-trip digits in \c "4.4"); \c \@nan\@ / \c \@inf\@ are serialized as \c null
+    |\c float|number|canonical decimal without exponent in \c "3.0"; in \c "4.4", shortest round-trip digits with no \
+        exponent for \c 0 and \c 1e-6 <= |n| < 1e21 (scientific notation outside that range); \c \@nan\@ / \c \@inf\@ \
+        are serialized as \c null
     |\c number|number|canonical decimal; non-ordinary values (\c \@nan\@, \c \@inf\@) are serialized as \c null
     |\c bool|boolean|direct conversion
     |\c date|string|absolute dates as ISO-8601 datetime strings; relative dates (durations) as ISO-8601 duration \
@@ -71,8 +72,9 @@
     |null|\c NOTHING|direct conversion
 
     @ref Qore::Json::parse_toon() "parse_toon()" accepts an optional \c options hash:
-    - \c spec_version: (string, default \c "4.4") TOON specification version to parse: \c "4.4" (default) or \c "3.0" \
-      (exact TOON 3.0 behavior)
+    - \c spec_version: (string, default \c "3.0") TOON specification version to parse: \c "3.0" (default; exact TOON \
+      3.0 behavior, preserving compatibility with older TOON 3.0 documents including unquoted \c # lines) or \c "4.4" \
+      (opt-in; treats lines whose first non-space character is \c # as full-line comments per §5.1)
     - \c strict: (bool, default \c True) when \c True, enforce TOON strict-mode validation; when \c False under \
       \c "4.4", apply the five recoveries of §14.4 (declared counts, duplicate keys/fields, tab/misaligned \
       indentation, blank lines in header spans, and first-line depth jumps)
@@ -81,10 +83,11 @@
       together (capped at \c 256 in a sandbox); a single tabular or keyed header may have at most \c 32 levels of \
       nested field groups
 
-    Under \c spec_version \c "4.4", Qore includes one documented extension so that output of Qore's default \c "3.0"
-    \c make_toon() always parses with default \c parse_toon(): keyless tabular headers under a list item
-    (\c "- [N]{...}:") and 3.0 depth+2 indentation under keyless list-item headers are accepted in both strict and
-    non-strict modes.
+    Under \c spec_version \c "4.4", lines whose first non-space character is \c # are stripped as full-line comments
+    (§5.1), so unquoted \c # text written by earlier TOON 3.0 encoders should be parsed with default \c "3.0".  Qore
+    also includes one documented extension in \c "4.4" so that output of current default \c "3.0" \c make_toon()
+    parses under \c spec_version \c "4.4": keyless tabular headers under a list item (\c "- [N]{...}:") and 3.0
+    depth+2 indentation under keyless list-item headers are accepted in both strict and non-strict modes.
 
     Tabs are not permitted in indentation in strict mode.  Syntax errors raise \c TOON-PARSE-ERROR with the line (and
     column where available).  Declared array/entry counts \c [N] are never used to pre-allocate storage.

@@ -932,10 +932,10 @@ string sub test(auto data) {
         assertThrows("TOON-PARSE-ERROR", "[Uu]nterminated", \parse_toon(), ("x: \"ab",));
         # missing colon after key
         assertThrows("TOON-PARSE-ERROR", "colon", \parse_toon(), ("a: 1\nbar",));
-        # duplicate keys: error in TOON 4.4 strict mode (default); last-value-wins in non-strict and 3.0
-        assertThrows("TOON-PARSE-ERROR", "duplicate", \parse_toon(), ("a: 1\na: 2",));
-        assertEq({"a": 2}, parse_toon("a: 1\na: 2", {"strict": False}));
-        assertEq({"a": 2}, parse_toon("a: 1\na: 2", {"spec_version": "3.0"}));
+        # duplicate keys: last-value-wins in default 3.0 and 4.4 non-strict; error in 4.4 strict mode
+        assertEq({"a": 2}, parse_toon("a: 1\na: 2"));
+        assertThrows("TOON-PARSE-ERROR", "duplicate", \parse_toon(), ("a: 1\na: 2", {"spec_version": "4.4"}));
+        assertEq({"a": 2}, parse_toon("a: 1\na: 2", {"spec_version": "4.4", "strict": False}));
         # malformed tabular header (missing closing brace)
         assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("x[2]{id,name:\n  1,a\n  2,b",));
         # empty tabular field list
@@ -951,13 +951,15 @@ string sub test(auto data) {
         assertThrows("TOON-PARSE-ERROR", "unexpected content",
             \parse_toon(), ("[1]:\n  - 1\nextra: 2",));
         # blank line inside an array/tabular header span in strict mode (§12, §14.2);
-        # in 4.4 a blank line before the first row/item is outside the header span, while 3.0 rejects it too
-        assertThrows("TOON-PARSE-ERROR", "blank line", \parse_toon(), ("x[1]{a}:\n\n  1", {"spec_version": "3.0"}));
-        assertEq({"x": ({"a": 1},)}, parse_toon("x[1]{a}:\n\n  1"));
+        # in default 3.0 a blank line before the first row/item is rejected; in 4.4 it is outside the header span
+        assertThrows("TOON-PARSE-ERROR", "blank line", \parse_toon(), ("x[1]{a}:\n\n  1",));
+        assertEq({"x": ({"a": 1},)}, parse_toon("x[1]{a}:\n\n  1", {"spec_version": "4.4"}));
         assertThrows("TOON-PARSE-ERROR", "blank line", \parse_toon(), ("x[2]{a}:\n  1\n\n  2",));
-        assertThrows("TOON-PARSE-ERROR", "blank line", \parse_toon(), ("x[1]:\n\n  - 1", {"spec_version": "3.0"}));
-        assertEq({"x": (1,)}, parse_toon("x[1]:\n\n  - 1"));
+        assertThrows("TOON-PARSE-ERROR", "blank line", \parse_toon(), ("x[2]{a}:\n  1\n\n  2", {"spec_version": "4.4"}));
+        assertThrows("TOON-PARSE-ERROR", "blank line", \parse_toon(), ("x[1]:\n\n  - 1",));
+        assertEq({"x": (1,)}, parse_toon("x[1]:\n\n  - 1", {"spec_version": "4.4"}));
         assertThrows("TOON-PARSE-ERROR", "blank line", \parse_toon(), ("x[2]:\n  - 1\n\n  - 2",));
+        assertThrows("TOON-PARSE-ERROR", "blank line", \parse_toon(), ("x[2]:\n  - 1\n\n  - 2", {"spec_version": "4.4"}));
         # non-strict mode tolerates blank lines inside blocks
         assertEq({"x": ({"a": 1},)}, parse_toon("x[1]{a}:\n\n  1", {"strict": False}));
         assertEq({"x": ({"a": 1}, {"a": 2})}, parse_toon("x[2]{a}:\n  1\n\n  2", {"strict": False}));

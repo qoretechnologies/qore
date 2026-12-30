@@ -2744,12 +2744,31 @@ struct ScopeCtx44 {
     int parent_end;
 };
 
+#ifdef DEBUG
+static thread_local int64 toon_dbg_peek_steps = 0;
+
+int64 qore_toon_dbg_last_peek_steps() {
+    return toon_dbg_peek_steps;
+}
+#endif
+
+struct ToonLine44 {
+    int indent;                 // leading space count
+    int depth;                  // indent / indent_size
+    std::string content;        // line text after leading spaces, trailing CR removed
+    int line_no;                // 1-based
+    int first_blank_before = 0; // 1-based line number of first preceding blank line
+};
+
 class ToonParser44 {
 public:
     DLLLOCAL ToonParser44(const QoreString& src, bool strict, int indent_size, int max_depth, QoreSandboxManager* sm,
             ExceptionSink* xsink)
         : strict(strict), indent_size(indent_size), max_depth(json_get_nesting_limit(max_depth, sm)), sm(sm),
             xsink(xsink), pos(0), iteration(0), active_header_spans(0) {
+#ifdef DEBUG
+        toon_dbg_peek_steps = 0;
+#endif
         buildLines(src);
     }
 
@@ -2757,32 +2776,22 @@ public:
         if (*xsink) {
             return QoreValue();
         }
-        size_t first = static_cast<size_t>(-1);
-        size_t count = 0;
-        for (size_t i = 0; i < lines.size(); ++i) {
-            if (!lines[i].blank) {
-                if (first == static_cast<size_t>(-1)) {
-                    first = i;
-                }
-                ++count;
-            }
-        }
-        if (!count) {
+        // lines contains only non-blank content lines; blank lines are folded into first_blank_before
+        if (lines.empty()) {
             // empty document (or comments/blanks only) -> empty object (§5)
             return new QoreHashNode(autoTypeInfo);
         }
-        if (lines[first].depth != 0) {
-            err(lines[first].line_no, "first non-blank line must not be indented");
+        if (lines[0].depth != 0) {
+            err(lines[0].line_no, "first non-blank line must not be indented");
             return QoreValue();
         }
 
-        const ToonLine& fl = lines[first];
+        const ToonLine44& fl = lines[0];
         ScopeCtx44 root_sc{0, 0, 0};
 
         // root empty array "[]" (§5, §9.1)
         if (fl.content == "[]") {
-            pos = first + 1;
-            skipBlanksOnly();
+            pos = 1;
             if (pos < lines.size()) {
                 err(lines[pos].line_no, "unexpected content after document body");
                 return QoreValue();
@@ -2797,14 +2806,13 @@ public:
             if (!parseHeader(fl.content, fl.line_no, 0, hdr, after_colon)) {
                 return QoreValue();
             }
-            pos = first;
+            pos = 0;
             ValueHolder rv(hdr.keyed
                 ? parseKeyedValue(hdr, fl, 0, root_sc)
                 : parseArrayValue(hdr, fl, after_colon, 0, root_sc, false), xsink);
             if (*xsink) {
                 return QoreValue();
             }
-            skipBlanksOnly();
             if (pos < lines.size()) {
                 err(lines[pos].line_no, "unexpected content after document body");
                 return QoreValue();
@@ -2813,17 +2821,16 @@ public:
         }
 
         // single primitive? (exactly one non-blank line with no unquoted colon, §5)
-        if (count == 1 && firstUnquoted(fl.content, ':') == std::string::npos) {
+        if (lines.size() == 1 && firstUnquoted(fl.content, ':') == std::string::npos) {
             return parseScalar(fl.content.c_str(), fl.content.size(), fl.line_no);
         }
 
         // otherwise root object
-        pos = first;
+        pos = 0;
         ReferenceHolder<QoreHashNode> h(parseObject(0, root_sc), xsink);
         if (*xsink) {
             return QoreValue();
         }
-        skipBlanksOnly();
         if (pos < lines.size()) {
             err(lines[pos].line_no, "unexpected content after document body");
             return QoreValue();
@@ -2837,7 +2844,7 @@ private:
     int max_depth;
     QoreSandboxManager* sm;
     ExceptionSink* xsink;
-    std::vector<ToonLine> lines;
+    std::vector<ToonLine44> lines;
     size_t pos;
     unsigned iteration;
     int active_header_spans;
@@ -2867,7 +2874,9 @@ private:
         return false;
     }
 
-    // §12 line preparation: BOM, LF/CRLF, trailing SP, §5.1 comment lines, blank/indentation
+    // §12 line preparation: BOM, LF/CRLF, trailing SP, §5.1 comment lines, blank/indentation.
+    // Blank lines are NOT stored in `lines`; instead, the 1-based line number of the first blank
+    // line preceding each content line is recorded in `first_blank_before` so peekNonBlank() is O(1).
     DLLLOCAL void buildLines(const QoreString& src) {
         const char* p = src.c_str();
         size_t sz = src.size();
@@ -2876,16 +2885,33 @@ private:
         if (sz >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF) {
             start = 3;  // single leading UTF-8 BOM (§12)
         }
+        // reserve for non-blank lines (avoids vector reallocations on large tables
+        // without pre-allocating for documents padded with blank lines)
         {
-            size_t nl = 1;
+            size_t non_blank = 0;
+            bool has_content = false;
             for (size_t j = start; j < sz; ++j) {
-                if (p[j] == '\n') {
-                    ++nl;
+                if (j != start && ((j - start) & 0xFFFF) == 0
+                        && qore_check_cancel(xsink, "scanning TOON document")) {
+                    return;
+                }
+                char ch = p[j];
+                if (ch == '\n') {
+                    if (has_content) {
+                        ++non_blank;
+                        has_content = false;
+                    }
+                } else if (ch != ' ' && ch != '\t' && ch != '\r') {
+                    has_content = true;
                 }
             }
-            lines.reserve(nl);
+            if (has_content) {
+                ++non_blank;
+            }
+            lines.reserve(non_blank);
         }
         int line_no = 1;
+        int pending_blank = 0;
         size_t i = start;
         size_t lstart = start;
         while (i <= sz) {
@@ -2911,7 +2937,7 @@ private:
                     ++k;
                 }
                 if (k < lend && p[k] == '#') {
-                    // drop comment line completely (§5.1)
+                    // drop comment line completely (§5.1); preserve any pending_blank before it
                     ++line_no;
                     lstart = i + 1;
                     ++i;
@@ -2927,18 +2953,21 @@ private:
                     }
                     ++k;
                 }
-                ToonLine tl;
-                tl.line_no = line_no;
-                tl.indent = spaces;
                 if (k == lend) {
-                    // only SP/HTAB on this line
+                    // only SP/HTAB on this line: record first blank line number without storing
                     if (tabs > 0 && strict) {
                         err(line_no, "tabs are not allowed in indentation");
                         return;
                     }
-                    tl.blank = true;
-                    tl.depth = 0;
+                    if (!pending_blank) {
+                        pending_blank = line_no;
+                    }
                 } else {
+                    ToonLine44 tl;
+                    tl.line_no = line_no;
+                    tl.indent = spaces;
+                    tl.first_blank_before = pending_blank;
+                    pending_blank = 0;
                     if (strict) {
                         if (tabs > 0) {
                             err(line_no, "tabs are not allowed in indentation");
@@ -2953,10 +2982,9 @@ private:
                         // §14.4 recovery #3: T + floor(S / indentSize)
                         tl.depth = tabs + (indent_size > 0 ? (spaces / indent_size) : 0);
                     }
-                    tl.blank = false;
                     tl.content.assign(p + k, lend - k);
+                    lines.push_back(std::move(tl));
                 }
-                lines.push_back(std::move(tl));
                 ++line_no;
                 lstart = i + 1;
             }
@@ -2964,26 +2992,19 @@ private:
         }
     }
 
-    DLLLOCAL void skipBlanksOnly() {
-        while (pos < lines.size() && lines[pos].blank) {
-            ++pos;
-        }
-    }
-
-    // peek past blank lines starting at pos; returns index of next non-blank line
-    // (or lines.size()) and sets saw_blank=true if any blank line was skipped
+    // O(1) look-ahead to the next content line at pos; reports whether any blank line preceded it
     DLLLOCAL size_t peekNonBlank(bool& saw_blank, int& blank_line_no) const {
-        saw_blank = false;
-        blank_line_no = 0;
-        size_t idx = pos;
-        while (idx < lines.size() && lines[idx].blank) {
-            if (!saw_blank) {
-                saw_blank = true;
-                blank_line_no = lines[idx].line_no;
-            }
-            ++idx;
+#ifdef DEBUG
+        ++toon_dbg_peek_steps;
+#endif
+        if (pos >= lines.size()) {
+            saw_blank = false;
+            blank_line_no = 0;
+            return pos;
         }
-        return idx;
+        blank_line_no = lines[pos].first_blank_before;
+        saw_blank = (blank_line_no != 0);
+        return pos;
     }
 
     // §5.2 quoted-span scan: '"' opens a quoted span anywhere in s
@@ -3446,12 +3467,15 @@ private:
 
     // split content by active delimiter, honoring quoted spans (§5.2, §11.2);
     // trims SP ONLY (§12); empty tokens preserved as empty strings
-    DLLLOCAL static void splitDelimited(const std::string& s, size_t from, char delim,
+    DLLLOCAL bool splitDelimited(const std::string& s, size_t from, char delim,
             std::vector<std::string>& out) {
         out.clear();
         std::string cur;
         bool inq = false;
         for (size_t i = from; i < s.size(); ++i) {
+            if (i != from && ((i - from) & 0x3FF) == 0 && checkCancel("parsing TOON row")) {
+                return false;
+            }
             char c = s[i];
             if (inq) {
                 cur += c;
@@ -3473,6 +3497,9 @@ private:
                 trimSpacesRange(cur, 0, cur.size(), a, b);
                 out.push_back(cur.substr(a, b - a));
                 cur.clear();
+                if (checkCancel("parsing TOON row")) {
+                    return false;
+                }
                 continue;
             }
             cur += c;
@@ -3480,6 +3507,7 @@ private:
         size_t a, b;
         trimSpacesRange(cur, 0, cur.size(), a, b);
         out.push_back(cur.substr(a, b - a));
+        return true;
     }
 
     // parse a scalar token (already SP-trimmed) -> Qore value (§4)
@@ -3570,6 +3598,9 @@ private:
             const std::vector<std::string>& cells, size_t& cell_idx, int line_no) {
         ReferenceHolder<QoreHashNode> rh(new QoreHashNode(autoTypeInfo), xsink);
         for (size_t f = 0; f < fields.size(); ++f) {
+            if (checkCancel("parsing TOON row")) {
+                return nullptr;
+            }
             const ToonField44& fld = fields[f];
             if (fld.children.empty()) {
                 QoreValue cv = parseScalar(cells[cell_idx++], line_no);
@@ -3638,7 +3669,7 @@ private:
     }
 
     // parse a keyed tabular object (header already parsed; pos is on header line) (§9.5)
-    DLLLOCAL QoreValue parseKeyedValue(const ToonHeader44& hdr, const ToonLine& hline,
+    DLLLOCAL QoreValue parseKeyedValue(const ToonHeader44& hdr, const ToonLine44& hline,
             int header_depth, const ScopeCtx44& parent_sc) {
         if (header_depth >= max_depth) {
             depthErr(hline.line_no);
@@ -3705,7 +3736,7 @@ private:
             }
             first_iter = false;
 
-            const ToonLine& cl = lines[pos];
+            const ToonLine44& cl = lines[pos];
             size_t uc = firstUnquoted(cl.content, ':');
             if (uc == std::string::npos) {
                 err(cl.line_no, "expected ':' in keyed tabular entry row");
@@ -3724,7 +3755,9 @@ private:
                 err(cl.line_no, "keyed entry row value count does not match field count");
                 return QoreValue();
             }
-            splitDelimited(cl.content, uc + 1, hdr.delim, cells);
+            if (!splitDelimited(cl.content, uc + 1, hdr.delim, cells)) {
+                return QoreValue();
+            }
             if (cells.size() != hdr.leaf_count) {
                 err(cl.line_no, "keyed entry row value count does not match field count");
                 return QoreValue();
@@ -3733,11 +3766,17 @@ private:
             if (!hdr.has_nested_groups && !hdr.has_dup_fields) {
                 ReferenceHolder<QoreHashNode> flat(new QoreHashNode(autoTypeInfo), xsink);
                 for (size_t f = 0; f < hdr.fields.size(); ++f) {
+                    if (checkCancel("parsing TOON keyed table")) {
+                        return QoreValue();
+                    }
                     QoreValue cv = parseScalar(cells[f], cl.line_no);
                     if (*xsink) {
                         return QoreValue();
                     }
                     flat->setKeyValue(hdr.fields[f].name.c_str(), cv, xsink);
+                    if (*xsink) {
+                        return QoreValue();
+                    }
                 }
                 rh = flat.release();
             } else {
@@ -3762,7 +3801,7 @@ private:
     }
 
     // parse an array given its header (pos is on header line)
-    DLLLOCAL QoreValue parseArrayValue(const ToonHeader44& hdr, const ToonLine& hline, size_t after_colon,
+    DLLLOCAL QoreValue parseArrayValue(const ToonHeader44& hdr, const ToonLine44& hline, size_t after_colon,
             int header_depth, const ScopeCtx44& parent_sc, bool allow_plus_one_compat) {
         if (header_depth >= max_depth) {
             depthErr(hline.line_no);
@@ -3778,7 +3817,9 @@ private:
         trimSpacesRange(hline.content, after_colon, hline.content.size(), ia, ib);
         if (ia != ib) {
             std::vector<std::string> toks;
-            splitDelimited(hline.content, after_colon, hdr.delim, toks);
+            if (!splitDelimited(hline.content, after_colon, hdr.delim, toks)) {
+                return QoreValue();
+            }
             for (size_t i = 0; i < toks.size(); ++i) {
                 if (checkCancel("parsing TOON array")) {
                     return QoreValue();
@@ -3788,6 +3829,9 @@ private:
                     return QoreValue();
                 }
                 l->push(v, xsink);
+                if (*xsink) {
+                    return QoreValue();
+                }
             }
             if (strict && (hdr.length_overflow || static_cast<uint64_t>(l->size()) != hdr.length)) {
                 err(hline.line_no, "inline array element count does not match declared length");
@@ -3884,8 +3928,10 @@ private:
                 }
                 first_iter = false;
 
-                const ToonLine& cl = lines[pos];
-                splitDelimited(cl.content, 0, hdr.delim, cells);
+                const ToonLine44& cl = lines[pos];
+                if (!splitDelimited(cl.content, 0, hdr.delim, cells)) {
+                    return QoreValue();
+                }
                 // row width mismatch is an error in BOTH strict and non-strict modes (§14.1, §14.4 #1)
                 if (cells.size() != hdr.leaf_count) {
                     err(cl.line_no, "tabular row value count does not match field count");
@@ -3894,11 +3940,17 @@ private:
                 if (!hdr.has_nested_groups && !hdr.has_dup_fields) {
                     ReferenceHolder<QoreHashNode> rh(new QoreHashNode(autoTypeInfo), xsink);
                     for (size_t f = 0; f < hdr.fields.size(); ++f) {
+                        if (checkCancel("parsing TOON tabular array")) {
+                            return QoreValue();
+                        }
                         QoreValue cv = parseScalar(cells[f], cl.line_no);
                         if (*xsink) {
                             return QoreValue();
                         }
                         rh->setKeyValue(hdr.fields[f].name.c_str(), cv, xsink);
+                        if (*xsink) {
+                            return QoreValue();
+                        }
                     }
                     l->push(rh.release(), xsink);
                 } else {
@@ -3908,6 +3960,9 @@ private:
                         return QoreValue();
                     }
                     l->push(rh, xsink);
+                }
+                if (*xsink) {
+                    return QoreValue();
                 }
                 ++rows;
                 ++pos;
@@ -4022,7 +4077,7 @@ private:
         if (q_check_stack(xsink)) {
             return QoreValue();
         }
-        const ToonLine& l = lines[pos];
+        const ToonLine44& l = lines[pos];
         const std::string& s = l.content;
         if (s == "-") {
             // bare "-" -> empty object list item (§10); trailing spaces already stripped in buildLines()
@@ -4046,11 +4101,10 @@ private:
         }
 
         // build synthetic line for remainder anchored at item_depth
-        ToonLine sub;
+        ToonLine44 sub;
         sub.indent = l.indent;
         sub.depth = l.depth;
         sub.line_no = l.line_no;
-        sub.blank = false;
         sub.content = rest;
 
         // array-header or keyed-header line? (§5.2 class 4)
@@ -4194,7 +4248,7 @@ private:
                 return;
             }
             pos = next;
-            const ToonLine& l = lines[pos];
+            const ToonLine44& l = lines[pos];
             const std::string& s = l.content;
 
             // §5.2 class 4: array-header or keyed-header line
@@ -4471,18 +4525,19 @@ list<hash<auto>> rows = parse_toon(toon);
 DataFrame::DataFrame df(rows);
     @endcode
 
-    Implements TOON specification version \c "4.4" (Working Draft, 2026-10-08;
-    default) and \c "3.0" (Working Draft, 2025-11-24); see
+    Implements TOON specification versions \c "3.0" (Working Draft, 2025-11-24;
+    default) and \c "4.4" (Working Draft, 2026-10-08); see
     <a href="https://github.com/toon-format/spec">https://github.com/toon-format/spec</a>.
     The TOON specification is a Working Draft and later drafts may differ.
 
     @param toon_str the TOON string to parse
     @param options an optional hash of parsing options:
-    - \c spec_version: (string, default \c "4.4") TOON specification version to
-      parse: \c "4.4" (default; supports nested field groups, keyed tabular
-      objects, \c # full-line comments, \c \\uXXXX escapes, \c key: \c [] / \c []
-      empty arrays, strict duplicate-key checking, and §14.4 non-strict
-      recoveries) or \c "3.0" (exact TOON 3.0 behavior)
+    - \c spec_version: (string, default \c "3.0") TOON specification version to
+      parse: \c "3.0" (default; exact TOON 3.0 behavior, preserving compatibility
+      with existing TOON 3.0 documents including unquoted \c # lines) or \c "4.4"
+      (opt-in; supports nested field groups, keyed tabular objects, \c #
+      full-line comments, \c \\uXXXX escapes, \c key: \c [] / \c [] empty
+      arrays, strict duplicate-key checking, and §14.4 non-strict recoveries)
     - \c strict: (bool, default \c True) when \c True, enforce TOON strict-mode
       validation per the specification; when \c False under \c "4.4", apply the
       five recoveries of §14.4 (declared counts, duplicate keys/fields,
@@ -4515,14 +4570,18 @@ DataFrame::DataFrame df(rows);
       not in UTF-8 encoding it is transcoded to UTF-8 before parsing, and all
       returned strings are in UTF-8 encoding
     - dotted keys (ex: \c user.name) are always treated as single literal keys
-    - under \c spec_version \c "4.4", Qore includes one documented extension for
-      compatibility with default \c "3.0" \c make_toon() output: keyless tabular
-      headers under a list item (\c "- [N]{...}:") and 3.0 depth+2 indentation
-      under keyless list-item headers are accepted in both strict and non-strict
-      modes
+    - under \c spec_version \c "4.4", lines whose first non-space character is
+      \c # are stripped as full-line comments (§5.1); under default \c "3.0",
+      unquoted \c # lines are parsed as literal data
+    - under \c spec_version \c "4.4", Qore includes one documented extension so
+      that output of Qore's default \c "3.0" \c make_toon() parses under
+      \c "4.4": keyless tabular headers under a list item (\c "- [N]{...}:") and
+      3.0 depth+2 indentation under keyless list-item headers are accepted in
+      both strict and non-strict modes
     - under \c spec_version \c "4.4", duplicate sibling object keys error in
       strict mode and follow last-value-wins (keeping first-occurrence position)
-      in non-strict mode; under \c "3.0", duplicate keys follow last-value-wins
+      in non-strict mode; under default \c "3.0", duplicate keys follow
+      last-value-wins
     - tabs are not permitted in indentation in strict mode
     - unquoted numeric tokens matching RFC 8259 §6 without a fractional or
       exponent part are returned as \c int, or as \c number if they are outside
@@ -4531,7 +4590,7 @@ DataFrame::DataFrame df(rows);
 
     @see make_toon()
 
-    @since json 1.12; TOON 4.4 default and \c spec_version option added in json 3.0
+    @since json 1.12; TOON 4.4 support and \c spec_version option added in json 3.0
 */
 auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     // pre-operation cancellation check (cooperative-cancellation.md Pattern 1)
@@ -4541,7 +4600,7 @@ auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAME
     bool strict = true;
     int indent = 2;
     int max_depth = TOON_MAX_NESTING_DEPTH;
-    bool v44 = true;
+    bool v44 = false;
     if (options) {
         if (json_get_max_depth_option(options, "TOON-PARSE-ERROR", max_depth, xsink)) {
             return QoreValue();

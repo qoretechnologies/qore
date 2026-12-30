@@ -32,11 +32,12 @@ public class ToonSpec44Test inherits QUnit::Test {
         addTestCase("TOON 4.4 official decode conformance fixtures", \decodeFixturesTest());
         addTestCase("TOON 4.4 official encode conformance fixtures", \encodeFixturesTest());
         addTestCase("spec_version and delimiter option validation", \optionsValidationTest());
-        addTestCase("default 3.0 make_toon quoting safety and compatibility", \default30CompatTest());
+        addTestCase("default 3.0 compatibility and quoting safety", \default30CompatTest());
         addTestCase("32-level header nested field group limit", \headerGroupDepthLimitTest());
         addTestCase("combined indentation and header group max_depth limit", \combinedMaxDepthTest());
         addTestCase("huge declared [N] does not pre-allocate", \hugeDeclaredLengthTest());
         addTestCase("NUL key rejected via \\u0000 and duplicate key order in non-strict", \securityAndKeyOrderTest());
+        addTestCase("blank-line handling is O(N) and reports first blank line in strict mode", \blankLineLinearityTest());
 
         set_return_value(main());
     }
@@ -167,13 +168,14 @@ public class ToonSpec44Test inherits QUnit::Test {
         # valid delimiters round-trip in both 3.0 and 4.4
         hash<auto> data = {"tags": ("a,b", "c|d", "e")};
         foreach string d in ((",", "\t", "|")) {
-            assertEq(data, parse_toon(make_toon(data, {"spec_version": "4.4", "delimiter": d})));
+            assertEq(data, parse_toon(make_toon(data, {"spec_version": "4.4", "delimiter": d}), {"spec_version": "4.4"}));
             assertEq(data, parse_toon(make_toon(data, {"spec_version": "3.0", "delimiter": d})));
         }
     }
 
     default30CompatTest() {
-        # Default make_toon() is 3.0: empty arrays stay [0]:, keyed/nested tabular not emitted
+        # Both make_toon() and parse_toon() default to "3.0":
+        # empty arrays stay [0]:, keyed/nested tabular not emitted
         assertEq("items[0]:", make_toon({"items": ()}));
         assertEq("[0]:", make_toon(()));
         assertEq("items: []", make_toon({"items": ()}, {"spec_version": "4.4"}));
@@ -186,7 +188,9 @@ public class ToonSpec44Test inherits QUnit::Test {
         assertEq("users:\n  alice:\n    age: 30\n  bob:\n    age: 25", t30);
         assertEq("users[2:]{age}:\n  alice: 30\n  bob: 25", t44);
         assertEq(keyed, parse_toon(t30));
-        assertEq(keyed, parse_toon(t44));
+        assertEq(keyed, parse_toon(t30, {"spec_version": "4.4"}));
+        assertEq(keyed, parse_toon(t44, {"spec_version": "4.4"}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), (t44,));
         assertThrows("TOON-PARSE-ERROR", \parse_toon(), (t44, {"spec_version": "3.0"}));
 
         # Nested field groups stay list form in default 3.0, nested tabular in 4.4
@@ -196,7 +200,9 @@ public class ToonSpec44Test inherits QUnit::Test {
         assertFalse(nt30 =~ /\{/, "default 3.0 does not emit nested field groups");
         assertEq("orders[2]{id,c{n}}:\n  1,Ada\n  2,Bob", nt44);
         assertEq(nested_tab, parse_toon(nt30));
-        assertEq(nested_tab, parse_toon(nt44));
+        assertEq(nested_tab, parse_toon(nt30, {"spec_version": "4.4"}));
+        assertEq(nested_tab, parse_toon(nt44, {"spec_version": "4.4"}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), (nt44,));
         assertThrows("TOON-PARSE-ERROR", \parse_toon(), (nt44, {"spec_version": "3.0"}));
 
         # Exception (e): '#', '+1', and root U+FEFF are ALWAYS quoted (in default 3.0 too)
@@ -205,9 +211,34 @@ public class ToonSpec44Test inherits QUnit::Test {
         assertEq("\"\ufeffhello\"", make_toon("\ufeffhello"));
         assertEq("k: \ufeffhello", make_toon({"k": "\ufeffhello"}));
         assertEq("#hello", parse_toon(make_toon("#hello")));
+        assertEq("#hello", parse_toon(make_toon("#hello"), {"spec_version": "4.4"}));
         assertEq("+1", parse_toon(make_toon("+1")));
+        assertEq("+1", parse_toon(make_toon("+1"), {"spec_version": "4.4"}));
         assertEq("\ufeffhello", parse_toon(make_toon("\ufeffhello")));
+        assertEq("\ufeffhello", parse_toon(make_toon("\ufeffhello"), {"spec_version": "4.4"}));
         assertEq({"k": "\ufeffhello"}, parse_toon(make_toon({"k": "\ufeffhello"})));
+        assertEq({"k": "\ufeffhello"}, parse_toon(make_toon({"k": "\ufeffhello"}), {"spec_version": "4.4"}));
+
+        # Existing 3.0 payloads with unquoted '#' (emitted by older 3.0 encoders) parse
+        # unchanged with default parse_toon(), while explicit "4.4" treats '#' as a comment
+        assertEq("#hello", parse_toon("#hello"));
+        assertEq("#hello", parse_toon("#hello", {"strict": False}));
+        assertEq("#hello", parse_toon("#hello", {"spec_version": "3.0"}));
+        assertEq({}, parse_toon("#hello", {"spec_version": "4.4"}));
+        assertEq({}, parse_toon("#hello", {"spec_version": "4.4", "strict": False}));
+
+        string old_30_table = "[2]{a,b}:\n  #foo,1\n  bar,2";
+        list<hash<auto>> expected_rows = ({"a": "#foo", "b": 1}, {"a": "bar", "b": 2});
+        assertEq(expected_rows, parse_toon(old_30_table));
+        assertEq(expected_rows, parse_toon(old_30_table, {"strict": False}));
+        assertEq(expected_rows, parse_toon(old_30_table, {"spec_version": "3.0"}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), (old_30_table, {"spec_version": "4.4"}));
+        assertEq(({"a": "bar", "b": 2},), parse_toon(old_30_table, {"spec_version": "4.4", "strict": False}));
+
+        # \uXXXX escape rejected in default 3.0, accepted in explicit 4.4
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("\"\\u0041\"",));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("\"\\u0041\"", {"spec_version": "3.0"}));
+        assertEq("A", parse_toon("\"\\u0041\"", {"spec_version": "4.4"}));
 
         # Control characters: error in default 3.0 (even after early-quote prefixes), \uXXXX in 4.4
         assertThrows("TOON-SERIALIZATION-ERROR", "control character", \make_toon(), ("a\x01b",));
@@ -217,51 +248,53 @@ public class ToonSpec44Test inherits QUnit::Test {
         assertThrows("TOON-SERIALIZATION-ERROR", "control character", \make_toon(), ("\ufeff\x01",));
         assertEq("\"a\\u0001b\"", make_toon("a\x01b", {"spec_version": "4.4"}));
         assertEq("\"#\\u0001\"", make_toon("#\x01", {"spec_version": "4.4"}));
-        assertEq("a\x01b", parse_toon(make_toon("a\x01b", {"spec_version": "4.4"})));
+        assertEq("a\x01b", parse_toon(make_toon("a\x01b", {"spec_version": "4.4"}), {"spec_version": "4.4"}));
 
         # 4.4 encoder rejects unpaired UTF-8 surrogates in values and object keys
         string lone_surrogate = <eda080>.toString("UTF-8");
         assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), (lone_surrogate, {"spec_version": "4.4"}));
         assertThrows("TOON-SERIALIZATION-ERROR", \make_toon(), ({lone_surrogate: 1}, {"spec_version": "4.4"}));
 
-        # 3.0 depth+2 keyless non-tabular list-item arrays round-trip through default 4.4 parse_toon()
+        # 3.0 depth+2 keyless non-tabular list-item arrays round-trip through both 3.0 and 4.4 parse_toon()
         list<auto> nested_nontab = ((({"a": 1}, {"b": 2}),),);
         string t30_nontab = make_toon(nested_nontab);
         assertEq(nested_nontab, parse_toon(t30_nontab));
+        assertEq(nested_nontab, parse_toon(t30_nontab, {"spec_version": "4.4"}));
         list<auto> deep_tab_list = ((({"x": 1}, {"x": 2}),),);
         assertEq(deep_tab_list, parse_toon(make_toon(deep_tab_list)));
+        assertEq(deep_tab_list, parse_toon(make_toon(deep_tab_list), {"spec_version": "4.4"}));
 
-        # Keyless keyed header under list item is rejected in both strict and non-strict modes
-        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("items[1]:\n  - [1:]{a}:\n      k: 1",));
-        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("items[1]:\n  - [1:]{a}:\n      k: 1", {"strict": False}));
+        # Keyless keyed header under list item is rejected in both strict and non-strict 4.4 modes
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(),
+            ("items[1]:\n  - [1:]{a}:\n      k: 1", {"spec_version": "4.4"}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(),
+            ("items[1]:\n  - [1:]{a}:\n      k: 1", {"spec_version": "4.4", "strict": False}));
 
-        # Float vs integer return type for zero (consistent with parse_json())
-        auto f_zero = parse_toon("0.0");
+        # Float vs integer return type for zero (consistent with parse_json()) under 4.4
+        # (TOON 4.4 §2 normalizes -0.0 to +0.0)
+        hash<auto> v44 = {"spec_version": "4.4"};
+        auto f_zero = parse_toon("0.0", v44);
         assertEq("float", f_zero.type());
         assertEq(0.0, f_zero);
-        auto f_neg_zero = parse_toon("-0.0");
+        auto f_neg_zero = parse_toon("-0.0", v44);
         assertEq("float", f_neg_zero.type());
         assertEq("0", sprintf("%g", f_neg_zero));
-        auto f_exp_zero = parse_toon("0e1");
+        auto f_exp_zero = parse_toon("0e1", v44);
         assertEq("float", f_exp_zero.type());
         assertEq(0.0, f_exp_zero);
-        assertEq("integer", parse_toon("0").type());
-        assertEq("integer", parse_toon("-0").type());
+        assertEq("integer", parse_toon("0", v44).type());
+        assertEq("integer", parse_toon("-0", v44).type());
 
-        # Keyless tabular inside list item emitted by default 3.0 round-trips with default 4.4 parse_toon()
+        # Keyless tabular inside list item emitted by default 3.0 round-trips with both 3.0 and 4.4 parse_toon()
         list<auto> list_of_tab = (({"a": 1, "b": 2}, {"a": 3, "b": 4}),);
         string lt30 = make_toon(list_of_tab);
         assertTrue(lt30 =~ /- \[2\]\{a,b\}:/, "3.0 emits keyless tabular under list item");
-        assertEq(list_of_tab, parse_toon(lt30), "default 4.4 parse_toon reads 3.0 keyless list-item tabular");
+        assertEq(list_of_tab, parse_toon(lt30), "default 3.0 parse_toon reads 3.0 keyless list-item tabular");
+        assertEq(list_of_tab, parse_toon(lt30, {"spec_version": "4.4"}),
+            "4.4 parse_toon reads 3.0 keyless list-item tabular");
         string lt44 = make_toon(list_of_tab, {"spec_version": "4.4"});
         assertFalse(lt44 =~ /- \[2\]\{/, "4.4 emits list form instead of keyless tabular under list item");
-        assertEq(list_of_tab, parse_toon(lt44));
-
-        # 3.0 parser remains exact 3.0 behavior (does not strip # comments, rejects \uXXXX, etc.)
-        assertEq("#hello", parse_toon("#hello", {"spec_version": "3.0"}));
-        assertEq({}, parse_toon("#hello"));
-        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("\"\\u0041\"", {"spec_version": "3.0"}));
-        assertEq("A", parse_toon("\"\\u0041\""));
+        assertEq(list_of_tab, parse_toon(lt44, {"spec_version": "4.4"}));
     }
 
     private hash<auto> makeNestedRow(int group_levels) {
@@ -283,37 +316,40 @@ public class ToonSpec44Test inherits QUnit::Test {
     }
 
     headerGroupDepthLimitTest() {
+        hash<auto> v44 = {"spec_version": "4.4"};
+        hash<auto> v44_ns = {"spec_version": "4.4", "strict": False};
+
         # Encoder: up to 32 nested field group levels -> tabular form; 33 -> falls back to list/nested-object form
         list<hash<auto>> rows31 = (makeNestedRow(31), makeNestedRow(31));
-        string enc31 = make_toon(rows31, {"spec_version": "4.4"});
+        string enc31 = make_toon(rows31, v44);
         assertTrue(enc31 =~ /^\[2\]\{k\{/, "31 nested groups uses tabular form");
-        assertEq(rows31, parse_toon(enc31));
+        assertEq(rows31, parse_toon(enc31, v44));
 
         list<hash<auto>> rows32 = (makeNestedRow(32), makeNestedRow(32));
-        string enc32 = make_toon(rows32, {"spec_version": "4.4"});
+        string enc32 = make_toon(rows32, v44);
         assertTrue(enc32 =~ /^\[2\]\{k\{/, "32 nested groups uses tabular form");
-        assertEq(rows32, parse_toon(enc32));
+        assertEq(rows32, parse_toon(enc32, v44));
 
         list<hash<auto>> rows33 = (makeNestedRow(33), makeNestedRow(33));
-        string enc33 = make_toon(rows33, {"spec_version": "4.4"});
+        string enc33 = make_toon(rows33, v44);
         assertTrue(enc33 =~ /^\[2\]:\n/, "33 nested groups falls back to list form");
-        assertEq(rows33, parse_toon(enc33));
+        assertEq(rows33, parse_toon(enc33, v44));
 
         # Keyed object: 32 nested groups -> keyed tabular; 33 -> nested object
         hash<auto> keyed32 = {"a": makeNestedRow(32), "b": makeNestedRow(32)};
-        string ke32 = make_toon(keyed32, {"spec_version": "4.4"});
+        string ke32 = make_toon(keyed32, v44);
         assertTrue(ke32 =~ /^\[2:\]\{k\{/, "32 nested groups uses keyed tabular form");
-        assertEq(keyed32, parse_toon(ke32));
+        assertEq(keyed32, parse_toon(ke32, v44));
 
         hash<auto> keyed33 = {"a": makeNestedRow(33), "b": makeNestedRow(33)};
-        string ke33 = make_toon(keyed33, {"spec_version": "4.4"});
+        string ke33 = make_toon(keyed33, v44);
         assertFalse(ke33 =~ /^\[2:\]/, "33 nested groups falls back to nested object form");
-        assertEq(keyed33, parse_toon(ke33));
+        assertEq(keyed33, parse_toon(ke33, v44));
 
         # Parser: 32 nested groups accepted, 33 rejected for both tabular and keyed headers (strict & non-strict)
-        assertTrue(exists parse_toon(makeNestedHeaderDoc(32)));
-        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeNestedHeaderDoc(33),));
-        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeNestedHeaderDoc(33), {"strict": False}));
+        assertTrue(exists parse_toon(makeNestedHeaderDoc(32), v44));
+        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeNestedHeaderDoc(33), v44));
+        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeNestedHeaderDoc(33), v44_ns));
 
         code makeKeyedNestedHeaderDoc = string sub (int group_levels) {
             string hdr = "[1:]{";
@@ -323,9 +359,9 @@ public class ToonSpec44Test inherits QUnit::Test {
             hdr += "leaf" + strmul("}", group_levels) + "}:\n  k: 1";
             return hdr;
         };
-        assertTrue(exists parse_toon(makeKeyedNestedHeaderDoc(32)));
-        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeKeyedNestedHeaderDoc(33),));
-        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeKeyedNestedHeaderDoc(33), {"strict": False}));
+        assertTrue(exists parse_toon(makeKeyedNestedHeaderDoc(32), v44));
+        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeKeyedNestedHeaderDoc(33), v44));
+        assertThrows("TOON-PARSE-ERROR", "32", \parse_toon(), (makeKeyedNestedHeaderDoc(33), v44_ns));
     }
 
     combinedMaxDepthTest() {
@@ -345,11 +381,11 @@ public class ToonSpec44Test inherits QUnit::Test {
         };
 
         # ind=240 + 1 + grp=14 = 255 < 256 -> allowed; ind=240 + 1 + grp=15 = 256 >= 256 -> refused
-        assertTrue(exists parse_toon(makeDoc(240, 14), {"indent": 1}));
+        assertTrue(exists parse_toon(makeDoc(240, 14), {"spec_version": "4.4", "indent": 1}));
         assertThrows("TOON-PARSE-ERROR", "maximum nesting depth \\(256\\)",
-            \parse_toon(), (makeDoc(240, 15), {"indent": 1}));
+            \parse_toon(), (makeDoc(240, 15), {"spec_version": "4.4", "indent": 1}));
         # Raising max_depth outside sandbox allows it
-        assertTrue(exists parse_toon(makeDoc(240, 15), {"indent": 1, "max_depth": 300}));
+        assertTrue(exists parse_toon(makeDoc(240, 15), {"spec_version": "4.4", "indent": 1, "max_depth": 300}));
 
         # Inside sandbox, max_depth cannot exceed 256 (parse_toon and make_toon 4.4)
         Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
@@ -357,9 +393,11 @@ public class ToonSpec44Test inherits QUnit::Test {
         p.loadModule("json");
         p.parse("auto sub run(string s, hash<auto> o) { return parse_toon(s, o); }\n"
             "string sub enc(auto v, hash<auto> o) { return make_toon(v, o); }", "sb");
-        assertTrue(exists p.callFunction("run", makeDoc(240, 14), {"indent": 1, "max_depth": 300}));
+        assertTrue(exists p.callFunction("run", makeDoc(240, 14),
+            {"spec_version": "4.4", "indent": 1, "max_depth": 300}));
         assertThrows("TOON-PARSE-ERROR", "maximum nesting depth \\(256\\)",
-            \p.callFunction(), ("run", makeDoc(240, 15), {"indent": 1, "max_depth": 300}));
+            \p.callFunction(), ("run", makeDoc(240, 15),
+            {"spec_version": "4.4", "indent": 1, "max_depth": 300}));
 
         # Build a 260-deep nested hash to verify make_toon 4.4 enforces sandbox depth limit
         auto deep = 1;
@@ -371,30 +409,76 @@ public class ToonSpec44Test inherits QUnit::Test {
     }
 
     hugeDeclaredLengthTest() {
+        hash<auto> v44 = {"spec_version": "4.4"};
+        hash<auto> v44_ns = {"spec_version": "4.4", "strict": False};
+
         # Huge declared [N] must NOT pre-allocate memory (§15)
-        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("a[999999999999]: 1",));
-        assertEq({"a": (1,)}, parse_toon("a[999999999999]: 1", {"strict": False}));
-        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("a[18446744073709551617]: 1",));
-        assertEq({"a": (1,)}, parse_toon("a[18446744073709551617]: 1", {"strict": False}));
-        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("m[999999999999:]{v}:\n  k: 1",));
-        assertEq({"m": {"k": {"v": 1}}}, parse_toon("m[999999999999:]{v}:\n  k: 1", {"strict": False}));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("a[999999999999]: 1", v44));
+        assertEq({"a": (1,)}, parse_toon("a[999999999999]: 1", v44_ns));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("a[18446744073709551617]: 1", v44));
+        assertEq({"a": (1,)}, parse_toon("a[18446744073709551617]: 1", v44_ns));
+        assertThrows("TOON-PARSE-ERROR", \parse_toon(), ("m[999999999999:]{v}:\n  k: 1", v44));
+        assertEq({"m": {"k": {"v": 1}}}, parse_toon("m[999999999999:]{v}:\n  k: 1", v44_ns));
     }
 
     securityAndKeyOrderTest() {
+        hash<auto> v44 = {"spec_version": "4.4"};
+        hash<auto> v44_ns = {"spec_version": "4.4", "strict": False};
+
         # NUL character in key via \u0000 must raise TOON-PARSE-ERROR
-        assertThrows("TOON-PARSE-ERROR", "NUL", \parse_toon(), ("\"a\\u0000b\": 1",));
-        assertThrows("TOON-PARSE-ERROR", "NUL", \parse_toon(), ("t[1]{\"a\\u0000b\"}:\n  1",));
-        assertThrows("TOON-PARSE-ERROR", "NUL", \parse_toon(), ("m[1:]{v}:\n  \"a\\u0000b\": 1",));
+        assertThrows("TOON-PARSE-ERROR", "NUL", \parse_toon(), ("\"a\\u0000b\": 1", v44));
+        assertThrows("TOON-PARSE-ERROR", "NUL", \parse_toon(), ("t[1]{\"a\\u0000b\"}:\n  1", v44));
+        assertThrows("TOON-PARSE-ERROR", "NUL", \parse_toon(), ("m[1:]{v}:\n  \"a\\u0000b\": 1", v44));
         # NUL character in string VALUE is preserved
-        assertEq({"v": "a\x00b"}, parse_toon("v: \"a\\u0000b\""));
+        assertEq({"v": "a\x00b"}, parse_toon("v: \"a\\u0000b\"", v44));
 
         # Non-strict duplicate keys preserve first-occurrence key position (§14.4 #2)
-        hash<auto> dup = parse_toon("a: 1\nb: 2\na: 3", {"strict": False});
+        hash<auto> dup = parse_toon("a: 1\nb: 2\na: 3", v44_ns);
         assertEq(("a", "b"), keys dup);
         assertEq({"a": 3, "b": 2}, dup);
 
-        hash<auto> kdup = parse_toon("m[3:]{v}:\n  a: 1\n  b: 2\n  a: 3", {"strict": False});
+        hash<auto> kdup = parse_toon("m[3:]{v}:\n  a: 1\n  b: 2\n  a: 3", v44_ns);
         assertEq(("a", "b"), keys kdup.m);
         assertEq({"a": {"v": 3}, "b": {"v": 2}}, kdup.m);
+    }
+
+    blankLineLinearityTest() {
+        # Point B: unwinding out of deeply nested scopes across a large run of blank lines
+        # must stay O(depth + blanks), not O(depth * blanks).
+        code makeDeepWithBlanks = string sub (int depth, int blank_count) {
+            string doc = "";
+            for (int i = 0; i < depth; ++i) {
+                doc += strmul(" ", i) + sprintf("k%d:\n", i);
+            }
+            doc += strmul(" ", depth) + "leaf: 1\n";
+            doc += strmul("\n", blank_count);
+            doc += "tail: 2";
+            return doc;
+        };
+
+        hash<auto> opts = {"spec_version": "4.4", "indent": 1, "strict": False};
+        hash<auto> r10 = parse_toon(makeDeepWithBlanks(50, 10), opts);
+        int steps10 = Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_toon_last_peek_steps") : 0;
+
+        hash<auto> r50k = parse_toon(makeDeepWithBlanks(50, 50000), opts);
+        int steps50k = Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_toon_last_peek_steps") : 0;
+
+        assertEq(r10, r50k, "50,000 blank lines decode identically to 10 blank lines");
+        assertEq(2, r50k.tail);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(steps10, steps50k,
+                "peekNonBlank step count is independent of blank-line count (no O(depth * blanks) rescan)");
+        }
+
+        # Strict mode: blank line inside a header span followed by a comment and another blank
+        # must report the first blank line number (line 3, not line 5)
+        string blank_with_comment = "items[2]:\n  - a\n\n  # comment between blanks\n\n  - b";
+        assertThrows("TOON-PARSE-ERROR", "line 3",
+            \parse_toon(), (blank_with_comment, {"spec_version": "4.4", "strict": True}));
+
+        # Blank line followed by a comment and a sibling outside the array span is allowed in strict mode
+        string blank_outside = "items[1]:\n  - a\n\n  # comment outside array\nother: 1";
+        assertEq({"items": ("a",), "other": 1},
+            parse_toon(blank_outside, {"spec_version": "4.4", "strict": True}));
     }
 }
