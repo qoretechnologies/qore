@@ -11412,6 +11412,18 @@ public:
         return i->second.ok;
     }
 
+    //! releases the copy of a container whose elements were matched (qore#9670)
+    /** The copy can hold the last reference to a value that was removed from the container meanwhile: the destructors
+        that run then have matches of their own, as they can change the containers that were matched
+    */
+    template <class T>
+    QORE_INTERN_NOINLINE __attribute__((cold)) static void releaseCopy(T* copy) {
+        QoreElementMatches* m = current;
+        current = nullptr;
+        qore_weak_release_copy(copy, nullptr);
+        current = m;
+    }
+
 private:
     struct Key {
         const AbstractQoreNode* node;
@@ -11461,6 +11473,35 @@ private:
 };
 
 thread_local constinit QoreElementMatches* QoreElementMatches::current = nullptr;
+
+//! QoreWeakReadSnapshot for a container whose elements are matched with QoreElementMatches (qore#9670)
+template <class T, class P>
+class QoreMatchSnapshot {
+public:
+    QORE_INTERN_ALWAYS_INLINE explicit QoreMatchSnapshot(const T* node)
+            : node(node), copy(P::get(*node)->copyIfDesignated()) {
+        if (copy) [[unlikely]] {
+            this->node = copy;
+        }
+    }
+
+    QORE_INTERN_ALWAYS_INLINE ~QoreMatchSnapshot() {
+        if (copy) [[unlikely]] {
+            QoreElementMatches::releaseCopy(copy);
+        }
+    }
+
+    const T* operator*() const {
+        return node;
+    }
+
+    QoreMatchSnapshot(const QoreMatchSnapshot&) = delete;
+    QoreMatchSnapshot& operator=(const QoreMatchSnapshot&) = delete;
+
+private:
+    const T* node;
+    T* const copy;
+};
 
 //! What decides a match in addition to the value and the type, for QoreElementMatches
 template <typename Policy>
@@ -12995,6 +13036,13 @@ bool QoreTypeInfo::storeMayReadIteratorHashDecl(const TypedHashDecl* hd, const Q
 bool QoreTypeInfo::storeMayReadIteratorNested(const QoreTypeInfo* ti, const QoreValue& n, unsigned depth,
         size_t& nested) {
     const qore_type_t nt = n.getType();
+    // before the size is read: another thread can change a container that weak references designate (qore#9670)
+    if ((nt == NT_LIST && store_container_is_designated(
+                qore_list_private::get(*n.get<const QoreListNode>())->weak_holders))
+        || (nt == NT_HASH && store_container_is_designated(
+                qore_hash_private::get(*n.get<const QoreHashNode>())->weak_holders))) {
+        return true;
+    }
     const size_t size = nt == NT_LIST ? n.get<const QoreListNode>()->size()
         : (nt == NT_HASH ? n.get<const QoreHashNode>()->size() : 0);
     // an empty container counts, too
@@ -13894,7 +13942,7 @@ static bool qore_runtime_hash_elements_accepted(const QoreTypeInfo* elem_ti, con
         MatchPolicy policy) {
     int quality = QTI_IDENT;
     return QoreElementMatches::match(h, elem_ti, qore_match_policy_kind(policy), quality, [&](int&) -> bool {
-        QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(h, nullptr);
+        QoreMatchSnapshot<QoreHashNode, qore_hash_private> snapshot(h);
         ConstHashIterator hi(*snapshot);
         while (hi.next()) {
             if (!qore_runtime_element_accepted(elem_ti, hi.get(), policy)) {
@@ -14119,7 +14167,7 @@ static bool qore_runtime_element_accepted(const QoreTypeInfo* elem_ti, const Qor
                 return true;
             }
             const auto* target = typed_hash_decl_private::get(*spec.spec.getHashDecl());
-            QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(nh, nullptr);
+            QoreMatchSnapshot<QoreHashNode, qore_hash_private> snapshot(nh);
             ConstHashIterator hi(*snapshot);
             bool compatible = true;
             while (hi.next()) {
@@ -14155,7 +14203,7 @@ static bool qore_runtime_list_elements_accepted(const QoreTypeInfo* elem_ti, con
         MatchPolicy policy) {
     int quality = QTI_IDENT;
     return QoreElementMatches::match(l, elem_ti, qore_match_policy_kind(policy), quality, [&](int&) -> bool {
-        QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(l, nullptr);
+        QoreMatchSnapshot<QoreListNode, qore_list_private> snapshot(l);
         l = *snapshot;
         for (size_t i = 0, e = l->size(); i < e; ++i) {
             if (!qore_runtime_element_accepted(elem_ti, l->retrieveEntry(i), policy)) {
@@ -14716,7 +14764,7 @@ static bool qore_call_arg_elements_accepted(const QoreTypeInfo* elem_ti, const Q
         qore_match_policy_kind(policy) | 1, quality, [&](int& result) -> bool {
             quality_ptr = &result;
             if (l) {
-                QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(l, nullptr);
+                QoreMatchSnapshot<QoreListNode, qore_list_private> snapshot(l);
                 l = *snapshot;
                 for (size_t i = 0, e = l->size(); i < e; ++i) {
                     if (!check(l->retrieveEntry(i))) {
@@ -14725,7 +14773,7 @@ static bool qore_call_arg_elements_accepted(const QoreTypeInfo* elem_ti, const Q
                 }
                 return true;
             }
-            QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(h, nullptr);
+            QoreMatchSnapshot<QoreHashNode, qore_hash_private> snapshot(h);
             // the members are read in place: a hash iterator would allocate its state for each argument checked
             for (const HashMember* m : qore_hash_private::get(**snapshot)->member_list) {
                 if (!check(m->val)) {

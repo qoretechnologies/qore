@@ -1545,7 +1545,7 @@ static bool qore_hash_operand_refused(const typed_hash_decl_private* hd, const c
     // what the check leaves is released with the exceptions of the store, not those of the check
     ValueHolder v(value.refSelf(), xsink);
     qore_convert_hash_operand(hd, key, v, c, &check_xsink);
-    const bool rv = check_xsink && !code_probe.needsCode();
+    const bool rv = check_xsink && !code_probe.needsCode() && !qore_conversion_ended_by_thread(check_xsink);
     check_xsink.clear();
     return rv;
 }

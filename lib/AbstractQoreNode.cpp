@@ -3191,6 +3191,8 @@ private:
 
 //! returns the number of elements of a list or hash
 static size_t copy_strip_size(const AbstractQoreNode* n) {
+    // another thread can change a container that weak references designate (qore#9670)
+    QoreWeakReadGuard guard(copy_strip_weak_holders(n));
     return get_node_type(n) == NT_LIST ? static_cast<const QoreListNode*>(n)->size()
         : static_cast<const QoreHashNode*>(n)->size();
 }

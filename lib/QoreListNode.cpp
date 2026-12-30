@@ -565,8 +565,16 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
                 return holder.releaseAs<QoreListNode>();
             }
             if (QoreTypeInfo::equal(typeInfo, lti) && QoreTypeInfo::acceptsInputUnchecked(typeInfo, lti)) {
+                // the weak references are tested before the count (see q_apply_no_narrow_list_type())
+                const bool weak = qore_list_private::weakShared(*l);
                 if (!l->is_unique()) {
                     holder = init = l = l->copy();
+                } else if (weak) [[unlikely]] {
+                    // it stays the list that they designate; the old type is released after the lock
+                    QoreTypeRefSlot type(typeInfo);
+                    QoreWeakReadGuard guard(true);
+                    qore_list_private::get(*l)->complexTypeInfo.swap(type);
+                    return holder.releaseAs<QoreListNode>();
                 }
                 qore_list_private::get(*l)->complexTypeInfo = typeInfo;
                 return holder.releaseAs<QoreListNode>();

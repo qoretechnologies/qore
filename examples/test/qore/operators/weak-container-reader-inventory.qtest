@@ -172,6 +172,8 @@ public class WeakContainerReaderInventoryTest inherits QUnit::Test {
             "try_decimal_float_op(auto, auto, string)": Numbers,
             "type(auto)": auto sub () { return type(gl); },
             "typename(auto)": auto sub () { return typename(gl); },
+            "value_exceeds(auto, int, int)":
+                auto sub () { return (value_exceeds(ghashes, 10000), value_exceeds(gh, 10000)); },
             "vprintf(string, auto)": Printed,
             "vsprintf(string, auto)": auto sub () { return vsprintf("%y %y %y %y", gl); },
             "vsprintf_bounded(string, softlist<auto>, *hash<FormatBounds>)":
