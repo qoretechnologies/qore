@@ -73,14 +73,15 @@ An absence rule cannot find a sensor that never sent anything: it does not know 
 is known, each is an obligation. This is why the obligations are not a stage of a pipeline.
 
 ## 4. Clock
-Proposed in `DataProvider`, as an option of pipelines (`PipelineOptionInfo`) and of the monitor; the default is the
-system clock:
+The clocks live in `DataProvider`. The monitor and pipelines will take an optional clock and default to
+`SystemClock`. Pipeline metrics continue to measure real elapsed time.
 ```qore
 public class AbstractClock {
     abstract date now();            # the current date and time
     abstract int monotonicUs();     # elapsed time in microseconds; never goes back
     # waits until the condition is signaled or the elapsed time is reached; no time means no limit
-    abstract waitUntil(Condition cond, Mutex lck, *int monotonic_us);
+    abstract waitUntil(Condition cond, Mutex lock, *int due_us);
+    finishWaiter();                 # each worker calls this on exit
 }
 ```
 
@@ -90,8 +91,11 @@ again; a time that has passed returns at once.
 
 `ManualClock` is for tests. `advance(2h)` goes from one deadline to the next: it sets the time, wakes *all* threads that
 wait for this deadline or an earlier one, and goes on when each of them waits again, or has ended, also by an exception.
-It holds no lock meanwhile. `setTime()` does not wait for the threads, for tests in which one is blocked. A new
-`DataProviderPipeline::waitIdle()` waits until the submitted records are through all queues, without ending the run.
+Each worker installs `on_exit clock.finishWaiter();` before its loop. A failed or forgotten handoff raises
+`CLOCK-WAITER-TIMEOUT` with the worker's thread ID after a real-time limit (default 10 seconds per group).
+The clock remains at that deadline. A test drives the clock outside all worker locks and waits for registration
+before advancing. `setTime(wall, elapsed_us)` wakes due workers without joining them. It can correct the wall
+clock backwards but cannot reduce elapsed time. The proposed `DataProviderPipeline::waitIdle()` waits until the submitted records are through all queues, without ending the run.
 
 **Which time for what:** rules measure durations, so they use elapsed time, and a corrected system clock does not fire
 them. Obligations are due at a date and time, so they use `now()`. On Linux, elapsed time (`CLOCK_MONOTONIC`) stops
