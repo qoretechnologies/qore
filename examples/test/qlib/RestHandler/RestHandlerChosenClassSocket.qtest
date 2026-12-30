@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright 2026 Qore Technologies, s.r.o.
+# test-platform: macos - live HTTP/1.1, HTTP/2 (TLS) and HTTP/3 (QUIC) connections and the sockets of their requests
 
 /*  A REST class gets the same socket whether it is registered at the handler or chosen during the request: while the
     server has a response filter, a class of a restricted Program gives its response as the return value, which the
@@ -190,6 +191,26 @@ class HostClass inherits AbstractRestClass {
     }
 }
 
+#! a REST class of the host that calls handleRequest() of an object of another class directly
+class CallingClass inherits AbstractRestClass {
+    private {
+        AbstractRestClass next;
+    }
+
+    constructor(AbstractRestClass next) {
+        self.next = next;
+    }
+
+    string name() {
+        return "calling";
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        return next.handleRequest(listener, rh, s, cl, mn, cx, args);
+    }
+}
+
 #! a REST handler of the host that gets a class while it serves a request
 class AddingHandler inherits RestHandler {
     public {
@@ -305,6 +326,7 @@ class RestHandlerChosenClassSocketTest inherits QUnit::Test {
             addTestCase("registered below a class of the host " + proto, \belowTest(), proto);
             addTestCase("given by subClassImpl " + proto, \foundTest(), proto);
             addTestCase("added during the request " + proto, \addedTest(), proto);
+            addTestCase("called by a class of the host " + proto, \calledTest(), proto);
             addTestCase("a returned response " + proto, \plainTest(), proto);
             addTestCase("a class of the host " + proto, \hostTest(), proto);
             addTestCase("a stream handler that a class returned " + proto, \streamTest(), proto);
@@ -438,6 +460,12 @@ class RestHandlerChosenClassSocketTest inherits QUnit::Test {
         assertBound(request(proto, handler, "/chosen"));
     }
 
+    calledTest(string proto) {
+        RestHandler handler();
+        handler.addClass(new CallingClass(getClass(owner, "chosen")));
+        assertBound(request(proto, handler, "/calling"));
+    }
+
     plainTest(string proto) {
         RestHandler handler();
         handler.addClass(new HostClass({"chosen": getClass(owner, "chosen")}));
@@ -501,6 +529,7 @@ class RestHandlerChosenClassSocketTest inherits QUnit::Test {
         assertBound(r);
         assertSent(r.answers[1]);
     }
+
     #! a socket that a host gives is prepared as well, and the request is refused if that fails
     hostSocketTest() {
         RestHandler handler();
