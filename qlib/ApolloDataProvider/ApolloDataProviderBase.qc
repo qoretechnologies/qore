@@ -358,12 +358,12 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
         @return True if the request should be retried
     */
     private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method) {
-        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
+        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         # Retry on certain socket errors
-        if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
-                && RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
+        if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
             ++retries;
             # Exponential backoff
             DataProviderRetryUtil::waitTransportRetry(pow(2, retries));
