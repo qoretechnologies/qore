@@ -2470,6 +2470,11 @@ public class DataProviderActionCatalog {
         governs may name a module other than the one that its registration belongs to (since %DataProvider 3.14); the
         app belongs to this module also if another call registers it, as the lookup of its connection scheme does
         (since %DataProvider 3.79)
+        @param sandbox_allowed @ref True states that the app's declarations let sandboxed code use it (see
+        isSandboxAllowed()), so that a sandboxed caller of another object of the module does not initialize the app
+        first; see @ref dataprovider_pending_app_statement.  Only for a module whose connections and factories
+        initialize and check their own app themselves.  It counts only from code that no sandbox governs and that has
+        no restrictions, and is ignored from any other code (since %DataProvider 3.79)
 
         Code that a sandbox governs (also under a policy barrier) cannot register a pending app, as it registers no
         app (see registerApp()); for a sandboxed reader, the registrations that trusted code made run on a catalog
@@ -2510,7 +2515,8 @@ public class DataProviderActionCatalog {
 
         @since DataProvider 3.0
     */
-    static registerPendingApp(string app, code init, *string module_context) [dom=PROCESS_CONTROL] {
+    static registerPendingApp(string app, code init, *string module_context, *bool sandbox_allowed)
+            [dom=PROCESS_CONTROL] {
         # an initialization that runs as trusted code records no restrictions (qore#8245); checked first, so that the
         # refusal of one that reaches what restricted code created says so; the check below then walks and marks what
         # the initialization holds (qore#6948)
@@ -2559,12 +2565,15 @@ public class DataProviderActionCatalog {
             "module_owner": owner.firstValue(),
             "governed": DataProviderActionCatalog::isGoverned(),
             "registrant": DataProviderActionCatalog::addPendingRegistrant(app),
+            # for a restore of this registration; see restorePending()
+            "sandbox_allowed": sandbox_allowed && DataProviderActionCatalog::mayPublishBuiltValue(),
         };
         # its declarations are not known until it is initialized: a sandboxed caller of an object of the module
-        # initializes it first (see DataProviderSandboxCheck).  Set before the app is pending, so that an exception
-        # cannot leave a pending app that the check does not know
+        # initializes it first (see DataProviderSandboxCheck), unless trusted code states that they allow it.  Set
+        # before the app is pending, so that an exception cannot leave a pending app that the check does not know
         if (owner.firstKey().val()) {
-            DataProviderSandboxState::setAppPending(owner.firstValue(), app, owner.firstKey());
+            DataProviderSandboxState::setAppPending(owner.firstValue(), app, owner.firstKey(),
+                registration.sandbox_allowed);
         }
         initmap{app} = registration;
         string registrant_name = initmap{app}.registrant.firstValue() ?? "";
@@ -13478,15 +13487,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         if (h.kind == "app") {
             if (!appcache{h.app} && !initmap{h.app}) {
-                initmap{h.app} = h;
                 # the initialization can have removed the app itself: it is expected and pending again, for a sandboxed
-                # caller of an object of its module too (see DataProviderSandboxCheck)
+                # caller of an object of its module too (see DataProviderSandboxCheck), without a statement about its
+                # declarations then.  The state is set first, as in registerPendingApp()
+                if (h.module_context.val()) {
+                    DataProviderSandboxState::restoreAppPending(h.module_owner, h.app, h.module_context,
+                        h.sandbox_allowed);
+                }
+                initmap{h.app} = h;
                 if (!exists expected_initialization_map{h.app}{""}) {
                     expected_initialization_map{h.app}{""} = h.registrant.firstValue() ?? "";
                     ++catalog_revision;
-                }
-                if (h.module_context.val()) {
-                    DataProviderSandboxState::setAppPending(h.module_owner, h.app, h.module_context);
                 }
                 return True;
             }
@@ -13565,6 +13576,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (!appcache{app} && !initmap{app} && exists expected_initialization_map{app}{""}
                 && !exists initialization_failure_map{app}{""}) {
             unregistered_init_map{app} = True;
+            DataProviderSandboxState::dropAppStatement(app);
         }
     }
 }

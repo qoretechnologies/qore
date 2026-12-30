@@ -60,7 +60,9 @@ hashdecl DataProviderSandboxDecision {
     uncontrolled I/O, or with deferred apps, changes; the common path compares a generation, with no lock.  The
     declarations of a deferred app (DataProviderActionCatalog::registerPendingApp()) are known only once it is
     initialized, so a sandboxed caller first initializes the deferred apps of the hierarchy's modules, and is refused
-    if one of them still cannot be decided.  A decision that reads this state while it changes is made again.
+    if one of them still cannot be decided.  An app that trusted code registered with the statement that its
+    declarations let sandboxed code use it is not initialized for this decision
+    (see @ref dataprovider_pending_app_statement).  A decision that reads this state while it changes is made again.
 
     @par Example:
     @code{.py}
@@ -158,18 +160,18 @@ public final class DataProviderSandboxCheck {
                 return;
             } else {
                 # the apps can have changed since the decision: without any, the state is read again
-                hash<string, bool> pending_apps = DataProviderSandboxState::getPendingApps(d.pending);
-                hash<string, bool> new_apps = pending_apps - (keys initialized);
+                list<string> pending_apps = DataProviderSandboxState::getUndeclaredApps(d.pending);
+                list<string> new_apps = map $1, pending_apps, !initialized{$1};
                 if (pending_apps && !new_apps) {
                     throw "APP-SANDBOX-ACCESS-DENIED", sprintf("%s %y belongs to module(s) %y, whose deferred "
                         "application(s) %y could not be initialized, so whether sandboxed code may use it cannot be "
-                        "decided", what, name, d.pending, sort(keys pending_apps));
+                        "decided", what, name, d.pending, sort(pending_apps));
                 }
                 # the declarations of a deferred app are known once it is initialized; for a sandboxed reader, the
                 # initialization that trusted code registered runs on the catalog worker.  Another app of the modules
                 # can become pending meanwhile: it is initialized in the next round
-                DataProviderActionCatalog::initLoadedApps(keys new_apps);
-                initialized += new_apps;
+                DataProviderActionCatalog::initLoadedApps(new_apps);
+                initialized += map {$1: True}, new_apps;
             }
             d = decide(hierarchy);
         }
@@ -241,7 +243,7 @@ public final class DataProviderSandboxCheck {
                 DataProviderSandboxState::dbg_read_hook(module_name, "uncontrolled");
             }
 %endif
-            if (DataProviderSandboxState::pending_modules{module_name}) {
+            if (DataProviderSandboxState::getUndeclaredApps((module_name,))) {
                 pending += module_name;
             }
 %ifdef QoreDebug

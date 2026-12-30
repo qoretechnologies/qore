@@ -24,6 +24,17 @@
 
 #! Contains all public definitions in the DataProvider module
 public namespace DataProvider {
+#! A deferred app of a module; see DataProviderSandboxState::pending_modules
+hashdecl DataProviderPendingAppInfo {
+    #! The path of the module
+    string module_path;
+
+    #! If trusted code states that the app's declarations let sandboxed code use it
+    /** Set only from what DataProviderActionCatalog::registerPendingApp() accepts
+    */
+    bool sandbox_allowed = False;
+}
+
 #! Sandbox state shared by the factories and the action catalog (see @ref dataprovider_external_io)
 /** The catalog reports the modules that register an app with
     @ref DataProvider::DataProviderAppInfo::external_io "external_io" and without
@@ -41,12 +52,12 @@ class DataProviderSandboxState {
         */
         static hash<string, bool> uncontrolled_modules = {};
 
-        #! The modules with a deferred app that is not initialized yet: module name -> app name -> module path
+        #! The modules with a deferred app that is not initialized yet: module name -> app name -> the app's state
         /** Its declarations are not known yet; read without a lock by DataProviderSandboxCheck, changed only by
-            setAppPending() and clearAppPending().  An app whose initialization failed stays here until it is registered
-            or removed
+            setAppPending(), restoreAppPending(), dropAppStatement() and clearAppPending().  An app whose
+            initialization failed stays here until it is registered or removed
         */
-        static hash<string, hash<string, string>> pending_modules = {};
+        static hash<string, hash<string, hash<DataProviderPendingAppInfo>>> pending_modules = {};
 
         #! Incremented after each change of @ref uncontrolled_modules or @ref pending_modules, so that
         #! DataProviderSandboxCheck objects can cache their decision
@@ -1049,11 +1060,41 @@ class DataProviderSandboxState {
         @param module_name the module that registered the app
         @param app the app
         @param module_path the path of the module
+        @param sandbox_allowed if trusted code states that the app's declarations let sandboxed code use it; ignored
+        if the app is still known for another module with the same name, as the statement can be about that one's app
     */
-    static setAppPending(string module_name, string app, string module_path) {
+    static setAppPending(string module_name, string app, string module_path, bool sandbox_allowed) {
         defer_thread_cancel(sub () {
             AutoLock al(lck);
-            pending_modules{module_name}{app} = module_path;
+            *hash<DataProviderPendingAppInfo> other = pending_modules{module_name}{app};
+            pending_modules{module_name}{app} = <DataProviderPendingAppInfo>{
+                "module_path": module_path,
+                "sandbox_allowed": sandbox_allowed && (!other || other.module_path == module_path),
+            };
+            ++generation;
+        });
+    }
+
+    #! The module's deferred app is pending again, as its initialization was stopped or has to wait
+    /** The statement about its declarations counts only if this registration made one and the app is still known for the
+        module with one: the app can have been registered or removed meanwhile, or registered as pending by another call
+
+        No cancellation point; see setModuleUncontrolled()
+
+        @param module_name the module that registered the app
+        @param app the app
+        @param module_path the path of the module
+        @param sandbox_allowed if trusted code stated for this registration that the app's declarations let sandboxed
+        code use it
+    */
+    static restoreAppPending(string module_name, string app, string module_path, bool sandbox_allowed) {
+        defer_thread_cancel(sub () {
+            AutoLock al(lck);
+            *hash<DataProviderPendingAppInfo> known = pending_modules{module_name}{app};
+            pending_modules{module_name}{app} = <DataProviderPendingAppInfo>{
+                "module_path": module_path,
+                "sandbox_allowed": sandbox_allowed && known.sandbox_allowed && known.module_path == module_path,
+            };
             ++generation;
         });
     }
@@ -1065,7 +1106,7 @@ class DataProviderSandboxState {
         return defer_thread_cancel(hash<string, string> sub () {
             AutoLock al(lck);
             hash<string, string> rv = {};
-            map rv{$1.value{app}} = $1.key, pending_modules.pairIterator(), exists $1.value{app};
+            map rv{$1.value{app}.module_path} = $1.key, pending_modules.pairIterator(), exists $1.value{app};
             return rv;
         });
     }
@@ -1093,11 +1134,40 @@ class DataProviderSandboxState {
         });
     }
 
-    #! Returns the deferred apps of the given modules that are still pending
-    static hash<string, string> getPendingApps(list<string> modules) {
-        hash<string, string> rv = {};
-        map rv += pending_modules{$1}, modules, pending_modules{$1};
-        return rv;
+    #! The statement about the declarations of an app does not count any more, in whichever module registered it
+    /** For an app whose initialization ended without an error and without registering it: the statement was about
+        declarations that do not exist
+
+        No cancellation point; see setModuleUncontrolled()
+    */
+    static dropAppStatement(string app) {
+        defer_thread_cancel(sub () {
+            AutoLock al(lck);
+            bool changed;
+            # also if an exception ends the loop: no decision made before a change counts after it
+            on_exit if (changed) {
+                ++generation;
+            }
+            foreach string module_name in (keys pending_modules) {
+                if (pending_modules{module_name}{app}.sandbox_allowed) {
+                    changed = True;
+                    pending_modules{module_name}{app}.sandbox_allowed = False;
+                }
+            }
+        });
+    }
+
+    #! Returns the names of the pending apps of the given modules that must be initialized before a decision
+    /** Their declarations are not known, and no trusted code stated that they let sandboxed code use the app.  Takes no
+        lock, as DataProviderSandboxCheck does not
+    */
+    static list<string> getUndeclaredApps(list<string> modules) {
+        hash<string, bool> rv = {};
+        foreach string module_name in (modules) {
+            *hash<string, hash<DataProviderPendingAppInfo>> apps = pending_modules{module_name};
+            map rv{$1.key} = True, apps.pairIterator(), !$1.value.sandbox_allowed;
+        }
+        return (keys rv) ?? ();
     }
 
     #! Returns the names of the modules of the given classes and of all of their parent classes, each once

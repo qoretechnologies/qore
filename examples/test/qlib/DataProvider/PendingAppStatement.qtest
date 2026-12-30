@@ -1,0 +1,644 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Mime
+%requires DataProvider
+%requires ConnectionProvider
+%requires CatalogOwnerRollbackFixture
+
+%exec-class PendingAppStatementTest
+
+#! Which deferred apps are initialized when sandboxed code uses a connection or a factory of their module
+/** Each case makes a module of its own, with a connection class and a factory class, whose initialization registers
+    the deferred apps of the case (see CatalogOwnerRollbackFixture)
+*/
+public class PendingAppStatementTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+        int seq = 0;
+
+        #! app -> number of runs of its initialization
+        hash<string, int> runs = {};
+        Mutex runs_lck();
+
+        # the longest wait for another thread of the test; a wait that ends by it is a failure
+        const WaitLimit = 60s;
+
+        const Denied = "APP-SANDBOX-ACCESS-DENIED";
+    }
+
+    constructor() : Test("PendingAppStatement", "1.0") {
+        addTestCase("apps with the statement are not initialized", \statementTest());
+        addTestCase("only the apps without the statement are initialized", \mixedTest());
+        addTestCase("an app without the statement decides for its module", \undeclaredTest());
+        addTestCase("declarations that differ from the statement decide", \contradictionTest());
+        addTestCase("the statement of restricted code does not count", \restrictedCodeTest());
+        addTestCase("the statement of sandboxed code does not count", \sandboxedCodeTest());
+        addTestCase("a call that registers the app with other declarations", \otherCallTest());
+        addTestCase("a failed initialization closes its app and not the connections of its module",
+            \failedTest());
+        addTestCase("an initialization that does not register its app ends the statement", \notRegisteredTest());
+        addTestCase("a stopped initialization keeps the statement if the app was not removed", \stoppedTest());
+        addTestCase("an initialization that has to wait keeps the statement if the app was not removed",
+            \waitingTest());
+        addTestCase("a stopped initialization does not take over the statement of another registration",
+            \otherStatementTest());
+        addTestCase("a new registration without the statement", \newRegistrationTest());
+        addTestCase("a new registration after a failed initialization", \registrationAfterFailureTest());
+        addTestCase("two sandboxed callers at the same time", \concurrentTest());
+        addTestCase("an app that needs another app", \dependentTest());
+        addTestCase("a subclass of another module", \subclassTest());
+        addTestCase("the list of all apps", \listTest());
+        set_return_value(main());
+    }
+
+    statementTest() {
+        list<string> apps = map newApp(), xrange(3);
+        string mod = loadModule(sub () { map pending($1, NOTHING, True), apps; });
+        assertEq((NOTHING, NOTHING), use(mod), "the connection and the factory are given");
+        assertEq((0, 0, 0), getRuns(apps), "no app is initialized");
+        # each app is initialized when it is used itself
+        assertNothing(appAccess(apps[1]));
+        assertEq((0, 1, 0), getRuns(apps));
+        assertEq((NOTHING, NOTHING), use(mod));
+        assertEq((0, 1, 0), getRuns(apps));
+    }
+
+    mixedTest() {
+        list<string> apps = map newApp(), xrange(4);
+        string mod = loadModule(sub () {
+            pending(apps[0], NOTHING, True);
+            pending(apps[1]);
+            pending(apps[2], NOTHING, False);
+            pending(apps[3], NOTHING, True);
+        });
+        assertEq((NOTHING, NOTHING), use(mod));
+        assertEq((0, 1, 1, 0), getRuns(apps));
+    }
+
+    undeclaredTest() {
+        list<string> apps = map newApp(), xrange(2);
+        string mod = loadModule(sub () {
+            pending(apps[0], NOTHING, True);
+            pending(apps[1], {"external_io": True});
+        });
+        assertEq((Denied, Denied), use(mod));
+        assertEq((0, 1), getRuns(apps));
+    }
+
+    contradictionTest() {
+        string app = newApp();
+        string mod = loadModule(sub () { pending(app, {"external_io": True}, True); });
+        assertEq((NOTHING, NOTHING), use(mod));
+        # the statement does not decide about the app: it is refused, and then its module is
+        assertFalse(DataProviderActionCatalog::isSandboxAllowed(app));
+        assertEq(0, getRuns((app,))[0]);
+        AbstractConnection conn = getConnection(mod);
+        assertNothing(connAccess(conn), "premise: a connection that is used before the app is initialized");
+        assertEq(Denied, appAccess(app));
+        assertEq(1, getRuns((app,))[0]);
+        assertEq((Denied, Denied), use(mod));
+        assertEq(Denied, connAccess(conn), "a connection that was used before");
+    }
+
+    restrictedCodeTest() {
+        foreach int po in ((0, PO_NO_FILESYSTEM)) {
+            string label = po ? "restricted" : "not restricted";
+            string app = newApp();
+            string mod = loadModule(sub () {});
+            Program p(PO_NEW_STYLE | po);
+            p.loadModule("DataProvider");
+            p.parse("sub reg(string app, code init, string path) {\n"
+                "    DataProviderActionCatalog::registerPendingApp(app, init, path, True);\n"
+                "}\n", "pending-app-statement-code");
+            p.callFunction("reg", app, getInit(app), getPath(mod));
+            assertEq((NOTHING, NOTHING), use(mod), label);
+            assertEq(po ? 1 : 0, getRuns((app,))[0], label);
+        }
+    }
+
+    sandboxedCodeTest() {
+        # a sandboxed Program itself
+        string app = newApp();
+        string mod = loadModule(sub () {});
+        code init = getInit(app);
+        string path = getPath(mod);
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", sandboxed(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, init, path, True);
+        }));
+        assertFalse(inlist(app, DataProviderActionCatalog::getAppNamesNoInit()));
+
+        # a module that a sandboxed Program loads by its path
+        *string err = "not run";
+        mod = makeModule(sub () {
+            try {
+                pending(app, NOTHING, True);
+                err = NOTHING;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        });
+        path = getPath(mod);
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(dir.path, QSEC_READ);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub load(string path) { load_module(path); }", "pending-app-statement-load");
+        p.callFunction("load", path);
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", err);
+        assertFalse(inlist(app, DataProviderActionCatalog::getAppNamesNoInit()));
+    }
+
+    otherCallTest() {
+        string app = newApp();
+        string mod = loadModule(sub () { pending(app, NOTHING, True); });
+        assertEq((NOTHING, NOTHING), use(mod));
+        # a call that belongs to no module, as that of the lookup of a connection scheme
+        regApp(app, {"external_io": True});
+        assertEq((Denied, Denied), use(mod));
+        assertEq(0, getRuns((app,))[0], "the deferred initialization is not needed any more");
+    }
+
+    registrationAfterFailureTest() {
+        # with another path: another module with the same name, whose statement does not count while the app of the
+        # first one is not decided
+        foreach bool same in ((True, False)) {
+            string label = same ? "the same module" : "another module with the name";
+            string app = newApp();
+            string mod = loadModule(sub () {});
+            DataProviderActionCatalog::registerPendingApp(app, sub () {
+                throw "TEST-ERROR", "the initialization fails";
+            }, getPath(mod), same);
+            assertEq(Denied, appAccess(app), label);
+            assertEq(same ? (NOTHING, NOTHING) : (Denied, Denied), use(mod), label);
+            DataProviderActionCatalog::registerPendingApp(app, getInit(app, {"external_io": True}),
+                same ? getPath(mod) : "/no/such/directory/" + mod + ".qm", !same);
+            assertEq((Denied, Denied), use(mod), label);
+            assertEq(1, getRuns((app,))[0], label + ": the app is initialized first");
+        }
+    }
+
+    notRegisteredTest() {
+        list<string> apps = map newApp(), xrange(2);
+        string mod = loadModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(apps[0], sub () { count(apps[0]); }, NOTHING, True);
+            pending(apps[1], NOTHING, True);
+        });
+        assertEq((NOTHING, NOTHING), use(mod));
+        assertNothing(DataProviderActionCatalog::getApp(apps[0]));
+        assertEq((Denied, Denied), use(mod));
+        assertEq((1, 0), getRuns(apps), "the other app is not initialized for this");
+        # a later registration decides
+        regApp(apps[0]);
+        assertEq((NOTHING, NOTHING), use(mod));
+    }
+
+    failedTest() {
+        list<string> apps = map newApp(), xrange(2);
+        string mod = loadModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(apps[0], sub () {
+                count(apps[0]);
+                throw "TEST-ERROR", "the initialization fails";
+            }, NOTHING, True);
+            pending(apps[1], NOTHING, True);
+        });
+        assertEq(Denied, appAccess(apps[0]));
+        assertEq((NOTHING, NOTHING), use(mod));
+        assertNothing(appAccess(apps[1]));
+        assertEq((1, 1), getRuns(apps));
+        # a later registration opens the app
+        regApp(apps[0]);
+        assertNothing(appAccess(apps[0]));
+        assertEq((NOTHING, NOTHING), use(mod));
+
+        # without the statement, the module is refused for the app that failed
+        string other = newApp();
+        string other_mod = loadModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(other, sub () {
+                count(other);
+                throw "TEST-ERROR", "the initialization fails";
+            });
+        });
+        assertEq((Denied, Denied), use(other_mod));
+    }
+
+    stoppedTest() {
+        # the initialization can also have registered and removed the app before the stop: nothing is known about the
+        # app then, and the statement does not count any more
+        foreach bool removed in ((False, True)) {
+            string label = removed ? "removed" : "not registered";
+            string app = newApp();
+            bool stop = True;
+            string mod = loadModule(sub () {
+                DataProviderActionCatalog::registerPendingApp(app, sub () {
+                    count(app);
+                    if (stop) {
+                        if (removed) {
+                            regApp(app, {"dynamic": True});
+                            DataProviderActionCatalog::deregisterDynamicApp(app);
+                        }
+                        PendingAppStatementTest::endCancelled();
+                    }
+                    regApp(app);
+                }, NOTHING, True);
+            });
+            Queue result();
+            background sub () {
+                try {
+                    DataProviderActionCatalog::getApp(app);
+                    result.push("no error");
+                } catch (hash<ExceptionInfo> ex) {
+                    clear_thread_cancel();
+                    result.push(ex.err);
+                }
+            }();
+            assertEq("THREAD-CANCELLED", result.get(WaitLimit), label);
+            stop = False;
+            assertEq((NOTHING, NOTHING), use(mod), label);
+            assertEq(removed ? 2 : 1, getRuns((app,))[0], label + ": initializations after the use of the module");
+            assertNothing(appAccess(app), label);
+            assertEq(2, getRuns((app,))[0], label);
+        }
+    }
+
+    #! The initialization has to wait for a publication, and its thread cannot, as it loads a module
+    waitingTest() {
+%ifdef QoreDebug
+        # the initialization can also remove the app when the publication has ended: nothing is known about it then
+        foreach bool removed in ((False, True)) {
+            string label = removed ? "removed" : "not registered";
+            string app = newApp();
+            Queue reached();
+            Queue go();
+            Queue done();
+            Queue result();
+            *string error;
+            string mod = loadModule(sub () {
+                DataProviderActionCatalog::registerPendingApp(app, sub () {
+                    count(app);
+                    try {
+                        regApp(app);
+                    } catch (hash<ExceptionInfo> ex) {
+                        error = ex.err;
+                        if (removed) {
+                            go.push(True);
+                            done.get(WaitLimit);
+                            DataProviderActionCatalog::deregisterDynamicApp(app);
+                        }
+                        rethrow;
+                    }
+                }, NOTHING, True);
+            });
+            {
+                bool first = True;
+                DataProviderActionCatalog::dbgSetPublicationHooks(NOTHING, sub (list<string> apps,
+                        *list<string> reserved) {
+                    if (first && inlist(app, apps)) {
+                        first = False;
+                        reached.push(True);
+                        go.get(WaitLimit);
+                    }
+                });
+                on_exit DataProviderActionCatalog::dbgSetPublicationHooks();
+                # the thread ends also if an assertion fails
+                on_exit go.push(True);
+                background sub () {
+                    string rv = "OK";
+                    try {
+                        # a file API, the only thing of an app that can be registered before the app
+                        DataProviderActionCatalog::registerAppFileApi(app, <DataProviderFileApiInfo>{
+                            "read_action": "read",
+                            "read_mode": DPFR_DATA,
+                            "read_data_encoding": "raw",
+                        });
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv = ex.err;
+                    }
+                    done.push(True);
+                    result.push(rv);
+                }();
+                assertTrue(reached.get(WaitLimit), label + ": premise: the publication holds the app");
+                loadModule(sub () { DataProviderActionCatalog::getActions(app); });
+                go.push(True);
+                assertEq("OK", result.get(WaitLimit), label);
+            }
+            assertEq("SANDBOX-REGISTRATION-BUSY", error, label);
+            assertEq(1, getRuns((app,))[0], label);
+            assertEq((NOTHING, NOTHING), use(mod), label);
+            assertEq(removed ? 2 : 1, getRuns((app,))[0], label + ": initializations after the use of the module");
+            assertNothing(appAccess(app), label);
+            assertEq(2, getRuns((app,))[0], label);
+        }
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! The initialization of an app without the statement registers the app as pending with it, and is stopped later
+    otherStatementTest() {
+        string app = newApp();
+        bool stop = True;
+        string mod;
+        auto used;
+        mod = loadModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () {
+                count(app);
+                if (stop) {
+                    DataProviderActionCatalog::registerPendingApp(app, sub () {
+                        count("the other registration of " + app);
+                        throw "TEST-ERROR", "the initialization fails";
+                    }, NOTHING, True);
+                    DataProviderActionCatalog::getApp(app);
+                    used = use(mod);
+                    PendingAppStatementTest::endCancelled();
+                }
+                regApp(app);
+            });
+        });
+        Queue result();
+        background sub () {
+            try {
+                DataProviderActionCatalog::getApp(app);
+                result.push("no error");
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                result.push(ex.err);
+            }
+        }();
+        assertEq("THREAD-CANCELLED", result.get(WaitLimit));
+        assertEq((1, 1), getRuns((app, "the other registration of " + app)), "premise: the other one ran and failed");
+        assertEq((NOTHING, NOTHING), used, "premise: the statement of the other one counted");
+        stop = False;
+        assertEq((NOTHING, NOTHING), use(mod));
+        assertEq(2, getRuns((app,))[0], "the app is initialized first");
+        assertNothing(appAccess(app));
+        assertEq(2, getRuns((app,))[0]);
+    }
+
+    newRegistrationTest() {
+        string app = newApp();
+        string mod = loadModule(sub () { pending(app, {"dynamic": True}, True); });
+        assertEq((NOTHING, NOTHING), use(mod));
+        DataProviderActionCatalog::deregisterDynamicApp(app);
+        DataProviderActionCatalog::registerPendingApp(app, getInit(app, {"external_io": True}), getPath(mod));
+        assertEq((Denied, Denied), use(mod));
+        assertEq(1, getRuns((app,))[0]);
+    }
+
+    concurrentTest() {
+        foreach bool same in ((True, False)) {
+            string label = same ? "one app" : "two apps";
+            list<string> apps = map newApp(), xrange(2);
+            Counter ready(2);
+            string mod = loadModule(sub () {
+                foreach string name in (apps) {
+                    # a variable of the body: the closures would share the loop variable, which has the last app then
+                    string app = name;
+                    DataProviderActionCatalog::registerPendingApp(app, sub () {
+                        # both callers have started when the first initialization goes on
+                        ready.waitForZero(WaitLimit);
+                        count(app);
+                        regApp(app);
+                    }, NOTHING, True);
+                }
+            });
+            Queue result();
+            foreach int i in (xrange(2)) {
+                background sub (string app) {
+                    ready.dec();
+                    result.push({
+                        "access": appAccess(app) ?? "given",
+                        "name": DataProviderActionCatalog::getApp(app).name,
+                        "module": use(mod),
+                    });
+                }(apps[same ? 0 : i]);
+            }
+            list<hash<auto>> results = map result.get(WaitLimit), xrange(2);
+            assertEq(("given", "given"), (map $1.access, results), label);
+            assertEq(same ? (apps[0], apps[0]) : sort(apps), sort(map $1.name, results), label);
+            assertEq(((NOTHING, NOTHING), (NOTHING, NOTHING)), (map $1.module, results), label);
+            assertEq(same ? (1, 0) : (1, 1), getRuns(apps), label);
+        }
+    }
+
+    dependentTest() {
+        list<string> apps = map newApp(), xrange(2);
+        string mod = loadModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(apps[0], sub () {
+                count(apps[0]);
+                DataProviderActionCatalog::getAppEx(apps[1]);
+                regApp(apps[0]);
+            }, NOTHING, True);
+            pending(apps[1], NOTHING, True);
+        });
+        assertEq((NOTHING, NOTHING), use(mod));
+        assertEq((0, 0), getRuns(apps));
+        assertNothing(appAccess(apps[0]));
+        assertEq((1, 1), getRuns(apps));
+    }
+
+    subclassTest() {
+        list<string> apps = map newApp(), xrange(2);
+        string base = loadModule(sub () { pending(apps[0], {"external_io": True}); });
+        string derived = loadModule(sub () { pending(apps[1], NOTHING, True); }, base);
+        assertEq((Denied, Denied), use(derived), "the module of the base class decides, too");
+        assertEq((1, 0), getRuns(apps));
+    }
+
+    listTest() {
+        list<string> apps = map newApp(), xrange(2);
+        loadModule(sub () { map pending($1, NOTHING, True), apps; });
+        list<string> names = map $1.name, DataProviderActionCatalog::getAllApps();
+        assertEq(apps, (select apps, inlist($1, names)), "the list has all apps");
+        assertEq((1, 1), getRuns(apps));
+    }
+
+    #! uses a connection and a factory of the module as sandboxed code; returns the two errors, if any
+    private list<*string> use(string mod) {
+        AbstractDataProviderFactory factory = Class::forName(mod + "Factory").newObject();
+        return (connAccess(getConnection(mod)), sandboxed(sub () { factory.create(); }));
+    }
+
+    #! returns a connection of the module that trusted code created
+    private AbstractConnection getConnection(string mod) {
+        return Class::forName(mod + "Connection").newObject();
+    }
+
+    #! uses a connection as sandboxed code; returns the error, if any
+    private *string connAccess(AbstractConnection conn) {
+        return sandboxed(sub () { conn.get(); });
+    }
+
+    #! asks for an app as sandboxed code, which initializes it; returns the error, if any
+    private *string appAccess(string app) {
+        return sandboxed(sub () {
+            DataProviderActionCatalog::getApp(app);
+            DataProviderActionCatalog::checkSandboxAccess(app);
+        });
+    }
+
+    #! runs code for a sandboxed Program; returns the error, if any
+    private *string sandboxed(code c) {
+        SandboxManager sm();
+        sm.blockPrivateNetworks();
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("auto sub through(code c) { return c(); }", "pending-app-statement-sandbox");
+        try {
+            p.callFunction("through", c);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return NOTHING;
+    }
+
+    private string newApp() {
+        return sprintf("PendingStatement%dApp%d", getpid(), ++seq);
+    }
+
+    private count(string app) {
+        AutoLock al(runs_lck);
+        runs{app} = (runs{app} ?? 0) + 1;
+    }
+
+    #! returns how often the initialization of each app has run
+    private list<int> getRuns(list<string> apps) {
+        AutoLock al(runs_lck);
+        return map runs{$1} ?? 0, apps;
+    }
+
+    #! registers a deferred app
+    private pending(string app, *hash<auto> attributes, *bool sandbox_allowed) {
+        DataProviderActionCatalog::registerPendingApp(app, getInit(app, attributes), NOTHING, sandbox_allowed);
+    }
+
+    #! has another thread cancel this one, and ends with the cancellation
+    private static endCancelled() {
+        int tid = gettid();
+        background sub () { cancel_thread(tid); }();
+        # ends when the thread is cancelled
+        Queue never();
+        never.get(WaitLimit);
+    }
+
+    #! returns the initialization of an app
+    private code getInit(string app, *hash<auto> attributes) {
+        return sub () {
+            count(app);
+            regApp(app, attributes);
+        };
+    }
+
+    #! registers an app
+    private regApp(string app, *hash<auto> attributes) {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app",
+            "desc": "Test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+        } + attributes));
+    }
+
+    private string getPath(string mod) {
+        return dir.path + DirSep + mod + ".qm";
+    }
+
+    #! makes and loads a module; returns its name; see makeModule()
+    private string loadModule(code init, *string base) {
+        string mod = makeModule(init, base);
+        load_module(getPath(mod));
+        return mod;
+    }
+
+    #! makes a module with a connection class and a factory class; returns its name
+    /** @param init the code that its initialization runs
+        @param base another module of the test, whose classes the classes of the module inherit
+    */
+    private string makeModule(code init, *string base) {
+        string mod = sprintf("PendingStatement%dMod%d", getpid(), ++seq);
+        CatalogOwnerRollbackFixture::setHook(mod, init);
+        string src = "%requires DataProvider\n"
+            "%requires ConnectionProvider\n"
+            "%requires CatalogOwnerRollbackFixture\n"
+            + (base ? "%requires " + getPath(base) + "\n" : "")
+            + "module MOD {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";\n"
+            "    init = sub () { CatalogOwnerRollbackFixture::runHook(\"MOD\"); };\n"
+            "}\n";
+        if (base) {
+            src += "public class MODConnection inherits " + base + "Connection {\n"
+                "}\n"
+                "public class MODFactory inherits " + base + "Factory {\n"
+                "}\n";
+        } else {
+            src += "public class MODClient {\n"
+                "}\n"
+                "public class MODConnection inherits AbstractConnection {\n"
+                "    constructor() : AbstractConnection({\n"
+                "        \"name\": \"mod\", \"desc\": \"test\", \"url\": \"pendingstatement://127.0.0.1\",\n"
+                "    }) {\n"
+                "    }\n"
+                "    string getType() {\n"
+                "        return \"pendingstatement\";\n"
+                "    }\n"
+                "    private MODClient getImpl(bool connect = True, *hash<auto> rtopts) {\n"
+                "        return new MODClient();\n"
+                "    }\n"
+                "}\n"
+                "public class MODProvider inherits AbstractDataProvider {\n"
+                "    public {\n"
+                "        const ProviderInfo = <DataProviderInfo>{\n"
+                "            \"type\": \"MODProvider\", \"supports_request\": True,\n"
+                "        };\n"
+                "    }\n"
+                "    constructor(*hash<auto> options) {\n"
+                "    }\n"
+                "    string getName() {\n"
+                "        return \"MODProvider\";\n"
+                "    }\n"
+                "    *string getDesc() {\n"
+                "        return \"test\";\n"
+                "    }\n"
+                "    private hash<DataProviderInfo> getStaticInfoImpl() {\n"
+                "        return ProviderInfo;\n"
+                "    }\n"
+                "}\n"
+                "public class MODFactory inherits AbstractDataProviderFactory {\n"
+                "    private {\n"
+                "        static Class cls = new Class(\"MODProvider\");\n"
+                "        const FactoryInfo = <DataProviderFactoryInfo>{\n"
+                "            \"name\": \"mod\", \"desc\": \"test\",\n"
+                "        };\n"
+                "    }\n"
+                "    private hash<DataProviderFactoryInfo> getInfoImpl() {\n"
+                "        return FactoryInfo;\n"
+                "    }\n"
+                "    private hash<DataProviderInfo> getProviderInfoImpl() {\n"
+                "        return MODProvider::ProviderInfo;\n"
+                "    }\n"
+                "    private Class getClassImpl() {\n"
+                "        return cls;\n"
+                "    }\n"
+                "}\n";
+        }
+        File f();
+        f.open2(getPath(mod), O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(src, "MOD", mod));
+        f.close();
+        return mod;
+    }
+}

@@ -810,6 +810,28 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
     is initialized: a sandboxed caller of a factory or a connection of its module initializes it first, and is
     refused if it cannot be initialized.
 
+    @anchor dataprovider_pending_app_statement
+    A module that knows the declarations of a deferred app before it is initialized can state with the
+    \c sandbox_allowed argument of
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" that they let sandboxed
+    code use the app.  The statement answers only one question: whether the app must be initialized before a
+    sandboxed caller uses another object of its module.
+    - It counts only from code that no sandbox governs and that has no restrictions.  Without it, or if there is any
+      doubt about it, the app is initialized first, as described above.
+    - The app and its actions are decided by its declarations only:
+      @ref DataProvider::DataProviderActionCatalog::checkSandboxAccess() "checkSandboxAccess()" and
+      @ref DataProvider::DataProviderActionCatalog::isSandboxAllowed() "isSandboxAllowed()" never use the statement.
+    - The factories and connections of the module are decided by module, also those that belong to this app: while the
+      app is not initialized, the statement counts for them, too.  So a module may pass the statement only if its
+      connections and factories initialize and check their own app before they do anything for sandboxed code, and
+      refuse it if the app could not be initialized.
+    - An app whose declarations differ from the statement is decided by its declarations when it is initialized: it is
+      refused, and from then on the factories and connections of its module are, too.
+    - If the initialization of such an app fails, the app cannot be used, and the statement still counts for the
+      factories and connections of its module.  If the initialization returns without registering the app, the
+      statement does not count any more.
+    - It belongs to one registration: an app that is registered as pending again without it is initialized first.
+
     The declarations are made per app.  A factory reached by name is refused as described above, by the module that
     defines its class: a factory of a module that registers no app, or only apps without uncontrolled external I/O,
     is not refused, and an action that a module contributes to the app of another module is decided by that app's
@@ -2634,6 +2656,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       returned nothing for such an app before
     - a deferred app of a module stays registered, with its actions, if it is initialized while another module is loaded
       whose load then fails
+    - a module can state with the new argument \c sandbox_allowed of
+      @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "DataProviderActionCatalog::registerPendingApp()"
+      that the declarations of a deferred app let sandboxed code use it; the first use of a connection or a factory of
+      the module by sandboxed code then does not initialize this app (see @ref dataprovider_pending_app_statement)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10131">issue 10131</a>)
 
     @section dataprovider_v3_78 DataProvider v3.78
     - numeric enumeration constraints, numeric bounds, display names, error messages, and allowed-value maps compare
