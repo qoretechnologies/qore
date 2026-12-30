@@ -76,6 +76,7 @@ class IRConstantContainerMaterializationTest inherits QUnit::Test {
         addTestCase("a small AOT constant read through a run-time key is loaded", \testSmallAotShape());
         addTestCase("a small constant read through a run-time key is loaded", \testSmallIrStats());
         addTestCase("reading a small constant creates no container", \testSmallReadsCreateNoContainer());
+        addTestCase("reading small constants inside try creates no container", \testSmallReadsCreateNoContainer(), (True,));
         addTestCase("an AOT read of a small constant creates no container",
             \testSmallAotReadsCreateNoContainer());
         addTestCase("every tier reads the same small constant values", \testSmallTiersAgree());
@@ -575,18 +576,23 @@ printf(\"%%y:%%y:%%y:%%y:%%y:%%y\\n\", readS(\"k1\"), readTS(\"k2\"), readSL(3),
         assertEq(0, loads.returnS, "a returned constant is not loaded: " + out);
     }
 
-    testSmallReadsCreateNoContainer() {
+    testSmallReadsCreateNoContainer(bool guarded = False) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the containers created are counted in debug builds only");
         }
         TmpDir tmp("qore-ir-const-materialization-small-count-");
         string path = tmp.path + "/count.qr";
         # T is typed, as a typed constant hash is rebuilt with its type (qore#5977)
+        string reads = readFunctions("");
+        if (guarded) {
+            reads = replace(reads, "int sink = 0;", "try { int sink = 0;");
+            reads = replace(reads, "return sink;", "return sink; } catch (hash<ExceptionInfo> ex) { rethrow; }");
+        }
         write(path, sprintf("%%modern
 const hash<string, int> T = {%s};
 const L = (%s);
 %s
-%s", hashEntries(SmallEntries), listEntries(SmallEntries), readFunctions(""), countingCode("")));
+%s", hashEntries(SmallEntries), listEntries(SmallEntries), reads, countingCode("")));
         foreach string mode in (Modes) {
             string out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s", libqore_dir,
                 qore_bin, mode, path));

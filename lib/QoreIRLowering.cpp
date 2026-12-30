@@ -10701,11 +10701,9 @@ bool QoreIRLowering::constantContainerLoadsByReference(const QoreValue& expr) co
     return i != constant_reverse_map->end() && !i->second.deferred_init;
 }
 
-//! Returns true if building a list or hash literal can raise an exception
-/** The construction (MakeList, MakeHash, MakeHashConstKeys) checks each value against the declared element type of
-    a typed literal, and checks for cancellation every 100 entries.  An instruction that can raise needs the active
-    exception handler, or the exception escapes an enclosing try block in the same function; one that cannot raise is
-    given none, which keeps the literal available to the optimizations of fixed aggregates.
+//! Returns true when the literal can raise for a reason other than allocation
+/** An optimizer can eliminate the allocation but must preserve element checks and cancellation points.
+    A literal that remains in the code always takes the active handler on failure.
 
     @param ti the literal's type, nullptr if it has none
     @param hash true for a hash literal, false for a list
@@ -10812,6 +10810,8 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
             // Extract complexTypeInfo from constant list
             const QoreTypeInfo* cti = qore_list_private::get(*list)->complexTypeInfo;
             auto* inst = withExceptionTarget(builder.createMakeList(values, nullptr, cti));
+            inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(cti, false, list->size(),
+                    [list](size_t i) { return list->retrieveEntry(i); });
             if (loadable_container) {
                 static_cast<QoreIRMakeListInstruction*>(inst)->rebuilt_constant.set(expr);
             }
@@ -10857,6 +10857,8 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
                 entries.push_back(entry_it.get());
             }
             withExceptionTarget(inst);
+            inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(cti, true, entries.size(),
+                    [&entries](size_t i) { return entries[i]; });
             if (loadable_container) {
                 static_cast<QoreIRMakeHashInstruction*>(inst)->rebuilt_constant.set(expr);
             }
@@ -17486,6 +17488,8 @@ QoreIRValue QoreIRLowering::lowerContainerLiteral(const QoreValue& expr, std::st
         }
         auto* inst = builder.createMakeHashConstKeys(std::move(keys), values, nullptr, cti);
         withExceptionTarget(inst);
+        inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(cti, true, entries.size(),
+                [&entries](size_t i) { return entries[i]; });
         return inst->result;
     }
 
@@ -17505,6 +17509,8 @@ QoreIRValue QoreIRLowering::lowerContainerLiteral(const QoreValue& expr, std::st
             cti = nullptr;
         }
         auto* inst = withExceptionTarget(builder.createMakeList(values, nullptr, cti));
+        inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(cti, false, list->size(),
+                [list](size_t i) { return list->retrieveEntry(i); });
         return inst->result;
     }
 
@@ -17605,6 +17611,8 @@ QoreIRValue QoreIRLowering::lowerParseHash(const QoreValue& expr, std::string& e
         }
         auto* inst = builder.createMakeHashConstKeys(std::move(const_keys), value_operands, hash->loc, parse_ti);
         withExceptionTarget(inst);
+        inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(parse_ti, true, values_vec.size(),
+                [&values_vec](size_t i) { return values_vec[i]; });
         QoreIRValue result = inst->result;
         releaseContainerElementTemps(value_operands, [&values_vec](size_t i) { return values_vec[i]; }, hash->loc);
         return result;
@@ -17863,6 +17871,8 @@ QoreIRValue QoreIRLowering::lowerParseList(const QoreValue& expr, std::string& e
         }
     }
     auto* inst = withExceptionTarget(builder.createMakeList(values, list->loc, parse_ti));
+    inst->literal_allocation_only = !qoreIrContainerLiteralMayRaise(parse_ti, false, list->size(),
+            [list](size_t i) { return list->get(i); });
     QoreIRValue result = inst->result;
     releaseContainerElementTemps(values, [list](size_t i) { return list->get(i); }, list->loc);
     return result;

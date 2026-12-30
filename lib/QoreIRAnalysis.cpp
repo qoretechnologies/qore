@@ -5736,7 +5736,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         }
         auto aggregate_it = definitions.find(store_pos->inst->operands[0].id);
         if (aggregate_it == definitions.end()
-                || aggregate_it->second.inst->exception_target
+                || aggregate_it->second.inst->hasNonAllocationHandler()
                 || aggregate_it->second.block != store_pos->block
                 || aggregate_it->second.offset >= store_pos->offset) {
             continue;
@@ -5766,7 +5766,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                             != QoreIROpcode::MakeHashConstKeys
                         && make_it->second.inst->opcode
                             != QoreIROpcode::MakeHash)
-                    || make_it->second.inst->exception_target
+                    || make_it->second.inst->hasNonAllocationHandler()
                     || make_it->second.block != aggregate_it->second.block
                     || make_it->second.offset >= aggregate_it->second.offset) {
                 continue;
@@ -8664,7 +8664,7 @@ static size_t qore_ir_fold_scalar_list_queries(QoreIRFunction& func,
             return 0;
         }
         if (!definition || definition->opcode != QoreIROpcode::MakeList
-                || definition->exception_target || definition->operands.size() > 100) {
+                || definition->hasNonAllocationHandler() || definition->operands.size() > 100) {
             continue;
         }
         const auto* make = static_cast<const QoreIRMakeListInstruction*>(definition);
@@ -14491,7 +14491,7 @@ static bool qore_ir_is_container_element_read(const QoreIRInstruction& inst, Qor
 
 //! Returns true if \a inst only computes a constant value, so it can be removed once its value is not used
 static bool qore_ir_is_removable_constant_definition(const QoreIRInstruction& inst) {
-    if (inst.exception_target) {
+    if (inst.hasNonAllocationHandler()) {
         return false;
     }
     switch (inst.opcode) {
@@ -14569,7 +14569,7 @@ static size_t qore_ir_load_read_only_constant_containers(QoreIRFunction& func, s
             if (qore_ir_analysis_cancelled(check_count, "IR constant container load analysis")) {
                 return 0;
             }
-            if (inst->exception_target || !qore_ir_get_rebuilt_constant(*inst)) {
+            if (inst->hasNonAllocationHandler() || !qore_ir_get_rebuilt_constant(*inst)) {
                 continue;
             }
             auto use_it = uses.find(inst->result.id);

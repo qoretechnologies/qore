@@ -1968,6 +1968,12 @@ public:
     QoreIRBasicBlock* exception_target = nullptr;
     // For list/hash creation instructions; for CheckReturnValue, the declared return type
     const QoreTypeInfo* element_type = nullptr;
+    // Transient proof for literal elimination only. A surviving instruction still needs its handler.
+    bool literal_allocation_only = false;
+    bool hasNonAllocationHandler() const {
+        return exception_target && !literal_allocation_only
+            && opcode != QoreIROpcode::ConstString && opcode != QoreIROpcode::ConstDate;
+    }
     bool list_push_in_place = false;  // Transient: assigned local list can be mutated without a store-back
     bool list_push_local_cow = false;  // Transient: paired local push can run CoW after compiler refs are cleared
     bool string_append_in_place = false;  // Transient: uniquely owned local string can be mutated without store-back
