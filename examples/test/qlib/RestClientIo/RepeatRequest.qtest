@@ -19,8 +19,9 @@ class RepeatRequestTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private hash<ExceptionInfo> post(Socket listener, bool synchronous = False, string method = "POST") {
-        if (synchronous) {
+    private hash<ExceptionInfo> post(Socket listener, string api = "io", string method = "POST",
+            bool limited = False) {
+        if (api == "sync") {
             RestClient::RestClient sync_client({"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
                 "data":"json", "timeout":10000}, True);
             try {
@@ -34,11 +35,25 @@ class RepeatRequestTest inherits QUnit::Test {
             }
             fail("expected a synchronous transport failure");
         }
-        RestClientIo client({"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
-            "data":"json", "timeout":10000});
+        hash<auto> options = {"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
+            "data":"json", "timeout":10000};
+        if (limited) {
+            options.max_response_body_size = 100000;
+        }
+        RestClientIo client(options);
         on_exit client.getConnectionManager().closeAll();
         try {
-            if (method == "PATCH") {
+            if (api == "async") {
+                if (method == "PATCH") {
+                    client.restPatchAsync("create", {"id":42}).get(10s);
+                } else {
+                    client.restPostAsync("create", {"id":42}).get(10s);
+                }
+            } else if (api == "cancellable") {
+                client.restDoRequestCancellableAsync(method, "create", {"id":42}).get(10s);
+            } else if (api == "response-limit") {
+                client.restDoRequestWithResponseLimit(method, "create", {"id":42}, 100000);
+            } else if (method == "PATCH") {
                 client.restPatch("create", {"id":42});
             } else {
                 client.restPost("create", {"id":42});
@@ -72,22 +87,27 @@ class RepeatRequestTest inherits QUnit::Test {
         listener.bind("127.0.0.1:0");
         hash<ExceptionInfo> ex = post(listener);
         assertTrue(RestClientIo::canRepeatRequest("POST", ex), ex.err);
-        hash<ExceptionInfo> sync_ex = post(listener, True);
+        hash<ExceptionInfo> sync_ex = post(listener, "sync");
         assertTrue(RestClientIo::canRepeatRequest("POST", sync_ex), sync_ex.err);
     }
 
     redirected() {
-        foreach bool synchronous in ((True, False)) {
-            foreach string method in (("POST", "PATCH")) {
-                checkRedirect(synchronous, method);
+        foreach string method in (("POST", "PATCH")) {
+            foreach string api in (("io", "sync")) {
+                checkRedirect(api, method, False, (301, 302, 303, 307, 308));
+            }
+            foreach string api in (("async", "cancellable", "response-limit")) {
+                foreach bool limited in ((False, True)) {
+                    checkRedirect(api, method, limited, (303, 307));
+                }
             }
         }
     }
 
-    private checkRedirect(bool synchronous, string method) {
+    private checkRedirect(string api, string method, bool limited, list<int> statuses) {
         Socket target();
         target.bind("127.0.0.1:0");
-        foreach int status in ((301, 302, 303, 307, 308)) {
+        foreach int status in (statuses) {
             Socket listener();
             listener.bind("127.0.0.1:0");
             listener.listen();
@@ -100,11 +120,12 @@ class RepeatRequestTest inherits QUnit::Test {
                 peer.send(binary(sprintf("HTTP/1.1 %d Redirect\r\nLocation: http://127.0.0.1:%d/result\r\n"
                     "Content-Length: 0\r\nConnection: close\r\n\r\n", status, target.getSocketInfo().port)));
             }();
-            hash<ExceptionInfo> ex = post(listener, synchronous, method);
+            hash<ExceptionInfo> ex = post(listener, api, method, limited);
             assertEq({"id":42}, seen.get(10s));
-            assertEq(synchronous ? "SOCKET-CONNECT-ERROR" : "HTTPCLIENT-CONNECT-ERROR", ex.err, ex.desc);
-            assertEq(True, ex.arg.request_sent);
-            assertFalse(RestClientIo::canRepeatRequest(method, ex), sprintf("redirect %d", status));
+            string label = sprintf("%s %s limited=%y redirect %d", api, method, limited, status);
+            assertEq(api == "sync" ? "SOCKET-CONNECT-ERROR" : "HTTPCLIENT-CONNECT-ERROR", ex.err, label + ex.desc);
+            assertEq(True, ex.arg.request_sent, label);
+            assertFalse(RestClientIo::canRepeatRequest(method, ex), label);
         }
     }
 

@@ -3775,6 +3775,11 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
             "cookie_jar": o.cookie_jar,
             "cookies": o.cookies,
         });
+        on_error {
+            if (rf.getRedirects() && !isIdempotentMethod(o.method)) {
+                rethrow $1.err, $1.desc, afterSubmission($1.err, $1.arg);
+            }
+        }
         while (True) {
             # the server of a target of another origin is verified whatever the opt-out of this manager (qore#9124)
             HttpClientStreamHandle sh = acquireAndStartRedirectStreaming(rf,
@@ -4465,8 +4470,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         }
         while (True) {
             *HttpClientStreamHandle stream;
-            # Transfer submission evidence only to the next attempt. An explicit stream refusal
-            # on the first attempt still proves that the server did not process it.
+            # A refusal on its own is repeatable. After resubmission, conservatively retain
+            # the first submission even if it ended with an explicit stream refusal.
             bool retrying = False;
             on_exit {
                 if (retrying && stream && stream.isSubmitted()) {
@@ -11062,7 +11067,7 @@ printf("%d connection(s) migrated\n", migrated);
         @return the original argument or a copy with the submission evidence, preserving non-hash
         arguments under \c original_arg
 
-        @since %HttpClientIo NEXT
+        @since %HttpClientIo 1.51
     */
     static auto afterSubmission(string err, auto arg) {
         if (!inlist(err, ("SOCKET-CONNECT-ERROR", "HTTPCLIENT-CONNECT-ERROR", "HTTP-CLIENT-CONNECT-ERROR"))
@@ -11080,6 +11085,15 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: checks if a method can be retried after request submission
     private bool isIdempotentMethod(string method) {
+        return isIdempotentMethodStatic(method);
+    }
+
+    #! Returns whether the method alone permits another submission
+    /** @param method the HTTP method
+        @return @ref True for the idempotent methods of RFC 9110
+        @since %HttpClientIo 1.51
+    */
+    static bool isIdempotentMethodStatic(string method) {
         string m = toupper(method);
         return m == "GET"
             || m == "HEAD"

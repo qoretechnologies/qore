@@ -251,6 +251,10 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_42 Version 1.42
+    - a connect error after a redirected write carries \c request_sent set to @ref True in its argument.
+      A non-hash argument such as an error number is available under \c original_arg (qore#10441).
+
     @subsection restclientio_v1_36 Version 1.36
     - Subclasses can refuse redirects on POST, PUT, PATCH and DELETE without changing how reads follow redirects.
     - Only HTTP errors (400 and above) can supply typed exceptions. Redirects retain their HTTP status.
@@ -1405,10 +1409,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             @param replay_safe whether repeating this operation is known to be safe
             @return @ref True if the caller may repeat the operation
 
-            @since %RestClientIo NEXT
+            @since %RestClientIo 1.42
         */
         static bool canRepeatRequest(string method, hash<ExceptionInfo> ex, bool replay_safe = False) {
-            if (replay_safe || inlist(toupper(method), ("GET", "HEAD", "OPTIONS", "PUT", "DELETE", "TRACE"))) {
+            if (replay_safe || HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
                 return True;
             }
             hash<auto!> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
@@ -4110,6 +4114,11 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
             hash<auto> prepared;
             # follows redirects; created with the first request as it was sent
             *HttpRedirectFollower rf;
+            on_error {
+                if (rf && rf.getRedirects() && !HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
+                    rethrow $1.err, $1.desc, HttpClientIo::HttpClientConnectionManager::afterSubmission($1.err, $1.arg);
+                }
+            }
             while (True) {
                 bool redirected = rf && rf.getRedirects();
                 if (!redirected) {
@@ -11067,6 +11076,9 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         #! The decisions to send the request again after a transport error; see @ref resendAfter()
         hash<HttpClientIo::HttpClientResendInfo> resend();
 
+        #! An earlier attempt submitted the request before a resend.
+        bool previous_submission = False;
+
         #! Follows redirects; created with the first request as it was sent
         *HttpRedirectFollower rf;
 
@@ -11303,6 +11315,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 return False;
             }
         }
+        previous_submission = previous_submission || pending_stream.isSubmitted();
         cancelPendingStream();
         delete pending_future;
         delete pending_stream;
@@ -11670,6 +11683,10 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         }
         promise_done = True;
         try {
+            if ((previous_submission || isRedirected())
+                    && !HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
+                ex.arg = HttpClientIo::HttpClientConnectionManager::afterSubmission(ex.err, ex.arg);
+            }
             promise.setError(ex.err, ex.desc, ex.arg);
         } catch (hash<ExceptionInfo> ex2) {
             # an error that cannot be stored is replaced by the reason, as the operation ends with an error in any case
@@ -11796,6 +11813,9 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         #! The attempts of the request after a connection that ended refused it (see
         #! RestClientIoAsyncConnector::refused())
         hash<HttpClientIo::HttpClientResendInfo> resend();
+
+        #! An earlier attempt submitted the request before a resend.
+        bool previous_submission = False;
 
         *hash<auto> prepared_attempt;
         *hash<RestClient::RestRequestContext> request_context;
@@ -12097,6 +12117,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 return False;
             }
         }
+        previous_submission = True;
         clearPendingStream();
         acquireAgain();
         return True;
@@ -12390,6 +12411,10 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         });
         # the observers are called without the lock
         if (!ended) {
+            if ((previous_submission || isRedirected())
+                    && !HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
+                ex.arg = HttpClientIo::HttpClientConnectionManager::afterSubmission(ex.err, ex.arg);
+            }
             observable.startupFailed(ex, start_id);
         }
     }

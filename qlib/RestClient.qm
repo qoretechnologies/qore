@@ -394,6 +394,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+    @section restclientv2_56 RestClient v2.56
+    - a connect error after a redirected write carries \c request_sent set to @ref True in its argument.
+      A non-hash argument such as an error number is available under \c original_arg (qore#10441).
+
     @section restclientv2_51 RestClient v2.51
     - an error that the server reports with a text that has not the form of an error code raises
       \c REST-RESPONSE-ERROR with that text in the description; see
