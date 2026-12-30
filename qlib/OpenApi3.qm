@@ -416,12 +416,13 @@ or a date, and a \c date-time string property of an object alternative a date
     Every value matches a keyword that the version of the document does not have, such as \c contains in OpenAPI 3.0;
     the error of a \c not names those that are directly in its schema.  The result can be undecided because of a
     \c "$dynamicRef", a \c "$ref" to another place or below an \c "$id", a schema that refers back to itself for the
-    same value, a \c pattern that cannot be used, a keyword with an invalid value, an \c "unevaluated..." keyword
-    beside a composition, a condition, a reference or \c contains, a missing property that is required only in the
-    other direction (\c readOnly, \c writeOnly), or a received date value without a format in the schema that matches
-    only as a day or only as a time.  If it depends on the text of a binary value, or of a sent date value without a
-    format, the value is accepted; for an object, the check of the schema of the \c not then decides whether it is
-    accepted or refused with that error.
+    same value, a pattern that cannot be used and is only found when a value is checked (such as a name in
+    \c patternProperties), a keyword with an invalid value, an \c "unevaluated..." keyword beside a composition, a
+    condition, a reference or \c contains, a missing property that is required only in the other direction
+    (\c readOnly, \c writeOnly), or a received date value without a format in the schema that matches only as a day or
+    only as a time.  If it depends on the text of a binary value, or of a sent date value without a format, the value
+    is accepted; for an object, the check of the schema of the \c not then decides whether it is accepted or refused
+    with that error.
 
     In a \c not, a value is read exactly as the text of the schema says, also where the check of a value without \c not
     is more generous or stricter: an integral number such as 5.0 is an \c integer as of OpenAPI 3.1, a property without

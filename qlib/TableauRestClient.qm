@@ -100,15 +100,16 @@ printf("Projects: %y\n", result.body.projects);
 
     |!Client|!Code that uses it|!Who can use the new session
     |its class is declared in a restricted %Program|any|only this %Program
-    |created by the code itself|code that the host trusts, also in a sandbox (for example for its limits)|all code of \
-        the process
+    |created by the code itself, by the host or by other trusted code|code that the host trusts, also in a sandbox \
+        (for example for its limits)|all code of the process
     |created by the code itself, or by the host for it|restricted code|its \
         @ref sandbox_isolation_domains "isolation domain", or its %Program if it has none
     |created by other restricted code|restricted code|only this client
 
     A session is also only for its client if the restricted code belongs to several isolation domains together.  A copy
     of a client that restricted code created counts as created by that code, whoever makes the copy; a copy of a client
-    of trusted code counts as created by the code that copies it.
+    of trusted code counts as created by the code that copies it.  A client that the host creates for restricted code
+    counts as created by the host, also if it has the connection manager of the restricted code.
 
     If two isolation domains use the same token at the same time and the process has no session for it, nearly each of
     their requests ends the session of the other one, so it is better to use a token of its own for each isolation
