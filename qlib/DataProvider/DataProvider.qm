@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.72";
+    version = "3.75";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2603,6 +2603,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_75 DataProvider v3.75
+    - fixed @ref DataProvider::DataProviderPipeline "DataProviderPipeline": its destructor releases the processors, the
+      data that was not processed and the callbacks before it returns; a queue thread could release them later, when the
+      %Program of a processor's class had been deleted
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
 
     @section dataprovider_v3_72 DataProvider v3.72
     - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and
