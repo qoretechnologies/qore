@@ -59,6 +59,15 @@ class FakeHuggingFaceRestClientIo inherits RestClientIo::RestClientIo {
         };
     }
 
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        switch (method) {
+            case "POST": return restPost(path, body, hdr);
+            case "PUT": return restPut(path, body, hdr);
+            case "DELETE": return restDel(path, body, hdr);
+        }
+        throw "TEST-ERROR", "unexpected method " + method;
+    }
+
     hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
         last_method = "POST";
         last_path = path;

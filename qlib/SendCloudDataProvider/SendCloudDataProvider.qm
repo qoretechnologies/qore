@@ -35,7 +35,7 @@
 module SendCloudDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for SendCloud shipping automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -622,8 +622,10 @@ module SendCloudDataProvider {
             "groups": "Triggers",
             "display_name": "Parcel status changed",
             "short_desc": "Trigger when a parcel's status changes",
-            "desc": "Fires whenever the status of a SendCloud parcel changes. The poll interval is "
-                "configurable; a minimum interval is enforced to respect SendCloud API limits.",
+            "desc": "Fires whenever the status of a SendCloud parcel changes. A parcel that is seen for the first time "
+                "is only noted. A parcel whose time of change cannot be read is left out and logged. An event that "
+                "was not completely delivered before a restart comes again. The poll interval is configurable; a "
+                "minimum interval is enforced to respect SendCloud API limits.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PARCEL_STATUS_CHANGED,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -641,8 +643,9 @@ module SendCloudDataProvider {
             "groups": "Triggers",
             "display_name": "Return updated",
             "short_desc": "Trigger when a return is created or updated",
-            "desc": "Fires whenever a return record is created or updated in SendCloud. The poll interval "
-                "is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+            "desc": "Fires whenever a return is created in SendCloud, or its status, delivery or refund changes. The "
+                "returns that are there at the first look are not reported; at most 10,000 returns can be watched. "
+                "The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_RETURN_UPDATED,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -713,6 +716,14 @@ printf("Created parcel: %d\n", result.id);
     @endcode
 
     @section sendclouddataproviderrelnotes Release Notes
+
+    @subsection sendclouddataproviderv1_7 SendCloudDataProvider v1.7
+    - the event for returns compares the complete list with the states that are known, as a return has no time of its
+      last change, and so has no option \c start_date; before, no return was reported
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the event for the status of parcels reads the times of the service with the day first, keeps the known states with
+      its position, so that a change during a restart is reported, and no longer hides an error of the service
+    - each reported event of this trigger saves the states of all known parcels (at most 10,000) with the position
 
     @subsection sendclouddataproviderv1_6 SendCloudDataProvider v1.6
     - the event actions declare the options of their events, and the values that are set on an action reach its event

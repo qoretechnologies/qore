@@ -760,24 +760,44 @@ auto sub test() {
             # No parse error means narrowing works in closures
         }
 
-        # Type error in closure should be caught at parse time
+        # Closure-bound locals can be reassigned before the closure runs (issue #10450),
+        # so an incompatible write without reassignment is caught at runtime while a valid
+        # reassignment before calling the closure succeeds.
         string code2 = "%new-style
 auto sub test() {
     code c;
     {
         hash<auto> h = {\"a\": \"b\"};
         c = auto sub() {
-            h.c = 1;  # should fail - int not compatible with string
+            h.c = 1;
             return h;
         };
     }
     return c();
 }
 ";
-        assertThrows("PARSE-TYPE-ERROR", sub() {
+        assertThrows("RUNTIME-TYPE-ERROR", sub() {
             Program p(PO_NEW_STYLE);
-            p.parse(code2, "closure_narrowing_error");
+            p.parse(code2, "closure_narrowing_runtime_error");
+            p.callFunction("test");
         });
+
+        string code3 = "%new-style
+auto sub test() {
+    hash<auto> h = {\"a\": \"b\"};
+    code c = auto sub() {
+        h.c = 1;
+        return h;
+    };
+    h = {\"a\": 2};
+    return c();
+}
+";
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse(code3, "closure_narrowing_reassigned_ok");
+            assertEq({"a": 2, "c": 1}, p.callFunction("test"));
+        }
     }
 
     # issue #5765: Test or-nothing type handling in nested hash member access

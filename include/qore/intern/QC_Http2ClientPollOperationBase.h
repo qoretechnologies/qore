@@ -952,6 +952,10 @@ private:
 
     //! True if the stream queue drain of the recorded pass is held at its first read; I/O thread only
     bool dbg_hold_drain_read = false;
+
+    //! Debug-only: returns the socket object for dbg_h2_client_submit_goaway_all()
+    DLLLOCAL QoreSocketObject* dbgGetSock() const { return sock_obj; }
+    friend int qore_dbg_h2_client_submit_goaway_all(int64_t error_code, ExceptionSink* xsink);
 #endif
 
     DLLLOCAL void startSslUpgrade(ExceptionSink* xsink);
@@ -1088,6 +1092,9 @@ DLLLOCAL bool qore_dbg_h2_client_wait_drain_read_held(int64_t timeout_ms);
     releasing it), or @ref nullptr if the wait timed out
 */
 DLLLOCAL const char* qore_dbg_h2_client_wait_drain_read_pass(int64_t timeout_ms);
+
+//! Debug-only: submits a GOAWAY frame on all active HTTP/2 client sessions and wakes the async I/O controller
+DLLLOCAL int qore_dbg_h2_client_submit_goaway_all(int64_t error_code, ExceptionSink* xsink);
 #endif
 
 #endif // _QORE_CLASS_HTTP2CLIENTPOLLOPERATIONBASE_H

@@ -304,8 +304,10 @@ on_error ds.rollback();
                     if ((ds + cs) < block_size)
                         break;
                     int ns = block_size - cs;
-                    # add on rows until we get to the block size
-                    map hbuf.$1 += (extract data.$1, 0, ns), keys hbuf;
+                    # add on rows until we get to the block size; "keys hbuf" as the operand would hold the buffer, and
+                    # each column would be copied
+                    *list<string> columns = keys hbuf;
+                    map hbuf.$1 += (extract data.$1, 0, ns), columns;
                     flushIntern();
                 }
             }
@@ -387,6 +389,10 @@ on_error ds.rollback();
             if (!hbuf)
                 setupInitialRow(l[0]);
 
+            # the columns of the buffer, which a flush keeps; "keys hbuf" as the operand would hold the buffer, and each
+            # row would copy each column
+            *list<string> columns = keys hbuf;
+
             # if we are working with bulk data where the row count would cause the buffer limit to be exceeded
             while (True) {
                 int ds = l.size();
@@ -397,7 +403,7 @@ on_error ds.rollback();
                 # remove and process rows to add
                 foreach hash row in (extract l, 0, ns) {
                     # add row data to block buffer
-                    map hbuf.$1 += row.$1, keys hbuf;
+                    map hbuf.$1 += row.$1, columns;
                 }
 
                 flushIntern();
@@ -405,7 +411,7 @@ on_error ds.rollback();
 
             foreach hash<auto> row in (l) {
                 # add row data to block buffer
-                map hbuf.$1 += row.$1, keys hbuf;
+                map hbuf.$1 += row.$1, columns;
             }
 
             # return nothing if nothing needs to be flushed
@@ -1054,9 +1060,12 @@ on_error ds.rollback();
                     if (!hbuf) {
                         setupInitialRow(gfirst);
                     }
+                    # the columns of the buffer, which a flush keeps; a loop over "keys hbuf" would hold the buffer, and
+                    # each row would copy each column
+                    *list<string> columns = keys hbuf;
                     for (int i = start; i < end; ++i) {
                         hash<auto> row = l[i];
-                        foreach string k in (keys hbuf) {
+                        foreach string k in (columns) {
                             push hbuf{k}, row{k};
                         }
                         if (hbuf.firstValue().size() >= block_size) {

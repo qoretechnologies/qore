@@ -203,6 +203,8 @@ class SalesforceQueryTextTest inherits QUnit::Test {
     }
 
     textTest() {
+        assertEq("select Id from Contact order by Name desc,Id desc",
+            getQuery(NOTHING, {"orderby": ("Name", "Id"), "orderby_desc": True}));
         hash<string, string> texts = {
             "word": "'word'",
             "": "''",

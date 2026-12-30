@@ -1,0 +1,210 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires HuggingFaceDataProvider
+%requires HuggingFaceRestClient
+%requires DataProvider
+%exec-class HuggingFaceWriteRetryTest
+
+class HubProbe inherits HuggingFaceDataProvider::HuggingFaceDataProvider {
+    constructor(RestClientIo::RestClientIo client) : HuggingFaceDataProvider(client) {
+    }
+
+    int send(string method) {
+        return doRestCommand(method, "start", method == "GET" ? NOTHING : {"name": "sample"}).status_code;
+    }
+}
+
+# Report a transport failure once before writing. The next attempt uses the real listener.
+class BeforeWrite inherits HuggingFaceRestClient::HuggingFaceRestClientIo {
+    public {
+        int calls;
+        *bool sent = False;
+    }
+
+    constructor(string url) : HuggingFaceRestClientIo({"url": url}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        if (!calls++) {
+            throw "SOCKET-SSL-ERROR", "test transport failure", {"request_sent": sent};
+        }
+        return RestClientIo::restDoRequest(method, path, body, hdr);
+    }
+}
+
+class HubListener {
+    public {
+        Queue seen();
+        string url;
+    }
+    private {
+        Socket listener();
+        Counter running(1);
+        int first;
+        string payload;
+        bool stopped;
+    }
+
+    constructor(int first, string payload = "{}") {
+        self.payload = payload;
+        self.first = first;
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        url = "http://127.0.0.1:" + listener.getSocketInfo().port;
+        background serve();
+    }
+
+    stop() {
+        stopped = True;
+        listener.close();
+        running.waitForZero();
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (!stopped) {
+            try {
+                *Socket peer = listener.accept(1s);
+                if (!peer || TestConnectionCount::rejectForeign(peer)) {
+                    continue;
+                }
+                on_exit peer.close();
+                hash<auto> h = peer.readHTTPHeader(10s);
+                if (int(h."content-length")) {
+                    peer.recvBinary(int(h."content-length"), 10s);
+                }
+                seen.push(h.method);
+                int status = first;
+                first = 200;
+                if (!status) {
+                    # The complete request arrived, but the client will get no response.
+                    continue;
+                }
+                string extra = (status == 307 || status == 308) ? "Location: " + url + "/target\r\n"
+                    : status == 429 ? "Retry-After: 1\r\n" : "";
+                peer.send("HTTP/1.1 " + status + " Test\r\n" + extra + "Connection: close\r\n"
+                    "Content-Length: " + payload.size() + "\r\nContent-Type: application/json\r\n\r\n" + payload);
+            } catch () {
+                if (stopped) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+class HuggingFaceWriteRetryTest inherits QUnit::Test {
+    constructor() : Test("HuggingFaceWriteRetry", "1.0", \ARGV) {
+        addTestCase("close after request", \closed());
+        addTestCase("TLS error before and after submission", \tls());
+        addTestCase("throttling", \throttle());
+        addTestCase("generic inference client", \generic());
+        addTestCase("remote application errors", \remoteErrors());
+        addTestCase("redirects", \redirects());
+        set_return_value(main());
+    }
+
+    closed() {
+        foreach string method in (("GET", "POST")) {
+            HubListener server(0);
+            on_exit server.stop();
+            HubProbe hub(new HuggingFaceRestClient::HuggingFaceRestClientIo({"url": server.url}));
+            if (method == "GET") {
+                assertEq(200, hub.send(method));
+                assertEq("GET", server.seen.get(3s));
+            } else {
+                *hash<ExceptionInfo> caught;
+                try {
+                    hub.send(method);
+                } catch (hash<ExceptionInfo> ex) {
+                    caught = ex;
+                }
+                assertTrue(exists caught);
+            }
+            assertEq(method, server.seen.get(3s));
+            assertEq(0, server.seen.size());
+        }
+    }
+
+    tls() {
+        HubListener server(200);
+        on_exit server.stop();
+        BeforeWrite client(server.url);
+        HubProbe hub(client);
+        assertEq(200, hub.send("POST"));
+        assertEq(2, client.calls);
+        assertEq("POST", server.seen.get(3s));
+        foreach string method in (("POST", "PATCH")) {
+            client.calls = 0;
+            client.sent = method == "POST" ? True : NOTHING;
+            assertThrows("SOCKET-SSL-ERROR", sub () { hub.send(method); });
+            assertEq(1, client.calls);
+            assertEq(0, server.seen.size());
+        }
+    }
+
+    throttle() {
+        HubListener server(429);
+        on_exit server.stop();
+        HubProbe hub(new HuggingFaceRestClient::HuggingFaceRestClientIo({"url": server.url}));
+        assertEq(200, hub.send("POST"));
+        assertEq("POST", server.seen.get(3s));
+        assertEq("POST", server.seen.get(3s));
+        assertEq(0, server.seen.size());
+    }
+
+    generic() {
+        HubListener server(307);
+        on_exit server.stop();
+        HubProbe hub(new RestClientIo::RestClientIo({"url": server.url, "data": "json", "error_passthru": True}));
+        assertThrows("REST-RESPONSE-ERROR", "307", sub () { hub.send("POST"); });
+        assertEq("POST", server.seen.get(3s));
+        assertEq(0, server.seen.size());
+    }
+
+    remoteErrors() {
+        foreach int code in ((307, 308, 400, 429, 503)) {
+            HubListener server(code, "{\"err\":\"SOCKET-CLOSED\",\"desc\":\"test application error\"}");
+            on_exit server.stop();
+            HubProbe hub(new RestClientIo::RestClientIo({"url": server.url, "data": "json"}));
+            *hash<ExceptionInfo> caught;
+            try {
+                hub.send("POST");
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertEq(code < 400 ? "REST-RESPONSE-ERROR" : "REST-REMOTE-ERROR", caught.err);
+            if (code < 400) {
+                assertEq({"status_code": code}, caught.arg);
+            } else {
+                assertNothing(caught.arg);
+                assertRegex("HTTP " + code, caught.desc);
+            }
+            assertEq("POST", server.seen.get(3s));
+            assertEq(0, server.seen.size());
+        }
+    }
+
+    redirects() {
+        foreach string method in (("GET", "POST", "PATCH", "PUT", "DELETE")) {
+            HubListener server(307);
+            on_exit server.stop();
+            HubProbe hub(new HuggingFaceRestClient::HuggingFaceRestClientIo({"url": server.url}));
+            if (method == "GET") {
+                assertEq(200, hub.send(method));
+                assertEq("GET", server.seen.get(3s));
+            } else {
+                DataProvider::DataProviderRetryUtil::runWithoutRetries(sub () {
+                    assertThrows("REST-RESPONSE-ERROR", "307", sub () { hub.send(method); });
+                });
+            }
+            assertEq(method, server.seen.get(3s));
+            assertEq(0, server.seen.size());
+        }
+    }
+}

@@ -109,7 +109,7 @@ class TestApiHandler inherits RestHandler {
             }));
         addClass(new TestRestClass("empty", log, auto sub () { return {}; }));
         # each echoes the (decoded) value of its path parameter
-        foreach string name in ("tags", "points", "epoints", "labels") {
+        foreach string name in ("tags", "points", "epoints", "labels", "matrix", "dots", "coords") {
             addClass(new TestRestClass(name, log, auto sub () { return {}; },
                 AbstractRestClass sub (string value) {
                     return new TestRestClass(value, log, auto sub () { return {"name": value}; });
@@ -153,7 +153,10 @@ class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
 
         const Point = {
             "type": "object",
-            "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+            "properties": {
+                "x": {"type": "integer"}, "y": {"type": "integer"}, "day": {"type": "string", "format": "date"},
+                "l": {"type": "array", "items": {"type": "integer"}}, "n": {"type": "integer", "nullable": True},
+            },
         };
 
         const NameResponse = {
@@ -295,6 +298,33 @@ class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
                     "get": {
                         "parameters": (
                             {"name": "pt", "in": "path", "required": True, "explode": True, "schema": Point},
+                        ),
+                        "responses": NameResponse,
+                    },
+                },
+                "/coords/{pt}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "pt", "in": "path", "required": True, "style": "matrix",
+                                "explode": True, "schema": Point},
+                        ),
+                        "responses": NameResponse,
+                    },
+                },
+                "/dots/{ids}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "ids", "in": "path", "required": True, "style": "label",
+                                "explode": True, "schema": {"type": "array", "items": {"type": "string"}}},
+                        ),
+                        "responses": NameResponse,
+                    },
+                },
+                "/matrix/{ids}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "ids", "in": "path", "required": True, "style": "matrix",
+                                "explode": True, "schema": {"type": "array", "items": {"type": "string"}}},
                         ),
                         "responses": NameResponse,
                     },
@@ -531,17 +561,31 @@ class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
         prov.getChildProviderPath("tags/*/GET").doRequest({"path": {"ids": ("x",)}});
         assertEq("/tags/x", log.last().raw_path);
 
-        # an object value is not supported, with or without explode, and nothing is sent
-        int count = log.size();
-        foreach string path in ("points/*/GET", "epoints/*/GET") {
-            assertThrows("INVALID-REQUEST", "path parameter \"pt\" has an object value",
-                \prov.getChildProviderPath(path).doRequest(), {"path": {"pt": {"x": 1, "y": 2}}}, path);
-        }
-        assertEq(count, log.size());
+        hash<auto> point = {"path": {"pt": {"x": 1, "y": 2}}};
+        prov.getChildProviderPath("points/*/GET").doRequest(point);
+        assertEq("/points/x,1,y,2", log.last().raw_path);
+        prov.getChildProviderPath("epoints/*/GET").doRequest(point);
+        assertEq("/epoints/x=1,y=2", log.last().raw_path);
+        prov.getChildProviderPath("coords/*/GET").doRequest(point);
+        assertEq("/coords/;x=1;y=2", log.last().raw_path);
+        prov.getChildProviderPath("labels/*/GET").doRequest({"path": {"id": "a/b"}});
+        assertEq("/labels/.a%2Fb", log.last().raw_path);
+        prov.getChildProviderPath("matrix/*/GET").doRequest({"path": {"ids": ("a;b", "c")}});
+        assertEq("/matrix/;ids=a%3Bb;ids=c", log.last().raw_path);
+        prov.getChildProviderPath("dots/*/GET").doRequest({"path": {"ids": ("a.b", "c")}});
+        assertEq("/dots/.a%2Eb.c", log.last().raw_path);
 
-        # the label style is not supported in the path field, and nothing is sent
-        assertThrows("INVALID-REQUEST", "path parameter \"id\" has style \"label\"",
-            \prov.getChildProviderPath("labels/*/GET").doRequest(), {"path": {"id": "a"}});
+        prov.getChildProviderPath("points/*/GET").doRequest({"path": {"pt": {"day": date("2026-03-04")}}});
+        assertEq("/points/day,2026-03-04", log.last().raw_path);
+        int count = log.size();
+        foreach hash<auto> bad in ({"l": (1, 2)}, {"n": NULL}) {
+            assertThrows("INVALID-REQUEST", "property", \prov.getChildProviderPath("points/*/GET").doRequest(),
+                {"path": {"pt": bad}});
+        }
+        assertThrows("INVALID-REQUEST", "empty path segment", \prov.getChildProviderPath("points/*/GET").doRequest(),
+            {"path": {"pt": {}}});
+        assertThrows("INVALID-REQUEST", "empty path segment", \prov.getChildProviderPath("tags/*/GET").doRequest(),
+            {"path": {"ids": ()}});
         assertEq(count, log.size());
         # the path_vars request option gives its serialized value
         resp = prov.getChildProviderPath("labels/*/GET").doRequest(NOTHING, {"path_vars": {"id": ".a"}});

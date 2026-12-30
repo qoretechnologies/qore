@@ -234,15 +234,15 @@ public class MLDiscardTest inherits QUnit::Test {
             for (int i = 11; i <= 13; ++i) {
                 proc.submitAndCollect(row(i));
             }
-            proc.flushAndCollect();
+            assertNothing(proc.flushAndCollect());
+            assertNothing(proc.flushRecords());
         }
         reused.discardPending();
         for (int i = 14; i <= 18; ++i) {
             auto expected = clean.submitAndCollect(row(i));
             assertEq(expected, reused.submitAndCollect(row(i)));
-            if (i == 18) {
-                assertEq(2, expected[0].forecast.size());
-            }
+            # With a period of four, the eighth real observation starts forecasting.
+            assertEq(i == 18 ? 2 : 0, expected[0].forecast.size());
         }
     }
 }

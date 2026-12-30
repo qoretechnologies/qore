@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DbTableBulkRecordInterface class definition
 
-/** DbTableBulkRecordInterface.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* DbTableBulkRecordInterface.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -46,6 +46,14 @@ public class DbTableBulkRecordInterface inherits AbstractDataProviderBulkRecordI
         *hash<auto> recursive;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! creates the iterator
     /** @param block_size the number of records in a read block; must be a positive number
         @param table the table to iteratate
@@ -55,6 +63,7 @@ public class DbTableBulkRecordInterface inherits AbstractDataProviderBulkRecordI
     constructor(int block_size, AbstractTable table, *hash<auto> where_cond, *hash<auto> search_options)
             : AbstractDataProviderBulkRecordInterface(block_size, search_options.requires_result,
                 search_options.max_records, search_options.limit) {
+        holder_id = get_object_unique_hash(self);
         # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
         SqlUtil::sqlutil_check_sql_object_class(self);
         self.table = table;
@@ -78,6 +87,15 @@ public class DbTableBulkRecordInterface inherits AbstractDataProviderBulkRecordI
         }
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the statement and the transaction of the search with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     #! Ends the transaction automatically if applicable
     /** Ends the transaction if this search began it, it is still open, and keepTransactionLock() was not called; see
         @ref dbdataprovider_search_transactions
@@ -85,6 +103,9 @@ public class DbTableBulkRecordInterface inherits AbstractDataProviderBulkRecordI
         @throw SEARCH-CHANGES-LOST changes that data providers made in the transaction were not stored
     */
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         tx.end();
     }
 

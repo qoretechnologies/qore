@@ -688,11 +688,11 @@
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.short_desc": {
           "source": "Configuration for dedicated read capacity",
-          "message": "Konfigurace pro věnovanou čtení kapacitu"
+          "message": "Konfigurace pro vyhrazenou kapacitu pro čtení"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
           "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
-          "message": "Konfigurace pro věnovanou čtení kapacitu. Více informací najdete v [tomto průvodci](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) o tom, jak nakonfigurovat věnovanou čtení kapacitu."
+          "message": "Konfigurace pro vyhrazenou kapacitu pro čtení. Více informací najdete v [tomto průvodci](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) o tom, jak nakonfigurovat vyhrazenou kapacitu pro čtení."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6UmVhZENhcGFjaXR5RGVkaWNhdGVkQ29uZmlnIzNlNzVkODkxZjE5NTA5NTFkNTdmYTFkNTIwZWFlOGEyOWEzZGM0ZjhlNDQ1NWExMWY5NTllNDJjYzQzMGE4MWQ.field.bWFudWFs.display_name": {
           "source": "Manual",
@@ -1088,11 +1088,11 @@
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.short_desc": {
           "source": "Configuration for dedicated read capacity",
-          "message": "Konfigurace pro věnovanou čtení kapacitu"
+          "message": "Konfigurace pro vyhrazenou kapacitu pro čtení"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
           "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
-          "message": "Konfigurace pro věnovanou čtení kapacitu. Více informací najdete v [tomto průvodci](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) o tom, jak nakonfigurovat věnovanou čtení kapacitu."
+          "message": "Konfigurace pro vyhrazenou kapacitu pro čtení. Více informací najdete v [tomto průvodci](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) o tom, jak nakonfigurovat vyhrazenou kapacitu pro čtení."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTpSZWFkQ2FwYWNpdHlEZWRpY2F0ZWRDb25maWcjM2U3NWQ4OTFmMTk1MDk1MWQ1N2ZhMWQ1MjBlYWU4YTI5YTNkYzRmOGU0NDU1YTExZjk1OWU0MmNjNDMwYTgxZA.field.bWFudWFs.display_name": {
           "source": "Manual",
@@ -1820,11 +1820,11 @@
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.short_desc": {
           "source": "Configuration for dedicated read capacity",
-          "message": "Konfigurace pro věnovanou čtení kapacitu"
+          "message": "Konfigurace pro vyhrazenou kapacitu pro čtení"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
           "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
-          "message": "Konfigurace pro věnovanou čtení kapacitu. Více informací najdete v [tomto průvodci](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) o tom, jak nakonfigurovat věnovanou čtení kapacitu."
+          "message": "Konfigurace pro vyhrazenou kapacitu pro čtení. Více informací najdete v [tomto průvodci](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) o tom, jak nakonfigurovat vyhrazenou kapacitu pro čtení."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p5YjIwdFltRmphM1Z3OlJlYWRDYXBhY2l0eURlZGljYXRlZENvbmZpZyMzZTc1ZDg5MWYxOTUwOTUxZDU3ZmExZDUyMGVhZThhMjlhM2RjNGY4ZTQ0NTVhMTFmOTU5ZTQyY2M0MzBhODFk.field.bWFudWFs.display_name": {
           "source": "Manual",

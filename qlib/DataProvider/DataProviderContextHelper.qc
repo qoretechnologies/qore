@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DataProviderContextHelper class definition
 
-/** DataProviderContextHelper.qc Copyright 2019 - 2024 Qore Technologies, s.r.o.
+/* DataProviderContextHelper.qc Copyright 2019 - 2024 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

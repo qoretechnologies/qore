@@ -1,0 +1,71 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires OpenApi3
+%requires json
+
+%exec-class OpenApi3NullProperty
+
+class OpenApi3NullProperty inherits QUnit::Test {
+    constructor() : Test("Absent and null properties", "1.0", \ARGV) {
+        addTestCase("null in requests and responses", \messageTest());
+        addTestCase("not checks the received or sent properties", \notTest());
+        set_return_value(main());
+    }
+
+    private static OpenApi3Schema load(hash<auto> schema) {
+        hash<auto> content = {"application/json": {"schema": schema}};
+        return OpenApi3Loader::fromString(make_json({
+            "openapi": "3.1.0",
+            "info": {"title": "test", "version": "1"},
+            "paths": {"/a": {"post": {"requestBody": {"content": content},
+                "responses": {"200": {"description": "ok", "content": content}}}}},
+            "components": {"schemas": {"v": schema}},
+        }), True);
+    }
+
+    private static hash<auto> schema() {
+        return {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "integer"}}};
+    }
+
+    messageTest() {
+        string json = "{\"a\":null,\"b\":1}";
+        hash<auto> hdr = {"content-type": "application/json"};
+        auto doc = load(schema());
+        assertEq({"b": 1}, doc.parseRequest("POST", "/a", json, \hdr).body);
+        assertEq({"b": 1}, doc.parseResponse("POST", "/a", 200, json, hdr).body);
+        auto required = load(schema() + {"required": ("a",)});
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () { required.parseRequest("POST", "/a", json, \hdr); });
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () { required.parseResponse("POST", "/a", 200, json, hdr); });
+        foreach bool request in (True, False) {
+            foreach bool send in (False, True) {
+                hash<auto> value = {"a": NOTHING, "b": 1};
+                doc.components.schemas.v.check(send, request, "/a", "POST", "v", \value);
+                assertEq({"b": 1}, value);
+                value = {"a": NOTHING};
+                doc.components.schemas.v.check(send, request, "/a", "POST", "v", \value);
+                assertTrue(value.hasKey("a"));
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    required.components.schemas.v.check(send, request, "/a", "POST", "v", \value);
+                });
+            }
+        }
+    }
+
+    notTest() {
+        auto doc = load(schema() + {"not": {"required": ("a",)}});
+        foreach bool request in (True, False) {
+            hash<auto> value = {"a": NOTHING, "b": 1};
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                doc.components.schemas.v.check(False, request, "/a", "POST", "v", \value);
+            });
+            value = {"a": NOTHING, "b": 1};
+            doc.components.schemas.v.check(True, request, "/a", "POST", "v", \value);
+            assertEq({"b": 1}, value);
+        }
+    }
+}

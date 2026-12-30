@@ -131,6 +131,91 @@ class LateAlpnManager inherits AltSvcTestManager {
     }
 }
 
+#! A manager with an HTTP/2 connection in its pool that is still connecting, which the next request joins
+/** A failed request is not sent again as a counted retry, and only the request itself handles the refusal of HTTP/2, as
+    the result of the connection is not processed (see LateAlpnManager).
+*/
+class PooledAlpnManager inherits LateAlpnManager {
+    private {
+        *HttpClientIo::HttpClientConnection joined;
+    }
+
+    constructor() : LateAlpnManager(0) {
+    }
+
+    #! Puts a connecting HTTP/2 connection in the pool
+    poolConnecting(string url) {
+        hash<UrlInfo> info = parse_url(url);
+        string key = getPoolKey(info);
+        joined = createConnection(info, key, "h2");
+        joined.setControllerRef(getController());
+        joined.setManagerContext(self, key);
+        submitConnectionToController(key, joined);
+        AutoWriteLock al(pool_lock);
+        pool{key} = (joined,);
+    }
+
+    #! Returns True if the connection made by poolConnecting() is in the pool
+    bool isPooled() {
+        AutoReadLock al(pool_lock);
+        foreach auto conns in (pool.iterator()) {
+            foreach HttpClientIo::HttpClientConnection conn in (conns) {
+                if (conn.getConnectionId() == joined.getConnectionId()) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+}
+
+#! Lets the server go on with the TLS handshake when a request waits for its connection
+/** The connection logs its wait after the request has taken it from the pool, so the refusal always comes to a request
+    that has joined a pooled connection.
+*/
+class JoinedAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! the server's gate
+        Counter gate(1);
+        #! the number of messages that matched the pattern
+        int matched = 0;
+    }
+
+    private {
+        *string pattern;
+        Mutex m();
+        bool waits = False;
+    }
+
+    #! @param pattern the messages at which the appender throws, if any
+    constructor(*string pattern) : LoggerAppenderWithLayout("joined-appender", new LoggerLayoutPattern("%m")) {
+        self.pattern = pattern;
+        open();
+    }
+
+    #! Lets the server go on
+    release() {
+        AutoLock al(m);
+        if (!waits) {
+            waits = True;
+            gate.dec();
+        }
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        if (params =~ /waitForReady\(\) timeout=/) {
+            release();
+        }
+        if (pattern && params.regex(pattern)) {
+            ++matched;
+            throw "TEST-LOGGER-ERROR", "the test logger refuses the message";
+        }
+    }
+}
+
 #! A raw TLS server with configurable ALPN behavior that speaks only HTTP/1.1
 /** With @c alpn set to @ref NOTHING the accepted socket never gets any ALPN
     protocol list, so OpenSSL's selection callback answers
@@ -145,6 +230,9 @@ class AlpnTestServer {
     public {
         #! Timeout for reading a request header from an accepted connection
         const RequestTimeout = 10s;
+
+        #! If set, the TLS handshakes wait until it is zero
+        *Counter gate;
     }
 
     private {
@@ -281,6 +369,9 @@ class AlpnTestServer {
             if (alpn) {
                 client.setAlpnProtocols(alpn);
             }
+            if (gate) {
+                gate.waitForZero();
+            }
             client.upgradeServerToSSL();
 
             # An HTTP/2 client closes the connection here (null ALPN), so this
@@ -327,6 +418,10 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
         addTestCase("streaming fallback before the ALPN callback", \lateAlpnStreaming());
         addTestCase("synchronous fallback before the ALPN callback", \lateAlpnRequest());
         addTestCase("submit-async fallback before the ALPN callback", \lateAlpnSubmitAsync());
+        foreach string api in ("stream", "request", "submit_async") {
+            addTestCase(api + ": a refusal on a pooled connection that is still connecting", \pooledRefusalTest(),
+                (api,));
+        }
         addTestCase("alpn refusal is cached", \alpnRefusalIsCachedTest());
         addTestCase("explicit h2 is not downgraded", \explicitHttp2IsNotDowngradedTest());
         addTestCase("explicit h1 skips the h2 probe", \explicitHttp1SkipsProbeTest());
@@ -591,6 +686,54 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
             assertEq("h1", mgr.cached(url), "refusal published before retry");
         }
         assertEq(2, server.getConnectionCount(), "one h2 refusal and one h1 connection");
+    }
+
+    #! A request that joined a connecting HTTP/2 connection falls back to HTTP/1.1 without using a retry
+    /** The change of the protocol and the removal of the refused connection from the pool do not depend on the logger:
+        they are made also if it throws at one of the two messages about them.
+    */
+    private pooledRefusalTest(string api) {
+        foreach *string pattern in ((NOTHING, "refused HTTP/2 via ALPN, falling back to HTTP/1.1$",
+                "without using a retry$")) {
+            string label = api + ": " + (pattern ? "the logger throws at " + pattern : "the logger does not throw");
+            JoinedAppender appender(pattern);
+            AlpnTestServer server(CertPem, KeyPem, "http/1.1");
+            on_exit server.stop();
+            server.gate = appender.gate;
+            on_exit appender.release();
+            string url = server.getUrl();
+            PooledAlpnManager mgr();
+            on_exit mgr.closeAll();
+            Logger logger("joined", LoggerLevel::getLevelAll());
+            logger.addAppender(appender);
+            mgr.setLogger(logger);
+            mgr.seed(url, "h2", 0s);
+            mgr.poolConnecting(url);
+            assertTrue(mgr.isPooled(), label + ": premise: the connection is in the pool");
+
+            *string err;
+            try {
+                switch (api) {
+                    case "stream":
+                        assertEq("h1", mgr.acquireAndStartStreaming(url, "GET", "/").getConnection().getProtocol());
+                        break;
+                    case "request":
+                        assertEq(200, mgr.request(url, "GET", "/").status_code);
+                        break;
+                    case "submit_async":
+                        assertEq(200, mgr.submitRequestAsync(url, "GET", "/").future.get().status_code);
+                        break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            mgr.setLogger();
+            assertEq(pattern ? "TEST-LOGGER-ERROR" : NOTHING, err, label);
+            assertEq(pattern ? 1 : 0, appender.matched, label + ": the message came once");
+            assertEq("h1", mgr.cached(url), label + ": HTTP/1.1 is remembered");
+            assertFalse(mgr.isPooled(), label + ": the refused connection left the pool");
+            assertEq(pattern ? 1 : 2, server.getConnectionCount(), label + ": connections");
+        }
     }
 
     #! A server that ignores ALPN must still be reachable over HTTP/1.1

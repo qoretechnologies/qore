@@ -1,0 +1,168 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The cost of building blocks from records: each record is appended to the columns in place, so that the work for a
+# record does not depend on the number of the records before it
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+%requires QUnit
+
+%exec-class RecordBlockCostTest
+
+#! A provider that keeps the records that it is given
+class CostWriteProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        list<hash<auto>> written = ();
+    }
+
+    private {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "CostWriteProvider",
+            "supports_create": True,
+            "supports_bulk_create": True,
+        };
+    }
+
+    string getName() {
+        return "cost-write";
+    }
+
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        push written, recs;
+        return recs;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+}
+
+class RecordBlockCostTest inherits QUnit::Test {
+    private {
+        #! the number of records of a small run
+        const Records = 1000;
+
+        #! the number of fields of each record
+        const Fields = 6;
+    }
+
+    constructor() : Test("RecordBlockCostTest", "1.0", \ARGV) {
+        addTestCase("a block from a list of records", \alignedTest());
+        addTestCase("the buffer of a bulk operation", \bufferTest());
+        set_return_value(main());
+    }
+
+    alignedTest() {
+        # all records have the same fields
+        list<hash<auto>> records = getRecords(20);
+        hash<auto> block = AbstractDataProcessor::alignedRecordsToHashList(records);
+        assertEq(keys records[0], keys block);
+        assertEq(records, map $1, block.contextIterator());
+        checkCost("the same fields", sub (int n) {
+            AbstractDataProcessor::alignedRecordsToHashList(getRecords(n));
+        });
+
+        # a field comes with a late record, and other records do not have it
+        records = getRecords(20);
+        records[15].late = 7;
+        remove records[17].f2;
+        block = AbstractDataProcessor::alignedRecordsToHashList(records);
+        assertEq(keys records[0] + "late", keys block);
+        assertEq(20, block.late.size());
+        assertEq((NOTHING, 7, NOTHING), block.late[14..16]);
+        assertEq((1602, NOTHING, 1802), block.f2[16..18]);
+        checkCost("a late field", sub (int n) {
+            list<hash<auto>> l = getRecords(n);
+            l[n / 2].late = 7;
+            AbstractDataProcessor::alignedRecordsToHashList(l);
+        });
+    }
+
+    bufferTest() {
+        # one record at a time, also with a record without fields and with a field that only some records have
+        CostWriteProvider prov();
+        AbstractDataProviderBulkOperation op = prov.getBulkInserter(1000000);
+        list<hash<auto>> records = getRecords(6);
+        remove records[3].f1;
+        map op.queueData($1), records;
+        op.queueData({});
+        op.flush();
+        assertEq(7, op.getRecordCount());
+        assertEq(1, prov.written.size());
+        assertEq((0, 1, 2, 3, 4, 5, NOTHING), prov.written[0].id);
+        assertEq((1, 101, 201, NOTHING, 401, 501, NOTHING), prov.written[0].f1);
+
+        checkCost("records queued one at a time", sub (int n) {
+            CostWriteProvider p();
+            AbstractDataProviderBulkOperation o = p.getBulkInserter(1000000);
+            map o.queueData($1), getRecords(n);
+            o.flush();
+        });
+        checkCost("records without fields queued one at a time", sub (int n) {
+            CostWriteProvider p();
+            AbstractDataProviderBulkOperation o = p.getBulkInserter(1000000);
+            o.queueData(getRecords(1)[0]);
+            for (int i = 1; i < n; ++i) {
+                o.queueData({});
+            }
+            o.flush();
+        });
+    }
+
+    #! Checks that the work for a record does not depend on the number of records before it
+    /** With library debugging the copies of hashes and lists are counted: a push to a column that something else holds
+        as well copies the column, which is at least one copy for each field of each record.  Without it the time for
+        16 times as many records is compared, with a wide margin: about 16 times is right, and with a copy of the column
+        for each record it is more than 100 times for these numbers of records.
+
+        @param label the name of the operation
+        @param run runs the operation with the given number of records
+    */
+    private checkCost(string label, code<nothing(int)> run) {
+        # the first run loads and prepares what is needed once
+        run(10);
+%ifdef QoreDebug
+        if (HAVE_LIBRARY_DEBUGGING) {
+            int copies = dbg_get_container_copy_count();
+            run(Records);
+            copies = dbg_get_container_copy_count() - copies;
+            if (m_options.verbose > 2) {
+                printf("%s: %d copies for %d records\n", label, copies, Records);
+            }
+            assertGt(copies, Records * Fields, sprintf("%s: %d copies for %d records", label, copies, Records));
+            return;
+        }
+%endif
+        int small = getTime(run, Records);
+        int large = getTime(run, Records * 16);
+        assertGt(large, small * 50, sprintf("%s: %d us for %d records, %d us for %d", label, small, Records, large,
+            Records * 16));
+    }
+
+    #! Returns the shortest time of three runs in microseconds
+    private static int getTime(code<nothing(int)> run, int records) {
+        int rv;
+        for (int i = 0; i < 3; ++i) {
+            date start = now_us();
+            run(records);
+            int us = (now_us() - start).durationMicroseconds();
+            if (!i || us < rv) {
+                rv = us;
+            }
+        }
+        return max(rv, 1);
+    }
+
+    #! Returns records with the same fields
+    private static list<hash<auto>> getRecords(int count) {
+        list<hash<auto>> rv = ();
+        for (int i = 0; i < count; ++i) {
+            push rv, {"id": i} + (map {"f" + $1: i * 100 + $1}, xrange(1, Fields));
+        }
+        return rv;
+    }
+}

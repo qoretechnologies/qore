@@ -32,7 +32,7 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.11";
+    version = "3.12";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -89,6 +89,10 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_12 AsyncSocketIo 3.12
+    - the end of the process defers a pending cancellation of the main thread itself, so the delivery threads no longer
+      do it (<a href="https://github.com/qoretechnologies/qore/issues/10197">issue 10197</a>)
 
     @subsection asyncsocketio_3_11 AsyncSocketIo 3.11
     - added @ref AsyncSocketIo::AsyncSocketIoController::flushHostCallbacks()

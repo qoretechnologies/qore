@@ -1,0 +1,330 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - mTLS client certificate objects on HttpClientDataProvider created from HTTPClient
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientDataProvider
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class HttpClientDataProviderBoundClientCertTest
+
+class MtlsDocHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter requests();
+        string redirect_b_target;
+        string redirect_c_target;
+        string payload;
+    }
+
+    constructor(string payload) {
+        self.payload = payload;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/redirect-b") {
+            return makeResponse(302, "", {"Location": redirect_b_target});
+        }
+        if (cx.raw_path == "/redirect-c") {
+            return makeResponse(302, "", {"Location": redirect_c_target});
+        }
+        requests.inc();
+        return makeResponse(200, payload);
+    }
+}
+
+const TenantCode = "%modern
+%requires HttpClientDataProvider
+
+class RedirectedConfigClient inherits HTTPClient {
+    private { string other_url; }
+    constructor(hash<auto> opts, string other_url, SSLCertificate cert, SSLPrivateKey pk)
+            : HTTPClient(opts, cert, pk) {
+        self.other_url = other_url;
+    }
+    hash<auto> getHttpConfig() {
+        return HTTPClient::getHttpConfig() + {'url': other_url};
+    }
+}
+
+auto sub doGet(object hc, string path) {
+    HttpClientDataProvider dp(cast<HTTPClient>(hc));
+    return dp.getChildProvider('get').doRequest({'path': path}).'response-body';
+}
+
+hash<auto> sub getOpts(object hc) {
+    return HttpClientDataProviderBase::getOptionsFromClient(cast<HTTPClient>(hc));
+}
+
+auto sub getCredsDirect(object hc) {
+    return HTTPClient::getOriginTlsCredentials(cast<HTTPClient>(hc));
+}
+
+auto sub copyWithTlsOptsRequest(object hc, SSLTrustStore ts, string url, string path) {
+    HttpClientDataProvider dp(cast<HTTPClient>(hc));
+    HttpClientConnectionManager copy = dp.getConnectionManager().copyWithTlsOptions({'ssl_trust_store': ts});
+    return copy.request(url, 'GET', path);
+}
+
+auto sub copyForOtherOriginRequest(object hc, string other_url, string path) {
+    HttpClientDataProvider dp(cast<HTTPClient>(hc));
+    HttpClientConnectionManager copy = dp.getConnectionManager().copyForOtherOrigin({});
+    return copy.request(other_url, 'GET', path);
+}
+
+auto sub spoofedUrlRequest(hash<auto> opts, string other_url, SSLCertificate cert, SSLPrivateKey pk) {
+    RedirectedConfigClient hc(opts, other_url, cert, pk);
+    HttpClientDataProvider dp(hc);
+    return dp.getChildProvider('get').doRequest({'path': '/file.txt'}).'response-body';
+}
+";
+
+class HttpClientDataProviderBoundClientCertTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("dp-bound-client-cert-");
+        ServiceTlsPki pki;
+        HttpServer server_a;
+        HttpServer server_b;
+        HttpServer server_c;
+        MtlsDocHandler handler_a("dp-doc-a");
+        MtlsDocHandler handler_b("dp-doc-b");
+        MtlsDocHandler handler_c("dp-doc-c");
+        string url_a;
+        string url_b;
+        string url_c;
+        SSLCertificate client_cert;
+        SSLPrivateKey client_pk;
+        SSLTrustStore trust_store;
+    }
+
+    constructor() : QUnit::Test("HttpClientDataProvider: client certificate objects from HTTPClient", "1.0", \ARGV) {
+        addTestCase("object credentials load document over mTLS", \objectCredentialsTest());
+        addTestCase("mixed object and data credentials across redirects", \mixedCredentialsTest());
+        addTestCase("additional origins allowed and unconfigured origins refused", \additionalOriginsRedirectTest());
+        addTestCase("no primary url with additional origin", \noPrimaryUrlWithAdditionalOriginTest());
+        addTestCase("replaced certificate via setCertificate() drops opaque cert", \replacedCertTest());
+        addTestCase("credentials without any configured origin are refused", \noOriginRefusedTest());
+        addTestCase("public getHttpConnectionManager() ignores origin_tls_credentials option",
+            \publicManagerIgnoresOriginCredsTest());
+        addTestCase("lent client in sandbox, manager copies, and spoofed getHttpConfig()",
+            \lentSandboxAndCopiesTest());
+        set_return_value(main());
+    }
+
+    private int addMtlsListener(HttpServer server) {
+        return server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+            "get_remote_certs": True,
+            "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+        }).port;
+    }
+
+    private hash<auto> baseOpts(string url) {
+        return {
+            "url": url,
+            "ssl_verify_cert": True,
+            "ssl_trust_store": trust_store,
+        };
+    }
+
+    private auto dpGet(HTTPClient hc, string path) {
+        HttpClientDataProvider dp(hc);
+        return dp.getChildProvider("get").doRequest({"path": path})."response-body";
+    }
+
+    globalSetUp() {
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            testSkip(reason);
+        }
+        pki = new ServiceTlsPki(tmp.path);
+        client_cert = new SSLCertificate(pki.localhost_cert);
+        client_pk = new SSLPrivateKey(pki.localhost_key);
+        trust_store = new SSLTrustStore(new SSLCertificate(pki.ca_pem));
+
+        server_a = new HttpServer();
+        server_a.setDefaultHandler("doc-a", handler_a);
+        url_a = sprintf("https://127.0.0.1:%d", addMtlsListener(server_a));
+
+        server_b = new HttpServer();
+        server_b.setDefaultHandler("doc-b", handler_b);
+        url_b = sprintf("https://127.0.0.1:%d", addMtlsListener(server_b));
+
+        server_c = new HttpServer();
+        server_c.setDefaultHandler("doc-c", handler_c);
+        url_c = sprintf("https://127.0.0.1:%d", addMtlsListener(server_c));
+
+        handler_a.redirect_b_target = url_b + "/file.txt";
+        handler_a.redirect_c_target = url_c + "/file.txt";
+    }
+
+    globalTearDown() {
+        delete server_a;
+        delete server_b;
+        delete server_c;
+    }
+
+    objectCredentialsTest() {
+        # baseline: without a client certificate, mTLS server refuses the handshake
+        HTTPClient no_cert(baseOpts(url_a));
+        assertThrows("HTTPCLIENT-CONNECT-ERROR", "certificate required", sub () {
+            dpGet(no_cert, "/file.txt");
+        });
+
+        HTTPClient hc(baseOpts(url_a), client_cert, client_pk);
+        # getOptionsFromClient() must continue to omit opaque object credentials
+        hash<auto> opts = HttpClientDataProviderBase::getOptionsFromClient(hc);
+        assertFalse(exists opts.ssl_cert_data, "getOptionsFromClient() omits opaque ssl_cert_data");
+        assertFalse(exists opts.ssl_key_data, "getOptionsFromClient() omits opaque ssl_key_data");
+        assertFalse(exists opts.origin_tls_credentials, "getOptionsFromClient() has no origin_tls_credentials");
+
+        int before = handler_a.requests.getCount();
+        assertEq("dp-doc-a", dpGet(hc, "/file.txt"));
+        assertEq(before + 1, handler_a.requests.getCount());
+    }
+
+    mixedCredentialsTest() {
+        # certificate as object + key as data (same origin, allowed redirect B, refused redirect C)
+        HTTPClient cert_obj_only(baseOpts(url_a) + {"ssl_key_data": pki.localhost_key}, client_cert, NOTHING, (url_b,));
+        hash<auto> opts1 = HttpClientDataProviderBase::getOptionsFromClient(cert_obj_only);
+        assertFalse(exists opts1.ssl_cert_data, "opaque cert omitted from getOptionsFromClient()");
+        assertTrue(exists opts1.ssl_key_data, "data key present in getOptionsFromClient()");
+        HttpClientDataProvider dp1(cert_obj_only);
+        AbstractDataProvider get1 = dp1.getChildProvider("get");
+        assertEq("dp-doc-a", get1.doRequest({"path": "/file.txt"})."response-body");
+        int b_before = handler_b.requests.getCount();
+        assertEq("dp-doc-b", get1.doRequest({"path": "/redirect-b"})."response-body");
+        assertEq(b_before + 1, handler_b.requests.getCount(), "object cert + data key reached additional origin B");
+        int c_before = handler_c.requests.getCount();
+        assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+            get1.doRequest({"path": "/redirect-c"});
+        });
+        assertEq(c_before, handler_c.requests.getCount(), "object cert + data key refused unconfigured origin C");
+
+        # key as object + certificate as data (same origin, allowed redirect B, refused redirect C)
+        HTTPClient key_obj_only(baseOpts(url_a) + {"ssl_cert_data": pki.localhost_cert}, NOTHING, client_pk, (url_b,));
+        hash<auto> opts2 = HttpClientDataProviderBase::getOptionsFromClient(key_obj_only);
+        assertTrue(exists opts2.ssl_cert_data, "data cert present in getOptionsFromClient()");
+        assertFalse(exists opts2.ssl_key_data, "opaque key omitted from getOptionsFromClient()");
+        HttpClientDataProvider dp2(key_obj_only);
+        AbstractDataProvider get2 = dp2.getChildProvider("get");
+        assertEq("dp-doc-a", get2.doRequest({"path": "/file.txt"})."response-body");
+        b_before = handler_b.requests.getCount();
+        assertEq("dp-doc-b", get2.doRequest({"path": "/redirect-b"})."response-body");
+        assertEq(b_before + 1, handler_b.requests.getCount(), "data cert + object key reached additional origin B");
+        c_before = handler_c.requests.getCount();
+        assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+            get2.doRequest({"path": "/redirect-c"});
+        });
+        assertEq(c_before, handler_c.requests.getCount(), "data cert + object key refused unconfigured origin C");
+    }
+
+    additionalOriginsRedirectTest() {
+        HTTPClient hc(baseOpts(url_a), client_cert, client_pk, (url_b,));
+        HttpClientDataProvider dp(hc);
+        AbstractDataProvider get_dp = dp.getChildProvider("get");
+
+        int b_before = handler_b.requests.getCount();
+        assertEq("dp-doc-b", get_dp.doRequest({"path": "/redirect-b"})."response-body");
+        assertEq(b_before + 1, handler_b.requests.getCount());
+
+        int c_before = handler_c.requests.getCount();
+        assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+            get_dp.doRequest({"path": "/redirect-c"});
+        });
+        assertEq(c_before, handler_c.requests.getCount(), "unconfigured origin received no request");
+    }
+
+    noPrimaryUrlWithAdditionalOriginTest() {
+        HTTPClient hc({"ssl_verify_cert": True, "ssl_trust_store": trust_store}, client_cert, client_pk, (url_a,));
+        hc.setURL(url_a);
+        assertEq("dp-doc-a", dpGet(hc, "/file.txt"));
+    }
+
+    replacedCertTest() {
+        HTTPClient hc(baseOpts(url_a), client_cert, client_pk);
+        hc.setCertificate(new SSLCertificate(pki.other_cert));
+        hash<auto> opts = HttpClientDataProviderBase::getOptionsFromClient(hc);
+        assertTrue(exists opts.ssl_cert_data, "replaced cert exported");
+        assertFalse(exists opts.ssl_key_data, "opaque key omitted");
+        assertThrows("HTTPCLIENT-CONNECT-ERROR", sub () {
+            dpGet(hc, "/file.txt");
+        });
+    }
+
+    noOriginRefusedTest() {
+        HTTPClient hc({"ssl_verify_cert": True, "ssl_trust_store": trust_store}, client_cert, client_pk);
+        assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+            HttpClientDataProvider dp(hc);
+        });
+    }
+
+    publicManagerIgnoresOriginCredsTest() {
+        # passing origin_tls_credentials in options to public getHttpConnectionManager() must change nothing
+        hash<auto> opts = baseOpts(url_a) + {
+            "origin_tls_credentials": <HttpClientIo::HttpClientOriginTlsCredentials>{
+                "url": url_a,
+                "cert": client_cert,
+                "key": client_pk,
+            },
+        };
+        HttpClientConnectionManager mgr = HttpClientDataProviderBase::getHttpConnectionManager(opts);
+        assertThrows("HTTPCLIENT-CONNECT-ERROR", "certificate required", sub () {
+            mgr.request(url_a, "GET", "/file.txt");
+        });
+    }
+
+    lentSandboxAndCopiesTest() {
+        HTTPClient hc(baseOpts(url_a), client_cert, client_pk);
+
+        Program p(PO_NO_FILESYSTEM);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.addNetworkAllowedPort(parse_url(url_a).port);
+        sm.addNetworkAllowedPort(parse_url(url_c).port);
+        p.setSandboxManager(sm);
+        p.parse(TenantCode, "tenant-dp-bound-client-cert");
+
+        # sandboxed code can use a lent HTTPClient through HttpClientDataProvider
+        assertEq("dp-doc-a", p.callFunction("doGet", hc, "/file.txt"));
+
+        # getOptionsFromClient() and getOriginTlsCredentials() do not expose the key object
+        hash<auto> opts = p.callFunction("getOpts", hc);
+        assertFalse(exists opts.ssl_cert_data);
+        assertFalse(exists opts.ssl_key_data);
+        assertThrows("PERMISSION-DENIED", sub () {
+            p.callFunction("getCredsDirect", hc);
+        });
+
+        # copyWithTlsOptions() drops credentials -> mTLS server refuses it for missing client cert
+        assertThrows("HTTPCLIENT-CONNECT-ERROR", "certificate required", sub () {
+            p.callFunction("copyWithTlsOptsRequest", hc, trust_store, url_a, "/file.txt");
+        });
+
+        # copyForOtherOrigin() refuses an origin the client does not have (0 requests to C)
+        int c_before = handler_c.requests.getCount();
+        assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+            p.callFunction("copyForOtherOriginRequest", hc, url_c, "/file.txt");
+        });
+        assertEq(c_before, handler_c.requests.getCount(), "copyForOtherOrigin() sent no request to unconfigured C");
+
+        # subclass overriding getHttpConfig() with another URL is refused before connecting
+        assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+            p.callFunction("spoofedUrlRequest", baseOpts(url_a), url_c, client_cert, client_pk);
+        });
+        assertEq(c_before, handler_c.requests.getCount(), "spoofed getHttpConfig() sent no request to C");
+    }
+}
