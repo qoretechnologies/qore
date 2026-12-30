@@ -1719,6 +1719,26 @@
           "source": "Whether this repository acts as a template that can be used to generate new repositories.",
           "message": "Indica se questo repository funge da modello utilizzabile per generare nuovi repository."
         },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Algoritmo di hash"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Algoritmo di hash da usare per questo repository"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Algoritmo di hash da usare per questo repository. Non è modificabile dopo la creazione del repository.\n\n- `sha1` – Usa SHA-1.\n- `sha256` – Usa SHA-256, che richiede Git 2.30 o successivo.\n\n> [!NOTE]\n> I repository con SHA-256 sono in anteprima e possono cambiare."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.display_name": {
           "source": "Create repository in organization",
           "message": "Crea repository nell'organizzazione"
@@ -2079,6 +2099,26 @@
           "source": "BLANK",
           "message": "BLANK"
         },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Algoritmo di hash"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Algoritmo di hash da usare per questo repository"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Algoritmo di hash da usare per questo repository. Non è modificabile dopo la creazione del repository.\n\n- `sha1` – Usa SHA-1.\n- `sha256` – Usa SHA-256, che richiede Git 2.30 o successivo.\n\n> [!NOTE]\n> I repository con SHA-256 sono in anteprima e possono cambiare."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.Y3VzdG9tX3Byb3BlcnRpZXM.display_name": {
           "source": "Custom properties",
           "message": "Proprietà personalizzate"
@@ -2374,6 +2414,10 @@
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOnRyaWFnZQ.display_name": {
           "source": "triage",
           "message": "triage"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
+          "source": "moderate",
+          "message": "moderate"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOnB1c2g.display_name": {
           "source": "push",
@@ -3359,6 +3403,18 @@
           "source": "Milestone",
           "message": "Milestone"
         },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Stato"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The initial status of the issue",
+          "message": "Stato iniziale della issue"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Stato iniziale della issue. Valori ammessi: `Draft`, `Backlog`, `Todo`, `In progress` o `In review`. Se omesso, si usa `Backlog`. Senza autorizzazione, il valore viene ignorato e si usa `Backlog`. Non sono ammessi `null` o stringhe vuote. Ignorato se il repository non supporta gli stati delle issue. La funzione è in anteprima pubblica e può cambiare."
+        },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.YXNzaWduZWU.display_name": {
           "source": "Assignee",
           "message": "Assegnatario"
@@ -3418,6 +3474,18 @@
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.dHlwZQ.desc": {
           "source": "The name of the issue type to associate with this issue. _NOTE: Only users with push access can set the type for new issues. The type is silently dropped otherwise._",
           "message": "Il nome del tipo di issue da associare a questa issue. _NOTA: solo gli utenti con accesso in scrittura (push) possono impostare il tipo per le nuove issue. In caso contrario, il tipo viene ignorato._"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
+          "source": "Parent issue ID",
+          "message": "ID della issue padre"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue",
+          "message": "ID della issue a cui aggiungere questa issue come secondaria"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
+          "message": "ID della issue a cui aggiungere questa issue come secondaria. _Nota: solo chi dispone di permessi di triage su entrambi i repository può impostare la issue padre._"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.display_name": {
           "source": "Update issue",
@@ -3694,6 +3762,18 @@
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.YXNzaWduZWU.desc": {
           "source": "GitHub only accepts an assignee with **push access** to the repository and silently ignores anyone else, so this dropdown lists the repository's collaborators.",
           "message": "GitHub accetta solo un assegnatario con **accesso in scrittura (push)** al repository e ignora chiunque altro, pertanto questo menu a discesa elenca i collaboratori del repository."
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Stato"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The status to give the issue",
+          "message": "Stato da assegnare alla issue"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Stato da assegnare alla issue. Valori ammessi: `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned` o `Duplicate`. Se omesso, si mantiene lo stato corrente salvo modifiche a `state` o `state_reason`. Lo stato aggiorna anche `state` e `state_reason` se necessario. Se specificati, `state` e `state_reason` devono essere coerenti con lo stato richiesto. `Duplicate` richiede `duplicate_issue_id`. Non sono ammessi `null` o stringhe vuote. Lo stato e le altre modifiche vengono salvati insieme. Se il salvataggio dello stato fallisce, le modifiche vengono annullate. Ignorato se gli stati non sono disponibili nel repository. La funzione è in anteprima pubblica e può cambiare."
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.display_name": {
           "source": "Duplicate issue ID",
@@ -5923,6 +6003,342 @@
           "source": "The name of the secret.",
           "message": "Il nome del secret."
         },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.display_name": {
+          "source": "New issue",
+          "message": "Nuovo problema"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.short_desc": {
+          "source": "Fires when an issue is opened in a repository",
+          "message": "Si attiva quando viene aperta una issue in un repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.desc": {
+          "source": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart.",
+          "message": "Si attiva quando viene aperta una issue.\n\nLa consegna include la `issue` stessa, il `repository` e l'`sender` che l'ha aperta.\n\nL'evento `issues` di GitHub copre anche modifica, chiusura, etichettatura e assegnazione; questi non vengono generati a meno che non sia impostato **Tutte le azioni**, nel qual caso leggi `action` del payload per distinguerli."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Proprietario"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "L'utente o l'organizzazione proprietaria del repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "L'account a cui appartiene il repository: un utente o un'organizzazione."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Nome del repository da monitorare"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Il solo nome del repository, **non** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Tutte le azioni"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Invia tutte le modifiche previste dall’evento GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Un evento GitHub comprende più modifiche. Ad esempio, `issues` si attiva per `opened`, `edited`, `closed` e altre azioni. Di norma viene segnalata solo la modifica corrispondente al nome.\n\nAttiva questa opzione per ricevere tutte le modifiche. Il campo `action` dei dati permette di distinguerle. Anche l’applicazione precedente funzionava così."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
+          "source": "New pull request",
+          "message": "Nuova pull request"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.short_desc": {
+          "source": "Fires when a pull request is opened",
+          "message": "Si attiva quando viene aperta una pull request"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
+          "source": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set.",
+          "message": "Si attiva quando viene aperta una pull request.\n\nLa consegna include il `pull_request`, il relativo `number`, il `repository` e il `sender`.\n\nL'evento `pull_request` di GitHub copre anche chiusura, merge, riapertura, richieste di revisione e ogni push verso il branch (`synchronize`); questi non vengono generati a meno che non sia impostato **Tutte le azioni**."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Proprietario"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "L'utente o l'organizzazione proprietaria del repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "L'account a cui appartiene il repository: un utente o un'organizzazione."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Nome del repository da monitorare"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Il solo nome del repository, **non** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Tutte le azioni"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Invia tutte le modifiche previste dall’evento GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Un evento GitHub comprende più modifiche. Ad esempio, `issues` si attiva per `opened`, `edited`, `closed` e altre azioni. Di norma viene segnalata solo la modifica corrispondente al nome.\n\nAttiva questa opzione per ricevere tutte le modifiche. Il campo `action` dei dati permette di distinguerle. Anche l’applicazione precedente funzionava così."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.display_name": {
+          "source": "New pull request review",
+          "message": "Nuova revisione della pull request"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.short_desc": {
+          "source": "Fires when a review is submitted on a pull request",
+          "message": "Si attiva quando viene inviata una revisione su una pull request"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.desc": {
+          "source": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`.",
+          "message": "Si attiva quando qualcuno invia una revisione su una pull request.\n\nLa consegna include la `review` - il cui stato è `approved`, `changes_requested` o `commented` - insieme alla `pull_request` su cui si trova, il `repository` e l'`sender`.\n\n**Si tratta di una revisione fornita, non di una richiesta**, nonostante l'ID dell'evento: l'applicazione sostituita da questo modulo l'ha denominata `new_review_request` durante la sottoscrizione alle revisioni. L'ID viene mantenuto perché i flussi di lavoro esistenti lo utilizzano. Per una revisione *richiesta*, usa **Nuova pull request** con **Tutte le azioni** impostato e confronta `action` con `review_requested`."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Proprietario"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "L'utente o l'organizzazione proprietaria del repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "L'account a cui appartiene il repository: un utente o un'organizzazione."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Nome del repository da monitorare"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Il solo nome del repository, **non** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Tutte le azioni"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Invia tutte le modifiche previste dall’evento GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Un evento GitHub comprende più modifiche. Ad esempio, `issues` si attiva per `opened`, `edited`, `closed` e altre azioni. Di norma viene segnalata solo la modifica corrispondente al nome.\n\nAttiva questa opzione per ricevere tutte le modifiche. Il campo `action` dei dati permette di distinguerle. Anche l’applicazione precedente funzionava così."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.display_name": {
+          "source": "New commit",
+          "message": "Nuovo commit"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.short_desc": {
+          "source": "Fires when commits are pushed to a repository",
+          "message": "Si attiva quando vengono inviati commit a un repository tramite push"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.desc": {
+          "source": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes.",
+          "message": "Si attiva a ogni push verso il repository.\n\n**Una singola consegna può contenere più commit**: `commits` contiene quelli presenti nel push, fino al limite di 20 di GitHub, e `head_commit` è l'ultimo di essi. `ref` indica su quale branch o tag è stato eseguito il push, e `before` e `after` delimitano l'intervallo.\n\nAnche un push che elimina un branch arriva qui, con `deleted` impostato e `after` composto da soli zeri."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Proprietario"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "L'utente o l'organizzazione proprietaria del repository"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "L'account a cui appartiene il repository: un utente o un'organizzazione."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Nome del repository da monitorare"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Il solo nome del repository, **non** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Tutte le azioni"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Invia tutte le modifiche previste dall’evento GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Un evento GitHub comprende più modifiche. Ad esempio, `issues` si attiva per `opened`, `edited`, `closed` e altre azioni. Di norma viene segnalata solo la modifica corrispondente al nome.\n\nAttiva questa opzione per ricevere tutte le modifiche. Il campo `action` dei dati permette di distinguerle. Anche l’applicazione precedente funzionava così."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.display_name": {
+          "source": "New branch",
+          "message": "Nuovo branch"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.short_desc": {
+          "source": "Fires when a branch is created in a repository",
+          "message": "Si attiva quando viene creato un branch in un repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.desc": {
+          "source": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch.",
+          "message": "Si attiva quando viene creato un branch.\n\nL'evento `create` di GitHub copre **sia i branch che i tag** e indica quale attraverso `ref_type`; questo evento genera solo branch, poiché questo è il suo scopo. Imposta **Tutte le azioni** per ricevere anche la creazione di tag e leggi `ref_type` per distinguerli.\n\nL'applicazione sostituita da questo modulo segnalava un nuovo tag come un nuovo branch."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Proprietario"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "L'utente o l'organizzazione proprietaria del repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "L'account a cui appartiene il repository: un utente o un'organizzazione."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Nome del repository da monitorare"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Il solo nome del repository, **non** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Tutte le azioni"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Invia tutte le modifiche previste dall’evento GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Un evento GitHub comprende più modifiche. Ad esempio, `issues` si attiva per `opened`, `edited`, `closed` e altre azioni. Di norma viene segnalata solo la modifica corrispondente al nome.\n\nAttiva questa opzione per ricevere tutte le modifiche. Il campo `action` dei dati permette di distinguerle. Anche l’applicazione precedente funzionava così."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.display_name": {
+          "source": "New release",
+          "message": "Nuova release"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.short_desc": {
+          "source": "Fires when a release is published",
+          "message": "Si attiva quando viene pubblicata una release"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.desc": {
+          "source": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well.",
+          "message": "Si attiva quando viene pubblicata una release.\n\nUna release in **bozza** non genera questo evento quando viene creata; lo genera quando viene pubblicata, rendendo `published` il momento appropriato su cui agire anziché `created`.\n\nImposta **Tutte le azioni** per ricevere anche modifiche, eliminazioni e passaggi di stato di pre-release."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Proprietario"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "L'utente o l'organizzazione proprietaria del repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "L'account a cui appartiene il repository: un utente o un'organizzazione."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Nome del repository da monitorare"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Il solo nome del repository, **non** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Tutte le azioni"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Invia tutte le modifiche previste dall’evento GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Un evento GitHub comprende più modifiche. Ad esempio, `issues` si attiva per `opened`, `edited`, `closed` e altre azioni. Di norma viene segnalata solo la modifica corrispondente al nome.\n\nAttiva questa opzione per ricevere tutte le modifiche. Il campo `action` dei dati permette di distinguerle. Anche l’applicazione precedente funzionava così."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
+          "source": "New commit comment",
+          "message": "Nuovo commento al commit"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.short_desc": {
+          "source": "Fires when a comment is made on a commit",
+          "message": "Si attiva quando viene inserito un commento su un commit"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
+          "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
+          "message": "Si attiva quando viene inserito un commento direttamente su un commit.\n\nSi tratta di un commento su un **commit**, non su un'issue o in una revisione di pull request: questi ultimi sono eventi GitHub separati a cui questa applicazione non è iscritta. La consegna include il `comment`, con il `commit_id` a cui è associato e, per un commento su una riga di diff, il `path` e il `position`."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Proprietario"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "L'utente o l'organizzazione proprietaria del repository"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "L'account a cui appartiene il repository: un utente o un'organizzazione."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Nome del repository da monitorare"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Il solo nome del repository, **non** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Tutte le azioni"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Invia tutte le modifiche previste dall’evento GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Un evento GitHub comprende più modifiche. Ad esempio, `issues` si attiva per `opened`, `edited`, `closed` e altre azioni. Di norma viene segnalata solo la modifica corrispondente al nome.\n\nAttiva questa opzione per ricevere tutte le modifiche. Il campo `action` dei dati permette di distinguerle. Anche l’applicazione precedente funzionava così."
+        },
         "app.R2l0aHVi.action.c2VhcmNo.display_name": {
           "source": "Search records",
           "message": "Cerca record"
@@ -6042,170 +6458,6 @@
         "app.R2l0aHVi.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `issues`, `pulls`, `releases`, `repositories`, `labels`, `collaborators` or `contributors`",
           "message": "La tabella con cui lavorare: `issues`, `pulls`, `releases`, `repositories`, `labels`, `collaborators` o `contributors`"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.display_name": {
-          "source": "New issue",
-          "message": "Nuovo problema"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.short_desc": {
-          "source": "Fires when an issue is opened in a repository",
-          "message": "Si attiva quando viene aperta una issue in un repository"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.desc": {
-          "source": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart.",
-          "message": "Si attiva quando viene aperta una issue.\n\nLa consegna include la `issue` stessa, il `repository` e l'`sender` che l'ha aperta.\n\nL'evento `issues` di GitHub copre anche modifica, chiusura, etichettatura e assegnazione; questi non vengono generati a meno che non sia impostato **Tutte le azioni**, nel qual caso leggi `action` del payload per distinguerli."
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
-          "source": "New pull request",
-          "message": "Nuova pull request"
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.short_desc": {
-          "source": "Fires when a pull request is opened",
-          "message": "Si attiva quando viene aperta una pull request"
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
-          "source": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set.",
-          "message": "Si attiva quando viene aperta una pull request.\n\nLa consegna include il `pull_request`, il relativo `number`, il `repository` e il `sender`.\n\nL'evento `pull_request` di GitHub copre anche chiusura, merge, riapertura, richieste di revisione e ogni push verso il branch (`synchronize`); questi non vengono generati a meno che non sia impostato **Tutte le azioni**."
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.display_name": {
-          "source": "New pull request review",
-          "message": "Nuova revisione della pull request"
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.short_desc": {
-          "source": "Fires when a review is submitted on a pull request",
-          "message": "Si attiva quando viene inviata una revisione su una pull request"
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.desc": {
-          "source": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`.",
-          "message": "Si attiva quando qualcuno invia una revisione su una pull request.\n\nLa consegna include la `review` - il cui stato è `approved`, `changes_requested` o `commented` - insieme alla `pull_request` su cui si trova, il `repository` e l'`sender`.\n\n**Si tratta di una revisione fornita, non di una richiesta**, nonostante l'ID dell'evento: l'applicazione sostituita da questo modulo l'ha denominata `new_review_request` durante la sottoscrizione alle revisioni. L'ID viene mantenuto perché i flussi di lavoro esistenti lo utilizzano. Per una revisione *richiesta*, usa **Nuova pull request** con **Tutte le azioni** impostato e confronta `action` con `review_requested`."
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.display_name": {
-          "source": "New commit",
-          "message": "Nuovo commit"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.short_desc": {
-          "source": "Fires when commits are pushed to a repository",
-          "message": "Si attiva quando vengono inviati commit a un repository tramite push"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.desc": {
-          "source": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes.",
-          "message": "Si attiva a ogni push verso il repository.\n\n**Una singola consegna può contenere più commit**: `commits` contiene quelli presenti nel push, fino al limite di 20 di GitHub, e `head_commit` è l'ultimo di essi. `ref` indica su quale branch o tag è stato eseguito il push, e `before` e `after` delimitano l'intervallo.\n\nAnche un push che elimina un branch arriva qui, con `deleted` impostato e `after` composto da soli zeri."
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.display_name": {
-          "source": "New branch",
-          "message": "Nuovo branch"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.short_desc": {
-          "source": "Fires when a branch is created in a repository",
-          "message": "Si attiva quando viene creato un branch in un repository"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.desc": {
-          "source": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch.",
-          "message": "Si attiva quando viene creato un branch.\n\nL'evento `create` di GitHub copre **sia i branch che i tag** e indica quale attraverso `ref_type`; questo evento genera solo branch, poiché questo è il suo scopo. Imposta **Tutte le azioni** per ricevere anche la creazione di tag e leggi `ref_type` per distinguerli.\n\nL'applicazione sostituita da questo modulo segnalava un nuovo tag come un nuovo branch."
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.display_name": {
-          "source": "New release",
-          "message": "Nuova release"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.short_desc": {
-          "source": "Fires when a release is published",
-          "message": "Si attiva quando viene pubblicata una release"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.desc": {
-          "source": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well.",
-          "message": "Si attiva quando viene pubblicata una release.\n\nUna release in **bozza** non genera questo evento quando viene creata; lo genera quando viene pubblicata, rendendo `published` il momento appropriato su cui agire anziché `created`.\n\nImposta **Tutte le azioni** per ricevere anche modifiche, eliminazioni e passaggi di stato di pre-release."
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
-          "source": "New commit comment",
-          "message": "Nuovo commento al commit"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.short_desc": {
-          "source": "Fires when a comment is made on a commit",
-          "message": "Si attiva quando viene inserito un commento su un commit"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
-          "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
-          "message": "Si attiva quando viene inserito un commento direttamente su un commit.\n\nSi tratta di un commento su un **commit**, non su un'issue o in una revisione di pull request: questi ultimi sono eventi GitHub separati a cui questa applicazione non è iscritta. La consegna include il `comment`, con il `commit_id` a cui è associato e, per un commento su una riga di diff, il `path` e il `position`."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
-          "source": "Hash algorithm",
-          "message": "Algoritmo di hash"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
-          "source": "The hash algorithm to be used for this repository",
-          "message": "Algoritmo di hash da usare per questo repository"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
-          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
-          "message": "Algoritmo di hash da usare per questo repository. Non è modificabile dopo la creazione del repository.\n\n- `sha1` – Usa SHA-1.\n- `sha256` – Usa SHA-256, che richiede Git 2.30 o successivo.\n\n> [!NOTE]\n> I repository con SHA-256 sono in anteprima e possono cambiare."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
-          "source": "sha1",
-          "message": "sha1"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
-          "source": "sha256",
-          "message": "sha256"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
-          "source": "Hash algorithm",
-          "message": "Algoritmo di hash"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
-          "source": "The hash algorithm to be used for this repository",
-          "message": "Algoritmo di hash da usare per questo repository"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
-          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
-          "message": "Algoritmo di hash da usare per questo repository. Non è modificabile dopo la creazione del repository.\n\n- `sha1` – Usa SHA-1.\n- `sha256` – Usa SHA-256, che richiede Git 2.30 o successivo.\n\n> [!NOTE]\n> I repository con SHA-256 sono in anteprima e possono cambiare."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
-          "source": "sha1",
-          "message": "sha1"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
-          "source": "sha256",
-          "message": "sha256"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
-          "source": "moderate",
-          "message": "moderate"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
-          "source": "Status",
-          "message": "Stato"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
-          "source": "The initial status of the issue",
-          "message": "Stato iniziale della issue"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
-          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
-          "message": "Stato iniziale della issue. Valori ammessi: `Draft`, `Backlog`, `Todo`, `In progress` o `In review`. Se omesso, si usa `Backlog`. Senza autorizzazione, il valore viene ignorato e si usa `Backlog`. Non sono ammessi `null` o stringhe vuote. Ignorato se il repository non supporta gli stati delle issue. La funzione è in anteprima pubblica e può cambiare."
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
-          "source": "Parent issue ID",
-          "message": "ID della issue padre"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
-          "source": "The id of the parent issue to add this issue to as a sub-issue",
-          "message": "ID della issue a cui aggiungere questa issue come secondaria"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
-          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
-          "message": "ID della issue a cui aggiungere questa issue come secondaria. _Nota: solo chi dispone di permessi di triage su entrambi i repository può impostare la issue padre._"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
-          "source": "Status",
-          "message": "Stato"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
-          "source": "The status to give the issue",
-          "message": "Stato da assegnare alla issue"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
-          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
-          "message": "Stato da assegnare alla issue. Valori ammessi: `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned` o `Duplicate`. Se omesso, si mantiene lo stato corrente salvo modifiche a `state` o `state_reason`. Lo stato aggiorna anche `state` e `state_reason` se necessario. Se specificati, `state` e `state_reason` devono essere coerenti con lo stato richiesto. `Duplicate` richiede `duplicate_issue_id`. Non sono ammessi `null` o stringhe vuote. Lo stato e le altre modifiche vengono salvati insieme. Se il salvataggio dello stato fallisce, le modifiche vengono annullate. Ignorato se gli stati non sono disponibili nel repository. La funzione è in anteprima pubblica e può cambiare."
         }
       }
     }

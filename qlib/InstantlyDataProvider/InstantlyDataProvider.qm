@@ -1986,6 +1986,9 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a reply is received to a campaign email.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyReplyReceivedEventDataProvider::ProviderInfo,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InstantlyEventsDataProvider::ChildMap{EVENT_REPLY_RECEIVED},
+                InstantlyEventsDataProvider::ConnectionOptions),
         };
 
         # Email Bounced Event
@@ -2000,6 +2003,9 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a campaign email bounces.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyEmailBouncedEventDataProvider::ProviderInfo,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InstantlyEventsDataProvider::ChildMap{EVENT_EMAIL_BOUNCED},
+                InstantlyEventsDataProvider::ConnectionOptions),
         };
 
         # Lead Interested Event
@@ -2014,6 +2020,9 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a lead's interest status changes to interested.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyLeadInterestedEventDataProvider::ProviderInfo,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InstantlyEventsDataProvider::ChildMap{EVENT_LEAD_INTERESTED},
+                InstantlyEventsDataProvider::ConnectionOptions),
         };
 
         # Campaign Completed Event
@@ -2028,6 +2037,9 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a campaign finishes sending all its emails.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyCampaignCompletedEventDataProvider::ProviderInfo,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InstantlyEventsDataProvider::ChildMap{EVENT_CAMPAIGN_COMPLETED},
+                InstantlyEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };

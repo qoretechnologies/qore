@@ -33,7 +33,14 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
         const MaxSeenIds = 10000;
 
         #! Constructor options for watch providers
-        const WatchConstructorOptions = BaseConstructorOptions + AccountIdSearchOption + {
+        const WatchConstructorOptions = BaseConstructorOptions + {
+            "account_id": <DataProviderOptionInfo>{
+                "display_name": "Account ID",
+                "short_desc": "FreshBooks account ID",
+                "type": AbstractDataProviderTypeMap."*string",
+                "desc": "The account to watch. Without an ID the event uses the account of the connection.",
+                "ref_data": "accounts",
+            },
             "poll_interval": <DataProviderOptionInfo>{
                 "display_name": "Poll interval",
                 "short_desc": "How often to poll for new records (seconds)",

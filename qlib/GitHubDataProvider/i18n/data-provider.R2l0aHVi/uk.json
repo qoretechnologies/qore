@@ -1719,6 +1719,26 @@
           "source": "Whether this repository acts as a template that can be used to generate new repositories.",
           "message": "Чи слугує цей репозиторій шаблоном для створення нових репозиторіїв."
         },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Алгоритм хешування"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Алгоритм хешування для цього репозиторію"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Алгоритм хешування для цього репозиторію. Після створення репозиторію його не можна змінити.\n\n- `sha1` — використовувати SHA-1.\n- `sha256` — використовувати SHA-256. Потрібен Git 2.30 або новіший.\n\n> [!NOTE]\n> Репозиторії із SHA-256 доступні для попереднього перегляду й можуть змінитися."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.display_name": {
           "source": "Create repository in organization",
           "message": "Створити репозиторій в організації"
@@ -2079,6 +2099,26 @@
           "source": "BLANK",
           "message": "BLANK"
         },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Алгоритм хешування"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Алгоритм хешування для цього репозиторію"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Алгоритм хешування для цього репозиторію. Після створення репозиторію його не можна змінити.\n\n- `sha1` — використовувати SHA-1.\n- `sha256` — використовувати SHA-256. Потрібен Git 2.30 або новіший.\n\n> [!NOTE]\n> Репозиторії із SHA-256 доступні для попереднього перегляду й можуть змінитися."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.Y3VzdG9tX3Byb3BlcnRpZXM.display_name": {
           "source": "Custom properties",
           "message": "Настроювані властивості"
@@ -2374,6 +2414,10 @@
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOnRyaWFnZQ.display_name": {
           "source": "triage",
           "message": "triage"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
+          "source": "moderate",
+          "message": "moderate"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOnB1c2g.display_name": {
           "source": "push",
@@ -3359,6 +3403,18 @@
           "source": "Milestone",
           "message": "Етап"
         },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Статус"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The initial status of the issue",
+          "message": "Початковий статус завдання"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Початковий статус завдання. Можливі значення: `Draft`, `Backlog`, `Todo`, `In progress` або `In review`. Якщо пропустити, використовується `Backlog`. Без дозволу значення ігнорується й установлюється `Backlog`. Не можна вказати `null` або порожній рядок. Якщо статуси завдань недоступні в репозиторії, значення ігнорується. Функція доступна для публічного попереднього перегляду й може змінитися."
+        },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.YXNzaWduZWU.display_name": {
           "source": "Assignee",
           "message": "Виконавець"
@@ -3418,6 +3474,18 @@
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.dHlwZQ.desc": {
           "source": "The name of the issue type to associate with this issue. _NOTE: Only users with push access can set the type for new issues. The type is silently dropped otherwise._",
           "message": "Назва типу завдання, який слід зв'язати з цим завданням. _ПРИМІТКА: Лише користувачі з доступом на запис можуть встановлювати тип для нових завдань. В іншому разі тип просто відкидається._"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
+          "source": "Parent issue ID",
+          "message": "ID батьківського завдання"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue",
+          "message": "ID завдання, до якого це завдання буде додано як підзавдання"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
+          "message": "ID завдання, до якого це завдання буде додано як підзавдання. _Примітка: лише користувачі з правом сортування в обох репозиторіях можуть установити батьківське завдання._"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.display_name": {
           "source": "Update issue",
@@ -3694,6 +3762,18 @@
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.YXNzaWduZWU.desc": {
           "source": "GitHub only accepts an assignee with **push access** to the repository and silently ignores anyone else, so this dropdown lists the repository's collaborators.",
           "message": "GitHub приймає лише виконавця з **доступом на запис** до репозиторію та автоматично ігнорує будь-кого іншого, тому цей спадний список містить співавторів репозиторію."
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Статус"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The status to give the issue",
+          "message": "Статус для призначення завданню"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Статус для призначення завданню. Можливі значення: `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned` або `Duplicate`. Якщо пропустити, статус зберігається, доки не зміниться `state` або `state_reason`. Установлення статусу за потреби оновлює `state` і `state_reason`. Якщо вказано `state` і `state_reason`, вони мають відповідати бажаному статусу. Для `Duplicate` потрібен `duplicate_issue_id`. Не можна вказати `null` або порожній рядок. Статус і зміни інших полів зберігаються разом. Якщо статус не вдається зберегти, зміни скасовуються. Якщо статуси недоступні в репозиторії, значення ігнорується. Функція доступна для публічного попереднього перегляду й може змінитися."
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.display_name": {
           "source": "Duplicate issue ID",
@@ -5923,6 +6003,342 @@
           "source": "The name of the secret.",
           "message": "Назва секрету."
         },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.display_name": {
+          "source": "New issue",
+          "message": "Нове завдання"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.short_desc": {
+          "source": "Fires when an issue is opened in a repository",
+          "message": "Спрацьовує, коли в репозиторії відкривається issue"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.desc": {
+          "source": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart.",
+          "message": "Спрацьовує, коли відкривається issue.\n\nДоставка містить саме `issue`, `repository` та `sender`, хто його відкрив.\n\nПодія GitHub `issues` також охоплює редагування, закриття, додавання міток і призначення виконавців; вони не генеруються, якщо не ввімкнено **All Actions**. У такому разі читайте `action` у корисному навантаженні, щоб розрізнити їх."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Власник"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Користувач або організація, якій належить репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Обліковий запис, якому належить репозиторій — користувач або організація."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Назва репозиторію для відстеження"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Лише назва репозиторію, **не** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Усі дії"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Передавати всі зміни, які охоплює подія GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Подія GitHub охоплює кілька змін. Наприклад, `issues` виникає для `opened`, `edited`, `closed` та інших дій. Зазвичай надходить лише зміна, яка відповідає назві.\n\nУвімкніть цей параметр, щоб отримувати всі зміни. Їх можна розрізнити за полем `action` у даних. Так працював і попередній застосунок."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
+          "source": "New pull request",
+          "message": "Новий пул-реквест"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.short_desc": {
+          "source": "Fires when a pull request is opened",
+          "message": "Спрацьовує, коли відкривається pull-запит"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
+          "source": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set.",
+          "message": "Спрацьовує, коли відкривається pull-запит.\n\nНадсилання містить `pull_request`, його `number`, `repository` та `sender`.\n\nПодія GitHub `pull_request` також охоплює закриття, злиття, повторне відкриття, запити на перевірку та кожен push у гілку (`synchronize`); вони не виникають, якщо не встановлено **All Actions**."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Власник"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Користувач або організація, якій належить репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Обліковий запис, якому належить репозиторій — користувач або організація."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Назва репозиторію для відстеження"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Лише назва репозиторію, **не** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Усі дії"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Передавати всі зміни, які охоплює подія GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Подія GitHub охоплює кілька змін. Наприклад, `issues` виникає для `opened`, `edited`, `closed` та інших дій. Зазвичай надходить лише зміна, яка відповідає назві.\n\nУвімкніть цей параметр, щоб отримувати всі зміни. Їх можна розрізнити за полем `action` у даних. Так працював і попередній застосунок."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.display_name": {
+          "source": "New pull request review",
+          "message": "Нова рецензія на pull request"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.short_desc": {
+          "source": "Fires when a review is submitted on a pull request",
+          "message": "Спрацьовує, коли на pull request надсилається рецензія"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.desc": {
+          "source": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`.",
+          "message": "Спрацьовує, коли хтось надсилає рецензію на pull request.\n\nДоставка містить `review` (його стан: `approved`, `changes_requested` або `commented`), а також `pull_request`, до якого він належить, `repository` і `sender`.\n\n**Йдеться про надання рецензії, а не запит на неї**, незважаючи на ID події: застосунок, який замінює цей модуль, назвав її `new_review_request` під час підписки на рецензії. ID збережено, оскільки його використовують наявні робочі процеси. Для ситуації, коли рецензію *запитують*, використовуйте **New Pull Request** із увімкненим **All Actions** і зіставляйте `action` із `review_requested`."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Власник"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Користувач або організація, якій належить репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Обліковий запис, якому належить репозиторій — користувач або організація."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Назва репозиторію для відстеження"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Лише назва репозиторію, **не** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Усі дії"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Передавати всі зміни, які охоплює подія GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Подія GitHub охоплює кілька змін. Наприклад, `issues` виникає для `opened`, `edited`, `closed` та інших дій. Зазвичай надходить лише зміна, яка відповідає назві.\n\nУвімкніть цей параметр, щоб отримувати всі зміни. Їх можна розрізнити за полем `action` у даних. Так працював і попередній застосунок."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.display_name": {
+          "source": "New commit",
+          "message": "Новий коміт"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.short_desc": {
+          "source": "Fires when commits are pushed to a repository",
+          "message": "Спрацьовує під час надсилання комітів до репозиторію"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.desc": {
+          "source": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes.",
+          "message": "Спрацьовує під час кожного push-запиту до репозиторію.\n\n**Одне надсилання може містити багато комітів**: `commits` містить коміти з push-запиту (до ліміту GitHub у 20), а `head_commit` є останнім із них. `ref` вказує, у яку гілку чи тег було здійснено push, а `before` та `after` обмежують діапазон.\n\nPush, який видаляє гілку, також потрапляє сюди зі встановленим `deleted` та значенням `after`, що складається лише з нулів."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Власник"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Користувач або організація, якій належить репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Обліковий запис, якому належить репозиторій — користувач або організація."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Назва репозиторію для відстеження"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Лише назва репозиторію, **не** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Усі дії"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Передавати всі зміни, які охоплює подія GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Подія GitHub охоплює кілька змін. Наприклад, `issues` виникає для `opened`, `edited`, `closed` та інших дій. Зазвичай надходить лише зміна, яка відповідає назві.\n\nУвімкніть цей параметр, щоб отримувати всі зміни. Їх можна розрізнити за полем `action` у даних. Так працював і попередній застосунок."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.display_name": {
+          "source": "New branch",
+          "message": "Нова гілка"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.short_desc": {
+          "source": "Fires when a branch is created in a repository",
+          "message": "Спрацьовує, коли в репозиторії створюється гілка"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.desc": {
+          "source": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch.",
+          "message": "Спрацьовує, коли створюється гілка.\n\nПодія GitHub `create` охоплює **як гілки, так і теги** та вказує тип через `ref_type`; ця подія викликається лише для гілок відповідно до своєї назви. Увімкніть **All Actions**, щоб також отримувати створення тегів, і читайте `ref_type`, щоб розрізняти їх.\n\nЗастосунок, який замінює цей модуль, сповіщав про новий тег як про нову гілку."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Власник"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Користувач або організація, якій належить репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Обліковий запис, якому належить репозиторій — користувач або організація."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Назва репозиторію для відстеження"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Лише назва репозиторію, **не** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Усі дії"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Передавати всі зміни, які охоплює подія GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Подія GitHub охоплює кілька змін. Наприклад, `issues` виникає для `opened`, `edited`, `closed` та інших дій. Зазвичай надходить лише зміна, яка відповідає назві.\n\nУвімкніть цей параметр, щоб отримувати всі зміни. Їх можна розрізнити за полем `action` у даних. Так працював і попередній застосунок."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.display_name": {
+          "source": "New release",
+          "message": "Новий реліз"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.short_desc": {
+          "source": "Fires when a release is published",
+          "message": "Спрацьовує, коли реліз опубліковано"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.desc": {
+          "source": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well.",
+          "message": "Спрацьовує, коли реліз опубліковано.\n\n**Чернетка** релізу не генерує цю подію під час створення; вона генерує її під час публікації, тому саме `published` є належним моментом для реакції, а не `created`.\n\nУвімкніть **All Actions**, щоб також отримувати переходи редагування, видалення та пререлізів."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Власник"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Користувач або організація, якій належить репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Обліковий запис, якому належить репозиторій — користувач або організація."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Назва репозиторію для відстеження"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Лише назва репозиторію, **не** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Усі дії"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Передавати всі зміни, які охоплює подія GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Подія GitHub охоплює кілька змін. Наприклад, `issues` виникає для `opened`, `edited`, `closed` та інших дій. Зазвичай надходить лише зміна, яка відповідає назві.\n\nУвімкніть цей параметр, щоб отримувати всі зміни. Їх можна розрізнити за полем `action` у даних. Так працював і попередній застосунок."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
+          "source": "New commit comment",
+          "message": "Новий коментар до коміту"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.short_desc": {
+          "source": "Fires when a comment is made on a commit",
+          "message": "Спрацьовує, коли коментар залишено до коміту"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
+          "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
+          "message": "Спрацьовує, коли коментар залишено безпосередньо до коміту.\n\nЦе коментар до **коміту**, а не до завдання чи в огляді pull-запиту — це окремі події GitHub, на які ця програма не підписана. Надсилання містить `comment` разом із `commit_id`, до якого його прикріплено, а для коментаря до рядка diff — `path` та `position`."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Власник"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Користувач або організація, якій належить репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Обліковий запис, якому належить репозиторій — користувач або організація."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Репозиторій"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Назва репозиторію для відстеження"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Лише назва репозиторію, **не** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Усі дії"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Передавати всі зміни, які охоплює подія GitHub"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Подія GitHub охоплює кілька змін. Наприклад, `issues` виникає для `opened`, `edited`, `closed` та інших дій. Зазвичай надходить лише зміна, яка відповідає назві.\n\nУвімкніть цей параметр, щоб отримувати всі зміни. Їх можна розрізнити за полем `action` у даних. Так працював і попередній застосунок."
+        },
         "app.R2l0aHVi.action.c2VhcmNo.display_name": {
           "source": "Search records",
           "message": "Пошук записів"
@@ -6042,170 +6458,6 @@
         "app.R2l0aHVi.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `issues`, `pulls`, `releases`, `repositories`, `labels`, `collaborators` or `contributors`",
           "message": "Таблиця для роботи: `issues`, `pulls`, `releases`, `repositories`, `labels`, `collaborators` або `contributors`"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.display_name": {
-          "source": "New issue",
-          "message": "Нове завдання"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.short_desc": {
-          "source": "Fires when an issue is opened in a repository",
-          "message": "Спрацьовує, коли в репозиторії відкривається issue"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.desc": {
-          "source": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart.",
-          "message": "Спрацьовує, коли відкривається issue.\n\nДоставка містить саме `issue`, `repository` та `sender`, хто його відкрив.\n\nПодія GitHub `issues` також охоплює редагування, закриття, додавання міток і призначення виконавців; вони не генеруються, якщо не ввімкнено **All Actions**. У такому разі читайте `action` у корисному навантаженні, щоб розрізнити їх."
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
-          "source": "New pull request",
-          "message": "Новий пул-реквест"
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.short_desc": {
-          "source": "Fires when a pull request is opened",
-          "message": "Спрацьовує, коли відкривається pull-запит"
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
-          "source": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set.",
-          "message": "Спрацьовує, коли відкривається pull-запит.\n\nНадсилання містить `pull_request`, його `number`, `repository` та `sender`.\n\nПодія GitHub `pull_request` також охоплює закриття, злиття, повторне відкриття, запити на перевірку та кожен push у гілку (`synchronize`); вони не виникають, якщо не встановлено **All Actions**."
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.display_name": {
-          "source": "New pull request review",
-          "message": "Нова рецензія на pull request"
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.short_desc": {
-          "source": "Fires when a review is submitted on a pull request",
-          "message": "Спрацьовує, коли на pull request надсилається рецензія"
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.desc": {
-          "source": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`.",
-          "message": "Спрацьовує, коли хтось надсилає рецензію на pull request.\n\nДоставка містить `review` (його стан: `approved`, `changes_requested` або `commented`), а також `pull_request`, до якого він належить, `repository` і `sender`.\n\n**Йдеться про надання рецензії, а не запит на неї**, незважаючи на ID події: застосунок, який замінює цей модуль, назвав її `new_review_request` під час підписки на рецензії. ID збережено, оскільки його використовують наявні робочі процеси. Для ситуації, коли рецензію *запитують*, використовуйте **New Pull Request** із увімкненим **All Actions** і зіставляйте `action` із `review_requested`."
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.display_name": {
-          "source": "New commit",
-          "message": "Новий коміт"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.short_desc": {
-          "source": "Fires when commits are pushed to a repository",
-          "message": "Спрацьовує під час надсилання комітів до репозиторію"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.desc": {
-          "source": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes.",
-          "message": "Спрацьовує під час кожного push-запиту до репозиторію.\n\n**Одне надсилання може містити багато комітів**: `commits` містить коміти з push-запиту (до ліміту GitHub у 20), а `head_commit` є останнім із них. `ref` вказує, у яку гілку чи тег було здійснено push, а `before` та `after` обмежують діапазон.\n\nPush, який видаляє гілку, також потрапляє сюди зі встановленим `deleted` та значенням `after`, що складається лише з нулів."
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.display_name": {
-          "source": "New branch",
-          "message": "Нова гілка"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.short_desc": {
-          "source": "Fires when a branch is created in a repository",
-          "message": "Спрацьовує, коли в репозиторії створюється гілка"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.desc": {
-          "source": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch.",
-          "message": "Спрацьовує, коли створюється гілка.\n\nПодія GitHub `create` охоплює **як гілки, так і теги** та вказує тип через `ref_type`; ця подія викликається лише для гілок відповідно до своєї назви. Увімкніть **All Actions**, щоб також отримувати створення тегів, і читайте `ref_type`, щоб розрізняти їх.\n\nЗастосунок, який замінює цей модуль, сповіщав про новий тег як про нову гілку."
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.display_name": {
-          "source": "New release",
-          "message": "Новий реліз"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.short_desc": {
-          "source": "Fires when a release is published",
-          "message": "Спрацьовує, коли реліз опубліковано"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.desc": {
-          "source": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well.",
-          "message": "Спрацьовує, коли реліз опубліковано.\n\n**Чернетка** релізу не генерує цю подію під час створення; вона генерує її під час публікації, тому саме `published` є належним моментом для реакції, а не `created`.\n\nУвімкніть **All Actions**, щоб також отримувати переходи редагування, видалення та пререлізів."
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
-          "source": "New commit comment",
-          "message": "Новий коментар до коміту"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.short_desc": {
-          "source": "Fires when a comment is made on a commit",
-          "message": "Спрацьовує, коли коментар залишено до коміту"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
-          "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
-          "message": "Спрацьовує, коли коментар залишено безпосередньо до коміту.\n\nЦе коментар до **коміту**, а не до завдання чи в огляді pull-запиту — це окремі події GitHub, на які ця програма не підписана. Надсилання містить `comment` разом із `commit_id`, до якого його прикріплено, а для коментаря до рядка diff — `path` та `position`."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
-          "source": "Hash algorithm",
-          "message": "Алгоритм хешування"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
-          "source": "The hash algorithm to be used for this repository",
-          "message": "Алгоритм хешування для цього репозиторію"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
-          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
-          "message": "Алгоритм хешування для цього репозиторію. Після створення репозиторію його не можна змінити.\n\n- `sha1` — використовувати SHA-1.\n- `sha256` — використовувати SHA-256. Потрібен Git 2.30 або новіший.\n\n> [!NOTE]\n> Репозиторії із SHA-256 доступні для попереднього перегляду й можуть змінитися."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
-          "source": "sha1",
-          "message": "sha1"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
-          "source": "sha256",
-          "message": "sha256"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
-          "source": "Hash algorithm",
-          "message": "Алгоритм хешування"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
-          "source": "The hash algorithm to be used for this repository",
-          "message": "Алгоритм хешування для цього репозиторію"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
-          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
-          "message": "Алгоритм хешування для цього репозиторію. Після створення репозиторію його не можна змінити.\n\n- `sha1` — використовувати SHA-1.\n- `sha256` — використовувати SHA-256. Потрібен Git 2.30 або новіший.\n\n> [!NOTE]\n> Репозиторії із SHA-256 доступні для попереднього перегляду й можуть змінитися."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
-          "source": "sha1",
-          "message": "sha1"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
-          "source": "sha256",
-          "message": "sha256"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
-          "source": "moderate",
-          "message": "moderate"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
-          "source": "Status",
-          "message": "Статус"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
-          "source": "The initial status of the issue",
-          "message": "Початковий статус завдання"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
-          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
-          "message": "Початковий статус завдання. Можливі значення: `Draft`, `Backlog`, `Todo`, `In progress` або `In review`. Якщо пропустити, використовується `Backlog`. Без дозволу значення ігнорується й установлюється `Backlog`. Не можна вказати `null` або порожній рядок. Якщо статуси завдань недоступні в репозиторії, значення ігнорується. Функція доступна для публічного попереднього перегляду й може змінитися."
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
-          "source": "Parent issue ID",
-          "message": "ID батьківського завдання"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
-          "source": "The id of the parent issue to add this issue to as a sub-issue",
-          "message": "ID завдання, до якого це завдання буде додано як підзавдання"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
-          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
-          "message": "ID завдання, до якого це завдання буде додано як підзавдання. _Примітка: лише користувачі з правом сортування в обох репозиторіях можуть установити батьківське завдання._"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
-          "source": "Status",
-          "message": "Статус"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
-          "source": "The status to give the issue",
-          "message": "Статус для призначення завданню"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
-          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
-          "message": "Статус для призначення завданню. Можливі значення: `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned` або `Duplicate`. Якщо пропустити, статус зберігається, доки не зміниться `state` або `state_reason`. Установлення статусу за потреби оновлює `state` і `state_reason`. Якщо вказано `state` і `state_reason`, вони мають відповідати бажаному статусу. Для `Duplicate` потрібен `duplicate_issue_id`. Не можна вказати `null` або порожній рядок. Статус і зміни інших полів зберігаються разом. Якщо статус не вдається зберегти, зміни скасовуються. Якщо статуси недоступні в репозиторії, значення ігнорується. Функція доступна для публічного попереднього перегляду й може змінитися."
         }
       }
     }

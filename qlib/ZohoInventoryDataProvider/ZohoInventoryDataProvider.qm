@@ -1685,22 +1685,9 @@ module ZohoInventoryDataProvider {
             "desc": "Fires when a new contact is created in Zoho Inventory. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new contacts (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInventoryEventsDataProvider::ChildMap{EVENT_NEW_CONTACT},
+                ZohoInventoryEventsDataProvider::ConnectionOptions),
         };
 
         # New Invoice Trigger
@@ -1714,22 +1701,9 @@ module ZohoInventoryDataProvider {
             "desc": "Fires when a new invoice is created in Zoho Inventory. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_INVOICE,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new invoices (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInventoryEventsDataProvider::ChildMap{EVENT_NEW_INVOICE},
+                ZohoInventoryEventsDataProvider::ConnectionOptions),
         };
 
         # New Item Adjustment Trigger
@@ -1743,22 +1717,9 @@ module ZohoInventoryDataProvider {
             "desc": "Fires when a new item adjustment is created in Zoho Inventory. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ITEM_ADJUSTMENT,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new item adjustments (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInventoryEventsDataProvider::ChildMap{EVENT_NEW_ITEM_ADJUSTMENT},
+                ZohoInventoryEventsDataProvider::ConnectionOptions),
         };
 
         # New Item Group Trigger
@@ -1772,22 +1733,9 @@ module ZohoInventoryDataProvider {
             "desc": "Fires when a new item group is created in Zoho Inventory. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ITEM_GROUP,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new item groups (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInventoryEventsDataProvider::ChildMap{EVENT_NEW_ITEM_GROUP},
+                ZohoInventoryEventsDataProvider::ConnectionOptions),
         };
 
         # New Item Trigger
@@ -1801,22 +1749,9 @@ module ZohoInventoryDataProvider {
             "desc": "Fires when a new item is created in Zoho Inventory. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ITEM,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new items (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInventoryEventsDataProvider::ChildMap{EVENT_NEW_ITEM},
+                ZohoInventoryEventsDataProvider::ConnectionOptions),
         };
 
         # New Package Trigger
@@ -1830,22 +1765,9 @@ module ZohoInventoryDataProvider {
             "desc": "Fires when a new package is created in Zoho Inventory. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_PACKAGE,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new packages (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInventoryEventsDataProvider::ChildMap{EVENT_NEW_PACKAGE},
+                ZohoInventoryEventsDataProvider::ConnectionOptions),
         };
 
         # New Purchase Order Trigger
@@ -1859,22 +1781,9 @@ module ZohoInventoryDataProvider {
             "desc": "Fires when a new purchase order is created in Zoho Inventory. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_PURCHASE_ORDER,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new purchase orders (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInventoryEventsDataProvider::ChildMap{EVENT_NEW_PURCHASE_ORDER},
+                ZohoInventoryEventsDataProvider::ConnectionOptions),
         };
 
         # New Sales Order Trigger
@@ -1888,22 +1797,9 @@ module ZohoInventoryDataProvider {
             "desc": "Fires when a new sales order is created in Zoho Inventory. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SALES_ORDER,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new sales orders (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInventoryEventsDataProvider::ChildMap{EVENT_NEW_SALES_ORDER},
+                ZohoInventoryEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };

@@ -592,15 +592,9 @@ module TableauDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_WATCH_DATASOURCES,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                TableauEventsDataProvider::ChildMap{EVENT_WATCH_DATASOURCES},
+                TableauEventsDataProvider::ConnectionOptions),
         };
 
         # Watch Projects (polling)
@@ -615,15 +609,9 @@ module TableauDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_WATCH_PROJECTS,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                TableauEventsDataProvider::ChildMap{EVENT_WATCH_PROJECTS},
+                TableauEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };

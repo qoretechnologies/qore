@@ -1719,6 +1719,26 @@
           "source": "Whether this repository acts as a template that can be used to generate new repositories.",
           "message": "이 리포지토리가 새 리포지토리를 생성하는 데 사용할 수 있는 템플릿 역할을 할지 여부입니다."
         },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "해시 알고리즘"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "이 저장소에 사용할 해시 알고리즘"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "이 저장소에 사용할 해시 알고리즘. 저장소를 만든 후에는 변경할 수 없습니다.\n\n- `sha1`: SHA-1 사용.\n- `sha256`: SHA-256 사용. Git 2.30 이상이 필요합니다.\n\n> [!NOTE]\n> SHA-256 저장소는 미리 보기 단계로 변경될 수 있습니다."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.display_name": {
           "source": "Create repository in organization",
           "message": "조직에 리포지토리 생성"
@@ -2079,6 +2099,26 @@
           "source": "BLANK",
           "message": "BLANK"
         },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "해시 알고리즘"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "이 저장소에 사용할 해시 알고리즘"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "이 저장소에 사용할 해시 알고리즘. 저장소를 만든 후에는 변경할 수 없습니다.\n\n- `sha1`: SHA-1 사용.\n- `sha256`: SHA-256 사용. Git 2.30 이상이 필요합니다.\n\n> [!NOTE]\n> SHA-256 저장소는 미리 보기 단계로 변경될 수 있습니다."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.Y3VzdG9tX3Byb3BlcnRpZXM.display_name": {
           "source": "Custom properties",
           "message": "사용자 지정 속성"
@@ -2374,6 +2414,10 @@
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOnRyaWFnZQ.display_name": {
           "source": "triage",
           "message": "triage"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
+          "source": "moderate",
+          "message": "moderate"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOnB1c2g.display_name": {
           "source": "push",
@@ -3359,6 +3403,18 @@
           "source": "Milestone",
           "message": "마일스톤"
         },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "상태"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The initial status of the issue",
+          "message": "이슈의 초기 상태"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "이슈의 초기 상태. `Draft`, `Backlog`, `Todo`, `In progress`, `In review` 중 하나입니다. 생략하면 `Backlog`로 시작합니다. 권한이 없으면 지정값을 무시하고 `Backlog`로 시작합니다. `null`이나 빈 문자열은 허용되지 않습니다. 저장소에서 이슈 상태를 사용할 수 없으면 무시됩니다. 공개 미리 보기 기능으로 변경될 수 있습니다."
+        },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.YXNzaWduZWU.display_name": {
           "source": "Assignee",
           "message": "담당자"
@@ -3418,6 +3474,18 @@
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.dHlwZQ.desc": {
           "source": "The name of the issue type to associate with this issue. _NOTE: Only users with push access can set the type for new issues. The type is silently dropped otherwise._",
           "message": "이 이슈와 연결할 이슈 유형의 이름입니다. _참고: 푸시 권한이 있는 사용자만 새 이슈의 유형을 설정할 수 있습니다. 그렇지 않은 경우 유형은 알림 없이 무시됩니다._"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
+          "source": "Parent issue ID",
+          "message": "상위 이슈 ID"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue",
+          "message": "이 이슈를 하위 이슈로 추가할 상위 이슈의 ID"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
+          "message": "이 이슈를 하위 이슈로 추가할 상위 이슈의 ID. _참고: 두 저장소 모두에서 분류 권한이 있는 사용자만 상위 이슈를 설정할 수 있습니다._"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.display_name": {
           "source": "Update issue",
@@ -3694,6 +3762,18 @@
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.YXNzaWduZWU.desc": {
           "source": "GitHub only accepts an assignee with **push access** to the repository and silently ignores anyone else, so this dropdown lists the repository's collaborators.",
           "message": "GitHub는 리포지토리에 대한 **푸시 권한**이 있는 담당자만 허용하고 다른 사용자는 알림 없이 무시하므로, 이 드롭다운에는 리포지토리의 협업자 목록이 표시됩니다."
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "상태"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The status to give the issue",
+          "message": "이슈에 지정할 상태"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "이슈에 지정할 상태. `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, `Duplicate` 중 하나입니다. 생략하면 `state` 또는 `state_reason`이 바뀌지 않는 한 현재 상태를 유지합니다. 상태를 설정하면 필요에 따라 `state`와 `state_reason`도 갱신됩니다. `state`와 `state_reason`을 지정할 경우 요청한 상태와 일치해야 합니다. `Duplicate`에는 `duplicate_issue_id`가 필요합니다. `null`이나 빈 문자열은 허용되지 않습니다. 상태와 다른 필드 변경 사항은 함께 저장되며 상태 저장에 실패하면 변경 사항이 취소됩니다. 저장소에서 이슈 상태를 사용할 수 없으면 무시됩니다. 공개 미리 보기 기능으로 변경될 수 있습니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.display_name": {
           "source": "Duplicate issue ID",
@@ -5923,6 +6003,342 @@
           "source": "The name of the secret.",
           "message": "시크릿의 이름입니다."
         },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.display_name": {
+          "source": "New issue",
+          "message": "새 이슈"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.short_desc": {
+          "source": "Fires when an issue is opened in a repository",
+          "message": "저장소에서 이슈가 열릴 때 발생합니다"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.desc": {
+          "source": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart.",
+          "message": "이슈가 열릴 때 시작됩니다.\n\n전송 데이터에는 `issue` 자체와 `repository`, 그리고 이슈를 연 `sender` 정보가 포함됩니다.\n\nGitHub의 `issues` 이벤트는 수정, 닫기, 라벨 지정, 담당자 지정도 다룹니다. 이는 **All Actions**가 설정되지 않으면 발생하지 않으며, 설정된 경우 페이로드의 `action` 필드로 구분합니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "소유자"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "저장소를 소유한 사용자 또는 조직"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "리포지토리"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "감시할 저장소 이름"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "모든 작업"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "GitHub 이벤트에 해당하는 모든 변경 사항 전달"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "GitHub 이벤트에는 여러 변경 사항이 포함됩니다. 예를 들어 `issues`는 `opened`, `edited`, `closed` 등에서 발생합니다. 보통 이름과 일치하는 변경만 알립니다.\n\n이 옵션을 켜면 모든 변경을 받습니다. 페이로드의 `action` 필드로 구분할 수 있습니다. 이전 앱도 이 방식으로 작동했습니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
+          "source": "New pull request",
+          "message": "새 풀 요청"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.short_desc": {
+          "source": "Fires when a pull request is opened",
+          "message": "풀 리퀘스트가 열릴 때 실행"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
+          "source": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set.",
+          "message": "풀 리퀘스트가 생성(열림)될 때 실행됩니다.\n\n전송 시 `pull_request`, 해당 `number`, `repository`, `sender`가 포함됩니다.\n\nGitHub의 `pull_request` 이벤트는 닫기, 병합, 다시 열기, 리뷰 요청 및 브랜치로의 모든 푸시(`synchronize`)도 다룹니다. 이들은 **모든 작업(All Actions)**이 설정되어 있지 않으면 발생하지 않습니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "소유자"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "저장소를 소유한 사용자 또는 조직"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "리포지토리"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "감시할 저장소 이름"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "모든 작업"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "GitHub 이벤트에 해당하는 모든 변경 사항 전달"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "GitHub 이벤트에는 여러 변경 사항이 포함됩니다. 예를 들어 `issues`는 `opened`, `edited`, `closed` 등에서 발생합니다. 보통 이름과 일치하는 변경만 알립니다.\n\n이 옵션을 켜면 모든 변경을 받습니다. 페이로드의 `action` 필드로 구분할 수 있습니다. 이전 앱도 이 방식으로 작동했습니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.display_name": {
+          "source": "New pull request review",
+          "message": "새 풀 리퀘스트 리뷰"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.short_desc": {
+          "source": "Fires when a review is submitted on a pull request",
+          "message": "풀 리퀘스트에 리뷰가 제출될 때 발생합니다"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.desc": {
+          "source": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`.",
+          "message": "풀 리퀘스트에 리뷰가 제출될 때 발생합니다.\n\n전달되는 페이로드에는 `review`(상태: `approved`, `changes_requested` 또는 `commented`)과 함께 해당 풀 리퀘스트가 속한 `pull_request`, `repository` 및 `sender`이(가) 포함됩니다.\n\n이벤트 ID와 상관없이 **이 이벤트는 리뷰 요청이 아닌 리뷰 제출에 대한 이벤트**입니다. 이 모듈이 대체하는 애플리케이션은 리뷰를 구독하면서 이름을 `new_review_request`(으)로 지정했습니다. 기존 워크플로에서 사용 중이므로 ID는 유지됩니다. 리뷰가 *요청*되는 경우를 감지하려면 **All Actions**를 설정한 **New Pull Request**를 사용하고 `action`을(를) `review_requested`과(와) 일치시키세요."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "소유자"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "저장소를 소유한 사용자 또는 조직"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "리포지토리"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "감시할 저장소 이름"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "모든 작업"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "GitHub 이벤트에 해당하는 모든 변경 사항 전달"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "GitHub 이벤트에는 여러 변경 사항이 포함됩니다. 예를 들어 `issues`는 `opened`, `edited`, `closed` 등에서 발생합니다. 보통 이름과 일치하는 변경만 알립니다.\n\n이 옵션을 켜면 모든 변경을 받습니다. 페이로드의 `action` 필드로 구분할 수 있습니다. 이전 앱도 이 방식으로 작동했습니다."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.display_name": {
+          "source": "New commit",
+          "message": "새 커밋"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.short_desc": {
+          "source": "Fires when commits are pushed to a repository",
+          "message": "커밋이 저장소에 푸시될 때 실행"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.desc": {
+          "source": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes.",
+          "message": "저장소에 푸시가 발생할 때마다 실행됩니다.\n\n**한 번의 전송에 여러 커밋이 포함될 수 있습니다**. `commits`은 푸시에 포함된 커밋을 GitHub 한도인 최대 20개까지 보유하며, `head_commit`은 그중 마지막 커밋입니다. `ref`는 푸시된 브랜치 또는 태그를 나타내며, `before` 및 `after`는 범위를 지정합니다.\n\n브랜치를 삭제하는 푸시도 여기에 도달하며, 이때 `deleted`이 설정되고 `after`는 모두 0이 됩니다."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "소유자"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "저장소를 소유한 사용자 또는 조직"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "리포지토리"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "감시할 저장소 이름"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "모든 작업"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "GitHub 이벤트에 해당하는 모든 변경 사항 전달"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "GitHub 이벤트에는 여러 변경 사항이 포함됩니다. 예를 들어 `issues`는 `opened`, `edited`, `closed` 등에서 발생합니다. 보통 이름과 일치하는 변경만 알립니다.\n\n이 옵션을 켜면 모든 변경을 받습니다. 페이로드의 `action` 필드로 구분할 수 있습니다. 이전 앱도 이 방식으로 작동했습니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.display_name": {
+          "source": "New branch",
+          "message": "새 브랜치"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.short_desc": {
+          "source": "Fires when a branch is created in a repository",
+          "message": "리포지토리에 브랜치가 생성될 때 발생합니다"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.desc": {
+          "source": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch.",
+          "message": "브랜치가 생성될 때 발생합니다.\n\nGitHub의 `create` 이벤트는 **브랜치와 태그를 모두** 포괄하며 `ref_type`을(를) 통해 이를 나타냅니다. 이 이벤트는 이름 그대로 브랜치만 발생시킵니다. 태그 생성도 수신하려면 **All Actions**를 설정하고, `ref_type`을(를) 확인하여 구분하세요.\n\n이 모듈이 대체하는 애플리케이션은 새 태그를 새 브랜치로 보고했습니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "소유자"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "저장소를 소유한 사용자 또는 조직"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "리포지토리"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "감시할 저장소 이름"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "모든 작업"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "GitHub 이벤트에 해당하는 모든 변경 사항 전달"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "GitHub 이벤트에는 여러 변경 사항이 포함됩니다. 예를 들어 `issues`는 `opened`, `edited`, `closed` 등에서 발생합니다. 보통 이름과 일치하는 변경만 알립니다.\n\n이 옵션을 켜면 모든 변경을 받습니다. 페이로드의 `action` 필드로 구분할 수 있습니다. 이전 앱도 이 방식으로 작동했습니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.display_name": {
+          "source": "New release",
+          "message": "새 릴리스"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.short_desc": {
+          "source": "Fires when a release is published",
+          "message": "릴리스가 발행될 때 실행"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.desc": {
+          "source": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well.",
+          "message": "릴리스가 발행될 때 실행됩니다.\n\n**초안(draft)** 릴리스는 생성될 때 이 이벤트를 발생시키지 않고 발행될 때 발생시키므로, `created` 대신 `published`을 작업 시점으로 사용하는 것이 적절합니다.\n\n수정, 삭제 및 프리릴리스 전환 이벤트도 수신하려면 **모든 작업(All Actions)**을 설정하세요."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "소유자"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "저장소를 소유한 사용자 또는 조직"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "리포지토리"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "감시할 저장소 이름"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "모든 작업"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "GitHub 이벤트에 해당하는 모든 변경 사항 전달"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "GitHub 이벤트에는 여러 변경 사항이 포함됩니다. 예를 들어 `issues`는 `opened`, `edited`, `closed` 등에서 발생합니다. 보통 이름과 일치하는 변경만 알립니다.\n\n이 옵션을 켜면 모든 변경을 받습니다. 페이로드의 `action` 필드로 구분할 수 있습니다. 이전 앱도 이 방식으로 작동했습니다."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
+          "source": "New commit comment",
+          "message": "새 커밋 댓글"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.short_desc": {
+          "source": "Fires when a comment is made on a commit",
+          "message": "커밋에 댓글이 작성될 때 실행"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
+          "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
+          "message": "커밋에 직접 댓글이 작성될 때 실행됩니다.\n\n이것은 **커밋**에 작성된 댓글이며, 이슈나 풀 리퀘스트 리뷰에 작성된 댓글이 아닙니다(이들은 이 애플리케이션이 구독하지 않는 별도의 GitHub 이벤트입니다). 전송 시 `comment`과 함께 첨부된 `commit_id`이 포함되며, diff 라인에 작성된 댓글의 경우 `path` 및 `position`이 포함됩니다."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "소유자"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "저장소를 소유한 사용자 또는 조직"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "리포지토리"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "감시할 저장소 이름"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "모든 작업"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "GitHub 이벤트에 해당하는 모든 변경 사항 전달"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "GitHub 이벤트에는 여러 변경 사항이 포함됩니다. 예를 들어 `issues`는 `opened`, `edited`, `closed` 등에서 발생합니다. 보통 이름과 일치하는 변경만 알립니다.\n\n이 옵션을 켜면 모든 변경을 받습니다. 페이로드의 `action` 필드로 구분할 수 있습니다. 이전 앱도 이 방식으로 작동했습니다."
+        },
         "app.R2l0aHVi.action.c2VhcmNo.display_name": {
           "source": "Search records",
           "message": "레코드 검색"
@@ -6042,170 +6458,6 @@
         "app.R2l0aHVi.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `issues`, `pulls`, `releases`, `repositories`, `labels`, `collaborators` or `contributors`",
           "message": "작업할 테이블: `issues`, `pulls`, `releases`, `repositories`, `labels`, `collaborators` 또는 `contributors`"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.display_name": {
-          "source": "New issue",
-          "message": "새 이슈"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.short_desc": {
-          "source": "Fires when an issue is opened in a repository",
-          "message": "저장소에서 이슈가 열릴 때 발생합니다"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.desc": {
-          "source": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart.",
-          "message": "이슈가 열릴 때 시작됩니다.\n\n전송 데이터에는 `issue` 자체와 `repository`, 그리고 이슈를 연 `sender` 정보가 포함됩니다.\n\nGitHub의 `issues` 이벤트는 수정, 닫기, 라벨 지정, 담당자 지정도 다룹니다. 이는 **All Actions**가 설정되지 않으면 발생하지 않으며, 설정된 경우 페이로드의 `action` 필드로 구분합니다."
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
-          "source": "New pull request",
-          "message": "새 풀 요청"
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.short_desc": {
-          "source": "Fires when a pull request is opened",
-          "message": "풀 리퀘스트가 열릴 때 실행"
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
-          "source": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set.",
-          "message": "풀 리퀘스트가 생성(열림)될 때 실행됩니다.\n\n전송 시 `pull_request`, 해당 `number`, `repository`, `sender`가 포함됩니다.\n\nGitHub의 `pull_request` 이벤트는 닫기, 병합, 다시 열기, 리뷰 요청 및 브랜치로의 모든 푸시(`synchronize`)도 다룹니다. 이들은 **모든 작업(All Actions)**이 설정되어 있지 않으면 발생하지 않습니다."
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.display_name": {
-          "source": "New pull request review",
-          "message": "새 풀 리퀘스트 리뷰"
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.short_desc": {
-          "source": "Fires when a review is submitted on a pull request",
-          "message": "풀 리퀘스트에 리뷰가 제출될 때 발생합니다"
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.desc": {
-          "source": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`.",
-          "message": "풀 리퀘스트에 리뷰가 제출될 때 발생합니다.\n\n전달되는 페이로드에는 `review`(상태: `approved`, `changes_requested` 또는 `commented`)과 함께 해당 풀 리퀘스트가 속한 `pull_request`, `repository` 및 `sender`이(가) 포함됩니다.\n\n이벤트 ID와 상관없이 **이 이벤트는 리뷰 요청이 아닌 리뷰 제출에 대한 이벤트**입니다. 이 모듈이 대체하는 애플리케이션은 리뷰를 구독하면서 이름을 `new_review_request`(으)로 지정했습니다. 기존 워크플로에서 사용 중이므로 ID는 유지됩니다. 리뷰가 *요청*되는 경우를 감지하려면 **All Actions**를 설정한 **New Pull Request**를 사용하고 `action`을(를) `review_requested`과(와) 일치시키세요."
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.display_name": {
-          "source": "New commit",
-          "message": "새 커밋"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.short_desc": {
-          "source": "Fires when commits are pushed to a repository",
-          "message": "커밋이 저장소에 푸시될 때 실행"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.desc": {
-          "source": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes.",
-          "message": "저장소에 푸시가 발생할 때마다 실행됩니다.\n\n**한 번의 전송에 여러 커밋이 포함될 수 있습니다**. `commits`은 푸시에 포함된 커밋을 GitHub 한도인 최대 20개까지 보유하며, `head_commit`은 그중 마지막 커밋입니다. `ref`는 푸시된 브랜치 또는 태그를 나타내며, `before` 및 `after`는 범위를 지정합니다.\n\n브랜치를 삭제하는 푸시도 여기에 도달하며, 이때 `deleted`이 설정되고 `after`는 모두 0이 됩니다."
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.display_name": {
-          "source": "New branch",
-          "message": "새 브랜치"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.short_desc": {
-          "source": "Fires when a branch is created in a repository",
-          "message": "리포지토리에 브랜치가 생성될 때 발생합니다"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.desc": {
-          "source": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch.",
-          "message": "브랜치가 생성될 때 발생합니다.\n\nGitHub의 `create` 이벤트는 **브랜치와 태그를 모두** 포괄하며 `ref_type`을(를) 통해 이를 나타냅니다. 이 이벤트는 이름 그대로 브랜치만 발생시킵니다. 태그 생성도 수신하려면 **All Actions**를 설정하고, `ref_type`을(를) 확인하여 구분하세요.\n\n이 모듈이 대체하는 애플리케이션은 새 태그를 새 브랜치로 보고했습니다."
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.display_name": {
-          "source": "New release",
-          "message": "새 릴리스"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.short_desc": {
-          "source": "Fires when a release is published",
-          "message": "릴리스가 발행될 때 실행"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.desc": {
-          "source": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well.",
-          "message": "릴리스가 발행될 때 실행됩니다.\n\n**초안(draft)** 릴리스는 생성될 때 이 이벤트를 발생시키지 않고 발행될 때 발생시키므로, `created` 대신 `published`을 작업 시점으로 사용하는 것이 적절합니다.\n\n수정, 삭제 및 프리릴리스 전환 이벤트도 수신하려면 **모든 작업(All Actions)**을 설정하세요."
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
-          "source": "New commit comment",
-          "message": "새 커밋 댓글"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.short_desc": {
-          "source": "Fires when a comment is made on a commit",
-          "message": "커밋에 댓글이 작성될 때 실행"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
-          "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
-          "message": "커밋에 직접 댓글이 작성될 때 실행됩니다.\n\n이것은 **커밋**에 작성된 댓글이며, 이슈나 풀 리퀘스트 리뷰에 작성된 댓글이 아닙니다(이들은 이 애플리케이션이 구독하지 않는 별도의 GitHub 이벤트입니다). 전송 시 `comment`과 함께 첨부된 `commit_id`이 포함되며, diff 라인에 작성된 댓글의 경우 `path` 및 `position`이 포함됩니다."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
-          "source": "Hash algorithm",
-          "message": "해시 알고리즘"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
-          "source": "The hash algorithm to be used for this repository",
-          "message": "이 저장소에 사용할 해시 알고리즘"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
-          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
-          "message": "이 저장소에 사용할 해시 알고리즘. 저장소를 만든 후에는 변경할 수 없습니다.\n\n- `sha1`: SHA-1 사용.\n- `sha256`: SHA-256 사용. Git 2.30 이상이 필요합니다.\n\n> [!NOTE]\n> SHA-256 저장소는 미리 보기 단계로 변경될 수 있습니다."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
-          "source": "sha1",
-          "message": "sha1"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
-          "source": "sha256",
-          "message": "sha256"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
-          "source": "Hash algorithm",
-          "message": "해시 알고리즘"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
-          "source": "The hash algorithm to be used for this repository",
-          "message": "이 저장소에 사용할 해시 알고리즘"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
-          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
-          "message": "이 저장소에 사용할 해시 알고리즘. 저장소를 만든 후에는 변경할 수 없습니다.\n\n- `sha1`: SHA-1 사용.\n- `sha256`: SHA-256 사용. Git 2.30 이상이 필요합니다.\n\n> [!NOTE]\n> SHA-256 저장소는 미리 보기 단계로 변경될 수 있습니다."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
-          "source": "sha1",
-          "message": "sha1"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
-          "source": "sha256",
-          "message": "sha256"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
-          "source": "moderate",
-          "message": "moderate"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
-          "source": "Status",
-          "message": "상태"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
-          "source": "The initial status of the issue",
-          "message": "이슈의 초기 상태"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
-          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
-          "message": "이슈의 초기 상태. `Draft`, `Backlog`, `Todo`, `In progress`, `In review` 중 하나입니다. 생략하면 `Backlog`로 시작합니다. 권한이 없으면 지정값을 무시하고 `Backlog`로 시작합니다. `null`이나 빈 문자열은 허용되지 않습니다. 저장소에서 이슈 상태를 사용할 수 없으면 무시됩니다. 공개 미리 보기 기능으로 변경될 수 있습니다."
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
-          "source": "Parent issue ID",
-          "message": "상위 이슈 ID"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
-          "source": "The id of the parent issue to add this issue to as a sub-issue",
-          "message": "이 이슈를 하위 이슈로 추가할 상위 이슈의 ID"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
-          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
-          "message": "이 이슈를 하위 이슈로 추가할 상위 이슈의 ID. _참고: 두 저장소 모두에서 분류 권한이 있는 사용자만 상위 이슈를 설정할 수 있습니다._"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
-          "source": "Status",
-          "message": "상태"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
-          "source": "The status to give the issue",
-          "message": "이슈에 지정할 상태"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
-          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
-          "message": "이슈에 지정할 상태. `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, `Duplicate` 중 하나입니다. 생략하면 `state` 또는 `state_reason`이 바뀌지 않는 한 현재 상태를 유지합니다. 상태를 설정하면 필요에 따라 `state`와 `state_reason`도 갱신됩니다. `state`와 `state_reason`을 지정할 경우 요청한 상태와 일치해야 합니다. `Duplicate`에는 `duplicate_issue_id`가 필요합니다. `null`이나 빈 문자열은 허용되지 않습니다. 상태와 다른 필드 변경 사항은 함께 저장되며 상태 저장에 실패하면 변경 사항이 취소됩니다. 저장소에서 이슈 상태를 사용할 수 없으면 무시됩니다. 공개 미리 보기 기능으로 변경될 수 있습니다."
         }
       }
     }

@@ -1697,22 +1697,9 @@ module ZohoInvoiceDataProvider {
             "desc": "Fires when a new invoice is created in Zoho Invoice. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_INVOICE,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Invoice organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new invoices (seconds)",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInvoiceEventsDataProvider::ChildMap{EVENT_NEW_INVOICE},
+                ZohoInvoiceEventsDataProvider::ConnectionOptions),
         };
 
         # New Contact Trigger
@@ -1726,22 +1713,9 @@ module ZohoInvoiceDataProvider {
             "desc": "Fires when a new contact is created in Zoho Invoice. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Invoice organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new contacts (seconds)",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInvoiceEventsDataProvider::ChildMap{EVENT_NEW_CONTACT},
+                ZohoInvoiceEventsDataProvider::ConnectionOptions),
         };
 
         # New Estimate Trigger
@@ -1755,22 +1729,9 @@ module ZohoInvoiceDataProvider {
             "desc": "Fires when a new estimate is created in Zoho Invoice. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ESTIMATE,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Invoice organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new estimates (seconds)",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInvoiceEventsDataProvider::ChildMap{EVENT_NEW_ESTIMATE},
+                ZohoInvoiceEventsDataProvider::ConnectionOptions),
         };
 
         # New Expense Trigger
@@ -1784,22 +1745,9 @@ module ZohoInvoiceDataProvider {
             "desc": "Fires when a new expense is recorded in Zoho Invoice. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_EXPENSE,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Invoice organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new expenses (seconds)",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInvoiceEventsDataProvider::ChildMap{EVENT_NEW_EXPENSE},
+                ZohoInvoiceEventsDataProvider::ConnectionOptions),
         };
 
         # New Item Trigger
@@ -1813,22 +1761,9 @@ module ZohoInvoiceDataProvider {
             "desc": "Fires when a new product/service item is created in Zoho Invoice. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ITEM,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Invoice organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new items (seconds)",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInvoiceEventsDataProvider::ChildMap{EVENT_NEW_ITEM},
+                ZohoInvoiceEventsDataProvider::ConnectionOptions),
         };
 
         # New Project Trigger
@@ -1842,22 +1777,9 @@ module ZohoInvoiceDataProvider {
             "desc": "Fires when a new project is created in Zoho Invoice. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_PROJECT,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Invoice organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new projects (seconds)",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoInvoiceEventsDataProvider::ChildMap{EVENT_NEW_PROJECT},
+                ZohoInvoiceEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };

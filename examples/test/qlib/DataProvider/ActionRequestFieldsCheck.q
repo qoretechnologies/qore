@@ -437,7 +437,8 @@ class ActionRequestFieldsCheck {
             map form{$1.key} = $1.value[0], getFormValues(app, action).pairIterator();
         }
         DataProviderDataContextHelper dch(form);
-        AbstractDataProvider prov = getProvider(app, action, credentials, form);
+        list<string> connection = ();
+        AbstractDataProvider prov = getProvider(app, action, credentials, form, \connection);
         switch (action.action_code) {
             case DPAT_API: {
                 if (!prov.supportsRequest()) {
@@ -466,6 +467,10 @@ class ActionRequestFieldsCheck {
                 if (!prov.supportsObservable()) {
                     return {"differences": ("no events",)};
                 }
+                list<string> differences = getEventDifferences(app, action, prov, connection);
+                if (differences) {
+                    return {"differences": differences};
+                }
                 # the options of a trigger that is a request as well are the request
                 if (prov.supportsRequest() && (*AbstractDataProviderType type = prov.getRequestTypeWithOptions())) {
                     return {"differences": getDifferences(action, type)};
@@ -473,6 +478,45 @@ class ActionRequestFieldsCheck {
                 return {"trigger": True};
         }
         return getRecordResult(app, action, credentials, prov);
+    }
+
+    #! Checks the other direction as well: the form must offer each option of the event, even an optional one
+    private static list<string> getEventDifferences(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
+            AbstractDataProvider prov, list<string> connection) {
+        list<string> rv = ();
+        foreach hash<auto> i in ((prov.getInfo().constructor_options - connection).pairIterator()) {
+            # The parent selects the event type from the path.
+            if (i.key == "event_type" && ((app.name == "Linear" && action.action =~ /^issue-(created|updated)$/)
+                    || (app.name == "Wave" && action.action == "invoice-created"))) {
+                continue;
+            }
+            # Mailgun's action names the override of the connection's domain api_domain.
+            bool domain = app.name == "Mailgun" && i.key == "domain";
+            string name = domain ? "api_domain" : i.key;
+            if (!action.options.hasKey(name)) {
+                rv += "missing event option " + name;
+                continue;
+            }
+            hash<ActionOptionInfo> option = action.options{name};
+            # These providers also construct a template without a bucket or form. Starting the watch needs it.
+            bool form_id = (app.name == "JotForm" && name == "formID")
+                || (app.name == "Tally" && name == "form_id");
+            bool required = domain || form_id || (app.name == "AmazonS3" && name == "bucket") || i.value.required;
+            if (option.required != required) {
+                rv += "wrong required flag for event option " + name;
+            }
+            # The forms take a non-null form ID or domain. Tally offers strict values for its soft options.
+            string expected = i.value.type[0].getName();
+            if ((domain || form_id) && expected == "*string") {
+                expected = "string";
+            } else if (app.name == "Tally" && (name == "include_partial" || name == "poll_interval")) {
+                expected =~ s/soft//;
+            }
+            if (option.type.getName() != expected) {
+                rv += sprintf("event option %s has type %s, expected %s", name, option.type.getName(), expected);
+            }
+        }
+        return rv;
     }
 
     #! Returns the values of a form that a connection gets to make the data provider of a trigger with a subtype
@@ -494,7 +538,8 @@ class ActionRequestFieldsCheck {
         @param values the values of the form, only for a trigger
     */
     private static AbstractDataProvider getProvider(hash<DataProviderAppInfo> app,
-            hash<DataProviderActionInfo> action, list<string> credentials, *hash<auto> values) {
+            hash<DataProviderActionInfo> action, list<string> credentials, *hash<auto> values,
+            *reference<list<string>> connection) {
         AbstractDataProvider prov;
         if (app.scheme) {
             AbstractConnection conn = createConnection(app.scheme, credentials);
@@ -513,6 +558,9 @@ class ActionRequestFieldsCheck {
             hash<auto> opts = map {$1.key: $1.value.example_value ?? NoValue}, action.options.pairIterator(),
                 $1.value.loc == "constructor" && $1.value.required && !exists $1.value.default_value;
             prov = opts ? Class::forName(action.cls).newObject(opts) : Class::forName(action.cls).newObject();
+        }
+        if (exists connection && app.scheme && action.action_code == DPAT_EVENT) {
+            connection = keys prov.getInfo().constructor_options ?? ();
         }
         foreach string segment in (action.path[1..].split("/")) {
             if (*string name = (segment =~ x/^\{([^\}]+)\}$/)[0]) {
