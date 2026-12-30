@@ -41,7 +41,7 @@
 %requires Util >= 3.10
 
 module BigCommerceRestClient {
-    version = "1.6";
+    version = "1.7";
     desc = "User module for calling BigCommerce REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -100,6 +100,10 @@ printf("Product count: %d\n", result.body.data.product_count);
     @endcode
 
     @section bigcommercerestclientrelnotes Release Notes
+
+    @subsection bigcommercerestclientv1_7 BigCommerceRestClient v1.7
+    - @ref BigCommerceRestClient::BigCommerceRestClient "BigCommerceRestClient" sends a token that it is given after its
+      creation in the \c X-Auth-Token header; before, it went on sending the old one there
 
     @subsection bigcommercerestclientv1_6 BigCommerceRestClient v1.6
     - a request whose caller gives its authentication header is sent as written, without a new token and a second
@@ -354,7 +358,8 @@ BigCommerceRestClient bc({
         serialization, etc
     */
     constructor(hash<auto> opts, *softbool do_not_connect)
-            : RestClient(BigCommerceRestClientBase::getOptions(opts), do_not_connect) {
+            : RestClient(BigCommerceRestClientBase::getOptions(opts) + {"token_api_key_header": "X-Auth-Token"},
+                do_not_connect) {
         setAssumedEncoding("UTF-8");
         # Replace Authorization: Bearer with X-Auth-Token (BigCommerce requirement)
         if (token) {
