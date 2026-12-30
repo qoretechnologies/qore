@@ -6270,6 +6270,21 @@ QoreStringNode* qore_socket_object_private::getAlpnProtocolForAsyncPoll() const 
     return priv->socket->getAlpnProtocol();
 }
 
+bool qore_socket_object_private::hasAlpnProtocolsForAsyncPoll() const {
+    AutoLocker al(priv->m);
+    return qore_socket_private::get(*priv->socket)->hasAlpnProtocols();
+}
+
+bool qore_socket_object_private::hasCertificateForAsyncPoll() const {
+    AutoLocker al(priv->m);
+    return priv->cert;
+}
+
+bool qore_socket_object_private::hasPrivateKeyForAsyncPoll() const {
+    AutoLocker al(priv->m);
+    return priv->pk;
+}
+
 bool QoreSocketObject::isHttp2() const {
     ExceptionSink xsink;
     bool rv = qore_socket_object_private(this).isHttp2(&xsink);
@@ -7571,7 +7586,7 @@ int qore_socket_object_private::getSslVerifyMode(ExceptionSink* xsink) const {
         SocketSetupPollOperation::ConfigAction::GetSslVerifyMode), "getSslVerifyMode", "done", xsink);
 }
 
-int qore_socket_object_private::setSslVerificationForAsyncPoll(const int* mode, bool accept_all,
+int qore_socket_object_private::setSslVerificationForAsyncPoll(const int* mode, std::optional<bool> accept_all,
         ExceptionSink* xsink) {
     AutoLocker al(priv->m);
     if (priv->checkValid(xsink)) {
@@ -7579,7 +7594,8 @@ int qore_socket_object_private::setSslVerificationForAsyncPoll(const int* mode, 
     }
     qore_socket_private* sp = qore_socket_private::get(*priv->socket);
     // each has an error only with a TLS session, which is reported in the exception
-    if ((mode && sp->setSslVerifyMode(*mode, xsink)) || sp->acceptAllCertificates(accept_all, xsink)) {
+    if ((mode && sp->setSslVerifyMode(*mode, xsink))
+            || (accept_all && sp->acceptAllCertificates(*accept_all, xsink))) {
         assert(*xsink);
         return -1;
     }

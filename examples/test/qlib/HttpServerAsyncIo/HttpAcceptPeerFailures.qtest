@@ -391,8 +391,8 @@ l50Xb2GWQesIt9k5jF5IOw==
     connectionAcceptedTest() {
         SSLCertificate cert(TestCertificates::CertPem);
         SSLPrivateKey key(TestCertificates::KeyPem);
-        # the handshake in the accept operation (do_ssl_handshake): run by the inner accept operation if the listener
-        # has the certificate, else by the HTTP accept operation after the accept; the peer speaks plain HTTP
+        # the handshake in the accept operation (do_ssl_handshake), also if the listener has a certificate; the peer
+        # speaks plain HTTP
         foreach bool listener_cert in ((True, False)) {
             string name = listener_cert ? "listener certificate" : "operation certificate";
             Socket listener = listen();
@@ -457,9 +457,8 @@ l50Xb2GWQesIt9k5jF5IOw==
     operationHandshakeTest() {
         SSLCertificate cert(TestCertificates::CertPem);
         SSLPrivateKey key(TestCertificates::KeyPem);
-        # the handshake in the accept operation (do_ssl_handshake): run by the inner accept operation if the listener
-        # has the certificate, else by the HTTP accept operation after the accept, in an operation whose object it
-        # releases with the accept operation
+        # the handshake in the accept operation (do_ssl_handshake), also if the listener has a certificate: in an
+        # operation whose object it releases with the accept operation
         foreach bool listener_cert in ((True, False)) {
             string name = listener_cert ? "listener certificate" : "operation certificate";
             Socket listener = listen();

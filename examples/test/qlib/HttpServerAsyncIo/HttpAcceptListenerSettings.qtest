@@ -1,0 +1,348 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TLS handshakes of accepted connections with client certificates and ALPN
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerAsyncIo
+%requires FsUtil
+%requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpAcceptListenerSettingsTest
+
+#! The TLS settings of a connection that an HTTP accept operation accepts
+/** What the operation is given is used, whichever socket has the certificate; what it is not given is as the listening
+    socket has it
+*/
+class HttpAcceptListenerSettingsTest inherits QUnit::Test {
+    private {
+        #! The variable that gives the child process the TLS version that its OpenSSL configuration allows
+        const VersionVar = "QORE_TEST_ACCEPT_TLS_VERSION";
+
+        #! An OpenSSL configuration that allows no newer version than TLS 1.2
+        const Tls12Config = "openssl_conf = openssl_init\n\n[openssl_init]\nssl_conf = ssl_section\n\n"
+            "[ssl_section]\nsystem_default = tls_section\n\n[tls_section]\nMaxProtocol = TLSv1.2\n";
+
+        #! The TLS version of the connections
+        string tls_version = ENV{VersionVar} ?? "TLSv1.3";
+
+        #! Upper bound for any wait that an error turns into a hang
+        const HangGuard = 60s;
+
+        #! A client certificate is asked for, and a client without one is refused
+        const Required = SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT;
+
+        SSLCertificate cert(TestCertificates::CertPem);
+        SSLPrivateKey key(TestCertificates::KeyPem);
+    }
+
+    constructor() : Test("HttpAcceptListenerSettings", "1.0", \ARGV) {
+        addTestCase("the acceptance of all client certificates", \acceptAllTest());
+        addTestCase("the verification mode", \verifyModeTest());
+        addTestCase("the ALPN protocols", \alpnTest());
+        addTestCase("the certificate and the key", \certificateTest());
+        addTestCase("a deferred handshake", \deferredTest());
+        addTestCase("refused arguments", \refusedTest());
+        addTestCase("an accept operation that has started its handshake", \startedTest());
+        if (!ENV{VersionVar}) {
+            addTestCase("the same with TLS 1.2", \tls12Test());
+        }
+        set_return_value(main());
+    }
+
+    acceptAllTest() {
+        # the client certificate is self-signed, so it is accepted only if all are
+        foreach bool listener_cert in ((True, False)) {
+            foreach hash<auto> i in ((
+                {"listener": False, "ok": False},
+                {"listener": True, "ok": True},
+                {"listener": False, "op": True, "ok": True},
+                {"listener": True, "op": False, "ok": False},
+            )) {
+                string label = sprintf("%y, certificate of the listener: %y", i, listener_cert);
+                Socket listener = listen(listener_cert);
+                on_exit listener.close();
+                listener.setSslVerifyMode(Required);
+                listener.acceptAllCertificates(i.listener);
+                HttpAcceptPollOperation op(listener, True, cert, key, SSL_VERIFY_NONE, i.op, "1.1");
+                assertEq(i.ok ? "accepted" : "SOCKET-SSL-ERROR", run(listener, op, True).result, label);
+                assertEq(i.listener, listener.getAcceptAllCertificates(), label + ": the listener is not changed");
+            }
+        }
+    }
+
+    verifyModeTest() {
+        foreach bool listener_cert in ((True, False)) {
+            foreach hash<auto> i in ((
+                {"listener": SSL_VERIFY_NONE, "op": SSL_VERIFY_NONE, "ok": True},
+                {"listener": Required, "op": SSL_VERIFY_NONE, "ok": False},
+                {"listener": SSL_VERIFY_NONE, "op": Required, "ok": False},
+                {"listener": Required, "op": SSL_VERIFY_PEER, "ok": True},
+            )) {
+                string label = sprintf("%y, certificate of the listener: %y", i, listener_cert);
+                Socket listener = listen(listener_cert);
+                on_exit listener.close();
+                listener.setSslVerifyMode(i.listener);
+                # the client has no certificate
+                HttpAcceptPollOperation op(listener, True, cert, key, i.op, NOTHING, "1.1");
+                assertEq(i.ok ? "accepted" : "SOCKET-SSL-ERROR", run(listener, op).result, label);
+                assertEq(i.listener, listener.getSslVerifyMode(), label + ": the listener is not changed");
+            }
+        }
+        # a client with a certificate that the listener's settings accept
+        Socket listener = listen(False);
+        on_exit listener.close();
+        listener.setSslVerifyMode(Required);
+        listener.setSslTrustStore(new SSLTrustStore((cert,)));
+        listener.acceptAllCertificates(False);
+        HttpAcceptPollOperation op(listener, True, cert, key);
+        assertEq("accepted", run(listener, op, True).result, "the trust store of the listener");
+    }
+
+    alpnTest() {
+        foreach bool listener_cert in ((True, False)) {
+            foreach hash<auto> i in ((
+                {"exp": "h2"},
+                {"listener": ("http/1.1",), "exp": "http/1.1"},
+                {"listener": ("http/1.1",), "version": "auto", "exp": "h2"},
+                {"listener": ("h2", "http/1.1"), "version": "1.1", "exp": "http/1.1"},
+            )) {
+                string label = sprintf("%y, certificate of the listener: %y", i, listener_cert);
+                Socket listener = listen(listener_cert);
+                on_exit listener.close();
+                if (i.listener) {
+                    listener.setAlpnProtocols(i.listener);
+                }
+                HttpAcceptPollOperation op(listener, True, cert, key, SSL_VERIFY_NONE, NOTHING, i.version);
+                hash<auto> h = run(listener, op);
+                assertEq("accepted", h.result, label);
+                assertEq(i.exp, h.output.negotiated_protocol, label);
+                assertEq(i.version ?? "auto", h.output.http_version, label);
+                assertEq(i.exp == "h2", h.output.is_http2, label);
+            }
+        }
+    }
+
+    certificateTest() {
+        # another certificate than that of the listener
+        SSLPrivateKey other_key = SSLPrivateKey::generate();
+        SSLCertificate other_cert = SSLCertificate::createSelfSigned(other_key, <SSLCertificateOptions>{
+            "subject": {"CN": "localhost"},
+        });
+
+        foreach hash<auto> i in ((
+            {"exp": cert},
+            {"cert": other_cert, "key": other_key, "exp": other_cert},
+        )) {
+            Socket listener = listen(True);
+            on_exit listener.close();
+            HttpAcceptPollOperation op(listener, True, i.cert, i.key, SSL_VERIFY_NONE, NOTHING, "1.1");
+            hash<auto> h = run(listener, op);
+            assertEq("accepted", h.result, sprintf("certificate given: %y", exists i.cert));
+            assertEq(i.exp.getPEM(), h.peer_cert.getPEM(), sprintf("certificate given: %y", exists i.cert));
+        }
+    }
+
+    deferredTest() {
+        # the caller runs the handshake: the accepted socket has the settings that the operation was given, and the
+        # others from the listener
+        foreach hash<auto> i in ((
+            {"result": "accepted", "alpn": "h2"},
+            {"listener_alpn": ("http/1.1",), "result": "accepted", "alpn": "http/1.1"},
+            {"version": "1.1", "result": "accepted", "alpn": "http/1.1"},
+            {"listener_mode": Required, "result": "SOCKET-SSL-ERROR"},
+            {"mode": Required, "result": "SOCKET-SSL-ERROR"},
+            {"mode": Required, "accept_all": True, "client_cert": True, "result": "accepted", "alpn": "h2"},
+            {"mode": Required, "accept_all": False, "client_cert": True, "result": "SOCKET-SSL-ERROR"},
+            {"listener_accept_all": True, "mode": Required, "client_cert": True, "result": "accepted", "alpn": "h2"},
+            {"listener_accept_all": True, "mode": Required, "accept_all": False, "client_cert": True,
+                "result": "SOCKET-SSL-ERROR"},
+        )) {
+            foreach bool listener_cert in ((True, False)) {
+                string label = sprintf("%y, certificate of the listener: %y", i, listener_cert);
+                Socket listener = listen(listener_cert);
+                on_exit listener.close();
+                listener.setSslVerifyMode(i.listener_mode ?? SSL_VERIFY_NONE);
+                listener.acceptAllCertificates(i.listener_accept_all ?? False);
+                if (i.listener_alpn) {
+                    listener.setAlpnProtocols(i.listener_alpn);
+                }
+                HttpAcceptPollOperation op(listener, True, cert, key, i.mode ?? SSL_VERIFY_NONE, i.accept_all,
+                    i.version, False);
+                hash<auto> h = run(listener, op, i.client_cert ?? False);
+                assertFalse(h.output.secure, label + ": the operation runs no handshake");
+                assertEq(i.result, h.result, label);
+                if (i.alpn) {
+                    assertEq(i.alpn, h.output.sock.getAlpnProtocol(), label);
+                    assertEq(cert.getPEM(), h.peer_cert.getPEM(), label);
+                }
+            }
+        }
+    }
+
+    refusedTest() {
+        # neither the operation nor its listener has a certificate and a key
+        Socket listener = listen(False);
+        on_exit listener.close();
+        foreach hash<auto> i in (({}, {"cert": cert}, {"key": key})) {
+            assertThrows("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "needs a certificate and a private key", object sub () {
+                return new HttpAcceptPollOperation(listener, True, i.cert, i.key);
+            });
+        }
+        # the caller of a deferred handshake can still set them
+        {
+            HttpAcceptPollOperation op(listener, True, NOTHING, NOTHING, SSL_VERIFY_NONE, NOTHING, NOTHING, False);
+            op.abort();
+        }
+
+        # refused arguments leave the accept operation as it was: it still runs the handshake of its listener
+        Socket tls_listener = listen(True);
+        on_exit tls_listener.close();
+        AbstractPollOperation accept = tls_listener.startPollAccept();
+        assertThrows("OBJECT-INCOMPATIBLE", "SSLPrivateKey", object sub () {
+            return new HttpAcceptPollOperationBase(tls_listener, accept, True, key, key, SSL_VERIFY_NONE, False, "1.1",
+                True);
+        });
+        # without TLS, the operation tells what its listener's settings have done
+        HttpAcceptPollOperationBase op(tls_listener, accept, False, NOTHING, NOTHING, SSL_VERIFY_NONE, NOTHING, NOTHING,
+            True);
+        hash<auto> h = run(tls_listener, op);
+        assertEq("accepted", h.result);
+        assertFalse(h.output.ssl);
+        assertTrue(h.output.secure);
+    }
+
+    startedTest() {
+        # the settings of this operation could not be used any more
+        Socket listener = listen(True);
+        on_exit listener.close();
+        AbstractPollOperation accept = listener.startPollAccept();
+        Socket peer = connectPeer(listener);
+        on_exit peer.close();
+        # the peer sends nothing, so the handshake waits for it
+        while (True) {
+            *hash<SocketPollInfo> info = accept.continuePoll();
+            assertTrue(exists info);
+            if (info.events == SOCK_POLLIN && info.socket != listener) {
+                break;
+            }
+            Socket::poll((info,), HangGuard);
+        }
+        assertThrows("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "already accepted a connection and started its TLS handshake",
+            object sub () {
+                return new HttpAcceptPollOperationBase(listener, accept, True, cert, key, Required, False, "1.1", True);
+            });
+        accept.abort();
+    }
+
+    #! With TLS 1.3, the client's handshake ends before the server has checked its certificate, with TLS 1.2 it does not
+    tls12Test() {
+        TmpDir dir();
+        string config = dir.path + DirSep + "openssl.cnf";
+        {
+            File f();
+            f.open2(config, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write(Tls12Config);
+        }
+        list<string> args = (TestInterpreter::qore_interpreter(),)
+            + TestInterpreter::interpreter_options(get_script_path()) + get_script_path();
+        int rc;
+        string output = backquote(sprintf("OPENSSL_CONF='%s' %s=TLSv1.2 '%s' 2>&1", config, VersionVar,
+            args.join("' '")), \rc);
+        assertEq(0, rc, output);
+        assertRegex("7 test cases, 7 succeeded", output);
+    }
+
+    #! Returns a listening socket on a port of its own
+    private Socket listen(bool with_cert) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        if (with_cert) {
+            listener.setCertificate(cert);
+            listener.setPrivateKey(key);
+        }
+        return listener;
+    }
+
+    #! Returns a client socket connected to the listening socket
+    private static Socket connectPeer(Socket listener) {
+        Socket peer();
+        peer.connect("127.0.0.1:" + listener.getSocketInfo().port, HangGuard);
+        # the test certificate is self-signed
+        peer.setSslVerifyMode(SSL_VERIFY_NONE);
+        return peer;
+    }
+
+    #! Runs the operation with a client that offers HTTP/2 and HTTP/1.1; returns the result on the server's side
+    /** If the operation leaves the handshake to its caller, it is run here with the settings of the accepted socket
+    */
+    private hash<auto> run(Socket listener, HttpAcceptPollOperationBase op, bool client_cert = False) {
+        Socket peer = connectPeer(listener);
+        on_exit peer.close();
+        peer.setAlpnProtocols(("h2", "http/1.1"));
+        if (client_cert) {
+            peer.setCertificate(cert);
+            peer.setPrivateKey(key);
+        }
+        # the certificate of the server is kept only by a client that verifies it
+        peer.setSslVerifyMode(SSL_VERIFY_PEER);
+        peer.acceptAllCertificates(True);
+        peer.captureRemoteCertificates(True);
+        # the client's handshake blocks, so it runs in a thread of its own
+        Counter done(1);
+        code client = sub () {
+            on_exit done.dec();
+            try {
+                peer.upgradeClientToSSL(HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                # the server refused the client; the result of the server's side is checked
+            }
+        };
+        background client();
+        *hash<ExceptionInfo> ex = drive(op);
+        *Socket conn = op.getOutput().sock;
+        if (!ex && !conn.isSecure()) {
+            ex = drive(conn.startPollUpgradeServerToSSL());
+            if (ex) {
+                conn.close();
+            }
+        }
+        # a refused connection is closed with its operation
+        if (ex) {
+            op.abort();
+        }
+        assertEq(0, done.waitForZero(HangGuard), "the client's handshake has ended");
+        hash<auto> output = op.getOutput();
+        if (!ex) {
+            assertEq(tls_version, output.sock.getSSLCipherVersion());
+        }
+        return {
+            "result": ex.err ?? "accepted",
+            "output": output,
+            "peer_cert": peer.getRemoteCertificate(),
+        };
+    }
+
+    #! Runs a poll operation to its end; returns the exception that ended it, if any
+    private static *hash<ExceptionInfo> drive(AbstractPollOperation op) {
+        while (True) {
+            *hash<SocketPollInfo> info;
+            try {
+                info = op.continuePoll();
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+            if (!info) {
+                return;
+            }
+            if (!Socket::poll((info,), HangGuard) && !exists info.poll_timeout_ms) {
+                throw "POLL-TIMEOUT", sprintf("no socket event (events: %d) within %y", info.events, HangGuard);
+            }
+        }
+    }
+}
