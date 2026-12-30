@@ -97,6 +97,11 @@ module AsyncApi {
     @section asyncapi_1_13 AsyncApi v1.13
     - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
       shows the way (see @ref asyncapi_circles)
+    - a named schema that is only a \c "$ref" to another one checks what that schema checks, also through several of
+      them; before, it accepted every value.  A \c "$ref" to a schema that does not exist, or that leads back to itself,
+      raises \c INVALID-REFERENCE when the document is read; before, a payload, headers, \c items or
+      \c additionalProperties with it were not checked, and other places raised \c RUNTIME-TYPE-ERROR (see
+      @ref asyncapi_refs and <a href="https://github.com/qoretechnologies/qore/issues/10287">issue 10287</a>)
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document
@@ -307,7 +312,7 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     These limits apply:
     - a \c oneOf refuses a value that one alternative accepts if the \c not of another one is not decided; an \c anyOf
       accepts it
-    - a \c not that is a \c "$ref" to anything but a schema in <tt>components/schemas</tt> refuses nothing
+    - a \c not that is a \c "$ref" to another place than <tt>components/schemas</tt> refuses nothing
     - a schema that refers back to itself more than once for a part of the value can reach the limit of the checks (see
       @ref asyncapi_check_limit)
     - the data types that are made from a schema do not use \c not
@@ -315,6 +320,16 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     - a raw text frame that can be JSON or plain text is refused as not decided only if neither of the two is accepted
     - a document that was serialized by an older version of this module does not apply \c not after it is restored;
       read the document again to have it applied
+
+    @section asyncapi_refs References to Schemas
+
+    A \c "$ref" names a schema in the \c components of the same document, for example
+    <tt>"#/components/schemas/day"</tt>.  A named schema can itself be only such a reference; it is then the same as the
+    schema that it leads to, also through several of them.  The keywords beside a \c "$ref" are not used.
+
+    A reference to a schema that does not exist, a reference to another place, and named schemas that only refer to each
+    other raise \c INVALID-REFERENCE when the document is read.  Only in a \c not, a reference to another place raises
+    no error; see @ref asyncapi_not.
 
     @section asyncapi_circles Schemas that Refer Back to Themselves
 
@@ -1082,7 +1097,7 @@ public class MessageObject inherits ObjectBase {
         if (oh.hasKey("payload")) {
             if (oh.payload.typeCode() == NT_HASH) {
                 if (oh.payload."$ref") {
-                    payload = asyncapi.resolveSchemaRef(oh.payload."$ref");
+                    payload = asyncapi.getReferencedSchema(oh.payload."$ref");
                 } else {
                     payload = new SchemaObject("payload", oh.payload, asyncapi);
                 }
@@ -1093,7 +1108,7 @@ public class MessageObject inherits ObjectBase {
         if (oh.hasKey("headers")) {
             if (oh.headers.typeCode() == NT_HASH) {
                 if (oh.headers."$ref") {
-                    headers = asyncapi.resolveSchemaRef(oh.headers."$ref");
+                    headers = asyncapi.getReferencedSchema(oh.headers."$ref");
                 } else {
                     headers = new SchemaObject("headers", oh.headers, asyncapi);
                 }
@@ -1698,7 +1713,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (oh.hasKey("items")) {
             if (oh.items.typeCode() == NT_HASH) {
                 if (oh.items."$ref") {
-                    items = asyncapi.resolveSchemaRef(oh.items."$ref");
+                    items = asyncapi.getReferencedSchema(oh.items."$ref");
                 } else {
                     items = new SchemaObject(name + ".items", oh.items, asyncapi);
                 }
@@ -1710,7 +1725,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             foreach hash<auto> prop in (oh.properties.pairIterator()) {
                 if (prop.value.typeCode() == NT_HASH) {
                     if (prop.value."$ref") {
-                        properties{prop.key} = asyncapi.resolveSchemaRef(prop.value."$ref");
+                        properties{prop.key} = asyncapi.getReferencedSchema(prop.value."$ref");
                     } else {
                         properties{prop.key} = new SchemaObject(prop.key, prop.value, asyncapi);
                     }
@@ -1724,7 +1739,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 additionalProperties = oh.additionalProperties;
             } else if (oh.additionalProperties.typeCode() == NT_HASH) {
                 if (oh.additionalProperties."$ref") {
-                    additionalProperties = asyncapi.resolveSchemaRef(oh.additionalProperties."$ref");
+                    additionalProperties = asyncapi.getReferencedSchema(oh.additionalProperties."$ref");
                 } else {
                     additionalProperties = new SchemaObject(name + ".additionalProperties",
                         oh.additionalProperties, asyncapi);
@@ -1738,7 +1753,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             foreach auto item in (oh.allOf) {
                 if (item.typeCode() == NT_HASH) {
                     if (item."$ref") {
-                        allOf += asyncapi.resolveSchemaRef(item."$ref");
+                        # no value only for a reference to another place inside a "not", whose text decides
+                        *SchemaObject part = asyncapi.getReferencedSchema(item."$ref");
+                        if (part) {
+                            allOf += part;
+                        }
                     } else {
                         allOf += new SchemaObject(name + ".allOf", item, asyncapi);
                     }
@@ -1752,7 +1771,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             foreach auto item in (oh.oneOf) {
                 if (item.typeCode() == NT_HASH) {
                     if (item."$ref") {
-                        oneOf += asyncapi.resolveSchemaRef(item."$ref");
+                        # no value only for a reference to another place inside a "not", whose text decides
+                        *SchemaObject part = asyncapi.getReferencedSchema(item."$ref");
+                        if (part) {
+                            oneOf += part;
+                        }
                     } else {
                         oneOf += new SchemaObject(name + ".oneOf", item, asyncapi);
                     }
@@ -1766,7 +1789,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             foreach auto item in (oh.anyOf) {
                 if (item.typeCode() == NT_HASH) {
                     if (item."$ref") {
-                        anyOf += asyncapi.resolveSchemaRef(item."$ref");
+                        # no value only for a reference to another place inside a "not", whose text decides
+                        *SchemaObject part = asyncapi.getReferencedSchema(item."$ref");
+                        if (part) {
+                            anyOf += part;
+                        }
                     } else {
                         anyOf += new SchemaObject(name + ".anyOf", item, asyncapi);
                     }
@@ -1778,8 +1805,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # "true" matches every value, as the empty schema, and "false" none
         if (oh.not.typeCode() == NT_HASH || oh.not === True) {
             not_source = oh.not === True ? {} : oh.not;
+            # the text of the "not" decides, which knows a reference to another place as undecided
+            *bool prev_in_not = Priv::schema_in_not;
+            Priv::schema_in_not = True;
+            on_exit {
+                Priv::schema_in_not = prev_in_not;
+            }
             if (not_source."$ref") {
-                notSchema = asyncapi.resolveSchemaRef(not_source."$ref");
+                notSchema = asyncapi.getReferencedSchema(not_source."$ref");
             } else {
                 notSchema = new SchemaObject(name + ".not", not_source, asyncapi);
             }
@@ -2512,8 +2545,9 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                     delete components.schemas;
                 }
                 foreach hash<auto> item in (comp.schemas.pairIterator()) {
-                    if (item.value.typeCode() == NT_HASH) {
-                        components.schemas{item.key} = loadComponentSchema(item.key, item.value, ctx);
+                    *hash<auto> def = getSchemaDefinition(item.key);
+                    if (exists def) {
+                        components.schemas{item.key} = loadComponentSchema(item.key, def, ctx);
                     }
                 }
                 foreach code<nothing()> fin in (ctx.finalizers) {
@@ -2608,9 +2642,30 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
     }
 
     #! Loads a component schema once, rolling back any schemas cached during a failed load
+    /** A schema that is only a reference to another one is the object of that schema
+
+        @throw INVALID-REFERENCE the schema refers to one that does not exist, or back to itself
+    */
     private SchemaObject loadComponentSchema(string schemaName, hash<auto> def, Priv::SchemaLoadContext ctx) {
         if (schema_cache{schemaName}) {
             return schema_cache{schemaName};
+        }
+        # the schema is also used in other places than the "not" that can have led to it
+        *bool prev_in_not = Priv::schema_in_not;
+        Priv::schema_in_not = False;
+        on_exit {
+            Priv::schema_in_not = prev_in_not;
+        }
+        if (def."$ref") {
+            list<string> names = getAliasNames(schemaName, def);
+            string target = pop names;
+            SchemaObject rv = loadComponentSchema(target, getSchemaDefinition(target), ctx);
+            # every schema on the way at once: a long chain is followed only once
+            foreach string name in (names) {
+                schema_cache{name} = rv;
+                push ctx.cached_names, name;
+            }
+            return rv;
         }
         int cache_mark = ctx.cached_names.size();
         int fin_mark = ctx.finalizers.size();
@@ -2629,6 +2684,55 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             }
         }
         return new SchemaObject(schemaName, def, self);
+    }
+
+    #! Returns the names of the schemas on the way from a schema that is only a reference to the first that is not
+    /** @param schemaName the name of the schema
+        @param def the source of the schema, which has a reference
+
+        @return the names, with that of the given schema first; only the last one has no reference, or it has been
+        loaded already
+
+        @throw INVALID-REFERENCE there is no such schema, or the way leads back to a schema on it
+    */
+    private:internal list<string> getAliasNames(string schemaName, hash<auto> def) {
+        hash<string, bool> seen = {schemaName: True};
+        while (def."$ref" && !schema_cache{schemaName}) {
+            string ref = def."$ref";
+            *string next = AsyncApi3Schema::getSchemaName(ref);
+            *hash<auto> next_def = exists next ? getSchemaDefinition(next) : NOTHING;
+            if (!exists next_def) {
+                throw "INVALID-REFERENCE", sprintf("cannot resolve the reference %y of the schema %y", ref,
+                    schemaName);
+            }
+            if (seen{next}) {
+                throw "INVALID-REFERENCE", sprintf("the schema %y cannot be used, as its reference %y leads back to "
+                    "a schema on the way: %s", schemaName, ref, (keys seen + next).join(" -> "));
+            }
+            seen{next} = True;
+            schemaName = next;
+            def = next_def;
+        }
+        return keys seen;
+    }
+
+    #! Returns the source of a named schema as a hash while the document is read, or no value if there is none
+    /** The schema \c true is the empty schema, which accepts every value, and \c false refuses every value
+    */
+    private:internal *hash<auto> getSchemaDefinition(string schemaName) {
+        auto def = source_definition_hash{schemaName};
+        switch (def.typeCode()) {
+            case NT_HASH: return def;
+            case NT_BOOLEAN: return def ? {} : {"not": {}};
+        }
+        return NOTHING;
+    }
+
+    #! Returns the name of the schema in the components that a reference names, or no value for another place
+    private:internal static *string getSchemaName(string ref) {
+        *string rv = (ref =~ x/^#\/components\/schemas\/(.+)$/)[0];
+        # RFC 6901 section 4: "~1" is '/', then "~0" is '~'
+        return exists rv ? replace(replace(rv, "~1", "/"), "~0", "~") : NOTHING;
     }
 
     #! Loads a component schema in a fresh load context when none is active for this schema
@@ -2688,28 +2792,60 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         @return the source of the schema, or no value if it is not one of the schemas of the document
     */
     private:internal auto getSourceSchema(string ref) {
-        *string schema_name = (ref =~ x/^#\/components\/schemas\/(.+)$/)[0];
-        return schema_name ? source_definition_hash{schema_name} : NOTHING;
+        *string schema_name = AsyncApi3Schema::getSchemaName(ref);
+        return exists schema_name ? source_definition_hash{schema_name} : NOTHING;
+    }
+
+    #! Returns the schema for a reference that a schema or a message of the document has
+    /** @param ref the reference, such as \c "#/components/schemas/day"
+
+        @return the schema; no value only in a \c not for a reference to another place than the schemas in the
+        components
+
+        @throw INVALID-REFERENCE there is no such schema, or it is a reference that leads back to itself
+
+        @since AsyncApi 1.13
+    */
+    *SchemaObject getReferencedSchema(string ref) {
+        *SchemaObject rv = resolveSchemaRef(ref);
+        if (rv) {
+            return rv;
+        }
+        *string schemaName = AsyncApi3Schema::getSchemaName(ref);
+        if (!exists schemaName && Priv::schema_in_not) {
+            return NOTHING;
+        }
+        throw "INVALID-REFERENCE", sprintf("cannot resolve the schema reference %y%s", ref, exists schemaName
+            ? "; there is no schema with this name in the components"
+            : "; expecting a reference such as \"#/components/schemas/name\"");
     }
 
     #! Resolves a schema reference
+    /** @param ref the reference to a schema in the components
+
+        @return the schema, or no value if there is none
+
+        @throw INVALID-REFERENCE the schema is itself a reference to one that does not exist, or that leads back to
+        itself
+    */
     *SchemaObject resolveSchemaRef(string ref) {
-        # Handle local references like "#/components/schemas/MySchema"
-        if (ref =~ /^#\/components\/schemas\/(.+)$/) {
-            string schemaName = (ref =~ x/^#\/components\/schemas\/(.+)$/)[0];
-            if (schema_cache{schemaName}) {
-                return schema_cache{schemaName};
-            }
-            # Check if we have the source definition
-            if (source_definition_hash{schemaName} && source_definition_hash{schemaName}.typeCode() == NT_HASH) {
-                *Priv::SchemaLoadContext ctx = Priv::schema_load_ctx;
-                if (ctx && ctx.owner_id == get_object_unique_hash(self)) {
-                    return loadComponentSchema(schemaName, source_definition_hash{schemaName}, ctx);
-                }
-                return loadComponentSchemaWithContext(schemaName, source_definition_hash{schemaName});
-            }
+        *string schemaName = AsyncApi3Schema::getSchemaName(ref);
+        if (!exists schemaName) {
+            return NOTHING;
         }
-        return NOTHING;
+        if (schema_cache{schemaName}) {
+            return schema_cache{schemaName};
+        }
+        # Check if we have the source definition
+        *hash<auto> def = getSchemaDefinition(schemaName);
+        if (!exists def) {
+            return NOTHING;
+        }
+        *Priv::SchemaLoadContext ctx = Priv::schema_load_ctx;
+        if (ctx && ctx.owner_id == get_object_unique_hash(self)) {
+            return loadComponentSchema(schemaName, def, ctx);
+        }
+        return loadComponentSchemaWithContext(schemaName, def);
     }
 
     #! Resolves a message reference
@@ -4704,6 +4840,9 @@ class SchemaLoadContext {
 
 #! Active component schema load context for the current thread
 thread_local *SchemaLoadContext schema_load_ctx;
+
+#! If the schema that this thread reads is a part of a "not"
+thread_local *bool schema_in_not;
 
 #! The access to the count of the checks of a value, for the code of this module only (see get_check_access())
 our *ValueCheckAccess shared_check_access;
