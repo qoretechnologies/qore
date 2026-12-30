@@ -76,7 +76,8 @@ class NativeStringAllocFailureTest inherits QUnit::Test {
             testSkip("dbg_fail_allocation() is in the debug library only");
         }
         string expected = run((qore, "--exec-mode=ast", source));
-        assertEq(7, expected.split("MEMORY-ALLOCATION-ERROR").size());
+        assertTrue(expected.startsWith("fallback=MEMORY-ALLOCATION-ERROR"));
+        assertEq(8, expected.split("MEMORY-ALLOCATION-ERROR").size());
         # A bad_alloc in the IR interpreter leaves its dispatch loop (qore#7466). Native helpers
         # report the error at the instruction, where a handler in the same function can catch it.
         assertEq(replace(expected, "local=MEMORY", "caller=MEMORY"), run((qore, "--exec-mode=ir", source)), "ir");

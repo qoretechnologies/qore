@@ -43,6 +43,15 @@ sub probe(string name, code body, int n) {
         printf("%s=%s\n", name, ex.err);
     }
 }
+# A list takes the checked conversion through the builtin rather than a scalar fast path.
+try {
+    checked_text(1, (1, 2));
+    dbg_fail_allocation(0, 1);
+    printf("fallback=unexpected success\n");
+} catch (hash<ExceptionInfo> ex) {
+    dbg_fail_allocation(0, 1);
+    printf("fallback=%s\n", ex.err);
+}
 foreach int n in ((0, 1, 0)) {
     try {
         printf("local=%s\n", local_catch(n));

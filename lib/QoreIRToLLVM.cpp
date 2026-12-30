@@ -18933,6 +18933,7 @@ llvm::Value* QoreIRToLLVM::emitAOTStringExpression(const BatchCalleeInfo& info,
         if (pattern_operand < 0
                 || static_cast<size_t>(pattern_operand)
                     >= native_args.size()) {
+            assert(!failed && "a checked string part requires a terminated failure path");
             return nullptr;
         }
         int32_t operation =
@@ -18952,6 +18953,7 @@ llvm::Value* QoreIRToLLVM::emitAOTStringExpression(const BatchCalleeInfo& info,
                                     == QoreIRCallDirectInstruction::AOTStringConsumerKind::RFind
                                 ? 4 : -1;
         if (operation < 0) {
+            assert(!failed && "a checked string part requires a terminated failure path");
             return nullptr;
         }
         bool pipeline =
@@ -29046,7 +29048,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && ir_only_locals_set && ir_only_locals_set->count(local) && local_allocas.count(local)
                 && !readsThroughReference(local) && !readsTopLevelFromRuntime(local);
         }
-        if (!checked_by_append) {
+        if (deferred_exception_checking && !inst->exception_target) {
+            deferred_check_needed = true;
+        } else if (!checked_by_append) {
             // For an assigned string NOTHING alone signals failure. Without that proof confirm the error
             // in the sink, so the consumer still handles a legitimate NOTHING through its normal guard.
             llvm::Value* failed = builder->CreateICmpEQ(result, llvm::ConstantInt::get(i64_type, VAL_NOTHING));
@@ -34016,7 +34020,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             values[inst->result.id] = str_result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(str_result, inst->result.id, llvm_func);
-            if (!inst->exception_target) {
+            if (!inst->exception_target && deferred_exception_checking) {
+                deferred_check_needed = true;
+            } else if (!inst->exception_target) {
                 check_literal();
             }
             return true;

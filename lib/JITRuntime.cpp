@@ -406,6 +406,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_make_hash_by_type_path_cached",
         reinterpret_cast<void*>(&qore_rt_make_hash_by_type_path_cached) },
     { "qore_rt_hash_reserve", reinterpret_cast<void*>(&qore_rt_hash_reserve) },
+    { "qore_rt_hash_reserve_v2", reinterpret_cast<void*>(&qore_rt_hash_reserve_v2) },
     { "qore_rt_make_hash_const_keys", reinterpret_cast<void*>(&qore_rt_make_hash_const_keys) },
     { "qore_rt_make_hash_const_keys_by_type_path",
         reinterpret_cast<void*>(&qore_rt_make_hash_const_keys_by_type_path) },
@@ -518,6 +519,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_string_method_join_start", reinterpret_cast<void*>(&qore_rt_string_method_join_start) },
     { "qore_rt_list_int_sprintf_join", reinterpret_cast<void*>(&qore_rt_list_int_sprintf_join) },
     { "qore_rt_sprintf_int_fixed", reinterpret_cast<void*>(&qore_rt_sprintf_int_fixed) },
+    { "qore_rt_sprintf_int_fixed_v2", reinterpret_cast<void*>(&qore_rt_sprintf_int_fixed_v2) },
     { "qore_rt_string_append_cow", reinterpret_cast<void*>(&qore_rt_string_append_cow) },
     { "qore_rt_string_append_local_cow", reinterpret_cast<void*>(&qore_rt_string_append_local_cow) },
     { "qore_rt_string_append_in_place", reinterpret_cast<void*>(&qore_rt_string_append_in_place) },
@@ -683,6 +685,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_list_assignment_value_throwing", reinterpret_cast<void*>(&qore_rt_list_assignment_value_throwing) },
     { "qore_rt_list_push_int_in_place_unchecked_v1",
         reinterpret_cast<void*>(&qore_rt_list_push_int_in_place_unchecked_v1) },
+    { "qore_rt_list_push_int_in_place_unchecked_v2",
+        reinterpret_cast<void*>(&qore_rt_list_push_int_in_place_unchecked_v2) },
     { "qore_rt_load_static_var_by_path", reinterpret_cast<void*>(&qore_rt_load_static_var_by_path) },
     { "qore_rt_load_static_var_by_path_for_call",
         reinterpret_cast<void*>(&qore_rt_load_static_var_by_path_for_call) },
@@ -8081,6 +8085,9 @@ extern "C" DLLEXPORT void qore_rt_hash_reserve(uint64_t hash_bits, int64_t capac
 
 extern "C" DLLEXPORT void qore_rt_hash_reserve_v2(uint64_t hash_bits, int64_t capacity, ExceptionSink* xsink) try {
 #ifdef DEBUG
+    if (capacity <= 0 || fromBits(hash_bits).getType() != NT_HASH) {
+        return;
+    }
     qore_dbg_rt_helper_creation_fail_point();
 #endif
     qore_rt_hash_reserve(hash_bits, capacity);
@@ -9719,8 +9726,8 @@ static inline __attribute__((always_inline)) QoreStringNode* qore_rt_to_string_c
                 return nullptr;
             }
             if (!result.hasNode() || result.getType() != NT_STRING) {
-                QoreStringValueHelper str(result);
-                result.discard(xsink);
+                ValueHolder owner(result, xsink);
+                QoreStringValueHelper str(*owner);
                 return new QoreStringNode(*str);
             }
             return result.get<QoreStringNode>();
