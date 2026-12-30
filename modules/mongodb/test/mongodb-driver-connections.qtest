@@ -305,7 +305,7 @@ class MongoDbDriverConnectionsTest inherits QUnit::Test {
         addTestCase("MONGODB-OIDC with an environment is refused", \oidcTest());
         addTestCase("a client made by sandboxed code stays governed by its sandbox", \creationPolicyTest());
         addTestCase("sandboxed TLS connections contact no OCSP responder", \ocspTest());
-        addTestCase("GSSAPI is refused unless the network policy is unrestricted", \gssapiTest());
+        addTestCase("GSSAPI is refused to sandboxed code even with an unrestricted network policy", \gssapiTest());
         set_return_value(main());
     }
 
@@ -508,13 +508,35 @@ class MongoDbDriverConnectionsTest inherits QUnit::Test {
         assertTrue(exists ex);
         assertRegex("NETWORK-ACCESS-DENIED", ex.desc, sprintf("%y", ex));
         assertEq(0, server.getConnections());
-        # an unrestricted network policy: allowed, as the krb5 module allows it
+        # an unrestricted network policy in a sandbox: still refused (Kerberos uses process credentials)
         Program u(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
         u.parse(TenantSource, "mongodb-unrestricted");
         SandboxManager usm();
         usm.setNetworkDefaultPolicy(True);
+        usm.setFilesystemDefaultPolicy(True);
         u.setSandboxManager(usm);
-        assertNothing(u.callFunction("create", url));
+        ex = u.callFunction("create", url);
+        assertEq("NETWORK-ACCESS-DENIED", ex.err, sprintf("unrestricted sandbox refuses GSSAPI (%y)", ex));
+        assertRegex("authMechanism GSSAPI", ex.desc);
+        # case-insensitive check
+        string url_lower = sprintf("mongodb://user%%40TEST.INVALID@127.0.0.1:%d/?authMechanism=gssapi&%s",
+            server.getPort(), Timeouts);
+        ex = u.callFunction("create", url_lower);
+        assertEq("NETWORK-ACCESS-DENIED", ex.err, sprintf("unrestricted sandbox refuses lowercase gssapi (%y)", ex));
+        assertRegex("authMechanism GSSAPI", ex.desc);
+        # host-made GSSAPI client lent to an unrestricted sandbox: allowed to connect (fails at server/auth, not sandbox)
+        ex = u.callFunction("ping_client", client);
+        assertTrue(exists ex);
+        assertNRegex("NETWORK-ACCESS-DENIED", ex.desc,
+            sprintf("unrestricted sandbox allows lent host GSSAPI client (%y)", ex));
+        assertGt(0, server.getConnections(), "lent host GSSAPI client reached loopback server under allow-all sandbox");
+        # host code and PO_NO_* alone without a SandboxManager are unchanged
+        foreach int po in ((PO_NEW_STYLE, PO_NEW_STYLE | PO_NO_EXTERNAL_INFO | PO_NO_FILESYSTEM)) {
+            Program hp(po | PO_NO_CHILD_PO_RESTRICTIONS);
+            hp.parse(TenantSource, sprintf("mongodb-host-%d", po));
+            assertNothing(hp.callFunction("create", url),
+                sprintf("unsandboxed program (po=%d) still allows GSSAPI", po));
+        }
     }
 
     # without the process module, the certificates cannot be made with openssl, and the test that uses them is not
