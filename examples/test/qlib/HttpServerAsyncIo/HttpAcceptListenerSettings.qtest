@@ -134,9 +134,16 @@ class HttpAcceptListenerSettingsTest inherits QUnit::Test {
             "subject": {"CN": "localhost"},
         });
 
+        # a new certificate for the listener's key
+        SSLCertificate renewed_cert = SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{
+            "subject": {"CN": "localhost"},
+        });
+
         foreach hash<auto> i in ((
             {"exp": cert},
             {"cert": other_cert, "key": other_key, "exp": other_cert},
+            {"cert": renewed_cert, "exp": renewed_cert},
+            {"key": key, "exp": cert},
         )) {
             Socket listener = listen(True);
             on_exit listener.close();
@@ -145,6 +152,30 @@ class HttpAcceptListenerSettingsTest inherits QUnit::Test {
             assertEq("accepted", h.result, sprintf("certificate given: %y", exists i.cert));
             assertEq(i.exp.getPEM(), h.peer_cert.getPEM(), sprintf("certificate given: %y", exists i.cert));
         }
+
+        # a certificate and a key that do not belong together are refused before a connection is accepted
+        Socket listener = listen(True);
+        on_exit listener.close();
+        foreach hash<auto> i in ((
+            {"cert": other_cert, "error": "key of the listener is not the key of the certificate given"},
+            {"key": other_key, "error": "key given is not the key of the certificate of the listener"},
+            # a key of the same type
+            {"key": SSLPrivateKey::generate("RSA"),
+                "error": "key given is not the key of the certificate of the listener"},
+            {"cert": other_cert, "key": key, "error": "key given is not the key of the certificate given"},
+        )) {
+            assertThrows("HTTPACCEPTPOLLOPERATIONBASE-ERROR", i.error, object sub () {
+                return new HttpAcceptPollOperation(listener, True, i.cert, i.key);
+            });
+            # the caller of a deferred handshake can still replace them; without TLS they are not used
+            foreach bool ssl in ((True, False)) {
+                HttpAcceptPollOperation op(listener, ssl, i.cert, i.key, SSL_VERIFY_NONE, NOTHING, NOTHING, !ssl);
+                op.abort();
+            }
+        }
+        # the listener's settings still work after the refusals
+        HttpAcceptPollOperation op(listener, True, NOTHING, NOTHING, SSL_VERIFY_NONE, NOTHING, "1.1");
+        assertEq("accepted", run(listener, op).result);
     }
 
     deferredTest() {
@@ -202,10 +233,27 @@ class HttpAcceptListenerSettingsTest inherits QUnit::Test {
         # refused arguments leave the accept operation as it was: it still runs the handshake of its listener
         Socket tls_listener = listen(True);
         on_exit tls_listener.close();
+
+        # another accept operation could run a handshake without the settings given here, or without a deadline
+        {
+            HttpAcceptPollOperation other(tls_listener, True);
+            on_exit other.abort();
+            foreach bool handshake in ((True, False)) {
+                assertThrows("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "is not a SocketAcceptPollOperation", object sub () {
+                    return new HttpAcceptPollOperationBase(tls_listener, other, True, cert, key, Required, False, "1.1",
+                        handshake);
+                });
+            }
+        }
+
         AbstractPollOperation accept = tls_listener.startPollAccept();
         assertThrows("OBJECT-INCOMPATIBLE", "SSLPrivateKey", object sub () {
             return new HttpAcceptPollOperationBase(tls_listener, accept, True, key, key, SSL_VERIFY_NONE, False, "1.1",
                 True);
+        });
+        assertThrows("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "is not the key of the certificate", object sub () {
+            return new HttpAcceptPollOperationBase(tls_listener, accept, True, cert, SSLPrivateKey::generate(),
+                SSL_VERIFY_NONE, False, "1.1", True);
         });
         # without TLS, the operation tells what its listener's settings have done
         HttpAcceptPollOperationBase op(tls_listener, accept, False, NOTHING, NOTHING, SSL_VERIFY_NONE, NOTHING, NOTHING,

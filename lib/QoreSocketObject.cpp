@@ -6275,14 +6275,24 @@ bool qore_socket_object_private::hasAlpnProtocolsForAsyncPoll() const {
     return qore_socket_private::get(*priv->socket)->hasAlpnProtocols();
 }
 
-bool qore_socket_object_private::hasCertificateForAsyncPoll() const {
+qore_socket_object_private::ServerKeyPair qore_socket_object_private::checkServerKeyPairForAsyncPoll(
+        const QoreSSLCertificate* c, const QoreSSLPrivateKey* p) const {
+    // the socket's own objects are used only with the lock
     AutoLocker al(priv->m);
-    return priv->cert;
-}
-
-bool qore_socket_object_private::hasPrivateKeyForAsyncPoll() const {
-    AutoLocker al(priv->m);
-    return priv->pk;
+    if (!c) {
+        c = priv->cert;
+    }
+    if (!p) {
+        p = priv->pk;
+    }
+    if (!c || !p) {
+        return ServerKeyPair::Missing;
+    }
+    // a mismatch is no error of the next OpenSSL call in this thread
+    ERR_set_mark();
+    const bool ok = X509_check_private_key(c->getData(), p->getData()) == 1;
+    ERR_pop_to_mark();
+    return ok ? ServerKeyPair::Usable : ServerKeyPair::Mismatch;
 }
 
 bool QoreSocketObject::isHttp2() const {

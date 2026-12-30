@@ -301,6 +301,8 @@ module HttpServerAsyncIo {
       also if the listener has a certificate or the caller runs the handshake, and those of the listener if they are
       not given (\c ssl_accept_all_certs and \c http_version had defaults that replaced them), and it does not change
       the listener
+    - an @ref HttpServerAsyncIo::HttpAcceptPollOperation "HttpAcceptPollOperation" that runs the TLS handshake refuses
+      a private key that is not that of the certificate when it is created
 
     @subsection httpserverasyncio_v1_24 Version 1.24
     - a stop of a server or a listener no longer waits for callbacks of sandboxed code that do not belong to it

@@ -200,11 +200,19 @@ public:
     //! Returns true if ALPN protocols are set on the socket
     DLLLOCAL bool hasAlpnProtocolsForAsyncPoll() const;
 
-    //! Returns true if a certificate is set on the socket
-    DLLLOCAL bool hasCertificateForAsyncPoll() const;
+    //! The result of checkServerKeyPairForAsyncPoll()
+    enum class ServerKeyPair {
+        Usable,     //!< there are a certificate and a private key that belong together
+        Missing,    //!< there is no certificate or no private key
+        Mismatch,   //!< the private key is not that of the certificate
+    };
 
-    //! Returns true if a private key is set on the socket
-    DLLLOCAL bool hasPrivateKeyForAsyncPoll() const;
+    //! Checks the certificate and the private key of a server's TLS handshake
+    /** @param c the certificate; if nullptr, that of the socket is checked
+        @param p the private key; if nullptr, that of the socket is checked
+    */
+    DLLLOCAL ServerKeyPair checkServerKeyPairForAsyncPoll(const QoreSSLCertificate* c,
+        const QoreSSLPrivateKey* p) const;
 
     DLLLOCAL bool isHttp2(ExceptionSink* xsink) const;
 

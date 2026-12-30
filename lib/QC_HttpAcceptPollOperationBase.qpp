@@ -685,7 +685,10 @@ qclass HttpAcceptPollOperationBase [
     @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" or @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER", which can be
     combined with the other @ref ssl_mode_constants and 8 (post-handshake authentication); other flags without
     @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" are refused if \a ssl_required is @ref True; with
-    @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE", the accepted connection has the mode of \a listener
+    @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE", the accepted connection has the mode of \a listener; if this
+    operation runs the handshake, a client certificate that is verified with that mode is kept only if \a listener
+    captures it (see
+    @ref Qore::Socket::captureRemoteCertificates() "Socket::captureRemoteCertificates()")
     @param accept_all_certificates if True, accept all client certificates including self-signed; if not given, the
     accepted connection has the setting of \a listener
     @param http_version HTTP version mode: "auto", "1.0", "1.1", "2.0", "2", or "h2c"; if not given, "auto" is used, and
@@ -707,8 +710,10 @@ qclass HttpAcceptPollOperationBase [
 
     @throw HTTPACCEPTPOLLOPERATIONBASE-ERROR \a ssl_verify_flags has any other value, \a accept_operation is not a
     socket poll operation, it requires worker dispatch, \a perform_ssl_handshake is @ref False and it has already
-    accepted a connection, \a ssl_required is @ref True and it has already started a TLS handshake, or this operation
-    has to run the handshake and neither it nor \a listener has a certificate and a private key
+    accepted a connection, \a ssl_required is @ref True and it has already started a TLS handshake or is not from
+    @ref Qore::Socket::startPollAccept() "Socket::startPollAccept()", or this operation
+    has to run the handshake and neither it nor \a listener has a certificate and a private key, or the private key is
+    not that of the certificate (those of \a listener are checked as they are when the operation is created)
 */
 HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, object accept_operation,
         bool ssl_required, *object certificate, *object private_key, int ssl_verify_flags,
@@ -783,12 +788,21 @@ HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, obje
     }
 
     // no handshake can succeed without them; a caller that runs the handshake can still set them on the accepted socket
-    if (perform_ssl_handshake && ssl_required
-        && ((!cert_holder && !qore_socket_object_private(*listener).hasCertificateForAsyncPoll())
-            || (!key_holder && !qore_socket_object_private(*listener).hasPrivateKeyForAsyncPoll()))) {
-        xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "a TLS handshake needs a certificate and a private "
-            "key, and neither this operation nor its listener has both");
-        return;
+    if (perform_ssl_handshake && ssl_required) {
+        using ServerKeyPair = qore_socket_object_private::ServerKeyPair;
+        const ServerKeyPair pair = qore_socket_object_private(*listener).checkServerKeyPairForAsyncPoll(*cert_holder,
+            *key_holder);
+        if (pair == ServerKeyPair::Missing) {
+            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "a TLS handshake needs a certificate and a "
+                "private key, and neither this operation nor its listener has both");
+            return;
+        }
+        if (pair == ServerKeyPair::Mismatch) {
+            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "the private key %s is not the key of the "
+                "certificate %s, so every TLS handshake would fail", key_holder ? "given" : "of the listener",
+                cert_holder ? "given" : "of the listener");
+            return;
+        }
     }
 
     // The accept operation is changed last, so that it is as it was if the arguments are refused.
@@ -797,7 +811,14 @@ HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, obje
     // asked for
     if (perform_ssl_handshake && ssl_required) {
         SocketAcceptPollOperation* accept_op = dynamic_cast<SocketAcceptPollOperation*>(*accept_priv);
-        if (accept_op && accept_op->acceptWithoutTls() && accept_op->acceptsWithTls()) {
+        if (!accept_op) {
+            // another accept operation could run a handshake of its own, which has none of the settings given here
+            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "accept_operation (class '%s') is not a "
+                "SocketAcceptPollOperation, so the TLS settings given here cannot be used for the accepted connection",
+                accept_cls->getName());
+            return;
+        }
+        if (accept_op->acceptWithoutTls() && accept_op->acceptsWithTls()) {
             xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "accept_operation has already accepted a "
                 "connection and started its TLS handshake, so the settings given here cannot be used for it");
             return;

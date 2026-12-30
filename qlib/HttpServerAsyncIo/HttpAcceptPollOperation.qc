@@ -82,7 +82,9 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
         @param key SSL private key (SSLPrivateKey object or PEM/DER data); if not given, that of \a listener is
         used
         @param ssl_verify_flags SSL verification flags for client certificate verification (e.g. SSL_VERIFY_PEER);
-        with SSL_VERIFY_NONE, the accepted connection has the mode of \a listener
+        with SSL_VERIFY_NONE, the accepted connection has the mode of \a listener; if this operation runs the
+        handshake, a client certificate that is verified with that mode is kept only if \a listener captures it (see
+        @ref Qore::Socket::captureRemoteCertificates() "Socket::captureRemoteCertificates()")
         @param ssl_accept_all_certs if True, accept all client certificates including self-signed ones; if not given,
         the accepted connection has the setting of \a listener
         @param http_version HTTP version mode: "auto", "1.0", "1.1", "2.0", or "h2c"; if not given, "auto" is used, and
@@ -104,7 +106,8 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
 
         @throw HTTP-ACCEPT-POLL-ERROR \a listener has no value (it was deleted, for example)
         @throw HTTPACCEPTPOLLOPERATIONBASE-ERROR the operation has to run the handshake, and neither it nor
-        \a listener has a certificate and a private key
+        \a listener has a certificate and a private key, or the private key is not that of the certificate
+        (those of \a listener are checked as they are when the operation is created)
     */
     constructor(*Qore::Socket listener, bool ssl = False, *union<SSLCertificate, string, binary> cert = NOTHING,
             *union<SSLPrivateKey, string, binary> key = NOTHING, int ssl_verify_flags = SSL_VERIFY_NONE,

@@ -508,13 +508,15 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     handshakeSetupFailureTest() {
         # the listener has no certificate, so the HTTP accept operation runs the handshake after the accept, with its
-        # own certificate and key; a key that does not belong to the certificate makes the setup of the handshake
-        # operation fail
+        # own certificate and the key of the listener; a key that does not belong to the certificate makes the setup of
+        # the handshake operation fail
         SSLCertificate cert(TestCertificates::CertPem);
-        SSLPrivateKey key(OtherKeyPem);
         Socket listener = listen();
         on_exit listener.close();
-        HttpAcceptPollOperation op(listener, True, cert, key, SSL_VERIFY_NONE, True, "1.1", True);
+        listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        HttpAcceptPollOperation op(listener, True, cert, NOTHING, SSL_VERIFY_NONE, True, "1.1", True);
+        # the operation refuses such a key when it is created; the accepted connection has the listener's key of now
+        listener.setPrivateKey(new SSLPrivateKey(OtherKeyPem));
         Socket peer = connectPeer(listener.getSocketInfo().port);
         on_exit peer.close();
         *hash<ExceptionInfo> ex = drive(op);
