@@ -17,6 +17,7 @@
 public class InsightlyDatesTest inherits QUnit::Test {
     constructor() : Test("InsightlyDates", "1.0", \ARGV) {
         addTestCase("UTC dates of events and tasks", \utcDates());
+        addTestCase("UTC dates of an answer that are sent again", \thereAndBack());
         set_return_value(main());
     }
 
@@ -31,6 +32,27 @@ public class InsightlyDatesTest inherits QUnit::Test {
             shellQuote(get_script_dir() + DirSep + "InsightlyDates.q")), NOTHING, "QORE_JIT_TIMING=1");
         assertEq(0, r.rc, r.stderr);
         return parse_json(r.stdout);
+    }
+
+    #! The dates of an answer are the same moments when they are sent again
+    thereAndBack() {
+        foreach string zone in (("UTC", "Europe/Prague", "America/New_York")) {
+            int checked = 0;
+            foreach hash<auto> value in (runIn(zone).pairIterator()) {
+                foreach hash<auto> i in (value.value.pairIterator()) {
+                    string msg = sprintf("%s: %s: %s", zone, value.key, i.key);
+                    list<string> dates = select keys i.value.sent, $1 =~ /_UTC$/;
+                    foreach string field in (dates) {
+                        ++checked;
+                        assertRegex("^[0-9-]{10}T[0-9:]{8}Z$", i.value.answer{field}, msg);
+                        assertEq(i.value.sent{field}, i.value.back{field}, msg + ": " + field);
+                    }
+                    assertEq(dates, (select keys i.value.back, $1 =~ /_UTC$/), msg);
+                }
+            }
+            # seven dates in three fields of an event and one field of a task, created and updated
+            assertEq(56, checked, zone);
+        }
     }
 
     #! The dates are sent in UTC and in the form that Insightly documents

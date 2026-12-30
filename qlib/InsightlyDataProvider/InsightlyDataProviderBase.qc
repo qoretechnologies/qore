@@ -283,7 +283,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                     default:
                         throw "INSIGHTLY-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                return response.body;
+                return InsightlyDataProviderBase::markUtcDates(response.body);
             } catch (hash<ExceptionInfo> ex) {
                 if (retryRequest(ex, \retries)) {
                     continue;
@@ -383,6 +383,29 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     */
     static string formatUtcIso8601(date d) {
         return gmtime(d).format("YYYY-MM-DDTHH:mm:SS") + "Z";
+    }
+
+    #! Returns the body of an answer with the time zone in its UTC dates
+    /** Insightly documents a form without a time zone for the dates in the data of a record
+        (<tt>2026-07-01 08:30:00</tt>), and such a text is read as a date of the server's time zone.  So a date and time
+        without a time zone in a field whose name ends in \c _UTC is returned with it
+        (<tt>2026-07-01T08:30:00Z</tt>).  The date and the time can also have a \c "T" between them, and the seconds a
+        fraction.  A text in any other form and all other fields are not changed
+
+        @param body the body of an answer: a record or a list of records
+
+        @return the body with the time zone in its UTC dates
+    */
+    static auto markUtcDates(auto body) {
+        switch (body.typeCode()) {
+            case NT_LIST:
+                return map InsightlyDataProviderBase::markUtcDates($1), body;
+            case NT_HASH:
+                return body + (map {$1: replace(body{$1}, " ", "T") + "Z"}, keys body,
+                    $1 =~ /_UTC$/ && body{$1}.typeCode() == NT_STRING
+                    && body{$1} =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?$/);
+        }
+        return body;
     }
 
     #! Returns the body of a request with its UTC dates in the form that Insightly documents

@@ -44,7 +44,12 @@ hash<auto> sub send(string request, hash<auto> dates) {
     hash<auto> answer = providers{request}.doRequest(body);
     server.handler.takeRequests();
     server.handler.setAnswer(request, {});
-    return {"sent": sent, "answer": answer};
+    # the dates of the answer are passed on to an update
+    string update = replace(request, "POST", "PUT");
+    providers{update}.doRequest({(update =~ /Events/ ? "EVENT_ID" : "TASK_ID"): 1}
+        + map {$1: answer{$1}}, keys answer, $1 =~ /_UTC$/);
+    hash<auto> back = parse_json(server.handler.takeRequests()[0].body);
+    return {"sent": sent, "answer": answer, "back": back};
 }
 
 hash<auto> output;

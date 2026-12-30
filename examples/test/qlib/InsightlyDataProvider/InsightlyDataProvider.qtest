@@ -211,6 +211,7 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         addTestCase("watch tests", \watchTests());
         addTestCase("dates are sent in UTC", \utcDateTests());
         addTestCase("the texts of dates", \dateTextTests());
+        addTestCase("the time zone in the dates of answers and events", \utcAnswerTests());
 
         # Integration tests (require Insightly credentials)
         addTestCase("connection ping test", \connectionPingTest());
@@ -956,7 +957,7 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
             # the dates of a record, in a hash that has only dates and in one with other values
             assertEq({"A_UTC": "2026-07-01 10:30:15"},
                 InsightlyDataProvider::InsightlyDataProviderBase::serializeUtcDates({"A_UTC": d}), d.format("Z"));
-            hash<auto> other = {"TITLE": "x", "DUE_DATE": d, "B_UTC": "text", "C_UTC": NOTHING, "UTC_DATE": d};
+            hash<auto> other = {"TITLE": "x", "DUE_DATE": d, "B_UTC": "text", "C_UTC": NOTHING, "MY_UTC_DATE": d};
             assertEq(other + {"A_UTC": "2026-07-01 10:30:15"},
                 InsightlyDataProvider::InsightlyDataProviderBase::serializeUtcDates(other + {"A_UTC": d}),
                 d.format("Z"));
@@ -1012,6 +1013,134 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
                     "updated_after_utc": option.type[0].acceptsValue(i.key),
                 }), i.key);
         }
+    }
+
+    #! The UTC dates of answers, lists and events have their time zone
+    utcAnswerTests() {
+        # which values are changed
+        hash<auto> record = {
+            "A_UTC": "2026-07-01 08:30:00",
+            "B_UTC": "2026-07-01T08:30:00Z",
+            "C_UTC": "2026-07-01T10:30:00+02:00",
+            "D_UTC": "2026-07-01 08:30:00Z",
+            "E_UTC": "2026-07-01",
+            "F_UTC": "",
+            "G_UTC": NOTHING,
+            "H_UTC": 1,
+            "I_UTC": "on 2026-07-01 08:30:00",
+            "J_UTC": "2026-07-01 08:30:00.123",
+            "K_UTC": ("2026-07-01 08:30:00",),
+            "L_UTC": "2026-07-01T08:30:00",
+            "M_UTC": "2026-07-01T08:30:00.123456",
+            "N_UTC": "2026-07-01T08:30:00.123Z",
+            "O_UTC": "2026-07-01 08:30:00.",
+            "P_UTC": "2026-07-01 08:30:00.1a",
+            "Q_UTC": "2026-07-01 08:30",
+            "R_UTC": "2026-07-01  08:30:00",
+            "S_UTC": "2026-07-01 08:30:00 +02:00",
+            "DUE_DATE": "2026-07-01 08:30:00",
+            "UTC_DATE": "2026-07-01 08:30:00",
+            "MY_UTC_DATE": "2026-07-01 08:30:00",
+            "date_utc": "2026-07-01 08:30:00",
+            "CUSTOMFIELDS": ({"FIELD_NAME": "MY_UTC", "FIELD_VALUE": "2026-07-01 08:30:00"},),
+        };
+        hash<auto> marked = record + {
+            "A_UTC": "2026-07-01T08:30:00Z",
+            "J_UTC": "2026-07-01T08:30:00.123Z",
+            "L_UTC": "2026-07-01T08:30:00Z",
+            "M_UTC": "2026-07-01T08:30:00.123456Z",
+        };
+        # they are the same moments in UTC
+        foreach hash<auto> i in (({
+            "A_UTC": 2026-07-01T08:30:00Z,
+            "J_UTC": 2026-07-01T08:30:00.123Z,
+            "L_UTC": 2026-07-01T08:30:00Z,
+            "M_UTC": 2026-07-01T08:30:00.123456Z,
+        }).pairIterator()) {
+            assertEq(i.value, date(marked{i.key}), i.key);
+        }
+        assertEq(marked, InsightlyDataProvider::InsightlyDataProviderBase::markUtcDates(record));
+        assertEq((marked, {}, marked),
+            InsightlyDataProvider::InsightlyDataProviderBase::markUtcDates((record, {}, record)));
+        assertEq((), InsightlyDataProvider::InsightlyDataProviderBase::markUtcDates(()));
+        map assertEq($1, InsightlyDataProvider::InsightlyDataProviderBase::markUtcDates($1)),
+            ("2026-07-01 08:30:00", 1, True, {});
+        assertNothing(InsightlyDataProvider::InsightlyDataProviderBase::markUtcDates(NOTHING));
+
+        # every action and list that returns records
+        RestActionServer server();
+        RestClientIo::RestClientIo rest = new InsightlyRestClient::InsightlyRestClientIo({
+            "url": server.url,
+            "apikey": "test-key",
+        });
+        InsightlyDataProvider::InsightlyDataProvider provider(rest);
+        hash<string, hash<auto>> resources = {
+            "calendar-events": {"path": "Events", "id": "EVENT_ID", "fields": ("START_DATE_UTC", "END_DATE_UTC",
+                "REMINDER_DATE_UTC", "DATE_CREATED_UTC", "DATE_UPDATED_UTC")},
+            "contacts": {"path": "Contacts", "id": "CONTACT_ID", "fields": ("DATE_CREATED_UTC", "DATE_UPDATED_UTC")},
+            "leads": {"path": "Leads", "id": "LEAD_ID",
+                "fields": ("CONVERTED_DATE_UTC", "DATE_CREATED_UTC", "DATE_UPDATED_UTC")},
+            "tasks": {"path": "Tasks", "id": "TASK_ID",
+                "fields": ("COMPLETED_DATE_UTC", "REMINDER_DATE_UTC", "DATE_CREATED_UTC", "DATE_UPDATED_UTC")},
+        };
+        foreach hash<auto> i in (resources.pairIterator()) {
+            hash<auto> sent = {i.value.id: 1, "DUE_DATE": "2026-07-01 08:30:00"}
+                + map {$1: "2026-07-01 08:30:00"}, i.value.fields;
+            hash<auto> expected = sent + map {$1: "2026-07-01T08:30:00Z"}, i.value.fields;
+            server.handler.setAnswer("GET /v3.1/" + i.value.path, (sent,));
+            server.handler.setAnswer("GET /v3.1/" + i.value.path + "/1", sent);
+            server.handler.setAnswer("PUT /v3.1/" + i.value.path, sent);
+            AbstractDataProvider resource = provider.getChildProvider(i.key);
+            foreach *hash<auto> options in ((NOTHING, {"id": 1})) {
+                AbstractDataProviderRecordIterator found = resource.searchRecords(NOTHING, options);
+                assertTrue(found.next(), i.key);
+                hash<auto> got = found.getValue();
+                assertEq(expected, map {$1: got{$1}}, keys expected, sprintf("%s %y", i.key, options));
+            }
+            assertEq(expected, resource.getChildProvider("update").doRequest({i.value.id: 1}), i.key);
+        }
+
+        # a trigger goes on from a position that was saved before the dates had their time zone
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) {
+            push saved, checkpoint;
+        };
+        server.handler.setAnswer("GET /v3.1/Contacts/Search", (
+            {"CONTACT_ID": 1, "DATE_CREATED_UTC": "2026-04-01 10:29:59"},
+            {"CONTACT_ID": 2, "DATE_CREATED_UTC": "2026-04-01 10:30:00"},
+            {"CONTACT_ID": 3, "DATE_CREATED_UTC": "2026-04-01 10:30:00"},
+            {"CONTACT_ID": 4, "DATE_CREATED_UTC": "2026-04-01 10:30:01"},
+        ));
+        LookInsightlyWatchNewContactsDataProvider watch(rest);
+        WatchObserver obs();
+        watch.registerObserver(obs);
+        watch.setCheckpointPersistence({
+            "version": 1,
+            "last_check": 2026-04-01T10:30:00Z,
+            "last_ids": ("2",),
+        }, saver);
+        watch.look();
+        watch.look();
+        assertEq(({"CONTACT_ID": 3, "DATE_CREATED_UTC": "2026-04-01T10:30:00Z"},
+            {"CONTACT_ID": 4, "DATE_CREATED_UTC": "2026-04-01T10:30:01Z"}), obs.records);
+        assertEq((2026-04-01T10:30:01Z, ("4",)), (saved.last().last_check, saved.last().last_ids));
+
+        # the example data has the same form
+        int checked = 0;
+        AbstractDataProvider events = provider.getChildProvider("events");
+        foreach string name in (events.getChildProviderNames()) {
+            if (name == AbstractDataProvider::GenericApiCallChildName) {
+                continue;
+            }
+            AbstractDataProvider event = events.getChildProvider(name);
+            foreach hash<auto> i in (event.getExampleEventData((keys event.getEventTypes())[0]).pairIterator()) {
+                if (i.key =~ /_UTC$/ && i.value.val()) {
+                    ++checked;
+                    assertRegex("^[0-9-]{10}T[0-9:]{8}Z$", i.value, name + ": " + i.key);
+                }
+            }
+        }
+        assertGt(0, checked);
     }
 
     #! New records are found by DATE_CREATED_UTC, which has no time zone
