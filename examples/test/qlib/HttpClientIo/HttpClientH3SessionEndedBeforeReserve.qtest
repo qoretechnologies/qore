@@ -87,13 +87,16 @@ class SessionEndLatch inherits LoggerAppenderWithLayout {
         bool submit_closed = False;
         #! the protocol that won the happy-eyeballs race
         *string winner;
+        #! raise an error at the message that the session ended
+        bool throwing;
     }
 
-    constructor(Counter io_reached, Counter io_release, HttpServer server)
+    constructor(Counter io_reached, Counter io_release, HttpServer server, bool throwing)
             : LoggerAppenderWithLayout("latch", new LoggerLayoutPattern("%m")) {
         self.io_reached = io_reached;
         self.io_release = io_release;
         self.server = server;
+        self.throwing = throwing;
         open();
     }
 
@@ -114,6 +117,9 @@ class SessionEndLatch inherits LoggerAppenderWithLayout {
             # the manager logs that the session ended before it closes the connection; the I/O thread is still held
             closed = True;
             closed_id = (params =~ x/connection ([0-9]+) ended/)[0].toInt();
+            if (throwing) {
+                throw "TEST-LOGGER-ERROR", "the test logger refuses the message";
+            }
         } else if (exists closed_id && (params =~ x/^HttpClientConnection\[([0-9]+)\/[^]]*\]: closing connection$/)[0]
                 == closed_id.toString()) {
             # the close of that connection by the manager (HttpClientConnection::close(), which waits for the I/O
@@ -158,11 +164,13 @@ class SessionEndLatch inherits LoggerAppenderWithLayout {
 
 class HttpClientH3SessionEndedBeforeReserveTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpClientH3SessionEndedBeforeReserve", "1.0") {
-        addTestCase("session ended before the first reservation", \sessionEndedBeforeReserve());
+        addTestCase("session ended before the first reservation", \sessionEndedBeforeReserve(), (False,));
+        addTestCase("a logger that raises an error at the message about it", \sessionEndedBeforeReserve(), (True,));
         set_return_value(main());
     }
 
-    sessionEndedBeforeReserve() {
+    #! @param throwing the logger raises an error at the message before the close: the connection is closed all the same
+    sessionEndedBeforeReserve(bool throwing) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hold points and the attempt-failed hook need a debug build of the library");
         }
@@ -203,7 +211,7 @@ class HttpClientH3SessionEndedBeforeReserveTest inherits QUnit::Test {
             });
         on_exit call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook");
 
-        SessionEndLatch latch(io_reached, io_release, server);
+        SessionEndLatch latch(io_reached, io_release, server, throwing);
         Logger logger(LoggerLevel::getLevelDebug());
         logger.addAppender(latch);
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
@@ -242,9 +250,14 @@ class HttpClientH3SessionEndedBeforeReserveTest inherits QUnit::Test {
         # reserved its first stream
         assertTrue(latch.latched(), "HTTP/3 won the race");
         assertEq(0, io_reached.getCount(), "the I/O thread found the server's close before the reservation");
-        # the request raised the connection's own error, as the manager closed the connection
-        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, sprintf("%s: %s (%s:%d)", ex.err, ex.desc, ex.file, ex.line));
-        assertRegex("HTTP3-PEER-CLOSE", ex.desc);
+        if (throwing) {
+            assertEq("TEST-LOGGER-ERROR", ex.err, sprintf("%s: %s (%s:%d)", ex.err, ex.desc, ex.file, ex.line));
+        } else {
+            # the request raised the connection's own error, as the manager closed the connection
+            assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, sprintf("%s: %s (%s:%d)", ex.err, ex.desc, ex.file,
+                ex.line));
+            assertRegex("HTTP3-PEER-CLOSE", ex.desc);
+        }
         assertTrue(latch.closed(), "the manager closed the connection whose session ended");
         assertTrue(latch.closedWhileHeld(), "the manager closed the connection in the reservation window, while its "
             "I/O thread still held before it recorded the session's error");

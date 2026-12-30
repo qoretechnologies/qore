@@ -614,7 +614,8 @@ a cancellation can arrive in it.  `closeRecorded()` is the one way to close conn
 closes all of them with the cancellation of the thread deferred, and logs then, so that an error of the logger ends the
 caller's work with every connection closed.  `recordClose()` does not log.  Where a message has to come before the
 close, the close is in an `on_exit` before the message.  `examples/test/runner/test_http_client_close_log.py` reads the
-sources and reports a place that does neither.
+sources and reports a place that does neither.  `HttpClientConnection::close()` logs a message of its own while the
+cancellation is deferred, so a cancelled `closeAll()` waits for a logger that blocks once for each connection.
 
 Every check of `max_connections_per_host` counts the same connections, the open connections of the pool that can take
 requests (`countOpenPooledLocked()`, `atConnectionLimitLocked()`), and `getConnection()` checks the limit twice:

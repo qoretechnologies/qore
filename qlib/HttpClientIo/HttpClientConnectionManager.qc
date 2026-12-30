@@ -10221,6 +10221,9 @@ printf("%d connection(s) migrated\n", migrated);
         connection closed and recorded.  Under a lock of the manager, or in another section of
         @ref HttpClientDeferredLog, the messages are passed on when the section ends.
 
+        HttpClientConnection::close() logs a message of its own once the connection is closed: an error of the logger
+        at that message is taken for an error of the close, so it is added to the log of the close and not raised.
+
         @param conns the connections
         @param reason why they are closed (see @ref recordClose())
         @param log_dead @ref True to log each one as a dead connection that is evicted
