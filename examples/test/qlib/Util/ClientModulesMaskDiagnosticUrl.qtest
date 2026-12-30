@@ -45,13 +45,14 @@ class ClientModulesMaskDiagnosticUrlTest inherits QUnit::Test {
         string bad_url = sprintf("https://%s:pw@s3.us-east-1.amazonaws.com/bucket;jsessionid=%s?X-Amz-Signature=%s",
             TokenUser, Jsess, Secret);
         try {
+            # does not connect: the test looks up no name and needs no network
             new AwsRestClient({
                 "url": bad_url,
                 "aws_service": "s3",
                 "aws_region": "us-east-1",
                 "aws_keyid": "k",
                 "aws_secret": "s",
-            });
+            }, True);
             assertEq(True, False, "expected AWSRESTCLIENT-ERROR");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("AWSRESTCLIENT-ERROR", ex.err);
