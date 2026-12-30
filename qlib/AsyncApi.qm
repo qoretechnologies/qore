@@ -109,6 +109,9 @@ module AsyncApi {
       \c items of a list; before, it accepted every value, also as a part of an \c allOf.  Values of other types are
       still accepted, as the specification requires.  The schemas \c true and \c false are read in every place: \c true
       accepts every value and \c false none; before, only \c additionalProperties and \c not could have them
+    - the headers of a message are checked as one object: before, each value was checked with the schema of all
+      headers, so that a schema with the type \c object refused every message with a header, and missing headers were
+      not found (see @ref asyncapi_headers)
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document
@@ -344,6 +347,17 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     <tt>"#/components/messages/created"</tt> or <tt>"#/channels/orders/messages/created"</tt>, also over several of
     them; it is then the same as the message that it leads to.  A reference to a message that does not exist, or that
     leads back to itself, raises \c INVALID-REFERENCE when the document is read.
+
+    @section asyncapi_headers Message Headers
+    The headers given with a message are checked together with the \c headers schema of the message, including
+    \c required and \c additionalProperties.  A caller that gives no headers, such as the WebSocket classes, is not
+    checked.
+    - names: a header given as \c "x-request-id" is checked as the \c "X-Request-ID" of the schema, and errors name it
+      as the schema does.  For protocols whose header names depend on case (such as Kafka, AMQP, MQTT and NATS), only
+      the exact name matches; the protocol is that of the message's bindings or, without them, of the document's
+      servers
+    - values: text is converted to the type of the header's schema for the check, as for the header parameters of
+      <a href="../../OpenApi3/html/index.html">OpenApi3</a>: \c "5" is valid for the type \c integer
 
     @section asyncapi_circles Schemas that Refer Back to Themselves
 
@@ -1092,6 +1106,45 @@ public class MessageObject inherits ObjectBase {
         *int text_frame_mode;
     }
 
+    private:internal {
+        #! The protocols whose header names depend on case
+        /** The names are those of the server bindings of the AsyncAPI 3.0 specification
+            (https://www.asyncapi.com/docs/reference/specification/v3.0.0#serverBindingsObject), and the usual names of
+            the same protocols over TLS, which the specification does not list (\c amqps, \c kafka-secure, \c mqtts,
+            \c secure-mqtt and \c stomps).  Their headers or message properties are application data, whose keys are
+            compared as they are.  Not in the list are \c http and \c ws (RFC 9110 section 5.1: field names are
+            case-insensitive) and \c mercure, which uses HTTP.  The names of an unknown protocol are compared
+            without case
+        */
+        const CaseSensitiveProtocols = {
+            "amqp": True,
+            "amqps": True,
+            "amqp1": True,
+            "anypointmq": True,
+            "googlepubsub": True,
+            "ibmmq": True,
+            "jms": True,
+            "kafka": True,
+            "kafka-secure": True,
+            "mqtt": True,
+            "mqtt5": True,
+            "mqtts": True,
+            "nats": True,
+            "pulsar": True,
+            "redis": True,
+            "secure-mqtt": True,
+            "sns": True,
+            "solace": True,
+            "sqs": True,
+            "stomp": True,
+            "stomps": True,
+        };
+
+        #! The headers that the schema names, with their schemas; found when headers are checked for the first time
+        /** A header that is only required, or that alternatives describe differently, has no schema here */
+        transient *hash<string, *SchemaObject> declared_headers;
+    }
+
     #! Constructor
     constructor(hash<auto> oh, AsyncApi3Schema schema) : ObjectBase(oh) {
         asyncapi = schema;
@@ -1317,18 +1370,117 @@ public class MessageObject inherits ObjectBase {
     }
 
     #! Validates message headers against this schema
+    /** @param channel the channel, for error messages
+        @param operation the operation, for error messages
+        @param hdrs the headers; a value is replaced with the one to send (ex: a date with its text), text is kept
+
+        The headers are checked together as one object, as the specification requires.  See @ref asyncapi_headers for
+        the names and the values.  A schema with another type than \c "object" is outside the specification: each value
+        is checked with it.
+
+        @throw SCHEMA-VALIDATION-ERROR a header is missing or invalid
+    */
     validateHeaders(string channel, string operation, reference<hash<auto>> hdrs) {
-        if (headers) {
-            # the headers are checked in an "auto!" local: a caller's literal may be narrowed (e.g.
-            # hash<string, date> for {"sent": now()}), and serializing a header to another type would throw
-            hash<auto!> h = hdrs;
+        if (!headers) {
+            return;
+        }
+        # the headers are checked in an "auto!" local: a caller's literal may be narrowed (e.g.
+        # hash<string, date> for {"sent": now()}), and serializing a header to another type would throw
+        hash<auto!> h = hdrs;
+        if (headers.type != "object" && headers.type != "any") {
             foreach string key in (keys h) {
                 auto val = h{key};
                 headers.check(True, True, channel, operation, key, \val);
                 h{key} = val;
             }
             hdrs = h;
+            return;
         }
+
+        if (!declared_headers) {
+            hash<string, bool> seen = {};
+            declared_headers = getDeclaredHeaders(headers, \seen);
+        }
+        hash<string, *SchemaObject> declared = declared_headers;
+        # the names as the schema writes them, by the name without case
+        *hash<string, string> by_lower;
+        if (!hasCaseSensitiveHeaders()) {
+            by_lower = map {$1.lwr(): $1}, keys declared;
+        }
+        hash<auto!> obj = {};
+        # the names in "obj" of the headers given
+        hash<string, string> names = {};
+        foreach string key in (keys h) {
+            string name = key;
+            if (!declared.hasKey(key)) {
+                *string other = by_lower{key.lwr()};
+                # a header with the declared name itself comes first
+                if (other && !h.hasKey(other) && !obj.hasKey(other)) {
+                    name = other;
+                }
+            }
+            auto val = h{key};
+            if (val.typeCode() == NT_STRING && declared{name}) {
+                # a transport gives the text of a header
+                SchemaObject schema = declared{name};
+                val = RestSchemaValidator::AbstractParameterObject::convertQueryArg(schema.type, schema.format,
+                    schema.items, channel, operation, name, val, False, False);
+            }
+            obj{name} = val;
+            names{key} = name;
+        }
+        headers.check(True, True, channel, operation, "headers", \obj);
+        foreach string key in (keys h) {
+            # a header given as text is sent as it is
+            if (h{key}.typeCode() != NT_STRING) {
+                h{key} = obj{names{key}};
+            }
+        }
+        hdrs = h;
+    }
+
+    #! Returns True if the names of the headers of the message depend on case
+    /** This is so if all protocols of the bindings of the message, or, without bindings, of the servers, are known for
+        it.  The names of HTTP and WebSocket headers do not depend on case.
+    */
+    private:internal bool hasCaseSensitiveHeaders() {
+        list<string> protocols = keys bindings ?? (map $1.protocol, asyncapi.servers.iterator()) ?? ();
+        return protocols && !(select protocols, !CaseSensitiveProtocols{$1.lwr()});
+    }
+
+    #! Returns the headers that a schema names, with their schemas
+    private:internal static hash<string, *SchemaObject> getDeclaredHeaders(SchemaObject schema,
+            reference<hash<string, bool>> seen) {
+        hash<string, *SchemaObject> rv = {};
+        string id = get_object_unique_hash(schema);
+        if (seen{id}) {
+            return rv;
+        }
+        seen{id} = True;
+        foreach hash<auto> i in (schema.properties.pairIterator()) {
+            rv{i.key} = i.value;
+        }
+        list<SchemaObject> parts = ();
+        parts += schema.allOf ?? ();
+        parts += schema.oneOf ?? ();
+        parts += schema.anyOf ?? ();
+        foreach SchemaObject part in (parts) {
+            foreach hash<auto> i in (getDeclaredHeaders(part, \seen).pairIterator()) {
+                if (!rv.hasKey(i.key)) {
+                    rv{i.key} = i.value;
+                } else if (i.value && rv{i.key}
+                    && (i.value.type != rv{i.key}.type || i.value.format != rv{i.key}.format)) {
+                    # the text cannot be converted before it is known which part applies
+                    rv{i.key} = NOTHING;
+                }
+            }
+        }
+        foreach string name in (keys schema.required) {
+            if (!rv.hasKey(name)) {
+                rv{name} = NOTHING;
+            }
+        }
+        return rv;
     }
 }
 
