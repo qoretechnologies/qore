@@ -35,6 +35,7 @@ module FileUpdatePathModule {
     license = 'MIT';
 }
 public nothing sub path_change(object p, object d) { p.updateConnectionObjects(d, d); }
+public class PathChanger { change(object p, object d) { p.updateConnectionObjects(d, d); } }
 public nothing sub path_change_through(code f, object p, object d) { f(p, d); }
 ";
         const Source = "
@@ -54,6 +55,9 @@ auto sub run(code f) { return f(); }
 nothing sub change(object p, object d) { p.updateConnectionObjects(d, d); }
 code sub get_ref(object p) { return \\p.updateConnectionObjects(); }
 code sub get_closure(object p, object d) { return sub () { p.updateConnectionObjects(d, d); }; }
+class LocalChanger { change(object p, object d) { p.updateConnectionObjects(d, d); } }
+object sub make_local_changer() { return new LocalChanger(); }
+object sub make_module_changer() { return new PathChanger(); }
 nothing sub change_through(code f, object p, object d) { f(p, d); }
 nothing sub change_through_module(code f, object p, object d) { path_change_through(f, p, d); }
 ";
@@ -142,6 +146,12 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
             assertThrows("PERMISSION-DENIED", sub () { c(); }, NOTHING, i.key + " by closure");
             assertThrows("PERMISSION-DENIED", sub () { p.callFunction("path_change", o, d); }, NOTHING,
                 i.key + " by module");
+            # trusted code calls an object of the sandbox, which makes the call
+            foreach string function in (("make_local_changer", "make_module_changer")) {
+                object changer = p.callFunction(function);
+                assertThrows("PERMISSION-DENIED", sub () { changer.change(o, d); }, NOTHING,
+                    i.key + ", " + function);
+            }
             assertEq(one, path(o), i.key);
         }
         # the handlers of a provider of trusted code have more access than the sandbox

@@ -1547,7 +1547,7 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
 
         @note Trusted code can change the directory of a provider that was created in a sandbox under the policy of
         that sandbox, as its handlers then have only the access of that sandbox.  The call must come from trusted
-        code itself, not through a library module.  It is refused with \c PERMISSION-DENIED:
+        code itself, not through a module.  It is refused with \c PERMISSION-DENIED:
         - if the code of another sandbox called the trusted code; also if the code of the same sandbox did, when
           trusted code created the provider for it
         - for a provider of a class of sandboxed code
@@ -1600,7 +1600,8 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
             return False;
         }
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
-        return caller && !caller.restricted && !caller.library;
+        # the frames of a module that is not library code are not restricted, also if a sandbox loaded it by its path
+        return caller && !caller.restricted && !caller.library && !exists caller."module";
     }
 
     #! Calls the given code with its file-system access confined to the polled directory

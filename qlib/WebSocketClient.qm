@@ -11045,14 +11045,16 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         A provider that sandboxed code created itself in a @ref Qore::Program "Program" whose parse options also
         restrict it from the file system, the network or external information (ex: @ref Qore::PO_NO_FILESYSTEM) can be
-        changed only if its sandbox created both clients.
+        changed only if its sandbox created both clients.  The same applies if a module that is not a library module
+        (loaded by its path) makes the call.
 
         A copy of a provider shares its client and the observers with the original, which keeps them: the new client of
         the copy has no observers.
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
-        restricted as above, and the sandbox of the provider did not create both clients; nothing was changed
+        restricted as above, or the call is made by a module as above, and the sandbox of the provider did not create
+        both clients; nothing was changed
     */
     updateConnectionObjects(object conn, object connobj) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
@@ -11126,9 +11128,12 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         code.  Trusted code that sandboxed code called decides itself what it changes, as for the owner of an HTTP
         client.  The provider does not count if only a sandbox governed the code that created it; if that code was
         also restricted from the file system, the network or external information, every caller counts as restricted.
+
+        The code of a module that is not a library module is never trusted code here: a sandbox can load one by its
+        path, and trusted code can call a method of an object that the sandbox made from a class of it.
     */
     private:internal static bool calledByTrustedCode() {
-        # a module that a sandbox loaded by its path is not library code, and its frames are not restricted
+        # sandboxed code called the module that makes the call
         if (SandboxManager::isCallingCodeSandboxed()) {
             return False;
         }
@@ -11141,7 +11146,8 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 return False;
             }
             if (!caller.library) {
-                return True;
+                # the frames of a module that is not library code are not restricted, whoever loaded it
+                return !exists caller."module";
             }
             # a module whose frames were passed already cannot be the caller
             if (!exists caller."module" || inlist(caller."module", modules)) {
