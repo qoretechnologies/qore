@@ -224,6 +224,19 @@ public:
             : HttpClientProtocol::H1;
     }
 
+#ifdef DEBUG
+    //! Returns the number of streams that a test allows; one otherwise, as for every HTTP/1.x connection
+    int getMaxConcurrentStreams() const override {
+        return dbg_max_streams.load(std::memory_order_relaxed);
+    }
+
+    //! A test can allow more reservations than the connection has streams
+    /** Set after the construction: a derived class of a test is not possible, as the constructor gives the connection to
+        the I/O thread, which would then use it before the derived object exists
+    */
+    std::atomic<int> dbg_max_streams{1};
+#endif
+
     DLLEXPORT int getActiveStreamCount() const override;
 
     DLLEXPORT QoreHashNode* submitRequest(const char* method, const char* path,

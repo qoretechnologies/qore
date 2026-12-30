@@ -1439,8 +1439,8 @@ static bool save_temps = false;
 // Phase C Item 2: --entry=<fn> names the Qore function the emitted
 // C++ main() dispatches to after registering every script `.qo`
 // input.  Meaningful in explicit object link mode and one-shot
-// multi-source executable mode.  Defaults to "main" — hosts that use a
-// different convention override via `-e <fn>`.
+// multi-source executable mode.  Without it, the class named by the sources'
+// %exec-class is created, or main() is called if there is none.
 static const char* entry_fn = nullptr;
 
 //! returns true if the output of a compile is an AOT module (.qmod), whose depfile gets the source fingerprints
@@ -1720,7 +1720,8 @@ static void print_usage(const char* prog) {
     printf("                         split module (default: CPU count; throttled by the make\n");
     printf("                         jobserver; does not change the output)\n");
     printf("  -e, --entry=FN         Qore function the emitted C++ main() calls after\n"
-           "                         registering script objects (default: main).\n"
+           "                         registering script objects (default: the class\n"
+           "                         of %%exec-class, or main() without one).\n"
            "                         Applies to one-shot multi-source mode and\n"
            "                         `.qo` link mode. Rejected for a single script,\n"
            "                         a module, or -c (specify at link time).\n");
@@ -10407,6 +10408,145 @@ static bool check_script_object_top_level_code(const std::vector<std::string>& o
     return false;
 }
 
+//! How an executable linked from script objects starts its program
+struct ScriptObjectStart {
+    std::string exec_class;     //!< the class to create, or an empty string to call the entry function
+    std::string entry;          //!< the entry function to call if there is no class to create
+    std::string label;          //!< the source with the class or the entry function: the path of the script
+};
+
+//! Finds what starts an executable linked from script objects
+/** An entry function given on the command line is called.  Otherwise the class of the one %exec-class of the sources
+    is created, as the interpreter and an executable compiled from a single script do, also if a source has a function
+    main(); without any, main() is called.
+
+    @param object_paths the fragments being linked
+    @param entry the entry function given on the command line, or nullptr
+    @param start receives the class or the function that starts the program
+    @param error receives the diagnostic: sources with several %exec-class directives, or without an entry function
+
+    @return true on success
+*/
+static bool find_script_object_start(const std::vector<std::string>& object_paths, const char* entry,
+        ScriptObjectStart& start, std::string& error) {
+    start.entry = entry ? entry : "main";
+    std::string entry_name = start.entry;
+    while (!entry_name.compare(0, 2, "::")) {
+        entry_name.erase(0, 2);
+    }
+    // the path of a function in the symbol index has its parameter types: "NS::name(int)"
+    const std::string entry_prefix = entry_name + "(";
+    const std::string entry_suffix = "::" + entry_prefix;
+
+    // the class and the object of each %exec-class
+    std::vector<std::pair<std::string, std::string>> classes;
+    std::vector<std::string> objects;
+    std::string class_label;
+    std::string entry_label;
+    bool entry_found = false;
+    for (size_t i = 0; i < object_paths.size(); ++i) {
+        if (!qo_link_check_cancel(i, "AOT executable entry point search", error)) {
+            return false;
+        }
+        const std::string& path = object_paths[i];
+        std::vector<AOTDumpMetadataBlob> blobs;
+        if (!load_script_object_metadata_blobs(path, blobs, error)) {
+            return false;
+        }
+        for (const AOTDumpMetadataBlob& blob : blobs) {
+            auto invalid = [&](const std::string& reason) {
+                error = "invalid AOT metadata in '" + path + "' (" + blob.source + "): " + reason;
+                return false;
+            };
+            QoreAOTBinaryReader reader;
+            std::string reader_error;
+            if (!reader.open(blob.bytes.data(), static_cast<uint32_t>(blob.bytes.size()), reader_error)) {
+                return invalid(reader_error);
+            }
+            // name the source as well: a multi-source executable links temporary objects
+            const char* label = reader.getLabel();
+            std::string source = label ? label : "";
+            objects.push_back(!source.empty() && path.find(source) == std::string::npos
+                ? path + " (" + source + ")"
+                : path);
+            std::string exec_class;
+            if (!readProgramMetadata(reader, exec_class, reader_error)) {
+                return invalid(reader_error);
+            }
+            if (!exec_class.empty()) {
+                classes.emplace_back(exec_class, objects.back());
+                class_label = source;
+            }
+            if (entry_found) {
+                continue;
+            }
+            QoreAOTSymbolIndex index;
+            if (!readSymbolIndex(reader, index, reader_error)) {
+                return invalid(reader_error);
+            }
+            for (size_t j = 0; j < index.defined.size(); ++j) {
+                if (!qo_link_check_cancel(j, "AOT executable entry function search", error)) {
+                    return false;
+                }
+                const QoreAOTSymbolIndexRecord& rec = index.defined[j];
+                if (rec.kind == QoreAOTSymbolKind::FUNCTION
+                        && (!rec.qore_path.compare(0, entry_prefix.size(), entry_prefix)
+                            || rec.qore_path.find(entry_suffix) != std::string::npos)) {
+                    entry_found = true;
+                    entry_label = source;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (!entry && !classes.empty()) {
+        if (classes.size() > 1) {
+            error = "several sources name the class to run with %exec-class:";
+            for (const auto& [name, object] : classes) {
+                error += "\n  " + object + ": %exec-class " + name;
+            }
+            error += "\nleave the directive in one of them, or give the function to call with -e FN";
+            return false;
+        }
+        start.exec_class = classes[0].first;
+        start.label = class_label;
+        return true;
+    }
+    if (!entry_found) {
+        error = "no source defines the entry function '" + entry_name + "()'";
+        if (!entry) {
+            error += " or names a class to run with %exec-class";
+        }
+        error += ":";
+        for (const std::string& object : objects) {
+            error += "\n  " + object;
+        }
+        error += "\ndefine the function, or give the function to call with -e FN";
+        return false;
+    }
+    start.label = entry_label;
+    return true;
+}
+
+//! Writes a string as a C string literal
+static std::string c_string_literal(const std::string& str) {
+    std::string rv = "\"";
+    for (const char c : str) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (c == '"' || c == '\\' || c == '?' || u < 0x20 || u >= 0x7f) {
+            // always three octal digits, so that a digit after it is not read as a part of it
+            char buf[5];
+            snprintf(buf, sizeof(buf), "\\%03o", u);
+            rv += buf;
+        } else {
+            rv += c;
+        }
+    }
+    rv += '"';
+    return rv;
+}
+
 //! Link script-context `.qo` fragments into an executable.
 static int link_script_objects_to_executable(const std::string& output,
         const std::vector<std::string>& object_paths,
@@ -10424,9 +10564,22 @@ static int link_script_objects_to_executable(const std::string& output,
     if (!validate_script_object_body_contracts(object_paths)) {
         return 1;
     }
+    ScriptObjectStart start;
+    {
+        std::string start_error;
+        if (!find_script_object_start(object_paths, entry, start, start_error)) {
+            fprintf(stderr, "error: %s link failed for output '%s': %s\n", mode_label, output.c_str(),
+                start_error.c_str());
+            return 1;
+        }
+    }
+    // for messages: what starts the program
+    const std::string start_desc = start.exec_class.empty() ? start.entry : "class " + start.exec_class;
     {
         std::string tl_error;
-        if (!check_script_object_top_level_code(object_paths, entry, tl_error)) {
+        // no call of a function is made for the sources if a class is created
+        if (!check_script_object_top_level_code(object_paths,
+                start.exec_class.empty() ? start.entry.c_str() : nullptr, tl_error)) {
             fprintf(stderr, "error: %s link failed for output '%s': %s\n", mode_label, output.c_str(),
                 tl_error.c_str());
             return 1;
@@ -10461,8 +10614,7 @@ static int link_script_objects_to_executable(const std::string& output,
         "// Auto-generated by qcc %s - do not edit.\n"
         "// C++ host for %zu .qo input%s.\n"
         "#include <qore/Qore.h>\n"
-        "#include <qore/QoreAOT.h>\n"
-        "#include <stdio.h>\n\n",
+        "#include <qore/QoreAOT.h>\n\n",
         QCC_VERSION, object_paths.size(),
         object_paths.size() == 1 ? "" : "s");
 
@@ -10478,49 +10630,20 @@ static int link_script_objects_to_executable(const std::string& output,
     }
     fprintf(glue, "}\n\n");
 
-    fprintf(glue,
-        "int main(int /*argc*/, char** /*argv*/) {\n"
-        "    qore_init(QL_GPL, \"UTF-8\", true);\n"
-        "    QoreProgram* pgm = qore_create_program_ext(\n"
-        "        (int64_t)0x%016llxULL, (int64_t)0x%016llxULL);\n"
-        "    if (!pgm) {\n"
-        "        const char* err = qore_last_error(nullptr);\n"
-        "        fprintf(stderr, \"qore_create_program failed: %%s\\n\", err ? err : \"unknown error\");\n"
-        "        qore_cleanup();\n"
-        "        qore_fork_child_quick_exit(1);\n"
-        "        return 1;\n"
-        "    }\n"
-        "    qore_aot_script_begin_batch(pgm);\n",
-        static_cast<unsigned long long>(link_po.getLo()), static_cast<unsigned long long>(link_po.getHi()));
+    fprintf(glue, "static const qore_aot_script_register_t register_fns[] = {\n");
     for (const auto& san : sans) {
-        fprintf(glue,
-            "    qore_%s_%s_script_register(pgm);\n",
-            san.c_str(), san.c_str());
+        fprintf(glue, "    qore_%s_%s_script_register,\n", san.c_str(), san.c_str());
     }
     fprintf(glue,
-        // qore_aot_script_end_batch() prints the error of a batch that fails itself, and records none for
-        // qore_last_error(): nothing more is printed (qore#7700)
-        "    int rc = qore_aot_script_end_batch(pgm);\n"
-        "    if (rc != 0) {\n"
-        "        qore_destroy_program(pgm);\n"
-        "        qore_cleanup();\n"
-        "        qore_fork_child_quick_exit(1);\n"
-        "        return 1;\n"
-        "    }\n"
-        "    rc = qore_run_callable(pgm, \"%s\", NULL);\n"
-        "    if (rc != 0) {\n"
-        "        const char* entry_err = qore_last_error(pgm);\n"
-        "        fprintf(stderr, \"entry %s returned %%d%%s%%s\\n\",\n"
-        "            rc, entry_err ? \": \" : \"\", entry_err ? entry_err : \"\");\n"
-        "    }\n"
-        "    qore_destroy_program(pgm);\n"
-        "    qore_cleanup();\n"
-        "    // a child process created with fork() ends without running exit-time handlers, as when the main program\n"
-        "    // of qore and qr ends (see qore_fork_child_exits_quickly())\n"
-        "    qore_fork_child_quick_exit(rc);\n"
-        "    return rc;\n"
+        "};\n\n"
+        "int main(int argc, char** argv) {\n"
+        "    return qore_aot_run_script_objects(argc, argv, (int64_t)0x%016llxULL, (int64_t)0x%016llxULL,\n"
+        "        register_fns, %zu, %s, %s, %s);\n"
         "}\n",
-        entry, entry);
+        static_cast<unsigned long long>(link_po.getLo()), static_cast<unsigned long long>(link_po.getHi()),
+        sans.size(), start.label.empty() ? "nullptr" : c_string_literal(start.label).c_str(),
+        start.exec_class.empty() ? "nullptr" : c_string_literal(start.exec_class).c_str(),
+        c_string_literal(start.entry).c_str());
 
     if (fclose(glue) != 0) {
         fprintf(stderr,
@@ -10530,8 +10653,8 @@ static int link_script_objects_to_executable(const std::string& output,
     }
 
     if (verbose) {
-        printf("qcc link: emitted glue main %s (%zu .qo inputs, entry fn: %s)\n",
-            glue_path.c_str(), object_paths.size(), entry);
+        printf("qcc link: emitted glue main %s (%zu .qo inputs, entry: %s)\n",
+            glue_path.c_str(), object_paths.size(), start_desc.c_str());
     }
 
     std::string cxx;
@@ -10590,19 +10713,19 @@ static int link_script_objects_to_executable(const std::string& output,
         if (output_size >= 0) {
             printf("qcc: %s%s: %lld bytes for %d Qore code variants (%zu .qo inputs, entry: %s): %s\n",
                 mode_label, mode_suffix.c_str(), (long long)output_size, compiled_count,
-                object_paths.size(), entry, output.c_str());
+                object_paths.size(), start_desc.c_str(), output.c_str());
         } else {
             printf("qcc: %s%s: %d Qore code variants (%zu .qo inputs, entry: %s): %s\n",
-                mode_label, mode_suffix.c_str(), compiled_count, object_paths.size(), entry, output.c_str());
+                mode_label, mode_suffix.c_str(), compiled_count, object_paths.size(), start_desc.c_str(), output.c_str());
         }
     } else if (output_size >= 0) {
         printf("qcc: %s%s: %lld bytes from %zu .qo input%s (entry: %s): %s\n",
             mode_label, mode_suffix.c_str(), (long long)output_size, object_paths.size(),
-            object_paths.size() == 1 ? "" : "s", entry, output.c_str());
+            object_paths.size() == 1 ? "" : "s", start_desc.c_str(), output.c_str());
     } else {
         printf("qcc: %s%s: %zu .qo input%s (entry: %s): %s\n",
             mode_label, mode_suffix.c_str(), object_paths.size(), object_paths.size() == 1 ? "" : "s",
-            entry, output.c_str());
+            start_desc.c_str(), output.c_str());
     }
     return 0;
 }
@@ -11530,7 +11653,7 @@ int main(int argc, char** argv) {
 
         std::string glue_path = std::string(output_path) + ".main.cpp";
         return link_script_objects_to_executable(output_path, object_paths,
-            glue_path, entry_fn ? entry_fn : "main", "link-mode");
+            glue_path, entry_fn, "link-mode");
     }
 
     // One-shot multi-source executable mode:
@@ -11688,7 +11811,7 @@ int main(int argc, char** argv) {
 
         std::string glue_path = join_path(temp_dir, "qcc-main.cpp");
         int rc = link_script_objects_to_executable(output_path, object_paths,
-            glue_path, entry_fn ? entry_fn : "main", "multi-source executable", compiled_count,
+            glue_path, entry_fn, "multi-source executable", compiled_count,
             opt_level, include_source);
         if (save_temps) {
             fprintf(stderr, "qcc: temporary files saved in '%s'\n",

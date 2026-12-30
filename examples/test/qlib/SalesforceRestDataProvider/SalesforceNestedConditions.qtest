@@ -115,6 +115,7 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
         addTestCase("soql_wop_or()", \orTest());
         addTestCase("values in the conditions are checked", \refusedTest());
         addTestCase("operators without a condition", \emptyTest());
+        addTestCase("the size of a condition", \sizeTest());
         addTestCase("the calls for records take them as well", \callTest());
         addTestCase("an update or a delete needs a condition in every part", \mutationTest());
         addTestCase("an update or a delete takes no empty text for a date", \emptyTextTest());
@@ -136,6 +137,29 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
         contact = new ContactProvider(rest);
 
         set_return_value(main());
+    }
+
+    #! The size of a condition is checked once for all of its parts, before anything is sent
+    sizeTest() {
+        string text = "at most 1000000 values, lists, hashes and expressions";
+        list<auto> half = map $1, xrange(0, 500000);
+        # each part is within the limit alone
+        foreach hash<auto> cond in ((
+            {"Count": soql_op_in(half), "Size": soql_op_in(half)},
+            soql_wop_or({"Count": soql_op_in(half)}, {"Size": soql_op_in(half)}),
+            soql_wop_or({"Count": 1}, soql_wop_or({"Count": soql_op_in(half)}, {"Size": soql_op_in(half)})),
+        )) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", text, \contact.getSearchExpression(), cond);
+            assertRefused(text, sub () { contact.searchRecords(cond); }, "search");
+            assertRefused(text, sub () { contact.deleteRecords(cond); }, "delete");
+        }
+        # conditions of "or" inside each other: each has two levels or more
+        hash<auto> deep = {"Count": 1};
+        for (int i = 0; i < 80; ++i) {
+            deep = soql_wop_or({"Count": 1}, deep);
+        }
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "at most 224 lists, hashes and expressions",
+            \contact.getSearchExpression(), deep);
     }
 
     #! Returns the requests of the given call

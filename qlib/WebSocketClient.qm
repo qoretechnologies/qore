@@ -37,9 +37,9 @@
 %requires(reexport) ConnectionProvider >= 3.26
 %requires(reexport) DataProvider >= 3.70
 %requires(reexport) Logger >= 1.12
-%requires AsyncSocketIo >= 3.10
+%requires AsyncSocketIo >= 3.11
 %requires ProducerClose >= 1.3
-%requires HttpClientIo >= 1.44
+%requires HttpClientIo >= 1.46
 %requires HttpUtil
 %requires AsyncApi >= 1.9
 
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.25";
+    version = "2.26";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -353,6 +353,35 @@ ws.send("Hello from HTTP/3!");
     connection was opened after that connection ended, for example by an explicit
     @ref WebSocketClient::WebSocketClient::connect() "connect()".
 
+    @section websocketclient_call_limits Time Limits of Sandboxed Code
+
+    A sandbox can limit the time of each call of its code (see
+    @ref Qore::SandboxManager::setWallTimeLimit() "SandboxManager::setWallTimeLimit()").  While
+    @ref WebSocketClient::WebSocketClient::connect() "connect()" runs, the limit of the calling code always counts.
+    Afterwards, it depends on whose client it is:
+    - a client that trusted code created and lent to the calling code: the connection runs for the owner of the client,
+      and the limit has no effect on it any more.  Messages, the heartbeat and automatic reconnects are handled with
+      the rights and the limits of the owner.  Only what the calling code does itself also counts for its call: the
+      callback for the open connection runs in the call that connects, and the closing callback in the call that
+      ends a connection, or for the owner if the time of this call is over.  The network policy of the calling code
+      counts for the address of each connection that it asks for, but not for the automatic reconnects of the owner
+    - a client that sandboxed code created, whichever sandboxed code connects it: what the connection receives is
+      processed within the time of the call that connected, so the connection ends shortly before this time is over: a
+      quarter of the time that the call has left when it has connected, but at most one second, before the limit.
+      @ref WebSocketClient::WebSocketClient::isOpen() "isOpen()" returns @ref False then, sending raises an exception,
+      and the end is reported with the close cause
+      @ref WebSocketClient::WebSocketClient::CallLimitCause "CallLimitCause"; an automatic reconnect is not made.  The
+      code can connect again in its next call.  To keep a connection over several calls, let the host create the
+      client and lend it to the code
+
+    The closing callback of a client that sandboxed code created also runs within the time of the call.  A connection
+    that it makes has only the rest of this time, and none is made in the last 10 milliseconds.
+    @ref WebSocketClient::WebSocketClient::disconnect() "disconnect()" waits for the close frame of the server only as
+    long as the end can still be reported in time.  If the time is over all the same, for example because the code used
+    up a CPU time limit (@ref Qore::SandboxManager::setCPUTimeLimit() "SandboxManager::setCPUTimeLimit()"), the
+    connection is closed without a report at this time.  It is reported closed, without this close cause, when the
+    client is disconnected or connected again.
+
     @section websocketclient_login Login of the Handshake
 
     The handshake (the HTTP/1.1 upgrade request, or the HTTP/2 or HTTP/3 extended CONNECT) sends an HTTP basic
@@ -377,6 +406,19 @@ ws.send("Hello from HTTP/3!");
     of a @ref WebSocketClient::WebSocketConnectionObject "WebSocketConnectionObject" sends the same login as its
     client.  Through a proxy, the login is sent in the request to the server: with \c wss:// inside the tunnel, never
     in the proxy's \c CONNECT request, which has only the \c Proxy-Authorization of the proxy's login.
+
+    The fields of the \c headers option for which
+    @ref HttpUtil::HttpRedirectFollower::isOriginBoundHeader() "HttpRedirectFollower::isOriginBoundHeader()" returns
+    @ref True (\c Host, \c Authorization, \c Cookie and the other fields that carry credentials for the server), and
+    the \c Authorization and \c Cookie fields of the \c token and \c cookie options, are sent only to the server of
+    the origin of the URL that the client was created with, as the login of the \c username and \c password options:
+    they are left out of a handshake with a server of another origin that a subclass connects to later.  The other
+    fields of the \c headers option are not bound to the origin.  The headers given to
+    @ref WebSocketClient::WebSocketClient::connect() "connect()" and the fields of a \c handshake_hook belong to that
+    connection attempt and are sent as they are, to a server of any origin.  A subclass that sets a new URL of
+    another origin together with a new \c Authorization field in the \c headers option loses that field too: a
+    header for that server is given to @ref WebSocketClient::WebSocketClient::connect() "connect()" or returned by
+    the \c handshake_hook.
 
     @section websocketclient_handshake_hook Binding to the Connection of the Handshake
 
@@ -493,21 +535,36 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
 
+    @section wsc_v2_26 v2.26
+    - the origin-bound header fields of the \c headers option and the fields of the \c token and \c cookie options
+      are sent only to the server of the origin of the URL that the client was created with (see
+      @ref websocketclient_login)
+
     @section wsc_v2_25 v2.25
     - AsyncAPI validation honors the document's \c x-qore-perspective mark (swapping \c send and \c receive when
       marked <tt>"server"</tt>) and parses raw JSON text frames with \c json_peer_parse_options() on unserialized
       clients (see @ref asyncapi_perspective;
       <a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
     - the connection manager of a client that is lent to sandboxed code belongs to the owner of the client, whoever
-      connects first: the client can be connected again after the sandboxed code that connected it was stopped; the
-      connection that this code made cannot be used from then on, and nothing reports its end until the owner
-      disconnects or connects again
+      connects first: the client can be connected again after the sandboxed code that connected it was interrupted
+      (see @ref Qore::SandboxManager::requestInterrupt() "SandboxManager::requestInterrupt()"); the connection that
+      this code made cannot be used from then on, and nothing reports its end until the owner disconnects or connects
+      again
       (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
     - the exception for sandboxed code that disconnects a client that it was lent says that only the owner of the client
       can disconnect it, and only the owner can send a close frame or get the poll operation of the client; added
       @ref WebSocketClient::WebSocketClientWithSerialization::getStopCall() "getStopCall()" and
       @ref WebSocketClient::WebSocketClientWithSerialization::isNeeded() "isNeeded()" for objects that keep a client
       and are lent
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - the connection of a client that is lent to sandboxed code runs for the owner of the client over HTTP/1.1, HTTP/2
+      and HTTP/3: a time limit of the call that connected no longer ends it, and the callbacks, the heartbeat and the
+      automatic reconnects have the rights of the owner; the connection of a client that sandboxed code
+      created ends up to one second before the time limit of the call that connected (see
+      @ref websocketclient_call_limits)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - the end of a connection is reported to the owner of the client also if the time limit of the sandboxed code that
+      disconnects is over
       (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @section wsc_v2_24 v2.24
@@ -1084,6 +1141,8 @@ public hashdecl WscAsyncIoResources {
     int close_code = 0;
     #! the reason of the close of the connection, captured from the poll operation
     string close_reason = "";
+    #! the code of the error if the close code and the reason could not be read again after the close handshake
+    *string close_info_error;
     #! the state event Queue of an HTTP/1.1 poll operation, which gets an event with \c done set when it ends
     *Queue<hash<SocketPollStateInfo>> state_queue;
     #! @ref True if the client's close frame was sent on the connection
@@ -1091,7 +1150,7 @@ public hashdecl WscAsyncIoResources {
     #! the connection the resources belong to
     *WscConnection conn;
 
-    #! What closes the connection manager for a call that the owner of the client permitted; see permitClose()
+    #! What closes the connection manager for a call that the owner of the client permitted; see closeAndWaitUnlocked()
     *hash<auto> kept_closer;
 }
 
@@ -2047,6 +2106,18 @@ public class WscConnection {
         #! True if frames received before the connection's async I/O started are to be delivered; protected by the
         #! client's delivery mutex
         bool initial_drain = False;
+
+        #! The timer that ends the connection before the time limit of the code that made it, if any (qore#10065)
+        *int limit_timer;
+
+        #! The call that made the connection, if the connection ends with its time limit (qore#10065)
+        *CallContext limit_ctx;
+
+        #! When the task that ends the connection before the time limit was submitted, or 0 without one (qore#10065)
+        int limit_end_us = 0;
+
+        #! True once the connection is being ended before the time limit (qore#10065)
+        bool limit_ending = False;
     }
 
     #! Creates the object
@@ -2054,6 +2125,26 @@ public class WscConnection {
     */
     constructor(int seq) {
         self.seq = seq;
+    }
+
+    #! Returns the time that the call that made the connection has left in microseconds, if the connection ends with it
+    *int getLimitLeftUs() {
+        return limit_ctx ? limit_ctx.timeLimitRemainingUs() : NOTHING;
+    }
+
+    #! Returns @ref True if no task that ends the connection for the limit was submitted in the last moments
+    /** A task can be refused without a word if the sandbox was interrupted; a second one finds the connection taken
+    */
+    bool canSubmitLimitEnd() {
+        return !limit_end_us || clock_get_monotonic_us() - limit_end_us > 200000;
+    }
+
+    #! Returns @ref True if the time of the call that made the connection was over before the connection was ended
+    /** The connection is closed for everybody then; what is left of it is released when it is taken from the client
+    */
+    bool isLimitOver() {
+        *int left_us = getLimitLeftUs();
+        return exists left_us && left_us <= 0;
     }
 
     #! Makes the connection a hold of the given run of the client's close contract (qore#8815)
@@ -2479,6 +2570,27 @@ public const MESSAGE_WS_PONG = "pong";
 public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider::OptionHelper,
         HttpClientIo::AbstractOwnedObjects {
     public {
+        #! The close cause of a connection that ended with the time limit of the sandboxed code that made it
+        /** @since WebSocketClient 2.25
+        */
+        const CallLimitCause = "call-time-limit";
+
+        #! How long before the time limit of the sandboxed code that made it a connection ends
+        /** The part of the time left and the maximum in microseconds: the connection is closed and reported closed
+            in this time; see WebSocketClient::getLimitReserve()
+
+            @since WebSocketClient 2.25
+        */
+        const LimitReserve = {
+            "part": 4,
+            "max_us": 1000000,
+        };
+
+        #! The shortest time in microseconds that sandboxed code must have left to connect a client that it owns
+        /** @since WebSocketClient 2.25
+        */
+        const MinConnectTimeUs = 10000;
+
         #! default socket I/O operation timeout: 15 seconds
         const DefaultTimeout = 15s;
 
@@ -2568,6 +2680,9 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         */
         hash<string, list<int>> pending_cleanup_work = {};
 
+        #! Calls runDetachedIntern() outside of the caller's sandbox and its limits
+        static *code limit_call = WebSocketClient::initLimitCall();
+
         #! runs the delivery tasks on the threads of the application that created the client
         AsyncSocketIo::ApplicationDelivery app_delivery();
 
@@ -2632,6 +2747,9 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
 
         #! True when an explicit disconnect must stop a pending reconnect worker
         bool reconnect_stopping = False;
+
+        #! True if the last connection ended with the time limit of the code that made it (qore#10065)
+        bool limit_ended = False;
 
         #! TID of the event thread; only changed in the log
         /** Threads can wait for it to be cleared using tid_waiting and tid_cond
@@ -3191,10 +3309,7 @@ WebSocketClient ws(\event(), {
             } catch (hash<ExceptionInfo> ex) {
                 logError("exception in destructorWaitingForActionWaiters(): %s", log_get_masked_exception_string(ex));
             }
-            timeout wait_ms = getActionTimeout();
-            if (onSharedThread() && wait_ms > SharedThreadWait) {
-                wait_ms = SharedThreadWait;
-            }
+            timeout wait_ms = limitSharedWait(getActionTimeout());
             if (!action_wait_count.waitAtMost(own && own.isCounted() ? 1 : 0, wait_ms)) {
                 logWarn("threads waiting for an action of the client did not leave it within %y",
                     milliseconds(wait_ms));
@@ -3505,9 +3620,12 @@ ws.connect();
         @throw HTTP3-EXTENDED-CONNECT-ERROR the server's HTTP/3 SETTINGS, which say whether it supports extended
         CONNECT, did not arrive within the \c connect_timeout; the extended CONNECT request is not sent
 
-        @note An open connection replaced by this call is reported closed after the new connection is open, before
-        this method returns; if the thread is cancelled then, this method raises \c THREAD-CANCELLED, and the client is
-        connected with the new connection (see isOpen())
+        @note
+        - An open connection replaced by this call is reported closed after the new connection is open, before
+          this method returns; if the thread is cancelled then, this method raises \c THREAD-CANCELLED, and the client
+          is connected with the new connection (see isOpen())
+        - In sandboxed code with a time limit, the connection of a client that sandboxed code created ends up to one
+          second before the limit of the call; see @ref websocketclient_call_limits
     */
     hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
         # the destructor waits until this call returned if it waits for the action (issue #5983)
@@ -3541,11 +3659,15 @@ ws.connect();
         @throw HTTP3-EXTENDED-CONNECT-ERROR the server's HTTP/3 SETTINGS did not arrive within the
         \c connect_timeout; see @ref WebSocketClient::WebSocketClient::connect() "WebSocketClient::connect()"
 
+        @note in sandboxed code with a time limit, the connection of a client that sandboxed code created ends up to one
+        second before the limit of the call; see @ref websocketclient_call_limits
+
         @since WebSocketClient 2.4
     */
     WebSocketConnectPollOperation startPollConnect(*hash<auto> opts) {
         # raises an exception if the calling code belongs to no single application: its messages could not be delivered
         SandboxManager::getCallerIsolationDomain();
+        checkConnectTime();
         # the destructor waits until this call returned if it waits for the action (issue #5983)
         WscActionCall action_call(action_wait_count, action_call_key);
         on_exit remove action_call;
@@ -3580,6 +3702,9 @@ ws.connect();
 
             # a refusal changes nothing
             checkMayCloseUnlocked();
+            # also after an end at the time limit, as in connect()
+            reconnect_stopping = False;
+            stop = 0;
             replaced = closeAllConnectionsUnlocked();
 
             # the connect belongs to the client's run of the close contract (qore#8815)
@@ -3636,6 +3761,9 @@ ws.connect();
         @throw PERMISSION-DENIED the client has a connection manager, and the calling code is restricted by a sandbox and
         does not own it, as the code that created the client does, also if the calling code made the connection; the
         client is not changed then (since WebSocketClient 2.23)
+
+        @note in sandboxed code with a time limit, the connection of a client that sandboxed code created ends up to one
+        second before the limit of the call; see @ref websocketclient_call_limits
 
         @since WebSocketClient 2.4
     */
@@ -3808,7 +3936,7 @@ ws.connect();
     */
     private bool isOpenUnlocked() {
         # a connection taken to be torn down is closed, even while its teardown releases its resources
-        if (!conn) {
+        if (!conn || conn.isLimitOver()) {
             return False;
         }
         # HTTP/1.1 after the upgrade: the WebSocket runs in its own poll operation on the socket of the HttpClientIo
@@ -3920,6 +4048,9 @@ ws.connect();
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
         manager, also if it made the connection; the client is not changed then (since WebSocketClient 2.23)
         @throw SANDBOX-ISOLATION-ERROR as for @ref connect() (since WebSocketClient 2.24)
+
+        @note in sandboxed code with a time limit, the connection of a client that sandboxed code created ends up to one
+        second before the limit of the call; see @ref websocketclient_call_limits
     */
     bool reconnect() {
         # the destructor waits until this call returned if it waits for the action (issue #5983)
@@ -3951,12 +4082,19 @@ ws.connect();
         # set while the in-flight latch is this call's: no thread makes the reconnect if this call fails before it has
         # started it, and the next call can start one
         bool latched = False;
+        # the value of reconnect_token of this call's reconnect
+        int token;
         on_error if (latched && self) {
-            # also in a cancelled thread, which gets no lock
-            defer_thread_cancel(sub () {
-                AutoLock al(m);
-                do_reconnect = False;
-            });
+            if (WebSocketClient::isTimeOver()) {
+                # no lock can be taken when the time of the call is over: as in doReconnect() (qore#10065)
+                reconnectTimeOver(token);
+            } else {
+                # also in a cancelled thread, which gets no lock
+                defer_thread_cancel(sub () {
+                    AutoLock al(m);
+                    do_reconnect = False;
+                });
+            }
         }
         on_exit if (reconnect_hold) {
             reconnect_hold.releaseHold();
@@ -4005,14 +4143,20 @@ ws.connect();
                 }
                 # the reconnect belongs to the client's run, opened if the client has none (qore#8815)
                 reconnect_hold = takeConnectRunUnlocked().run;
+                # before the latch, which on_error releases with it; the reconnect is made unless a connection is
+                # published before it runs
+                reconnect_token = token = conn_seq;
                 latched = True;
                 do_reconnect = True;
+                # also after a connection that ended with a time limit
+                limit_ended = False;
                 need_start = True;
-                # the reconnect is made unless a connection is published before it runs
-                reconnect_token = conn_seq;
             } else {
                 # the reconnect belongs to the client's run, opened if the client has none (qore#8815)
                 reconnect_hold = takeConnectRunUnlocked().run;
+                # before the latch, which on_error releases with it; the value that clearTid() sets when the connection
+                # is taken: none is published in this action
+                reconnect_token = token = conn_seq;
                 latched = True;
                 do_reconnect = True;
                 # Close and take the connection and run its close handshake (RFC 6455 section 5.5.1); the lock is
@@ -4024,6 +4168,7 @@ ws.connect();
                 # clearTid() releases do_reconnect; keep the reconnect latch set
                 # until startReconnect() has been scheduled.
                 do_reconnect = True;
+                limit_ended = False;
                 need_start = True;
             }
         }
@@ -4031,11 +4176,12 @@ ws.connect();
         if (res) {
             # the connection is no longer the client's: release it and report it closed without the lock; its run of
             # the close contract is released once it has been reported closed (qore#8815)
-            on_exit if (res.conn) {
+            bool handed = False;
+            on_exit if (res.conn && !handed) {
                 res.conn.releaseRun();
             }
             releaseClaimedConnection(res);
-            if (!notifyClosed(res)) {
+            if (!reportClosed(res, \handed)) {
                 latched = False;
                 return True;
             }
@@ -4095,7 +4241,13 @@ ws.connect();
 
     #! Returns @ref True if the client is reconnecting
     bool isReconnecting() {
-        return num_connects && !isOpen();
+        if (!num_connects || isOpen()) {
+            return False;
+        }
+        # a connection that ended with the time limit of the code that made it is not made again; the client's
+        # connection is read first, as the flag is set before it is taken
+        *WscConnection c = conn;
+        return c ? !c.isLimitOver() : !limit_ended;
     }
 
     #! Returns information about the current connection
@@ -4167,9 +4319,20 @@ ws.connect();
         \c Authorization field is added with the basic authentication login of the handshake (see
         getHandshakeLogin()) unless the fields have one in any case.  Computed for each handshake, as a subclass can
         change the URL before a reconnect.
+
+        For a URL of another origin than the URL that the client was created with, the fields of the \c headers
+        option (with the \c token and \c cookie options) that a redirect to another origin does not carry are left
+        out (see @ref HttpUtil::HttpRedirectFollower::isOriginBoundHeader()
+        "HttpRedirectFollower::isOriginBoundHeader()", with the sensitive header names of the client's connection
+        manager, which the client declares none of); the fields given are sent as they are.
     */
     private:internal hash<auto> getHandshakeHeaders(*hash<auto> hdr) {
-        hash<auto> rv = HttpClientIo::HttpClientConnectionManager::mergeHeaderFields(http_opts.headers, hdr) ?? {};
+        *hash<auto> opt_hdr = http_opts.headers;
+        if (opt_hdr && !wsc_is_client_origin(http_opts.url, login_origin_url)) {
+            *hash<string, bool> extra = map {$1.lwr(): True}, hcio_mgr ? hcio_mgr.getSensitiveHeaders() : NOTHING;
+            opt_hdr -= (map $1, keys opt_hdr, HttpRedirectFollower::isOriginBoundHeader($1, extra));
+        }
+        hash<auto> rv = HttpClientIo::HttpClientConnectionManager::mergeHeaderFields(opt_hdr, hdr) ?? {};
         if (!wsc_has_header(rv, "authorization")) {
             *hash<HttpClientIo::HttpClientCredentials> login = getHandshakeLogin();
             if (login) {
@@ -4205,6 +4368,7 @@ ws.connect();
     private hash<auto> connectIntern(*hash<auto> opts, *reference<hash<auto>> info, *bool reconnecting) {
         # raises an exception if the calling code belongs to no single application: its messages could not be delivered
         SandboxManager::getCallerIsolationDomain();
+        checkConnectTime();
         # the destructor waits until this call returned if it waits for the action (issue #5983)
         WscActionCall action_call(action_wait_count, action_call_key);
         on_exit remove action_call;
@@ -4543,6 +4707,11 @@ ws.connect();
         @since WebSocketClient 2.5
     */
     private runInitialDrain(WscConnection c) {
+        # the calling code only borrows the client: the drain that WebSocketClientHcioPollOp::start() scheduled
+        # delivers the frames with the rights and the limits of the owner (qore#10065)
+        if (isMadeForOwner() && !SandboxManager::isProcessWideRegistrationAllowed()) {
+            return;
+        }
         *object op;
         {
             Mutex dm_pin = delivery_mutex;
@@ -4592,12 +4761,14 @@ ws.connect();
         reconnectPreamble() or doReconnect()) does nothing once a connection was published after the teardown that
         the reconnect was started for
         @param permitted @ref True if the owner of the client allowed an explicit disconnect by other code
+        @param limited the only connection to end, before the time limit of the code that made it; see armCallLimit()
 
         @since
         - WebSocketClient 2.5 added the \a explicit parameter
         - WebSocketClient 2.25 added the \a permitted parameter
     */
-    private disconnectIntern(int cmd = WSCC_GoingAway, *bool destroy, *bool explicit, *bool permitted) {
+    private disconnectIntern(int cmd = WSCC_GoingAway, *bool destroy, *bool explicit, *bool permitted,
+            *WscConnection limited) {
         # the destructor waits until this call returned if it waits for the action (issue #5983)
         WscActionCall action_call(action_wait_count, action_call_key);
         on_exit remove action_call;
@@ -4641,6 +4812,11 @@ ws.connect();
                 return;
             }
 
+            # the connection ended meanwhile
+            if (limited && conn != limited) {
+                return;
+            }
+
             if (explicit) {
                 # a refusal changes nothing
                 if (!permitted) {
@@ -4649,10 +4825,17 @@ ws.connect();
                     permitted = True;
                 }
                 # do not reconnect after an explicit disconnect; set once the action is held, so a disconnect that
-                # times out waiting for the action changes nothing
-                reconnect = False;
+                # times out waiting for the action changes nothing; the option stays as it is for later connections if
+                # the time limit ends this one
+                if (!limited) {
+                    reconnect = False;
+                }
                 reconnect_stopping = True;
                 stop = cmd;
+                # also if the connection is lost in the steps of the subclass
+                if (limited) {
+                    limited.limit_ending = True;
+                }
                 sleep_cond.broadcast();
                 reconnect_wake.wake();
                 # subclass steps of an explicit disconnect run in the action, without the lock
@@ -4674,6 +4857,9 @@ ws.connect();
             } else {
                 *hash<WscAsyncIoResources> res = closeAndWaitUnlocked(cmd, permitted);
                 if (res) {
+                    if (limited) {
+                        res.close_cause = async_close_cause = CallLimitCause;
+                    }
                     push taken, res;
                 }
             }
@@ -4705,18 +4891,6 @@ ws.connect();
     private checkOwner(string what) {
         if (!isCallerOwner()) {
             throw "PERMISSION-DENIED", "only the owner of the client can " + what;
-        }
-    }
-
-    #! Lets the calling code close the connection manager of a connection that it took from the client (qore#10065)
-    /** For a disconnect that the owner of the client allowed
-
-        @param res the resources of the connection
-    */
-    private:internal permitClose(reference<hash<WscAsyncIoResources>> res) {
-        if (res.mgr && res.kept_closer && res.kept_closer.id == res.mgr.uniqueHash()) {
-            res.mgr_closer = res.kept_closer.close;
-            remove res.mgr_refused;
         }
     }
 
@@ -4880,6 +5054,7 @@ ws.setEventQueue();
         if (isDebugEnabled()) {
             logDebug("sending PING %y (open: %y)", http_get_value_summary(msg), isOpen());
         }
+        checkLimitOver();
         if (poll_op) {
             poll_op.sendPing(msg);
             wakeAsyncIo();
@@ -4895,6 +5070,7 @@ ws.setEventQueue();
         if (isDebugEnabled()) {
             logDebug("sending PONG %y (open: %y)", http_get_value_summary(msg), isOpen());
         }
+        checkLimitOver();
         if (poll_op) {
             poll_op.sendPong(msg);
             wakeAsyncIo();
@@ -4929,6 +5105,15 @@ ws.setEventQueue();
         sendTextIntern(str);
     }
 
+    #! Raises an exception if the time limit of the code that made the connection was over before it ended (qore#10065)
+    private:internal checkLimitOver() {
+        *WscConnection c = conn;
+        if (c && c.limit_ctx && c.isLimitOver()) {
+            throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the connection to %y ended with "
+                "the time limit of the code that made it", http_mask_url(get_masked_url(url)));
+        }
+    }
+
     #! Sends a string message that the caller has logged (or logged in a redacted form)
     /** As send(string), without the debug log entry of the message, for a message that holds a credential (such as
         the token of a login message), so that a logger cannot obtain it (qore#7887)
@@ -4943,6 +5128,7 @@ ws.setEventQueue();
     private sendTextIntern(string str) {
         # during the close handshake of a connection taken by this client, its operation raises
         # WEBSOCKET-CLOSING-ERROR
+        checkLimitOver();
         *object po = poll_op ?? closing_op;
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
@@ -4993,6 +5179,7 @@ ws.setEventQueue();
     private sendBinaryIntern(binary bin) {
         # during the close handshake of a connection taken by this client, its operation raises
         # WEBSOCKET-CLOSING-ERROR
+        checkLimitOver();
         *object po = poll_op ?? closing_op;
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
@@ -5034,6 +5221,7 @@ ws.setEventQueue();
         }
         # during the close handshake of a connection taken by this client, its operation raises
         # WEBSOCKET-CLOSING-ERROR
+        checkLimitOver();
         *object po = poll_op ?? closing_op;
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
@@ -5108,6 +5296,7 @@ ws.setEventQueue();
     private WebSocketSendPollOperation startPollSendIntern(data msg, int op, bool fin) {
         # no data frame may follow a close frame (RFC 6455 section 5.5.1)
         if (op < WSOP_Close) {
+            checkLimitOver();
             *object op_obj = poll_op ?? closing_op;
             if (op_obj) {
                 op_obj.checkDataSend();
@@ -5415,7 +5604,11 @@ ws.setEventQueue();
         {
             # taken also when sending the close frame fails
             on_exit defer_thread_cancel(sub () { res = claimConnectionUnlocked(c); });
-            sendCloseFrameUnlocked(cmd);
+            try {
+                sendCloseFrameUnlocked(cmd);
+            } catch (hash<ExceptionInfo> ex) {
+                # also when the application's logger fails: the caller releases the connection taken here
+            }
         }
         return res;
     }
@@ -5424,7 +5617,8 @@ ws.setEventQueue();
     /** The lock is released while waiting for the close handshake to end (see waitCloseHandshake()).
 
         @param cmd the close code
-        @param permitted the owner of the client allowed the disconnect; see permitClose()
+        @param permitted the owner of the client allowed the disconnect, so the calling code may close the connection
+        manager too (qore#10065)
 
         @return the resources of the connection, or @ref nothing if the client has no connection
 
@@ -5450,9 +5644,10 @@ ws.setEventQueue();
                 on_exit defer_thread_cancel(sub () { m.lock(); });
                 # the callers do not get the connection if this thread is cancelled while it waits
                 on_error releaseAndNotifyClosed((res,));
-                if (permitted) {
-                    # before the wait: this thread releases the connection also if it is stopped while it waits
-                    permitClose(\res);
+                if (permitted && res.kept_closer) {
+                    # without a call, which raises an exception if the time limit of the calling code is over
+                    res.mgr_closer = res.kept_closer.close;
+                    remove res.mgr_refused;
                 }
                 waitCloseHandshake(res);
             }
@@ -5461,7 +5656,13 @@ ws.setEventQueue();
             # the server's close frame or close timeout is processed (qore#9049).  Update async_close_* only when no
             # newer connection was published while m was released.
             bool is_latest = !res.conn || conn_seq == res.conn.seq;
-            captureCloseInfoUnlocked(\res, is_latest);
+            try {
+                captureCloseInfoUnlocked(\res, is_latest);
+            } catch (hash<ExceptionInfo> ex) {
+                # an override fails: the caller gets the connection, with the values from before the handshake; logged
+                # in releaseAsyncIo(), as a logger may not run before the caller has the connection
+                res.close_info_error = ex.err;
+            }
         }
         return res;
     }
@@ -5509,19 +5710,59 @@ ws.setEventQueue();
         # the connection's run of the close contract is released once it has been reported closed, and the runs of
         # the connections left when the object is destroyed in the callback (qore#8815)
         bool rest = False;
+        # True if another thread reports the connection closed
+        bool handed = False;
         on_exit {
             if (!rest) {
                 WebSocketClient::releaseConnectionRuns(l);
             }
-            if (res.conn) {
+            if (res.conn && !handed) {
                 res.conn.releaseRun();
             }
         }
         releaseClaimedConnection(res);
-        if (notifyClosed(res)) {
+        if (reportClosed(res, \handed)) {
             rest = True;
             releaseAndNotifyClosed(l);
         }
+    }
+
+    #! Reports a connection closed, also if the time limit of the calling code is over
+    /** No callback can be called on such a thread.  The end of a connection that belongs to the owner of the client is
+        reported on another thread then (qore#10065); code gets no new time for the end of a connection of its own,
+        which is not reported then: see armCallLimit(), which ends it in time.
+
+        @param res the resources of the connection
+        @param handed set to @ref True if another thread reports the connection closed and releases its run
+
+        @return see notifyClosed()
+    */
+    private:internal bool reportClosed(hash<WscAsyncIoResources> res, reference<bool> handed) {
+        if (res.conn && WebSocketClient::isTimeOver()) {
+            if (!isMadeForOwner()) {
+                return True;
+            }
+            code<bool(hash<WscAsyncIoResources>)> notify = \notifyClosed();
+            WscConnection c = res.conn;
+            try {
+                handed = WebSocketClient::runDetached(app_delivery, delivery_tasks, sub (WscConnection wc) {
+                    notify(res);
+                }, c, sub () { c.releaseRun(); });
+                if (handed) {
+                    return True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                logError("cannot report the connection closed on another thread: %s",
+                    log_get_masked_exception_summary(ex));
+            }
+        }
+        return notifyClosed(res);
+    }
+
+    #! Returns @ref True if the time limit of the call that the calling thread runs is over
+    private:internal static bool isTimeOver() {
+        *int left_us = get_call_context().timeLimitRemainingUs();
+        return exists left_us && left_us <= 0;
     }
 
     #! Releases the runs of the close contract of the given connections (qore#8815)
@@ -5557,6 +5798,8 @@ ws.setEventQueue();
         c.cid = cid;
         c.http2 = http2_websocket;
         c.http3 = http3_websocket;
+        noteCallLimit(c);
+        limit_ended = False;
         conn = c;
         # a reconnect waiting between attempts checks at once that it is superseded
         sleep_cond.broadcast();
@@ -5581,6 +5824,9 @@ ws.setEventQueue();
         if (conn != c) {
             return;
         }
+        limit_ended = c.limit_ending || c.isLimitOver();
+        # the caller does not get the connection if a method that a subclass overrides fails
+        on_error c.releaseRun();
         remove conn;
         {
             Mutex dm_pin = delivery_mutex;
@@ -5604,6 +5850,9 @@ ws.setEventQueue();
         @since WebSocketClient 2.5
     */
     private releaseClaimedConnection(hash<WscAsyncIoResources> res) {
+        if (*int id = remove res.conn.limit_timer) {
+            defer_thread_cancel(sub () { AsyncIoController::cancelTimer(id); });
+        }
         releaseAsyncIo(res);
         if (res.wake_socket) {
             # also in a cancelled thread, which gets no lock
@@ -5780,14 +6029,17 @@ ws.setEventQueue();
         if (!res.close_sent || !op || op.goalReached()) {
             return;
         }
+        # the end is reported within the time limit of the calling code (qore#10065)
+        *int max_ms = getLimitedWait();
         if (onSharedThread()) {
             # only until the I/O thread has written the close frame; the one of an HTTP/2 or HTTP/3 stream is waited for
             # in flushStream()
             if (op instanceof WebSocketClientPollOperation) {
                 try {
-                    if (!cast<WebSocketClientPollOperation>(op).waitCloseSent(SharedThreadWait)) {
+                    int wait = min(SharedThreadWait.durationMilliseconds(), max_ms ?? MAXINT);
+                    if (!cast<WebSocketClientPollOperation>(op).waitCloseSent(wait)) {
                         logWarn("the close frame was not sent within %y; closing the connection",
-                            milliseconds(SharedThreadWait));
+                            milliseconds(wait));
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     logDebug("cannot wait for the close frame to be sent: %s", log_get_masked_exception_summary(ex));
@@ -5799,9 +6051,9 @@ ws.setEventQueue();
             return;
         }
         if (op instanceof WebSocketClientHcioPollOp) {
-            cast<WebSocketClientHcioPollOp>(op).waitClosed();
+            cast<WebSocketClientHcioPollOp>(op).waitClosed(max_ms);
         } else if (res.state_queue) {
-            waitPollOperationEnd(res.state_queue);
+            waitPollOperationEnd(res.state_queue, max_ms);
         }
     }
 
@@ -5817,6 +6069,19 @@ ws.setEventQueue();
             || AsyncSocketIo::ApplicationDelivery::onDeliveryThread();
     }
 
+    #! Returns the time to wait for others: on a shared thread at most @ref SharedThreadWait
+    /** @param wait_ms the time to wait on any other thread
+
+        @see onSharedThread()
+
+        @since WebSocketClient 2.25
+    */
+    private static timeout limitSharedWait(timeout wait_ms) {
+        # a number that is compared with a date counts as seconds, so both are milliseconds here
+        int max_ms = SharedThreadWait.durationMilliseconds();
+        return wait_ms > max_ms && onSharedThread() ? max_ms : wait_ms;
+    }
+
     #! Waits until the HTTP/1.1 poll operation has ended
     /** The controller puts an event with \c done set on the operation's state Queue when the operation ends for
         any reason, also when it is canceled or the controller shuts down.  The operation ends at the latest at its
@@ -5824,20 +6089,22 @@ ws.setEventQueue();
         not run, for example when all callback workers of the controller are busy.
 
         @param state_queue the state Queue of the operation
+        @param max_ms the longest time to wait, if any
     */
-    private waitPollOperationEnd(Queue<hash<SocketPollStateInfo>> state_queue) {
+    private waitPollOperationEnd(Queue<hash<SocketPollStateInfo>> state_queue, *int max_ms) {
         # the close timeout of the operation: the I/O timeout, or the default close timeout of
         # WebSocketClientPollOperationBase, 15 seconds; see startAsyncIo()
         timeout close_timeout = timeout_ms > 0 ? timeout_ms : 15s;
         # on the monotonic clock, as the operation's close deadline: a change of the system clock while the thread
         # waits must neither end the wait early nor make it longer
-        int deadline_us = clock_get_monotonic_us() + close_timeout * 2000;
+        int wait_ms = min(close_timeout * 2, max_ms ?? MAXINT);
+        int deadline_us = clock_get_monotonic_us() + wait_ms * 1000;
         while (True) {
             # rounded up, so the wait does not end before the bound
             int remaining = (deadline_us - clock_get_monotonic_us() + 999) / 1000;
             if (remaining <= 0) {
                 logWarn("the WebSocket close handshake did not end within %y; closing the connection",
-                    milliseconds(close_timeout * 2));
+                    milliseconds(wait_ms));
                 return;
             }
             hash<SocketPollStateInfo> event;
@@ -6207,17 +6474,6 @@ ws.setEventQueue();
 
         # the operation's messages are delivered for the connection it belongs to, published before this call
         WscConnection c = conn;
-        code<nothing()> on_poll_complete = sub () {
-            try {
-                scheduleDelivery(c);
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "OBJECT-ALREADY-DELETED") {
-                    return;
-                }
-                rethrow;
-            }
-        };
-
         async_owner = "wsc-" + get_random_string(12);
         async_close_sent = False;
         # Reset close-cause state so each connection lifecycle sees only its
@@ -6237,17 +6493,14 @@ ws.setEventQueue();
                 # the WebSocket one — without this, the old HCIO poll op and the new
                 # WS poll op conflict on the same fd (causes kqueue issues on macOS)
                 try { controller.cancel(ws_sock); } catch () {}
-                poll_op = new WebSocketClientPollOperation(ws_sock, transport, 0,
-                    active_extensions, timeout_ms, logger, getConnectionRawCallback(c), on_poll_complete,
-                    max_message_size);
-                c.op = poll_op;
-                # Enable keepalive heartbeat (default 20s) and optional idle-timeout.
-                # The heartbeat sends a PING when recv-idle; the idle-timeout closes
-                # the connection with WSCC_GoingAway when no real traffic is seen.
-                poll_op.setHeartbeat(async_heartbeat_ms);
-                if (async_idle_timeout_ms > 0) {
-                    poll_op.setIdleTimeout(async_idle_timeout_ms);
+                # the operation and its callbacks belong to the owner of the client, for whom the connection runs
+                # (qore#10065)
+                {
+                    on_exit remove poll_op_args;
+                    poll_op_args = {"conn": c, "sock": ws_sock};
+                    makeForOwner("http1_poll_op");
                 }
+                c.op = poll_op;
                 async_wake_socket = ws_sock;
                 # the controller reports the end of the operation on the state Queue, which a close started by the
                 # client waits for; see waitCloseHandshake()
@@ -6255,16 +6508,9 @@ ws.setEventQueue();
                 # (qore#10065)
                 makeForOwner("async_state_queue");
                 # Submit to the global async I/O controller
-                controller.submit(<SocketPollOperationInfo>{
-                    "sock": ws_sock,
-                    "spop": poll_op,
-                    "owner": async_owner,
-                    "to": -1s,
-                    "stateQueue": async_state_queue,
-                    # only the end of the operation is waited for
-                    "notifyStates": WebSocketClientPollOperation::STATE_CLOSED,
-                });
+                makeForOwner("poll_op_submit");
                 controller.wakeSocket(ws_sock);
+                armCallLimit(c);
                 return;
             }
 
@@ -6275,10 +6521,7 @@ ws.setEventQueue();
             # stopped (qore#10065)
             {
                 on_exit remove poll_op_args;
-                poll_op_args = {
-                    "raw_callback": getConnectionRawCallback(c),
-                    "on_poll_complete": on_poll_complete,
-                };
+                poll_op_args = {"conn": c};
                 makeForOwner("hcio_poll_op");
             }
             c.op = poll_op;
@@ -6291,13 +6534,8 @@ ws.setEventQueue();
             # Mark as started — enables on_poll_complete delivery from notifyIo.
             # The data already in the Channel is drained by runInitialDrain(),
             # which schedules a delivery only when it drained something.
-            poll_op.setHeartbeat(async_heartbeat_ms);
-            if (async_idle_timeout_ms > 0) {
-                poll_op.setIdleTimeout(async_idle_timeout_ms);
-            }
-            # a close the client starts waits for the server's close frame at most the I/O timeout, as on HTTP/1.1
-            poll_op.setCloseTimeout(timeout_ms);
-            poll_op.start();
+            # the timers run for the owner as well
+            makeForOwner("hcio_poll_op_start");
             # the frames dispatched before the adapter was wired up are delivered without the lock (the raw frame callback
             # may run); see runInitialDrain()
             {
@@ -6305,10 +6543,308 @@ ws.setEventQueue();
                 AutoLock al(dm_pin);
                 c.initial_drain = True;
             }
+            armCallLimit(c);
             return;
         }
 
         throw "WEBSOCKET-ERROR", "startAsyncIo() called without HCIO — all paths must use HCIO";
+    }
+
+    #! Returns the callback of the poll operation of the given connection when it has received something
+    private:internal code<nothing()> getDeliveryCallback(WscConnection c) {
+        return sub () {
+            try {
+                scheduleDelivery(c);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "OBJECT-ALREADY-DELETED") {
+                    return;
+                }
+                rethrow;
+            }
+        };
+    }
+
+    #! Ends the connection before the time limit of the call that made it if it does not belong to the owner of the
+    #! client (qore#10065)
+    /** What the connection does for sandboxed code runs with the limits of the call that made it: nothing could be
+        received or reported once that time is over, so the connection ends shortly before, within the time of the
+        call.  The connection of a client that is lent by trusted code runs for its owner and has no such end.
+
+        @param c the new connection
+    */
+    private:internal armCallLimit(WscConnection c) {
+        # another call than the one that connected can start the event loop
+        noteCallLimit(c);
+        *int left_us = c.getLimitLeftUs();
+        if (!exists left_us) {
+            return;
+        }
+        *object op = c.op;
+        *string owner = async_owner;
+        # with HTTP/1.1, the socket taken from the HttpClientIo connection after the upgrade
+        *Socket sock = async_wake_socket;
+        AsyncSocketIo::ApplicationDelivery delivery = app_delivery;
+        WscDeliveryTasks tasks = delivery_tasks;
+        WscCurrentRun runs = current_run;
+        code<nothing()> over = sub () {
+            # nothing can be received any more
+            if (op instanceof WebSocketClientHcioPollOp) {
+                cast<WebSocketClientHcioPollOp>(op).abandonStream();
+            } else if (owner.val()) {
+                Qore::AsyncIoController::cancelByOwner(owner: owner);
+            }
+            if (sock) {
+                try {
+                    sock.shutdown();
+                    sock.close();
+                } catch () {
+                    # closed already
+                }
+            }
+            WebSocketClient::endRunAtLimit(delivery, tasks, runs, c);
+        };
+        # what the operation does can find first that the time is over
+        poll_op.setLimitEnd(over);
+        code<nothing(WscConnection)> end = \endAtLimit();
+        WebSocketClient::armLimitTimer(c, WebSocketClient::getLimitReserve(left_us), left_us, 1, sub () {
+            WebSocketClient::submitLimitEnd(delivery, tasks, end, c);
+        }, over);
+    }
+
+    #! Ends the run of the close contract of a connection that was closed after its time limit (qore#10065)
+    /** The connection stays the client's until its code takes it, which may never happen: the client's host does not
+        wait for that.  Nothing of the sandboxed code is called.
+
+        @param delivery runs the action
+        @param tasks counts it, so that the destructor waits for it
+        @param runs the client's current run
+        @param c the connection
+    */
+    private:internal static endRunAtLimit(AsyncSocketIo::ApplicationDelivery delivery, WscDeliveryTasks tasks,
+            WscCurrentRun runs, WscConnection c) {
+        *ProducerClose::ProducerCloseRun run = c.getRun();
+        # the thread that takes the connection releases the run when the closing callback has ended
+        if (!run || c.claimed) {
+            return;
+        }
+        # no lock can be taken in a call whose time is over; if the client is being destroyed, the destructor does this
+        try {
+            WebSocketClient::runDetached(delivery, tasks, nothing sub (WscConnection wc) {}, c, sub () {
+                if (c.claimed) {
+                    return;
+                }
+                on_exit c.releaseRun();
+                if (*ProducerClose::ProducerCloseRun r = runs.take(run)) {
+                    r.finish();
+                }
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            # sandboxed code that loaded the module for itself has no code that runs after the limit: the run ends when
+            # the connection is taken from the client
+            if (ex.err != "SANDBOX-TIMEOUT") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Keeps the calling code's call in a connection that ends with the time limit of the call; the one with less time
+    private:internal noteCallLimit(WscConnection c) {
+        if (!SandboxManager::isSandboxed() || isMadeForOwner()) {
+            return;
+        }
+        CallContext ctx = get_call_context();
+        *int left_us = ctx.timeLimitRemainingUs();
+        *int kept_us = c.getLimitLeftUs();
+        if (exists left_us && (!exists kept_us || left_us < kept_us)) {
+            c.limit_ctx = ctx;
+        }
+    }
+
+    #! Returns how long before its time limit a call ends what it has to end, in microseconds
+    /** @param left_us the time that the call has left
+    */
+    private:internal static int getLimitReserve(int left_us) {
+        return min(left_us / LimitReserve.part, LimitReserve.max_us);
+    }
+
+    #! Returns the time in milliseconds that the calling code can wait and still report the end of its connection
+    /** @return @ref nothing without a limit, or if the end is reported for the owner of the client
+    */
+    private:internal *int getLimitedWait() {
+        *int left_us = get_call_context().timeLimitRemainingUs();
+        if (!exists left_us || isMadeForOwner()) {
+            return;
+        }
+        return max((left_us - WebSocketClient::getLimitReserve(left_us)) / 1000, 1);
+    }
+
+    #! Refuses a connection of sandboxed code that would end at once with the time limit of the call
+    /** A closing callback that connects again has only the rest of the time of the call that made the first
+        connection
+    */
+    private:internal checkConnectTime() {
+        *int left_us = get_call_context().timeLimitRemainingUs();
+        if (exists left_us && left_us < MinConnectTimeUs && !isMadeForOwner()) {
+            throw "SANDBOX-TIMEOUT", "the time limit of the call is nearly over: no connection can be made";
+        }
+    }
+
+    #! Starts the timer that ends a connection before the time limit of the call that made it
+    /** The time left can be CPU time, which passes more slowly than the time of the timer or not at all: the timer
+        asks again then, after longer times up to one second.  In the last part of the time, it asks at least every
+        100 milliseconds, and again until the connection was taken from the client, as the end can fail.
+
+        If the sandbox of the calling code refuses the timer's code because it was interrupted, no timer follows; the
+        first frame that arrives after the limit closes the connection then.
+
+        @param c the connection
+        @param reserve_us the time before the limit
+        @param left_us the time left
+        @param step_ms the shortest time until the timer asks again
+        @param end submits the task that ends the connection within the time of the call
+        @param over called if the time is over and the connection was not taken from the client before
+    */
+    private:internal static armLimitTimer(WscConnection c, int reserve_us, int left_us, int step_ms,
+            code<nothing()> end, code<nothing()> over) {
+        int ms = left_us > reserve_us
+            ? max((left_us - reserve_us) / 1000 + 1, step_ms)
+            : max(min(left_us / 1000 + 1, 100), 10);
+        c.limit_timer = AsyncIoController::addTimerDelay(milliseconds(ms), sub () {
+            if (c.claimed) {
+                return;
+            }
+            try {
+                int left = c.getLimitLeftUs() ?? 0;
+                if (left <= 0) {
+                    over();
+                    return;
+                }
+                # first, so that an error of the end does not end the timer
+                WebSocketClient::armLimitTimer(c, reserve_us, left, min(step_ms * 2, 1000), end, over);
+                if (left <= reserve_us && c.canSubmitLimitEnd()) {
+                    end();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SANDBOX-TIMEOUT") {
+                    rethrow;
+                }
+                over();
+            }
+        });
+        # taken meanwhile: releaseClaimedConnection() did not see the new timer
+        if (c.claimed && (*int id = remove c.limit_timer)) {
+            AsyncIoController::cancelTimer(id);
+        }
+    }
+
+    #! Ends a connection on a thread of the application, with the limits of the calling code
+    private:internal static submitLimitEnd(AsyncSocketIo::ApplicationDelivery delivery, WscDeliveryTasks tasks,
+            code<nothing(WscConnection)> end, WscConnection c) {
+        int token = tasks.add();
+        if (!token) {
+            # the client is being destroyed
+            return;
+        }
+        on_error {
+            c.limit_end_us = 0;
+            tasks.submitFailed(token);
+        }
+        c.limit_end_us = clock_get_monotonic_us();
+        code<nothing(WscConnection)> drop = nothing sub (WscConnection wc) {};
+        delivery.submit(sub () {
+            # no other task is submitted while this one runs
+            c.limit_end_us = MAXINT;
+            on_exit c.limit_end_us = 0;
+            try {
+                WebSocketClientWithSerialization::deliverInBackground(end, tasks, token, c);
+            } catch (hash<ExceptionInfo> ex) {
+                # the timer closes the connection, or submits the end again if another action of the client took too
+                # long; or the sandbox was interrupted
+                if (ex.err != "SANDBOX-TIMEOUT" && ex.err != "WEBSOCKET-ACTION-TIMEOUT"
+                    && ex.err != "PROGRAM-INTERRUPTED") {
+                    rethrow;
+                }
+            }
+        }, sub () {
+            WebSocketClientWithSerialization::deliverInBackground(drop, tasks, token, c);
+        });
+    }
+
+    #! Runs an action of the client on a thread of the application, in a call of its own with new limits
+    /** For actions that the calling code can no longer do as its time is over.
+
+        @param delivery runs the action
+        @param tasks counts it, so that the destructor waits for it
+        @param action the action; not called if the client is destroyed before it begins
+        @param c the connection
+        @param done called in any case, afterwards; the code of the module
+
+        @return @ref False if the client is being destroyed: nothing is called
+    */
+    private:internal static bool runDetached(AsyncSocketIo::ApplicationDelivery delivery, WscDeliveryTasks tasks,
+            code<nothing(WscConnection)> action, WscConnection c, *code<nothing()> done) {
+        code call = limit_call ?? \WebSocketClient::runDetachedIntern();
+        # the call itself is refused after the time limit
+        return defer_thread_cancel(bool sub () { return call(delivery, tasks, action, c, done); });
+    }
+
+    #! Creates the capability that calls runDetachedIntern() outside of the caller's sandbox
+    /** @return @ref nothing if the module is loaded by sandboxed code for itself
+    */
+    private:internal static *code initLimitCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \WebSocketClient::runDetachedIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! See runDetached(); static, and called outside of the sandbox of the calling code
+    private:internal static bool runDetachedIntern(AsyncSocketIo::ApplicationDelivery delivery, WscDeliveryTasks tasks,
+            code<nothing(WscConnection)> action, WscConnection c, *code<nothing()> done) {
+        int token = tasks.add();
+        if (!token) {
+            return False;
+        }
+        on_error tasks.submitFailed(token);
+        code<nothing(WscConnection)> drop = nothing sub (WscConnection wc) {};
+        AsyncSocketIo::ApplicationDelivery::submitDetached(delivery, sub () {
+            on_exit if (done) { done(); }
+            WebSocketClientWithSerialization::deliverInBackground(action, tasks, token, c);
+        }, sub () {
+            on_exit if (done) { done(); }
+            WebSocketClientWithSerialization::deliverInBackground(drop, tasks, token, c);
+        });
+        return True;
+    }
+
+    #! Closes a connection if an error says that the time of the sandboxed code that made it is over
+    /** @param err the error code
+        @param over the code that closes the connection; not given for a connection without such a limit
+
+        @return @ref False if the error is another one
+    */
+    static bool endForLimit(string err, *code<nothing()> over) {
+        if (!over || err != "SANDBOX-TIMEOUT") {
+            return False;
+        }
+        over();
+        return True;
+    }
+
+    #! Replaces the code that ends a connection with its time limit when the client has given up the connection
+    static nothing connectionTaken() {
+    }
+
+    #! Ends a connection of the client before the time limit of the code that made it
+    private:internal endAtLimit(WscConnection c) {
+        if (c.op instanceof WebSocketClientHcioPollOp) {
+            cast<WebSocketClientHcioPollOp>(c.op).stopListening();
+        }
+        disconnectIntern(WSCC_GoingAway, False, True, True, c);
     }
 
     #! Stops the async I/O controller for this connection
@@ -6348,7 +6884,7 @@ ws.setEventQueue();
         if (async_owner.val()) {
             res.owner = async_owner;
         }
-        res.kept_closer = remove hcio_closer;
+        *hash<auto> closer = remove hcio_closer;
         if (res.mgr = remove hcio_mgr) {
             # the right to close is decided here, by the code that ends the connection.  The end of a connection, an
             # automatic reconnect and the destructor must not fail: releaseAsyncIo() logs a refusal
@@ -6357,6 +6893,10 @@ ws.setEventQueue();
             } catch (hash<ExceptionInfo> ex) {
                 res.mgr_refused = ex.err;
             }
+        }
+        # only for the manager it was made for
+        if (res.mgr && closer && closer.id == res.mgr.uniqueHash()) {
+            res.kept_closer = closer;
         }
         res.stream = remove hcio_stream;
         return res;
@@ -6451,8 +6991,20 @@ ws.setEventQueue();
             if (res.mgr_closer) {
                 closeManager(res.mgr_closer);
             } else if (res.mgr_refused) {
-                logWarn("the code that ended the connection may not close its connection manager (%s): it is closed "
-                    "when it is deleted", res.mgr_refused);
+                try {
+                    logWarn("the code that ended the connection may not close its connection manager (%s): it is "
+                        "closed when it is deleted", res.mgr_refused);
+                } catch (hash<ExceptionInfo> ex) {
+                    # a logger that fails does not keep the end from being reported
+                }
+            }
+            if (res.close_info_error) {
+                try {
+                    logWarn("the close code and reason could not be read after the close handshake (%s); the ones from "
+                        "before it are reported", res.close_info_error);
+                } catch (hash<ExceptionInfo> ex) {
+                    # as above
+                }
             }
         });
     }
@@ -6481,9 +7033,10 @@ ws.setEventQueue();
         @since WebSocketClient 2.5
     */
     private flushStream(HttpClientIo::HttpClientStreamHandle stream) {
-        timeout close_timeout = timeout_ms > 0 ? timeout_ms : 15s;
-        if (onSharedThread() && close_timeout > SharedThreadWait) {
-            close_timeout = SharedThreadWait;
+        timeout close_timeout = limitSharedWait(timeout_ms > 0 ? timeout_ms : 15s);
+        # the end is reported within the time limit of the calling code (qore#10065)
+        if (*int max_ms = getLimitedWait()) {
+            close_timeout = min(close_timeout.toInt(), max_ms);
         }
         try {
             if (!stream.waitSendFlushed(0)) {
@@ -6742,6 +7295,11 @@ ws.setEventQueue();
         # True while the connection's delivery flag is this task's
         bool active = True;
         on_error if (self && active) {
+            if (WebSocketClient::isTimeOver()) {
+                # a new task would have the same limits: the connection is closed at its limit (qore#10065)
+                endDroppedDelivery(c);
+                return;
+            }
             # this task is cancelled, or an error could not be logged: another one delivers the messages left, and the
             # work of the module cleanup left to this task goes to it; a cancelled thread gets no lock
             defer_thread_cancel(sub () {
@@ -6771,7 +7329,8 @@ ws.setEventQueue();
             Mutex dm_pin = delivery_mutex;
             AutoLock al(dm_pin);
             remove waiting_deliveries{c.seq};
-            if (c.claimed) {
+            # nothing is delivered after the time limit of the code that made the connection (qore#10065)
+            if (c.claimed || c.isLimitOver()) {
                 c.delivery_active = False;
                 ended_handles += remove pending_cleanup_work{c.seq} ?? ();
                 return;
@@ -6932,19 +7491,46 @@ ws.setEventQueue();
 
         *hash<WscAsyncIoResources> res;
         bool should_reconnect;
-        # also in a cancelled thread, which gets no lock: no other task gets the message of the end
+        bool stopped;
+        # also in a cancelled thread, which gets no lock: no other task gets the message of the end; calls no code of
+        # the application, such as its logger: the connection taken must reach the release below
         defer_thread_cancel(sub () {
             m.lock();
             on_exit m.unlock();
 
+            # the time of the code that made the connection is over: nothing of this code is called, no reconnect is
+            # made, and the connection is released when it is taken from the client (qore#10065)
+            if (c.isLimitOver()) {
+                return;
+            }
             # decided before the connection is taken, as clearTid() resets the stop flag; a connection whose run the
             # client's host closes is not reconnected (qore#8815)
             should_reconnect = reconnect && !stop && !c.isClosing();
-            bool stopped = stop.toBool();
+            stopped = stop.toBool();
             res = claimConnectionUnlocked(c);
-            if (!res) {
-                return;
-            }
+        });
+        if (!res) {
+            return;
+        }
+
+        # the time ended in the closing callback or before the reconnect was started: there is none (qore#10065)
+        on_error if (self && WebSocketClient::isTimeOver()) {
+            limit_ended = True;
+        }
+        # the connection holds its run of the close contract until it has been reported closed and its reconnect,
+        # if any, was started; a connection that is not reconnected ends the run (qore#8815)
+        *ProducerClose::ProducerCloseRun crun = c.getRun();
+        bool handed = False;
+        on_exit if (!handed) {
+            c.releaseRun();
+        }
+        if (!should_reconnect && crun) {
+            defer_thread_cancel(sub () { finishRun(crun); });
+        }
+        # release the connection and report it closed without the lock
+        releaseClaimedConnection(res);
+        # a logger that fails does not keep the end from being reported
+        try {
             string cause = res.close_cause.val() ? sprintf(" (cause: %s)", res.close_cause) : "";
             if (should_reconnect) {
                 # Diagnostic breadcrumb at INFO level: without this, a shutdown
@@ -6960,21 +7546,12 @@ ws.setEventQueue();
             } else {
                 logInfo("Disconnected websocket connection; reconnect flag not set (async)");
             }
-        });
-        if (!res) {
-            return;
+        } catch (hash<ExceptionInfo> ex) {
+            if (WebSocketClient::isTimeOver()) {
+                rethrow;
+            }
         }
-
-        # the connection holds its run of the close contract until it has been reported closed and its reconnect,
-        # if any, was started; a connection that is not reconnected ends the run (qore#8815)
-        *ProducerClose::ProducerCloseRun crun = c.getRun();
-        on_exit c.releaseRun();
-        if (!should_reconnect && crun) {
-            defer_thread_cancel(sub () { finishRun(crun); });
-        }
-        # release the connection and report it closed without the lock
-        releaseClaimedConnection(res);
-        if (!notifyClosed(res)) {
+        if (!reportClosed(res, \handed)) {
             return;
         }
         if (should_reconnect) {
@@ -6982,6 +7559,9 @@ ws.setEventQueue();
                 # also if the thread was cancelled in the closing callback
                 defer_thread_cancel(sub () { startReconnect(); });
             } catch (hash<ExceptionInfo> ex) {
+                if (WebSocketClient::isTimeOver()) {
+                    rethrow;
+                }
                 # the client's host closed the run meanwhile: no reconnect is made (qore#8815)
                 if (c.isClosing()) {
                     return;
@@ -7552,6 +8132,11 @@ ws.setEventQueue();
         @since WebSocketClient 2.5 takes the token
     */
     private doReconnect(int token) {
+        # the time of the code that made the connection is over: no further attempt is made, and another call can
+        # reconnect (qore#10065); no lock can be taken then
+        on_error if (self && WebSocketClient::isTimeOver()) {
+            reconnectTimeOver(token);
+        }
         string t = gettid().toString();
         {
             AutoLock al(m);
@@ -7675,6 +8260,13 @@ ws.setEventQueue();
                 do_reconnect = False;
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (WebSocketClient::isTimeOver()) {
+                # nothing can be logged any more either
+                if (self) {
+                    reconnectTimeOver(token);
+                }
+                return;
+            }
             try {
                 logError("Failed to reconnect: %s", http_get_masked_exception_string(ex));
             } catch (hash<ExceptionInfo> ex0) {
@@ -7700,6 +8292,19 @@ ws.setEventQueue();
                     rethrow;
                 }
             }
+        }
+    }
+
+    #! Notes that the client is not reconnecting any more, as the time of the code that made the connection is over
+    /** Called without the lock, which cannot be taken then
+
+        @param token see doReconnect(); nothing is done if another reconnect was started meanwhile
+    */
+    private:internal reconnectTimeOver(int token) {
+        if (reconnect_token == token) {
+            limit_ended = True;
+            # last: another reconnect, which resets the flag before it starts, can begin from here on
+            do_reconnect = False;
         }
     }
 
@@ -8161,7 +8766,9 @@ ws.setEventQueue();
     #! Makes an object of the client for its owner; see @ref HttpClientIo::AbstractOwnedObjects
     /** @param what \c "run_state" and \c "run" for a run of the close contract; \c "connection" for the state of a
         connection; \c "async_state_queue" for the end of an HTTP/1.1 connection; \c "frame_queue" and
-        \c "hcio_poll_op" for the frames and the poll operation of an HTTP/2 or HTTP/3 connection; \c "hcio_mgr" for the
+        \c "hcio_poll_op" for the frames and the poll operation of an HTTP/2 or HTTP/3 connection, and
+        \c "hcio_poll_op_start" for its timers; \c "http1_poll_op" for the poll operation of an HTTP/1.1 connection, and
+        \c "poll_op_submit" for its submission; \c "hcio_mgr" for the
         connection manager, or \c "hcio_mgr:<protocol>" to override its protocol selection
 
         @since WebSocketClient 2.25
@@ -8172,8 +8779,9 @@ ws.setEventQueue();
             return;
         }
         if (what == "hcio_poll_op") {
-            poll_op = new WebSocketClientHcioPollOp(hcio_stream, active_extensions, logger, poll_op_args.raw_callback,
-                poll_op_args.on_poll_complete, remove hcio_frame_queue, max_message_size);
+            poll_op = new WebSocketClientHcioPollOp(hcio_stream, active_extensions, logger,
+                getConnectionRawCallback(poll_op_args.conn), getDeliveryCallback(poll_op_args.conn),
+                remove hcio_frame_queue, max_message_size);
             return;
         }
         if (what == "connection") {
@@ -8194,6 +8802,41 @@ ws.setEventQueue();
         }
         if (what == "frame_queue") {
             made_objects.frame_queue = new Queue();
+            return;
+        }
+        if (what == "hcio_poll_op_start") {
+            poll_op.setHeartbeat(async_heartbeat_ms);
+            if (async_idle_timeout_ms > 0) {
+                poll_op.setIdleTimeout(async_idle_timeout_ms);
+            }
+            # a close the client starts waits for the server's close frame at most the I/O timeout, as on HTTP/1.1
+            poll_op.setCloseTimeout(timeout_ms);
+            poll_op.start();
+            return;
+        }
+        if (what == "http1_poll_op") {
+            poll_op = new WebSocketClientPollOperation(poll_op_args.sock, "http1", 0, active_extensions, timeout_ms,
+                logger, getConnectionRawCallback(poll_op_args.conn), getDeliveryCallback(poll_op_args.conn),
+                max_message_size);
+            # Enable keepalive heartbeat (default 20s) and optional idle-timeout.
+            # The heartbeat sends a PING when recv-idle; the idle-timeout closes
+            # the connection with WSCC_GoingAway when no real traffic is seen.
+            poll_op.setHeartbeat(async_heartbeat_ms);
+            if (async_idle_timeout_ms > 0) {
+                poll_op.setIdleTimeout(async_idle_timeout_ms);
+            }
+            return;
+        }
+        if (what == "poll_op_submit") {
+            AsyncSocketIo::getGlobalAsyncIoController().submit(<SocketPollOperationInfo>{
+                "sock": async_wake_socket,
+                "spop": poll_op,
+                "owner": async_owner,
+                "to": -1s,
+                "stateQueue": async_state_queue,
+                # only the end of the operation is waited for
+                "notifyStates": WebSocketClientPollOperation::STATE_CLOSED,
+            });
             return;
         }
         @assert(what =~ /^hcio_mgr(:|$)/, sprintf("unknown object %y", what));
@@ -10909,6 +11552,11 @@ int sub get_extension_rsv_mask(*list<AbstractWebSocketExtension> extensions) {
     @since WebSocketClient 2.4
 */
 public class WebSocketClientPollOperation inherits WebSocketClientPollOperationBase {
+    private:internal {
+        #! Closes the connection if the time of the sandboxed code that made it is over; see setLimitEnd()
+        *code<nothing()> limit_end;
+    }
+
     public {
         #! State constants
         const STATE_CONNECTED = "connected";
@@ -11066,9 +11714,20 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
     */
     #! @cond nodoc
     public onPollComplete() {
-        drainRecvQueue();
+        try {
+            drainRecvQueue();
+        } catch (hash<ExceptionInfo> ex) {
+            if (!WebSocketClient::endForLimit(ex.err, limit_end)) {
+                rethrow;
+            }
+        }
     }
     #! @endcond
+
+    #! Sets the code that closes the connection if the time of the sandboxed code that made it is over (qore#10065)
+    setLimitEnd(code<nothing()> end) {
+        limit_end = end;
+    }
 
     #! Drains the C++ recv_queue, applies extension transforms, pushes to recv_channel
     /** Serialized by drain_mutex to prevent concurrent onPollComplete dispatches
@@ -11103,6 +11762,10 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
     */
     clearCallbacks() {
         on_poll_complete = NOTHING;
+        if (limit_end) {
+            # the code holds the connection, which holds the operation
+            limit_end = \WebSocketClient::connectionTaken();
+        }
     }
 
     #! @cond nodoc
@@ -11130,6 +11793,17 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
     nothing onComplete(hash<SocketPollResultInfo> result) {
         # Drain any remaining frames
         onPollComplete();
+        try {
+            reportEnd();
+        } catch (hash<ExceptionInfo> ex) {
+            if (!WebSocketClient::endForLimit(ex.err, limit_end)) {
+                rethrow;
+            }
+        }
+    }
+
+    #! Reports the end of the operation to the receiver of its messages
+    private:internal reportEnd() {
         # Push terminal message
         if (isClosed()) {
             recv_channel.send({"type": "closed", "code": getCloseCode(),
@@ -11437,6 +12111,11 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
     @since WebSocketClient 2.4
 */
 public class WebSocketClientHcioPollOp {
+    private:internal {
+        #! Closes the connection if the time of the sandboxed code that made it is over; see setLimitEnd()
+        *code<nothing()> limit_end;
+    }
+
     public {
         #! The frames that one drain of the queue processes at most; another round drains the rest (issue #6156)
         const DrainRoundEntries = 1000;
@@ -11662,6 +12341,16 @@ public class WebSocketClientHcioPollOp {
         messages to recv_channel.
     */
     notifyIo() {
+        try {
+            notifyIoIntern();
+        } catch (hash<ExceptionInfo> ex) {
+            if (!WebSocketClient::endForLimit(ex.err, limit_end)) {
+                rethrow;
+            }
+        }
+    }
+
+    private notifyIoIntern() {
         AutoLock al(process_mutex);
         if (isClosed()) {
             # the frames that arrive after the connection was closed (for example a close frame after the close
@@ -11712,7 +12401,7 @@ public class WebSocketClientHcioPollOp {
     #! Schedules a drain of the queued frames on a worker of the async I/O controller
     /** The task references the operation, so that it stays valid until the task has run; a connection that was torn
         down meanwhile is closed, and notifyIo() then only discards its frames.  A controller that is stopping runs no
-        task: the client's initial drain or close delivers the frames then.
+        task: the client's initial drain, if the connecting code makes it, or its close delivers the frames then.
     */
     private:internal scheduleDrain() {
         WebSocketClientHcioPollOp op = self;
@@ -11755,7 +12444,7 @@ public class WebSocketClientHcioPollOp {
         rescheduleHeartbeatTimer();
         if (!msg_queue.empty()) {
             # the controller is stopping when the task cannot be submitted: the client's initial drain delivers the
-            # frames then
+            # frames then, unless sandboxed code connects the client of another owner; see runInitialDrain()
             scheduleDrain();
         }
     }
@@ -12205,6 +12894,35 @@ public class WebSocketClientHcioPollOp {
         }
     }
 
+    #! Sets the code that closes the connection if the time of the sandboxed code that made it is over (qore#10065)
+    setLimitEnd(code<nothing()> end) {
+        limit_end = end;
+    }
+
+    #! Stops reading the stream: what arrives after the time limit of the code that connected could not be processed
+    stopListening() {
+        try {
+            conn.removeStreamListener(stream_id);
+        } catch (hash<ExceptionInfo> ex) {
+            # the stream has ended
+            logDebug("cannot remove the listener of the stream: %s", log_get_masked_exception_summary(ex));
+        }
+    }
+
+    #! Resets the stream, for code whose time limit is over: no lock and nothing else that would raise the exception
+    #! of the limit (qore#10065)
+    abandonStream() {
+        # a logger of the code can raise the exception of the limit in stopListening()
+        on_exit {
+            try {
+                conn.cancelRequest(stream_id);
+            } catch () {
+                # the stream has ended
+            }
+        }
+        stopListening();
+    }
+
     #! Closes the connection when the code that connected, to which its stream belongs, was stopped (qore#10065)
     /** The operation belongs to the owner of the client; every call on the stream raises \c PROGRAM-INTERRUPTED then,
         so nothing can be sent or received, and there is no close handshake to wait for.  An interrupt that is cleared
@@ -12396,6 +13114,10 @@ public class WebSocketClientHcioPollOp {
         cancelHeartbeatTimerLocked();
         cancelCloseTimerLocked();
         on_poll_complete = NOTHING;
+        if (limit_end) {
+            # the code holds the connection, which holds the operation
+            limit_end = \WebSocketClient::connectionTaken();
+        }
     }
 
     #! Calls the weak method reference from outside the poll operation's object scope
@@ -12464,14 +13186,16 @@ public class WebSocketClientHcioPollOp {
         Without a close timeout, the wait ends the close after 15 seconds, the default close timeout of an HTTP/1.1
         connection, so that it ends also when the stream can no longer end.
 
+        @param max_ms the longest time to wait, if any
+
         @since WebSocketClient 2.5
     */
-    waitClosed() {
+    waitClosed(*int max_ms) {
         int to;
         string cause;
         {
             AutoLock al(heartbeat_mutex);
-            to = close_timeout_ms ? close_timeout_ms : DefaultCloseWaitMs;
+            to = min(close_timeout_ms ? close_timeout_ms : DefaultCloseWaitMs, max_ms ?? MAXINT);
             cause = pending_close_cause;
         }
         if (closed_counter.waitForZero(to)) {
@@ -12713,6 +13437,9 @@ public class WebSocketClientHcioPollOp {
         try {
             checkHeartbeat(generation);
         } catch (hash<ExceptionInfo> ex) {
+            if (WebSocketClient::endForLimit(ex.err, limit_end)) {
+                return;
+            }
             if (ex.err != "PROGRAM-INTERRUPTED") {
                 rethrow;
             }

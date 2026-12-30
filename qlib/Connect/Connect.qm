@@ -29,7 +29,7 @@
 %requires Mime >= 1.0
 %requires HttpServerUtil >= 1.20
 %requires(reexport) DataProvider
-%requires HttpClientIo >= 1.40
+%requires HttpClientIo >= 1.47
 %requires AsyncSocketIo >= 3.3
 
 %requires json >= 3.0.0
@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.24";
+    version = "1.25";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -501,6 +501,11 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_25 Connect Module Version 1.25
+    - @ref Connect::ConnectClient::sendDatagram() and @ref Connect::ConnectDatagramStream now report a refused
+      HTTP/3 call with \c CONNECT-DATAGRAM-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10309">issue 10309</a>)
 
     @section connect_v1_24 Connect Module Version 1.24
     - the HTTP status of an error is the one of the Connect protocol: 499 for \c canceled, 504 for \c deadline_exceeded

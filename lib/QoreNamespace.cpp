@@ -285,6 +285,9 @@ const TypedHashDecl* hashdeclRuntimeDiagnosticInfo = nullptr;
 const TypedHashDecl* hashdeclImmediateCallerInfo = nullptr;
 const TypedHashDecl* hashdeclSandboxNetworkFixture = nullptr;
 const TypedHashDecl* hashdeclSandboxTimeZonePathInfo = nullptr;
+const TypedHashDecl* hashdeclSandboxCpuPeriodInfo = nullptr;
+const TypedHashDecl* hashdeclSandboxCallCpuInfo = nullptr;
+const TypedHashDecl* hashdeclSandboxAsyncQueueInfo = nullptr;
 // the hashdecls of the data breakpoints of the debugger (qore#5565)
 const TypedHashDecl* hashdeclDataBreakpointTarget = nullptr;
 const TypedHashDecl* hashdeclDataBreakpointHit = nullptr;
@@ -2987,6 +2990,9 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclImmediateCallerInfo = init_hashdecl_ImmediateCallerInfo(qns);
     hashdeclSandboxNetworkFixture = init_hashdecl_SandboxNetworkFixture(qns);
     hashdeclSandboxTimeZonePathInfo = init_hashdecl_SandboxTimeZonePathInfo(qns);
+    hashdeclSandboxCpuPeriodInfo = init_hashdecl_SandboxCpuPeriodInfo(qns);
+    hashdeclSandboxCallCpuInfo = init_hashdecl_SandboxCallCpuInfo(qns);
+    hashdeclSandboxAsyncQueueInfo = init_hashdecl_SandboxAsyncQueueInfo(qns);
 
     enumHTTP2Mode = init_enum_HTTP2Mode(qns);
     enumHTTP3Mode = init_enum_HTTP3Mode(qns);

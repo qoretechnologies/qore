@@ -295,36 +295,8 @@ public class ConnectClient {
                 sprintf("Connect call to %s failed: %s: %s", path, ex.err, ex.desc);
         }
 
-        # Check HTTP status
-        int status = response.status_code ?? 200;
-        if (status != 200) {
-            # Try to parse JSON error body
-            *hash<ConnectErrorInfo> err;
-            try {
-                if (response.body) {
-                    string body_str;
-                    if (response.body.typeCode() == NT_BINARY) {
-                        body_str = response.body.toString("utf-8");
-                    } else {
-                        body_str = response.body;
-                    }
-                    err = ConnectError::parseError(body_str);
-                    if (!ConnectErrorToHttpStatus.hasKey(err.code)) {
-                        err = NOTHING;
-                    }
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
-                    rethrow;
-                }
-                # Ignore parse errors — construct error from HTTP status
-            }
-            if (!err) {
-                err = <ConnectErrorInfo>{
-                    "code": ConnectError::errorForHttpStatus(status),
-                    "message": sprintf("HTTP %d", status),
-                };
-            }
+        *hash<ConnectErrorInfo> err = connect_response_error(response);
+        if (err) {
             throw "CONNECT-ERROR", err.message ?? err.code, err;
         }
 
@@ -462,7 +434,7 @@ client.sendDatagram("Telemetry", "Report", {"cpu": 42.5, "mem": 1024});
         @throw CONNECT-DATAGRAM-SIZE-ERROR if the message exceeds max datagram size
         @throw CONNECT-TIMEOUT if the server does not acknowledge within the timeout
         (default 30s; override with \c opts.timeout_ms)
-        @throw CONNECT-DATAGRAM-ERROR if the server returned an error
+        @throw CONNECT-DATAGRAM-ERROR if the server refused the call, with the @ref ConnectErrorInfo as argument
     */
     nothing sendDatagram(string service, string method, auto message,
             *hash<ConnectCallOptions> opts) {
@@ -508,7 +480,10 @@ client.sendDatagram("Telemetry", "Report", {"cpu": 42.5, "mem": 1024});
         # Wait for the server to close the anchor stream (fire-and-forget)
         timeout wait_ms = opts.timeout_ms ?? 30s;
         try {
-            result.future.get(wait_ms);
+            *hash<ConnectErrorInfo> err = connect_response_error(result.future.get(wait_ms));
+            if (err) {
+                throw "CONNECT-DATAGRAM-ERROR", err.message ?? err.code, err;
+            }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "FUTURE-TIMEOUT") {
                 stream.cancel();
@@ -543,7 +518,10 @@ if (exists reply) {
         @param method the method name
         @param opts optional call options (metadata)
 
-        @return a @ref ConnectDatagramStream for sending and receiving datagrams
+        @return a @ref ConnectDatagramStream for sending and receiving datagrams.
+        Opening the channel is asynchronous. Once a refusal arrives, the stream reports it from
+        @ref ConnectDatagramStream::read() and @ref ConnectDatagramStream::send() and
+        @ref ConnectDatagramStream::isOpen() returns @ref False.
 
         @throw CONNECT-DATAGRAM-NOT-SUPPORTED if the connection does not support
         QUIC datagrams
@@ -568,10 +546,11 @@ if (exists reply) {
         # Submit async POST to establish the anchor stream (RFC 9297).
         # The request body is empty — all payload flows as QUIC datagrams.
         # The Future resolves when the server closes the anchor stream.
-        stream.submitAsync("POST", path, headers, binary());
+        Future response = cast<HttpClientIo::Http3ClientStreamHandle>(stream).submitDatagramChannel(
+            "POST", path, headers);
 
         return new ConnectDatagramStream(stream, m_codec, m_max_message_size,
-            opts.encoding);
+            opts.encoding, response);
     }
 
     #! Shut down the client and release resources

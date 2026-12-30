@@ -1,0 +1,243 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# the fixture of CallShortcutArguments.qtest: calls that compiled code can replace with the body of the callee, with
+# arguments that the call must refuse: a variable without a value, a deleted object and a hash or list that was freed
+# under a weak reference.  Each case prints the results of the call with a good value, with the refused one and with a
+# good value again.  The names of cases can be given as arguments; without any, all are run
+
+%modern
+%allow-weak-references
+
+final class Item {
+    public {
+        int n = 3;
+    }
+}
+
+final class Box {
+    public {
+        int value = 10;
+        float number = 1.5;
+        *Item item;
+        hash<string, int> values;
+        list<int> numbers;
+    }
+
+    int plus(int v) { return v * 2 + 1; }
+    float scale(float v) { return v * 2.0 + 1.0; }
+    int set(int v) { self.value = v; return self.value; }
+    float setNumber(float v) { self.number = v; return self.number; }
+    int add(int v) { self.value += v; return self.value; }
+    *Item keep(Item v) { self.item = v; return self.item; }
+    hash<string, int> keepValues(hash<string, int> v) { self.values = v; return self.values; }
+    list<int> keepNumbers(list<int> v) { self.numbers = v; return self.numbers; }
+    string text(int v, int other) { return string(v); }
+}
+
+# a sum or product of the argument as the body of a method of a new object
+int sub summary_int(bool good) {
+    int a;
+    if (good) {
+        a = 3;
+    }
+    return (new Box()).plus(a);
+}
+float sub summary_float(bool good) {
+    float a;
+    if (good) {
+        a = 3.0;
+    }
+    return (new Box()).scale(a);
+}
+
+# a member that is set, or changed, and returned
+int sub set_int(bool good) {
+    Box b();
+    int a;
+    if (good) {
+        a = 3;
+    }
+    return b.set(a);
+}
+float sub set_float(bool good) {
+    Box b();
+    float a;
+    if (good) {
+        a = 3.5;
+    }
+    return b.setNumber(a);
+}
+int sub add_int(bool good) {
+    Box b();
+    int a;
+    if (good) {
+        a = 3;
+    }
+    return b.add(a);
+}
+int sub set_object(bool good) {
+    Box b();
+    Item i();
+    Item a = i;
+    if (!good) {
+        delete i;
+    }
+    return b.keep(a).n;
+}
+int sub set_hash(bool good) {
+    Box b();
+    hash<string, int> h = {"a": 3};
+    hash<string, int> a := h;
+    if (!good) {
+        remove h;
+    }
+    return b.keepValues(a).a;
+}
+int sub set_list(bool good) {
+    Box b();
+    list<int> l = (3, 4);
+    list<int> a := l;
+    if (!good) {
+        remove l;
+    }
+    return b.keepNumbers(a)[1];
+}
+
+# the same calls in a try block
+string sub caught_set(bool good) {
+    Box b();
+    int a;
+    if (good) {
+        a = 3;
+    }
+    try {
+        return sprintf("%d", b.set(a));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + sprintf(" %d", b.value);
+    }
+}
+string sub caught_add(bool good) {
+    Box b();
+    int a;
+    if (good) {
+        a = 3;
+    }
+    try {
+        return sprintf("%d", b.add(a));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + sprintf(" %d", b.value);
+    }
+}
+
+# the size of a string made of one argument, whose call also takes another one
+int sub measure(bool good) {
+    Box b();
+    int a;
+    if (good) {
+        a = 3;
+    }
+    return b.text(12345, a).size();
+}
+
+# a closure that is called where it is created
+int sub immediate_int(bool good) {
+    int a;
+    if (good) {
+        a = 3;
+    }
+    return int sub (int v) { return v + 1; }(a);
+}
+int sub immediate_object(bool good) {
+    Item i();
+    Item a = i;
+    if (!good) {
+        delete i;
+    }
+    return int sub (Item v) { return 5; }(a);
+}
+int sub immediate_hash(bool good) {
+    hash<string, int> h = {"a": 3};
+    hash<string, int> a := h;
+    if (!good) {
+        remove h;
+    }
+    return int sub (hash<string, int> v) { return v.size(); }(a);
+}
+int sub immediate_list(bool good) {
+    list<int> l = (3, 4);
+    list<int> a := l;
+    if (!good) {
+        remove l;
+    }
+    return int sub (list<int> v) { return v.size(); }(a);
+}
+
+# a closure that is called from the variable that holds it
+int sub stored_int(bool good) {
+    int a;
+    if (good) {
+        a = 3;
+    }
+    code<int(int)> f = int sub (int v) { return v + 1; };
+    return f(a);
+}
+int sub stored_object(bool good) {
+    Item i();
+    Item a = i;
+    if (!good) {
+        delete i;
+    }
+    code<int(Item)> f = int sub (Item v) { return 5; };
+    return f(a);
+}
+int sub stored_hash(bool good) {
+    hash<string, int> h = {"a": 3};
+    hash<string, int> a := h;
+    if (!good) {
+        remove h;
+    }
+    code<int(hash<string, int>)> f = int sub (hash<string, int> v) { return v.size(); };
+    return f(a);
+}
+
+auto sub run(string name, bool good) {
+    switch (name) {
+        case "summary-int": return summary_int(good);
+        case "summary-float": return summary_float(good);
+        case "set-int": return set_int(good);
+        case "set-float": return set_float(good);
+        case "add-int": return add_int(good);
+        case "set-object": return set_object(good);
+        case "set-hash": return set_hash(good);
+        case "set-list": return set_list(good);
+        case "caught-set": return caught_set(good);
+        case "caught-add": return caught_add(good);
+        case "measure": return measure(good);
+        case "immediate-int": return immediate_int(good);
+        case "immediate-object": return immediate_object(good);
+        case "immediate-hash": return immediate_hash(good);
+        case "immediate-list": return immediate_list(good);
+        case "stored-int": return stored_int(good);
+        case "stored-object": return stored_object(good);
+        case "stored-hash": return stored_hash(good);
+    }
+    throw "UNKNOWN-CASE", name;
+}
+
+string sub result(string name, bool good) {
+    try {
+        return sprintf("%y", run(name, good));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+const Names = ("summary-int", "summary-float", "set-int", "set-float", "add-int", "set-object", "set-hash", "set-list",
+    "caught-set", "caught-add", "measure", "immediate-int", "immediate-object", "immediate-hash", "immediate-list",
+    "stored-int", "stored-object", "stored-hash");
+
+foreach string name in (ARGV ? ARGV : Names) {
+    printf("%s=%s|%s|%s\n", name, result(name, True), result(name, False), result(name, True));
+}

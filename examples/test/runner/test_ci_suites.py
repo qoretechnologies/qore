@@ -373,7 +373,8 @@ class JobScriptTest(unittest.TestCase):
             m = re.search(rf"^{re.escape(job)}:\n(?P<body>(?:(?: .*)?\n)+)", text, re.M)
             self.assertTrue(m, job)
             body = m.group("body")
-            self.assertRegex(body, r"if test/docker_test/test-[a-z]+\.sh; then", job)
+            args = " --test" if job == "test-macos" else ""
+            self.assertRegex(body, rf"if test/docker_test/test-[a-z]+\.sh{args}; then", job)
             self.assertRegex(body, r"else\n(?:.*\n)*?\s+exit 1\n", job)
 
 

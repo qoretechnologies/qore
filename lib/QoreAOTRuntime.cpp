@@ -40,6 +40,7 @@
 
 #include <qore/ModuleManager.h>
 #include <qore/QoreThreadLock.h>
+#include <qore/QoreAOT.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreAOT.h"
 #ifdef DEBUG
@@ -6626,6 +6627,8 @@ static QoreAOTContext* buildContextFromSlotMap(
                     closure_sig_loc ? closure_sig_loc->end_line : (closure_loc ? closure_loc->end_line : 0),
                     std::vector<uint8_t>(), local_owner_pgm);
                 closure_variant->setAOTBlockLocation(closure_loc);
+                // the text of the signature is made when the closure is read
+                closure_sig->getSignatureText();
 
                 // Build enclosing locals map so IR deserialization reuses the same
                 // LocalVar* objects that the parent function and closure signature use.
@@ -12730,23 +12733,16 @@ static std::string stripRequiresDirectives(const char* source, int source_len, Q
     return result;
 }
 
-//! Runs the program of a qcc-compiled executable whose AOT runtime identity qore_aot_run_v4() checked
-//! (full 128-bit parse options as two int64_t values)
-static int qore_aot_run_program(
-    int argc, char** argv,
-    const uint8_t* metadata, int metadata_len,
-    const char* label,
-    int64_t parse_options_lo, int64_t parse_options_hi,
-    const QoreAOTFunc* functions, int num_functions
-) {
-    // Construct full 128-bit parse options from lo+hi components
-    QoreParseOptions parse_options(parse_options_lo, parse_options_hi);
+//! Reads the options of a qcc-compiled executable, which precede the arguments of the program
+/** @param argc the number of command-line arguments
+    @param argv the command-line arguments
+    @param parse_options the parse options of the program, to which the options can add
+    @param init_signals set to false if signal handling is disabled
 
-    printd(2, "AOT v3: entry argc=%d metadata_len=%d num_functions=%d debug=%d\n",
-        argc, metadata_len, num_functions, debug);
-
-    // Parse AOT runtime flags before passing remaining args to the program
-    bool init_signals = true;
+    @return the index of the first argument of the program
+*/
+static int qore_aot_read_executable_options(int argc, char** argv, QoreParseOptions& parse_options,
+        bool& init_signals) {
     int first_arg = 1;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-b") == 0) {
@@ -12766,6 +12762,41 @@ static int qore_aot_run_program(
             break;
         }
     }
+    return first_arg;
+}
+
+//! Cleans the library up after a qcc-compiled executable and returns the exit status of the process
+/** @param rc the exit status of the program
+    @param teardown_exception_count the number of unhandled exceptions reported in this thread before the teardown
+*/
+static int qore_aot_end_executable(int rc, uint64_t teardown_exception_count) {
+    qore_cleanup();
+    // an unhandled exception in the teardown makes the exit status non-zero, as one in the program does
+    rc = qore_teardown_exit_status(rc, teardown_exception_count);
+    // a child process created with fork() ends without running exit-time handlers, as when the main program of qore
+    // and qr ends (see qore_fork_child_exits_quickly())
+    qore_fork_child_quick_exit(rc);
+    return rc;
+}
+
+//! Runs the program of a qcc-compiled executable whose AOT runtime identity qore_aot_run_v4() checked
+//! (full 128-bit parse options as two int64_t values)
+static int qore_aot_run_program(
+    int argc, char** argv,
+    const uint8_t* metadata, int metadata_len,
+    const char* label,
+    int64_t parse_options_lo, int64_t parse_options_hi,
+    const QoreAOTFunc* functions, int num_functions
+) {
+    // Construct full 128-bit parse options from lo+hi components
+    QoreParseOptions parse_options(parse_options_lo, parse_options_hi);
+
+    printd(2, "AOT v3: entry argc=%d metadata_len=%d num_functions=%d debug=%d\n",
+        argc, metadata_len, num_functions, debug);
+
+    // Parse AOT runtime flags before passing remaining args to the program
+    bool init_signals = true;
+    int first_arg = qore_aot_read_executable_options(argc, argv, parse_options, init_signals);
 
     printd(2, "AOT v3: after flag parsing debug=%d first_arg=%d\n", debug, first_arg);
 
@@ -13228,13 +13259,78 @@ static int qore_aot_run_program(
 
     } while (false);
 
-    qore_cleanup();
-    // an unhandled exception in the teardown makes the exit status non-zero, as one in the program does
-    rc = qore_teardown_exit_status(rc, teardown_exception_count);
-    // a child process created with fork() ends without running exit-time handlers, as when the main program of qore
-    // and qr ends (see qore_fork_child_exits_quickly())
-    qore_fork_child_quick_exit(rc);
-    return rc;
+    return qore_aot_end_executable(rc, teardown_exception_count);
+}
+
+extern "C" DLLEXPORT int qore_aot_run_script_objects(int argc, char** argv, int64_t parse_options_lo,
+        int64_t parse_options_hi, const qore_aot_script_register_t* register_fns, int num_register_fns,
+        const char* label, const char* exec_class, const char* entry) {
+    assert(register_fns);
+    assert((exec_class && *exec_class) || (entry && *entry));
+
+    QoreParseOptions parse_options(parse_options_lo, parse_options_hi);
+    bool init_signals = true;
+    const int first_arg = qore_aot_read_executable_options(argc, argv, parse_options, init_signals);
+    qore_setup_argv(first_arg, argc, argv);
+
+    // the library has the license of the qore command, so that the program can load the same modules
+    qore_init(QL_GPL, nullptr, false, init_signals ? QLO_NONE : QLO_DISABLE_SIGNAL_HANDLING);
+
+    int rc = 0;
+    // the number of unhandled exceptions reported in this thread before the teardown
+    uint64_t teardown_exception_count = qore_get_thread_unhandled_exception_count();
+    // the Program is destroyed at the end of this scope, before the library is cleaned up
+    do {
+        ExceptionSink xsink;
+
+        std::string po_error;
+        if (!qore_check_modern_parse_options(parse_options, po_error)) {
+            fprintf(stderr, "%s; rebuild the program with this version of Qore\n", po_error.c_str());
+            rc = 2;
+            break;
+        }
+        QoreProgramHelper qpgm(parse_options, xsink);
+        if (xsink.isException()) {
+            xsink.handleExceptions();
+            rc = 2;
+            break;
+        }
+        qpgm->setExecMode(QEM_JIT);
+        if (label && *label) {
+            qpgm->setScriptPath(label);
+        }
+        const bool run_class = exec_class && *exec_class;
+        if (run_class) {
+            qpgm->setExecClass(exec_class);
+        }
+
+        qore_aot_script_begin_batch(*qpgm);
+        for (int i = 0; i < num_register_fns; ++i) {
+            register_fns[i](*qpgm);
+        }
+        // the errors of a batch that fails are printed there (qore#7700)
+        if (qore_aot_script_end_batch(*qpgm)) {
+            rc = 2;
+            break;
+        }
+
+        if (run_class) {
+            ValueHolder rv(qpgm->run(&xsink), &xsink);
+            rc = static_cast<int>(rv->getAsBigInt());
+        } else {
+            // the value that the entry function returns is not the exit status, as in a script that calls it
+            ValueHolder rv(qpgm->callFunction(entry, nullptr, &xsink), &xsink);
+        }
+        if (xsink.isException()) {
+            rc = 3;
+        }
+        xsink.handleExceptions();
+        // an unhandled exception reported in this thread from here on is raised by the teardown: by the destructors
+        // run when the Program or the modules are deleted
+        teardown_exception_count = qore_get_thread_unhandled_exception_count();
+    } while (false);
+
+    return qore_aot_end_executable(rc, teardown_exception_count);
 }
 
 //! The entry point of the main() of a qcc-compiled executable before the executable check of the AOT runtime identity
@@ -18138,6 +18234,8 @@ extern "C" DLLEXPORT int qore_aot_script_end_batch(QoreProgram* tpgm) {
 
         // Phase 2: cross-blob resolution.
         std::string resolve_err;
+        // the loader resolves the signatures of the binaries' functions and methods
+        [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
         if (!batch->mdes.resolveAll(resolve_err)) {
             fprintf(stderr, "qore_aot_script_end_batch: resolveAll "
                 "failed: %s\n", resolve_err.c_str());

@@ -784,7 +784,8 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
     # an undefined hidden `_fast` symbol exactly as the reported Qorus link did
     private string linkFastPair() {
         string qcc_bin = TestInterpreter::require_qcc_compiler();
-        return run(sprintf("%s %s -o %s/fastapp %s/*.qo", env, qcc_bin, tmp_dir, lib_dir));
+        # the sources have no function main(): without an entry function the link ends before the linker runs
+        return run(sprintf("%s %s -e fastcaller -o %s/fastapp %s/*.qo", env, qcc_bin, tmp_dir, lib_dir));
     }
 
     # A direct cross-file call into a sibling's fast entry hard-requires a hidden

@@ -62,7 +62,7 @@ BUILD_JOBS = {
     "ubuntu-arm64-clang-debug": ("build-ubuntu-arm64", "build/build.log"),
     "alpine-amd64-debug": ("build-alpine-amd64", "build/build.log"),
     "alpine-arm64-release": ("build-alpine-arm64", "build/build.log"),
-    "macos-release": ("test-macos", "build/build.log"),
+    "macos-release": ("build-macos", "build/build.log"),
     "ubuntu-amd64-non-scu-debug": ("check-build-separate-units", "build-separate-units/build.log"),
     "ubuntu-amd64-release": ("build-perf", "build/build.log"),
 }
@@ -346,7 +346,7 @@ def macos_trace_log(body, job_status, label="macos-release"):
             directory = Path(line.removeprefix("-- Build files have been written to: "))
             if directory.is_absolute() and directory.name == "build":
                 source = directory.parent
-        elif building and line == "=== Running Tests ===":
+        elif building and line == "=== Packing macOS build ===":
             break
         elif building and job_status == "failed" and re.fullmatch(
                 r"the build (?:failed \(exit code [1-9]\d*\)|did not end normally \(it wrote no exit status\)"
@@ -365,7 +365,7 @@ def macos_trace_log(body, job_status, label="macos-release"):
     if source is None:
         raise ValueError(f"{incomplete}: cannot determine the macOS build directory from the job trace")
     # Keep only compiler diagnostics. The rest of the trace includes setup and test output.
-    print(f"{label}: reading compiler output from the test-macos job trace")
+    print(f"{label}: reading compiler output from the build-macos job trace")
     return ("\n".join([f"qore-ci-build-log source-dir={source}", *warnings]) + "\n").encode()
 
 
@@ -384,7 +384,7 @@ def fetch_artifacts(directory, job_files, suffix, opener=urllib.request.urlopen,
             print(f"{label}: no {Path(log_path).name} ({name} {state})")
             continue
         body = api_get(f"{api}/projects/{project}/jobs/{job['id']}/artifacts/{log_path}", opener, missing_ok=True)
-        if body is None and name.partition(" ")[0] == "test-macos":
+        if body is None and name.partition(" ")[0] == "build-macos":
             trace = api_get(f"{api}/projects/{project}/jobs/{job['id']}/trace", opener)
             body = macos_trace_log(trace, job["status"], label)
             if body is None:
@@ -410,14 +410,7 @@ def fetch_logs(directory, opener=urllib.request.urlopen, jobs=None, missing_fail
     """Downloads the build log of each build job of the pipeline into the directory; returns {label: path}"""
     if jobs is None:
         jobs = pipeline_jobs(opener)
-    # Each macOS VM compiles in its own source directory. Keep both inventories, including trace fallbacks.
-    builds = BUILD_JOBS.copy()
-    for name in jobs:
-        shard = re.fullmatch(r"test-macos (\d+)/\d+", name)
-        if shard:
-            builds.pop("macos-release", None)
-            builds[f"macos-release-{shard[1]}"] = (name, BUILD_JOBS["macos-release"][1])
-    return fetch_artifacts(directory, builds, ".log", opener, jobs, missing_failed=missing_failed)
+    return fetch_artifacts(directory, BUILD_JOBS, ".log", opener, jobs, missing_failed=missing_failed)
 
 
 def fetch_memory(directory, opener=urllib.request.urlopen, jobs=None):

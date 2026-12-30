@@ -3211,6 +3211,52 @@ static int q_check_http_trailer_name(const char* name, size_t name_len, const ch
     return 0;
 }
 
+bool q_http_is_proxy_authorization(const char* name, size_t name_len) {
+    return q_http_field_name_folds_to(name, name_len, "proxy-authorization");
+}
+
+bool q_http_caller_field_not_sent(const char* name, size_t name_len, QoreHttpHop hop) {
+    assert(name || !name_len);
+    if (hop == QoreHttpHop::Proxy || !q_http_is_proxy_authorization(name, name_len)) {
+        return false;
+    }
+    printd(5, "q_http_caller_field_not_sent() the caller's field '%s' is not sent to a server that is not a proxy\n",
+        name);
+    return true;
+}
+
+QoreHashNode* q_http_caller_fields_for(const QoreHashNode* headers, QoreHttpHop hop, ExceptionSink* xsink) {
+    if (!headers || hop == QoreHttpHop::Proxy) {
+        return nullptr;
+    }
+    bool found = false;
+    {
+        ConstHashIterator hi(headers);
+        while (hi.next()) {
+            if (q_http_caller_field_not_sent(hi.getKey(), strlen(hi.getKey()), hop)) {
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found) {
+        return nullptr;
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    ConstHashIterator hi(headers);
+    while (hi.next()) {
+        const char* key = hi.getKey();
+        if (q_http_is_proxy_authorization(key, strlen(key))) {
+            continue;
+        }
+        rv->setKeyValue(key, hi.get().refSelf(), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+    }
+    return rv.release();
+}
+
 int q_check_http_trailer_field(const char* name, size_t name_len, const char* value, size_t value_len,
         const char* err, ExceptionSink* xsink) {
     assert(value || !value_len);

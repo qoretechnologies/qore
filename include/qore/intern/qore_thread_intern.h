@@ -732,13 +732,41 @@ private:
 */
 class QoreProgramDeletionBudgetScope {
 public:
+    //! Default-constructed inactive scope; activate with activateObjectRelease() for a governed object release
+    DLLLOCAL QoreProgramDeletionBudgetScope() noexcept = default;
+
     //! Starts the budgets; nothing if \a pp is nullptr or no sandbox governs the Program
     DLLLOCAL explicit QoreProgramDeletionBudgetScope(qore_program_private* pp) noexcept;
 
-    DLLLOCAL ~QoreProgramDeletionBudgetScope();
+    DLLLOCAL ~QoreProgramDeletionBudgetScope() {
+        if (td) {
+            reset();
+        }
+    }
+
+    //! Activates a lazy per-owner budget scope for a governed object release on \a t (qore#9788)
+    DLLLOCAL void activateObjectRelease(ThreadData* t) noexcept;
+
+    //! Ends the scope if active and releases its budgets
+    DLLLOCAL void reset() noexcept;
+
+    //! Returns true if this scope is active on the current thread
+    DLLLOCAL bool isActive() const noexcept {
+        return td != nullptr;
+    }
 
     DLLLOCAL QoreProgramDeletionBudgetScope(const QoreProgramDeletionBudgetScope&) = delete;
     DLLLOCAL QoreProgramDeletionBudgetScope& operator=(const QoreProgramDeletionBudgetScope&) = delete;
+
+    //! Returns the budgets list of this scope (qore#9788)
+    DLLLOCAL const QoreSandboxBudgetList& getBudgets() const noexcept {
+        return budgets;
+    }
+
+    //! Returns the next outer scope on the thread (qore#9788)
+    DLLLOCAL const QoreProgramDeletionBudgetScope* getPrev() const noexcept {
+        return prev;
+    }
 
     //! Attaches the budgets that the deletions of the thread have for the sandboxes of the entered code
     /** Called when the thread enters a Program that \a own or \a creator governs, before the budgets of the entry are
@@ -751,20 +779,32 @@ public:
         @param own the sandbox of the entered Program, or nullptr
         @param creator the sandbox of the code that created it, or nullptr
         @param owner the helper that leaves the entry (QoreSandboxBudgetStack::leave())
+        @param include_object_release if false, attach only budgets of Program deletions (not object-release scopes),
+        so ordinary calls from host destructors held inside a governed object keep independent budgets (qore#9788)
     */
     DLLLOCAL static void attachFor(ThreadData* td, const QoreSandboxManager* own, const QoreSandboxManager* creator,
-            const void* owner);
+            const void* owner, bool include_object_release = true);
 
     //! Returns 1 if \a pgm is the Program of a deletion that the thread runs and a budget of that deletion has
     //! expired, 0 if it is one and none has, -1 if it is none of them
     /** Compares the pointer only, so that a Program to which no reference can be taken any more (it is being
         deleted) can be given
     */
-    DLLLOCAL static int deletedProgramExpired(ThreadData* td, const QoreProgram* pgm);
+    DLLLOCAL static int deletedProgramExpired(ThreadData* td, const QoreProgram* pgm,
+            ExceptionSink* xsink = nullptr);
+
+    //! Checks post-expiry construction for a Program being deleted by this thread (to which no reference can be taken)
+    /** Returns 1 if refused (SANDBOX-TIMEOUT raised in \a xsink), 0 if matched and allowed, or -1 if \a pgm is not
+        being deleted by this thread (qore#9788).
+    */
+    DLLLOCAL static int checkPostExpiryForDeletedProgram(ThreadData* td, const QoreProgram* pgm,
+            ExceptionSink* xsink, const char* operation);
 
     //! Returns true if a budget that a deletion that the thread runs has for \a own or \a creator has expired or is
-    //! used up (see governedEnd()); the budgets of other sandboxes that the deletion has do not count
-    DLLLOCAL static bool expiredFor(ThreadData* td, const QoreSandboxManager* own, const QoreSandboxManager* creator);
+    //! used up (see governedEnd()); if \a xsink is non-null and the expired budget has not been reported yet, reports
+    //! it once via SANDBOX-TIMEOUT (qore#9788)
+    DLLLOCAL static bool expiredFor(ThreadData* td, const QoreSandboxManager* own, const QoreSandboxManager* creator,
+            ExceptionSink* xsink = nullptr);
 
     //! Called when governed code that \a owner attached the budgets of the deletions for ends
     /** A deletion's budget that \a owner attached counts as used up if another budget of the same sandbox on the
@@ -777,6 +817,10 @@ public:
         nothing
     */
     DLLLOCAL static void governedEnd(ThreadData* td, const void* owner);
+
+    //! Records budgets newly entered under \a owner in the innermost active deletion/release scope so later
+    //! destructors of the same sandbox owner in the same release share them (qore#9788)
+    DLLLOCAL static void recordForDynamic(ThreadData* td, const void* owner) noexcept;
 
 private:
     //! the thread's data if the scope is the thread's innermost deletion
@@ -791,6 +835,68 @@ private:
     //! the budgets (referenced)
     QoreSandboxBudgetList budgets;
 };
+
+//! Minimal 1-pointer guard for a governed object release scope (qore#9788)
+/** Keeps doDeleteIntern() and RObject::deleteOrDefer() to a single null pointer on the stack with no out-of-line
+    call or vector construction on the non-governed fast path.
+*/
+class QoreObjectReleaseBudgetGuard {
+public:
+    DLLLOCAL QoreObjectReleaseBudgetGuard() noexcept = default;
+
+    DLLLOCAL ~QoreObjectReleaseBudgetGuard() {
+        if (scope) {
+            destroy();
+        }
+    }
+
+    //! Activates a per-owner release scope for a governed object if no deletion/release scope or active call of
+    //! \a obj_own / \a obj_creator is already running on the thread
+    DLLLOCAL QORE_INTERN_NOINLINE void activate(const QoreSandboxManager* obj_own,
+            const QoreSandboxManager* obj_creator) noexcept;
+
+    //! Ends the scope if active
+    DLLLOCAL void reset() noexcept {
+        if (scope) {
+            destroy();
+        }
+    }
+
+    //! Returns true if this guard owns an active release scope
+    DLLLOCAL bool isActive() const noexcept {
+        return scope != nullptr;
+    }
+
+    DLLLOCAL QoreObjectReleaseBudgetGuard(const QoreObjectReleaseBudgetGuard&) = delete;
+    DLLLOCAL QoreObjectReleaseBudgetGuard& operator=(const QoreObjectReleaseBudgetGuard&) = delete;
+
+private:
+    DLLLOCAL QORE_INTERN_NOINLINE void destroy() noexcept;
+
+    QoreProgramDeletionBudgetScope* scope = nullptr;
+};
+
+//! Fast-path check: returns true if any sandbox budget on the current thread (frames or deletion scopes) is over
+//! (expired or used up), so callers can skip class-hierarchy walks and cleanup lookups on the normal path (qore#9788)
+DLLLOCAL bool qore_sandbox_has_over_on_thread();
+
+//! Checks whether post-expiry object creation/copy/deserialization for \a own / \a creator is refused (qore#9788)
+DLLLOCAL bool qore_sandbox_check_post_expiry_for_manager(const QoreSandboxManager* own,
+        const QoreSandboxManager* creator, ExceptionSink* xsink, const char* operation);
+DLLLOCAL bool qore_sandbox_check_post_expiry_any(ExceptionSink* xsink, const char* operation);
+
+//! Checks post-expiry construction for a Program being deleted by this thread (to which no reference can be taken)
+/** Returns 1 if refused (SANDBOX-TIMEOUT raised in \a xsink), 0 if matched and allowed, or -1 if \a pgm is not
+    being deleted by this thread (qore#9788).
+*/
+DLLLOCAL int qore_sandbox_check_post_expiry_for_deleted_program(const QoreProgram* pgm, ExceptionSink* xsink,
+        const char* operation);
+
+//! Checks whether post-expiry thread creation is refused for any expired sandbox on the current thread (qore#9788)
+DLLLOCAL bool qore_sandbox_check_post_expiry_thread(ExceptionSink* xsink);
+
+//! Suppresses duplicate SANDBOX-TIMEOUT in destructor sink \a de when its budget was already reported (qore#9788)
+DLLLOCAL void qore_sandbox_suppress_duplicate_timeout(ExceptionSink* de, ExceptionSink* xsink);
 
 //! The budgets of the destructors of one object with sandbox provenance (qore#9751)
 /** An object's destructors run under two budgets at most, which take turns on the thread under the owner of the
@@ -5428,7 +5534,8 @@ public:
         destructor of a class of a Program that a sandbox governs is skipped, without an exception, in the deletion of a
         Program of that sandbox whose budget is used up (qore#9751; see qore_class_private::deletionTimeOver())
     */
-    DLLLOCAL QoreDestructorCancelHelper(bool sandboxed, const qore_class_private* cls = nullptr);
+    DLLLOCAL QoreDestructorCancelHelper(bool sandboxed, const qore_class_private* cls = nullptr,
+            ExceptionSink* xsink = nullptr);
 
     //! Restores the deferral state of the thread
     DLLLOCAL ~QoreDestructorCancelHelper();
@@ -5640,17 +5747,17 @@ DLLLOCAL void qore_sandbox_manager_record_creator(const QoreSandboxManager* sm);
     stack and memory limits of the call budgets of the thread, see QoreSandboxBudgetStack) and that of the sandbox that
     its threads are counted against (see QoreInheritedSandbox::capture()); 0 if none of them has the limit.
 */
-struct QoreSandboxLimitCaps {
+struct QoreSandboxLimitCaps : public QoreSandboxCallLimits {
     //! the most threads at once
     int64 max_threads = 0;
-    //! the wall time of a call in milliseconds
-    int64 wall_time_ms = 0;
-    //! the CPU time of a call in milliseconds
-    int64 cpu_time_ms = 0;
-    //! the stack size of a call in bytes
-    int64 stack_bytes = 0;
-    //! the memory in bytes
-    int64 memory_bytes = 0;
+    //! the waiting tasks and timers of the async I/O controller
+    /** Unlike the other limits, these are also set for trusted code that acts for code that is not trusted (see
+        qore_caller_is_untrusted())
+    */
+    int64 async_tasks = 0;
+    int64 async_timers = 0;
+    //! the accounts of the sandboxes that govern the code: the creators of a sandbox that it creates
+    QoreSandboxAccountList creators;
 };
 
 //! Returns the resource limits that the sandboxes that the calling code creates cannot exceed (qore#9420)
@@ -5665,8 +5772,9 @@ DLLLOCAL QoreSandboxLimitCaps qore_sandbox_limit_caps();
     that is not trusted cannot create a sandbox that reports looser limits than its own (qore#9420); each limit of \a sm
     that is unlimited or looser than its cap in \a caps is set to the cap.  The caller reads \a caps with
     qore_sandbox_limit_caps() before it creates \a sm, so that nothing is left to release if that throws; does not throw
+    \a sm takes over the creators in \a caps, as what waits for it in the async I/O controller counts in them too
 */
-DLLLOCAL void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const QoreSandboxLimitCaps& caps);
+DLLLOCAL void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, QoreSandboxLimitCaps& caps);
 
 //! Checks a resource limit that the calling code sets on a sandbox against the limit of the sandboxes that govern it
 /** Code that is not trusted cannot set a limit looser than its cap (qore_sandbox_limit_caps()): a value above the cap,
@@ -5683,6 +5791,21 @@ DLLLOCAL void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const Qore
 DLLLOCAL int qore_sandbox_check_limit_cap(int64 value, int64 cap, const char* unit, const char* what,
         ExceptionSink* xsink);
 
+//! Checks the CPU time limit for each period that the calling code sets against that of the sandboxes that govern it
+/** As qore_sandbox_check_limit_cap(), for the two values of QoreSandboxManager::setCPUPeriodLimit(): a limit is not
+    looser than the cap if it allows no more CPU time in periods that are not shorter (qore#10150)
+
+    @param limit_ms the limit to set; 0 or less is no limit
+    @param period_ms the length of the periods to set
+    @param caps the caps (qore_sandbox_limit_caps())
+    @param what the API, for the exception
+    @param xsink raises \c SANDBOX-ACCESS-ERROR if the limit is looser than the cap
+
+    @return 0 if the limit may be set, -1 if an exception was raised
+*/
+DLLLOCAL int qore_sandbox_check_cpu_period_cap(int64 limit_ms, int64 period_ms, const QoreSandboxLimitCaps& caps,
+        const char* what, ExceptionSink* xsink);
+
 //! Sets the budget of a sandbox for time zones loaded from paths (qore#7566)
 /** Only code that is not restricted (see qore_caller_is_untrusted()) can raise either limit, also of a manager that
     restricted code created; restricted code can only lower them.
@@ -5698,6 +5821,13 @@ DLLLOCAL int qore_sandbox_set_tz_path_limits(QoreSandboxManager* sm, int64 max_z
 
 //! the type of SandboxManager::getTimeZonePathLimits() (qore#7566)
 DLLLOCAL extern const TypedHashDecl* hashdeclSandboxTimeZonePathInfo;
+DLLLOCAL extern const TypedHashDecl* hashdeclSandboxAsyncQueueInfo;
+
+//! the type of SandboxManager::getCPUPeriodLimit() (qore#10150)
+DLLLOCAL extern const TypedHashDecl* hashdeclSandboxCpuPeriodInfo;
+
+//! the type of the elements of SandboxManager::getCallCPUTimes() (qore#10150)
+DLLLOCAL extern const TypedHashDecl* hashdeclSandboxCallCpuInfo;
 
 //! Checks that the code running on the current thread may change \a sm (issue #5659)
 /** Trusted code may change any sandbox manager; code that is not trusted (see qore_calling_code_is_untrusted()) may
@@ -6180,6 +6310,19 @@ DLLLOCAL void qore_thread_shared_update_scope_end(const QoreThreadProgramMarker&
 */
 DLLLOCAL size_t qore_thread_scope_class_frame_count();
 
+//! The code that qore_thread_sandboxed_entered_since() counts
+enum class QoreEnteredCode : unsigned char {
+    //! restricted code (qore_program_is_restricted()): the code of a Program that is only restricted in a functional
+    //! domain does not count
+    RESTRICTED,
+    //! code that may not change shared objects (qore_program_is_restricted_for_shared_scope(), qore#9015): restricted
+    //! code and the code of a Program that is restricted in a functional domain
+    SHARED_OBJECTS,
+    //! code that any sandbox governs, also trusted (governed) code, for the rule of the objects that a process-wide
+    //! registration accepted (qore#7882)
+    GOVERNED,
+};
+
 //! Returns true if the calling thread has entered the code of a restricted Program since \a marker was taken and not
 //! left it yet: the thread runs code that restricted code supplied (a callback, a method of a class of a restricted
 //! Program, a destructor), or code that such code called
@@ -6192,10 +6335,11 @@ DLLLOCAL size_t qore_thread_scope_class_frame_count();
     applied since \a marker was taken (qore#7737); a provenance frame does not (the code of the scope's Program that
     runs with it is the scope's code).  Fails closed: true if \a marker is not on the thread's Program context stack
 */
-/** @param governed true to count the code that any sandbox governs, also trusted (governed) code, for the rule of the
-    objects that a process-wide registration accepted (qore#7882), instead of restricted code only
+/** @param marker the point of the thread's Program context stack
+    @param code the Programs whose code counts; the rule of shared objects by default
 */
-DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, bool governed = false);
+DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker,
+        QoreEnteredCode code = QoreEnteredCode::SHARED_OBJECTS);
 
 //! Returns true if restricted code was entered on the calling thread since \a marker was taken in an open update
 //! scope, also if that code has returned since (qore#8245)
@@ -9028,8 +9172,10 @@ private:
     //! Starts the call budgets of the sandbox managers of the Program entered (see setOtherProgram())
     /** Out of line, so that the entry into a Program that has no manager, almost every one, keeps no locals whose
         address is taken (and so no stack protector code)
+
+        @return true if entry was refused (post-expiry cleanup budget exhausted; SANDBOX-TIMEOUT raised in \a xsink)
     */
-    DLLLOCAL void enterSandboxBudgets(ThreadData* td, qore_program_private* pp);
+    DLLLOCAL bool enterSandboxBudgets(ThreadData* td, qore_program_private* pp, ExceptionSink* xsink);
 
     //! see noteDestructorEntry()
     DLLLOCAL void noteDestructorEntryIntern();

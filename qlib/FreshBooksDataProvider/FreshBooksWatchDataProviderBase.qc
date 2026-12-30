@@ -143,7 +143,7 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
 
     #! FreshBooks numbers its records
     /** Its documentation does not say that the numbers ascend; so nothing depends on it up to
-        @ref AbstractTimestampWatchDataProvider::MaxUndatedIds "MaxUndatedIds" records
+        \c MaxUndatedIds records
     */
     private bool hasAscendingIds() {
         return True;

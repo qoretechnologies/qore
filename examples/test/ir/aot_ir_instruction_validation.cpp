@@ -833,7 +833,9 @@ int main() {
             std::pair{O::ToString, G::Base}, std::pair{O::Sprintf, G::Base}}) {
         run("variable operands missing", op, group, {}, empty, arity);
     }
-    run("scanned type upper bound", O::ListSetScannedType, G::Base, {1, 2, 3}, empty, arity);
+    run("scanned type upper bound", O::ListSetScannedType, G::Base, {1, 2, 1, 2}, empty, arity);
+    run("hash key map without operands", O::MapHashKeyValue, G::MapHashKey, {}, empty, arity);
+    run("hash key map upper bound", O::MapHashKeyValue, G::MapHashKey, {1, 2, 1}, empty, arity);
     run("selector fixed buffer bound", O::ListSelectorStep, G::Base,
         std::vector<uint32_t>(3 + QORE_IR_LIST_SELECTOR_STEP_MAX * 2, 1), empty, arity);
     run("selector continuation prefix", O::ListSelectorStep, G::Base, {1, 2}, empty, arity,
@@ -1144,12 +1146,12 @@ int main() {
     // and refusal of v55 (qore#7930), with the five cases of the temporaries of a fold's expression (qore#7976), and
     // the eight exception cleanup release cases of v55 (qore#7975), and the four cases of the reverse iterator of a
     // foldr in the IteratorCreate group (qore#8076), and the thirteen cases of the classes of the instructions
-    // (qore#8444), and the two guard cases (qore#9381)
-    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_FOLDR_EXIT_RELEASE_VERSION ? 250
-        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION ? 246
-        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 238
-        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 218
-        : (QORE_AOT_BINARY_VERSION >= QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION ? 197 : 187);
+    // (qore#8444), the two guard cases (qore#9381), and the two cases of the number of operands of MapHashKeyValue
+    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_FOLDR_EXIT_RELEASE_VERSION ? 252
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION ? 248
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 240
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 220
+        : (QORE_AOT_BINARY_VERSION >= QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION ? 199 : 189);
     if (count != expected_count) {
         fprintf(stderr, "ran %u of %u expected checks for AOT format %u\n", count, expected_count,
             static_cast<unsigned>(QORE_AOT_BINARY_VERSION));

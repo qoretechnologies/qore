@@ -1551,6 +1551,8 @@ sub validate_input(int value, int max_value) {
     @par Description:
     Executes the named class as the application class and turns on @ref no-top-level "%no-top-level" as well. Any top level statements before this directive are silently ignored.
 
+    The name can have a namespace path (ex: <tt>%%exec-class MyApp::Main</tt>).
+
     @see @ref Qore::set_return_value()
 
     <hr>

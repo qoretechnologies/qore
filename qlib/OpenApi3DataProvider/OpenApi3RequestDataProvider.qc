@@ -253,7 +253,9 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             return buildRequestType();
         });
         if (rest) {
-            rt = buildRequestType(rest);
+            rt = schema.runCallerBuild(AbstractDataProviderType sub () {
+                return buildRequestType(rest);
+            });
         }
         # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
         # that caller and is not kept in the instance for the others (qore#7104); cached types are frozen and, when

@@ -1,0 +1,240 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires QUnit
+
+%exec-class CompiledLoopHoistingTest
+
+public class CompiledLoopHoistingTest inherits QUnit::Test {
+    constructor() : Test("CompiledLoopHoistingTest", "1.0", \ARGV) {
+        addTestCase("zero-trip loops do not hoist throwing string queries", \zeroTripStringQueriesTest());
+        addTestCase("guarded string queries in loops do not throw when guard is false", \guardedStringQueriesTest());
+        addTestCase("exception ordering inside loop body is preserved", \exceptionOrderingTest());
+        addTestCase("unassigned or deleted locals are not hoisted before loop entry", \unassignedLoopLocalTest());
+        addTestCase("valid loops still evaluate string queries and size/strlen accurately", \validLoopsTest());
+        set_return_value(main());
+    }
+
+    private int loopStartsWith(string s, string p, int n) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            if (s.startsWith(p)) {
+                ++c;
+            }
+        }
+        return c;
+    }
+
+    private int loopEndsWith(string s, string p, int n) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            if (s.endsWith(p)) {
+                ++c;
+            }
+        }
+        return c;
+    }
+
+    private int loopContains(string s, string p, int n) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            if (s.contains(p)) {
+                ++c;
+            }
+        }
+        return c;
+    }
+
+    private int loopFind2(string s, string p, int n) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            if (s.find(p) >= 0) {
+                ++c;
+            }
+        }
+        return c;
+    }
+
+    private int loopFind3(string s, string p, int n) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            if (s.find(p, 0) >= 0) {
+                ++c;
+            }
+        }
+        return c;
+    }
+
+    private int loopRFind2(string s, string p, int n) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            if (s.rfind(p) >= 0) {
+                ++c;
+            }
+        }
+        return c;
+    }
+
+    private int loopRFind3(string s, string p, int n) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            if (s.rfind(p, 5) >= 0) {
+                ++c;
+            }
+        }
+        return c;
+    }
+
+    private int guardedQueries(string s, string p, bool cond, int n) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            if (cond && s.startsWith(p)) {
+                ++c;
+            }
+            if (cond && s.endsWith(p)) {
+                ++c;
+            }
+            if (cond && s.contains(p)) {
+                ++c;
+            }
+            if (cond && s.find(p) >= 0) {
+                ++c;
+            }
+            if (cond && s.rfind(p) >= 0) {
+                ++c;
+            }
+        }
+        return c;
+    }
+
+    private int divBeforeQuery(string s, string p, int n) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            int z = 1 / i;
+            if (s.startsWith(p)) {
+                c += z;
+            }
+        }
+        return c;
+    }
+
+    private int unassignedStringSizeLoop(bool run) {
+        string s;
+        int i = 0;
+        while (run && i < s.size()) {
+            ++i;
+        }
+        s = "abc";
+        return i + s.size();
+    }
+
+    private int unassignedStringStrlenLoop(bool run) {
+        string s;
+        int i = 0;
+        while (run && i < strlen(s)) {
+            ++i;
+        }
+        s = "abcd";
+        return i + strlen(s);
+    }
+
+    private int unassignedListSizeLoop(bool run) {
+        list<int> l;
+        int i = 0;
+        while (run && i < l.size()) {
+            ++i;
+        }
+        l = (1, 2, 3);
+        return i + l.size();
+    }
+
+    private int deletedStringSizeLoop(bool do_del, bool run) {
+        string s = "abc";
+        if (do_del) {
+            delete s;
+        }
+        int i = 0;
+        while (run && i < s.size()) {
+            ++i;
+        }
+        return i;
+    }
+
+    private int deletedListSizeLoop(bool do_del, bool run) {
+        list<int> l = (1, 2);
+        if (do_del) {
+            delete l;
+        }
+        int i = 0;
+        while (run && i < l.size()) {
+            ++i;
+        }
+        return i;
+    }
+
+    zeroTripStringQueriesTest() {
+        string ascii = force_encoding("abc", "US-ASCII");
+        string utf8_non_ascii = "é";
+        string bad_utf8 = binary_to_string(<ff>, "UTF-8");
+
+        # Zero-trip loops must never execute the query and therefore must not throw
+        assertEq(0, loopStartsWith(ascii, utf8_non_ascii, 0));
+        assertEq(0, loopEndsWith(ascii, utf8_non_ascii, 0));
+        assertEq(0, loopContains(ascii, utf8_non_ascii, 0));
+        assertEq(0, loopFind2(ascii, utf8_non_ascii, 0));
+        assertEq(0, loopFind3(ascii, utf8_non_ascii, 0));
+        assertEq(0, loopRFind2(ascii, utf8_non_ascii, 0));
+        assertEq(0, loopRFind3(ascii, utf8_non_ascii, 0));
+        assertEq(0, loopRFind2(bad_utf8, "a", 0));
+        assertEq(0, loopRFind3(bad_utf8, "a", 0));
+
+        # Non-zero-trip loops still raise the expected encoding exceptions
+        assertThrows("ENCODING-CONVERSION-ERROR", \loopStartsWith(), (ascii, utf8_non_ascii, 1));
+        assertThrows("ENCODING-CONVERSION-ERROR", \loopEndsWith(), (ascii, utf8_non_ascii, 1));
+        assertThrows("ENCODING-CONVERSION-ERROR", \loopContains(), (ascii, utf8_non_ascii, 1));
+        assertThrows("ENCODING-CONVERSION-ERROR", \loopFind2(), (ascii, utf8_non_ascii, 1));
+        assertThrows("ENCODING-CONVERSION-ERROR", \loopFind3(), (ascii, utf8_non_ascii, 1));
+        assertThrows("ENCODING-CONVERSION-ERROR", \loopRFind2(), (ascii, utf8_non_ascii, 1));
+        assertThrows("ENCODING-CONVERSION-ERROR", \loopRFind3(), (ascii, utf8_non_ascii, 1));
+        assertThrows("INVALID-ENCODING", \loopRFind2(), (bad_utf8, "a", 1));
+        assertThrows("INVALID-ENCODING", \loopRFind3(), (bad_utf8, "a", 1));
+    }
+
+    guardedStringQueriesTest() {
+        string ascii = force_encoding("abc", "US-ASCII");
+        string utf8_non_ascii = "é";
+        assertEq(0, guardedQueries(ascii, utf8_non_ascii, False, 5));
+        assertThrows("ENCODING-CONVERSION-ERROR", \guardedQueries(), (ascii, utf8_non_ascii, True, 1));
+    }
+
+    exceptionOrderingTest() {
+        string ascii = force_encoding("abc", "US-ASCII");
+        string utf8_non_ascii = "é";
+        # 1 / i at i == 0 must throw DIVISION-BY-ZERO before startsWith() runs
+        assertThrows("DIVISION-BY-ZERO", \divBeforeQuery(), (ascii, utf8_non_ascii, 2));
+    }
+
+    unassignedLoopLocalTest() {
+        assertEq(3, unassignedStringSizeLoop(False));
+        assertEq(4, unassignedStringStrlenLoop(False));
+        assertEq(3, unassignedListSizeLoop(False));
+        assertEq(0, deletedStringSizeLoop(True, False));
+        assertEq(0, deletedListSizeLoop(True, False));
+        assertEq(3, deletedStringSizeLoop(False, True));
+        assertEq(2, deletedListSizeLoop(False, True));
+    }
+
+    validLoopsTest() {
+        assertEq(4, loopStartsWith("abcdef", "abc", 4));
+        assertEq(4, loopEndsWith("abcdef", "def", 4));
+        assertEq(4, loopContains("abcdef", "cde", 4));
+        assertEq(4, loopFind2("abcdef", "cd", 4));
+        assertEq(4, loopFind3("abcdef", "cd", 4));
+        assertEq(4, loopRFind2("abcdef", "cd", 4));
+        assertEq(4, loopRFind3("abcdef", "ab", 4));
+        assertEq(10, guardedQueries("abc", "abc", True, 2));
+    }
+}

@@ -17,6 +17,7 @@ public class DigestTest inherits QUnit::Test {
         addTestCase("digest", \digestTest());
         addTestCase("table of digests", \digestTableTest());
         addTestCase("digests without a fixed length", \noLengthTest());
+        addTestCase("a digest that needs a key", \needsKeyTest());
         addTestCase("Test MD2 Digest", \md2Test());
         addTestCase("Test MD4 Digest", \md4Test());
         addTestCase("Test MD5 Digest", \md5Test());
@@ -42,7 +43,7 @@ public class DigestTest inherits QUnit::Test {
         assertGt(0, l.size());
     }
 
-    #! Each digest in the table can be calculated, and an HMAC with each but those for KMAC
+    #! Each digest in the table can be calculated, and an HMAC with each but those for KMAC and cSHAKE
     digestTableTest() {
         assertEq(sort(keys DigestMap), sort(get_digests()));
         foreach string name in (keys DigestMap) {
@@ -58,7 +59,8 @@ public class DigestTest inherits QUnit::Test {
             } else {
                 assertGt(15, value.size(), name);
             }
-            if (name =~ /kmac/) {
+            # OpenSSL 4 has cSHAKE digests
+            if (name =~ /kmac|cshake/) {
                 assertThrows("DIGEST-ERROR", "'" + name + "' has a variable length and cannot be used for an HMAC",
                     \hmac(), (name, str, "key"), name);
             } else {
@@ -94,6 +96,19 @@ public class DigestTest inherits QUnit::Test {
             assertThrows("DIGEST-ERROR", desc, sub () { Digest d(name); }, NOTHING, name + " object");
         }
         assertThrows("DIGEST-ERROR", "unknown digest 'no-digest'", \hmac(), ("no-digest", str, "key"));
+    }
+
+    #! OpenSSL 4 has a digest that takes no data without a public key; earlier versions do not know the name
+    needsKeyTest() {
+        foreach string name in ("ml-dsa-mu", "ML-DSA-MU") {
+            assertFalse(DigestMap.hasKey(name.lwr()), name);
+            assertFalse(inlist(name.lwr(), get_digests()), name);
+            assertFalse(has_digest(name), name);
+            string desc = "unknown digest '" + name + "'";
+            assertThrows("DIGEST-ERROR", desc, \digest(), (name, str), name);
+            assertThrows("DIGEST-ERROR", desc, \hmac(), (name, str, "key"), name + " HMAC");
+            assertThrows("DIGEST-ERROR", desc, sub () { Digest d(name); }, NOTHING, name + " object");
+        }
     }
 
     md2Test() {

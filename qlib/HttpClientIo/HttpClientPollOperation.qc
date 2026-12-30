@@ -33,6 +33,16 @@ public namespace HttpClientIo {
 
     A call that could not be made stays recorded: the next notification or registration makes it.
 
+    The connection of a host's connection manager also carries the streams of sandboxed code, and its notifications
+    arrive on the callback workers of the host.  A listener that sandboxed code registered is called on those of
+    sandboxed code instead, so that a listener that takes long does not hold up the host's callbacks.
+
+    A listener can be replaced by one of the other side during a call, or while a task waits to make one: the call that
+    is left is handed over then (@ref handOver()), so that a listener of sandboxed code is never called where one of the
+    host was, nor a listener of the host in the sandbox and the time of the listener that it replaced.  Only a
+    notification that sandboxed code makes itself calls a listener of the host in the sandbox, as any code that it
+    calls.  The listeners of all sandboxes count as one side here.
+
     For changes of this class: the state is changed only in \c synchronized methods without a loop, which return a
     listener that is to be called or released; no such method calls or releases one itself.
 */
@@ -44,11 +54,19 @@ class HttpClientStreamListeners {
         #! stream ID -> listener
         hash<string, object> listeners;
 
+        #! stream ID -> the call that has a task run by the callback workers of the sandboxed code that registered the
+        #! listener, see @ref makeSubmitter(); none for a listener of the host
+        hash<string, code<nothing(code<nothing()>, bool)>> submitters;
+
         #! the streams with a notification that no call has served
         hash<string, bool> pending;
 
         #! the streams whose listener is being called; True if it is to be called again
         hash<string, bool> running;
+
+        #! the streams that are taken for calls; True if they are taken for a listener of sandboxed code, see
+        #! @ref submitters
+        hash<string, bool> sides;
 
         #! the streams released last: a notification that was already on its way leaves nothing behind for them
         hash<string, bool> released;
@@ -63,6 +81,12 @@ class HttpClientStreamListeners {
     private:internal {
         #! Submits a task without inheriting the caller's sandbox call budgets (qore#10114)
         static *code submit_task_call = HttpClientStreamListeners::initSubmitTaskCall();
+
+        #! Registers a listener as code of the host; see @ref setForOwner()
+        static *code set_for_owner_call = HttpClientStreamListeners::initSetForOwnerCall();
+
+        #! Submits a task for a listener of the other side as code of the host; see @ref handOver()
+        static *code hand_over_call = HttpClientStreamListeners::initHandOverCall();
     }
 
     constructor(*LoggerInterface logger) {
@@ -71,10 +95,19 @@ class HttpClientStreamListeners {
 
     #! Sets the listener of a stream, and calls it once if data arrived before
     /** An exception that this call raises is raised here.  If the listener is to be called again after it, a task of
-        the async I/O controller makes the calls
+        the async I/O controller makes the calls.
+
+        The owner of the listener decides which workers call it: an object that the host lends to sandboxed code, such
+        as a WebSocket client, registers its listener in a call of that code, but the listener belongs to the host; see
+        @ref isForOwner().  Such a registration makes no call here, so that it raises no exception of one.
     */
     set(string key, object listener) {
-        *object old = put(key, listener);
+        if (set_for_owner_call && HttpClientStreamListeners::isForOwner(listener)) {
+            # released here, not in the call
+            *object replaced = set_for_owner_call(self, key, listener);
+            return;
+        }
+        *object old = put(key, listener, SandboxManager::isSandboxed() ? makeSubmitter() : NOTHING);
         if (isPending(key)) {
             makeCalls(key, False);
         }
@@ -91,6 +124,114 @@ class HttpClientStreamListeners {
         makeCalls(key, True);
     }
 
+    #! Returns @ref True if library code registers a listener of the host in a call of sandboxed code
+    /** That is the case in @ref HttpClientIo::AbstractOwnedObjects::makeOwned() "AbstractOwnedObjects::makeOwned()"
+        of an object that the host lends: the sandbox governs the code here nevertheless, through the stream or the view
+        of the connection, which were made for the call.
+        - Only library code in a trusted build can set the owner
+          (@ref HttpClientIo::HttpClientOwnerScope "HttpClientOwnerScope"), so no argument of a caller has a part in it;
+          the code of a sandbox that is called there is a known caller
+        - A listener that was made while a sandbox governed the code is never one of the host
+
+        The side of an object is that of the code that made it, as for
+        @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects": a %Program that gets a sandbox after it made an
+        object keeps the object's place.  The code of that %Program runs in its sandbox also when the listener calls it
+    */
+    private:internal static bool isForOwner(object listener) {
+        return exists http_client_owner_program_id && SandboxManager::isSandboxed()
+            && !exists SandboxManager::getCallerProgramId() && !SandboxManager::isGovernedObject(listener)
+            && !SandboxManager::isFromSandboxedProgram(listener);
+    }
+
+    #! Sets the listener of a stream as code of the host, and returns the one before
+    /** What was recorded until now is delivered by a task of the host's controller and not here: the time limit of the
+        sandboxed code whose call this is must not end a call of the host's listener
+    */
+    private:internal static *object setForOwner(HttpClientStreamListeners me, string key, object listener) {
+        *object old = me.put(key, listener);
+        if (me.isPending(key) && me.begin(key) && !me.submitRest(key)) {
+            me.giveBack(key, True);
+        }
+        return old;
+    }
+
+    #! Creates the trusted capability for @ref handOver()
+    private:internal static *code initHandOverCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \HttpClientStreamListeners::handOverIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Submits the task as code of the host; see @ref handOver()
+    private:internal static bool handOverIntern(HttpClientStreamListeners me, string key) {
+        return me.submitRest(key);
+    }
+
+    #! Has the call that is left made by a task of the side that the listener belongs to now
+    /** Nothing of sandboxed code whose calls end here goes with a listener of the host: neither its sandbox nor its
+        time limit, which can be over already, nor the call context that was kept for it.  A listener of sandboxed code
+        gets no new time by replacing another one: its task has what is left of the call of the sandbox that ends here,
+        or of the one that made the notification.  Only a notification without a time limit gives it a new one.
+
+        @return as with @ref submitRest()
+    */
+    private bool handOver(string key) {
+        if (isForSandbox(key)) {
+            return submitRest(key, takeKept(key));
+        }
+        if (!hand_over_call || !SandboxManager::isSandboxed()) {
+            return submitRest(key);
+        }
+        return defer_thread_cancel(hand_over_call, self, key);
+    }
+
+    #! Gives a stream back, or hands over the call that was not made if the listener belongs to the other side now
+    /** @param key the stream ID
+        @param unserved if @ref True, a call that was to be made was not made
+    */
+    private giveBack(string key, bool unserved) {
+        if (leave(key, unserved) && !handOver(key)) {
+            # no task can be submitted: the call stays recorded
+            leave(key, True, True);
+        }
+    }
+
+    #! Creates the trusted capability for @ref setForOwner()
+    private:internal static *code initSetForOwnerCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \HttpClientStreamListeners::setForOwner());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Returns the call that has a task run by the callback workers of the calling code, which is sandboxed
+    /** The sandbox that governs the calling code governs the closure as well, also when the host calls it later: the
+        timer that it adds is one of the sandbox, whose callbacks have workers of their own (see
+        @ref Qore::AsyncIoController::setMaxCallbackWorkers() "AsyncIoController::setMaxCallbackWorkers()").  For the
+        same reason, this is no static method: what one of a module creates does not belong to the calling code.
+
+        With @ref True as its second argument, the closure makes the call itself, in the sandbox: for a task that
+        replaces a refused timer, see @ref HttpClientStreamTask
+    */
+    private code<nothing(code<nothing()>, bool)> makeSubmitter() {
+        return nothing sub (code<nothing()> task, bool direct) {
+            if (direct) {
+                task();
+            } else {
+                Qore::AsyncIoController::addTimerDelay(0ms, task);
+            }
+        };
+    }
+
     #! Calls the listener of a stream as long as notifications arrive during the call
     /** @param key the stream ID
         @param repeat if @ref False, only one call is made here, and a task makes the others
@@ -102,21 +243,36 @@ class HttpClientStreamListeners {
         *object listener;
         bool called = False;
         *CallContext next_ctx;
+        # True if the listener belongs to the other side than the calls here
+        bool moved = False;
         # the stream is given back in any case; a call that is left after the loop is made by a task: only one call is
         # to be made here, an exception was raised, the thread has been cancelled, or a kept notification's call context
         # has more time left than the current call's time budget.  It stays recorded if no task can be submitted, or if
-        # this is a task that has made no call.  If entered is still non-zero, submitTaskIntern()'s on_exit owns
-        # leave(key, True).
+        # this is a task that has made no call.  A listener of the other side is never called here.  If entered is
+        # still non-zero, submitTaskIntern()'s on_exit owns giveBack(key, True).
         on_exit {
             if (listener && (!entered || !entered.getCount())
-                    && (called || begun || !submitRest(key, next_ctx))) {
-                leave(key, !called);
+                    && (called || begun || !(moved ? handOver(key) : submitRest(key, next_ctx)))) {
+                giveBack(key, !called);
             }
         }
         if (begun) {
-            listener = resume(key, entered);
+            listener = resume(key, entered, \moved);
+            if (moved) {
+                begun = False;
+                return;
+            }
         } else {
             listener = begin(key);
+            if (listener && isForSandbox(key) && !SandboxManager::isSandboxed()) {
+                # a callback worker of the host: the listener of sandboxed code is called by one of that code
+                moved = True;
+                return;
+            }
+        }
+        if (!listener) {
+            # the loop would raise the exception of a time limit that is over also with nothing to do
+            return;
         }
         while (listener) {
             # referenced during the call: another listener can be registered in it
@@ -134,13 +290,13 @@ class HttpClientStreamListeners {
                     rethrow;
                 }
                 # the notifications that arrived meanwhile are not lost
-                listener = next(key, \next_ctx);
+                listener = next(key, \next_ctx, \moved);
                 called = False;
                 rethrow;
             }
-            listener = next(key, \next_ctx);
+            listener = next(key, \next_ctx, \moved);
             called = False;
-            if (!repeat) {
+            if (!repeat || moved) {
                 break;
             }
             if (listener && next_ctx) {
@@ -167,40 +323,75 @@ class HttpClientStreamListeners {
 
     #! Submits the task to the async I/O controller; runs outside any caller time budget when called through
     #! @ref submit_task_call, applying @p ctx so the follow-up runs in the kept notification's context
+    /** With @p submitter, the callback workers of the sandboxed code that registered the listener run the task, and
+        @ref HttpClientStreamTask gives the stream back if it does not begin the calls
+    */
     private:internal static bool submitTaskIntern(HttpClientStreamListeners me, string key, code run,
-            *CallContext ctx, *Counter entered) {
+            *CallContext ctx, Counter entered, *code<nothing(code<nothing()>, bool)> submitter) {
+        code<nothing()> task = nothing sub () {
+            try {
+                on_exit if (!submitter && entered.getCount()) {
+                    *CallContext better = me.takeBetterKept(key, ctx);
+                    if (!better || !HttpClientStreamListeners::submitTaskIntern(me, key, run, better, entered)) {
+                        me.giveBack(key, True);
+                    }
+                }
+                if (ctx) {
+                    # as if the kept notification had made the call: under its sandbox and in its time
+                    with_call_context(ctx, run);
+                } else {
+                    run();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (!me.logger) {
+                    # the controller reports it
+                    rethrow;
+                }
+                me.logError(key, log_get_masked_exception_summary(ex));
+            }
+        };
+        if (submitter) {
+            # a task that replaces the timer makes the calls in the sandbox as well
+            HttpClientStreamTask timer(me, key, nothing sub () {
+                submitter(run, True);
+            }, entered);
+            try {
+                submitter(nothing sub () {
+                    # the timer's closure holds it
+                    timer.use();
+                    task();
+                }, False);
+                return True;
+            } catch (hash<ExceptionInfo> ex) {
+                # there is no timer: the caller still has the stream
+                timer.disarm();
+                return False;
+            }
+        }
         bool given_back = False;
         try {
-            Qore::AsyncIoController::submitTask(task: sub () {
-                try {
-                    on_exit if (entered && entered.getCount()) {
-                        *CallContext better = me.takeBetterKept(key, ctx);
-                        if (!better || !HttpClientStreamListeners::submitTaskIntern(me, key, run, better, entered)) {
-                            me.leave(key, True);
-                        }
-                    }
-                    if (ctx) {
-                        # as if the kept notification had made the call: under its sandbox and in its time
-                        with_call_context(ctx, run);
-                    } else {
-                        run();
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    if (!me.logger) {
-                        # the controller reports it
-                        rethrow;
-                    }
-                    me.logError(key, log_get_masked_exception_summary(ex));
-                }
-            }, cancel_callback: sub () {
+            Qore::AsyncIoController::submitTask(task: task, cancel_callback: sub () {
                 given_back = True;
-                me.leave(key, True);
+                me.giveBack(key, True);
             });
             return True;
         } catch (hash<ExceptionInfo> ex) {
             # the controller is stopping, or it cannot start a thread for the task
             return given_back;
         }
+    }
+
+    #! Has a task of the host's controller make the calls that a dropped timer was to make, or gives the stream back
+    /** For @ref HttpClientStreamTask: runs in the thread that drops the timer, outside of the sandbox and of the time
+        budget that ended it
+    */
+    static replaceTimer(HttpClientStreamListeners me, string key, code run, Counter entered) {
+        code submit = submit_task_call ?? \HttpClientStreamListeners::submitTaskIntern();
+        bool submitted = False;
+        on_exit if (!submitted) {
+            me.giveBack(key, True);
+        }
+        submitted = defer_thread_cancel(submit, me, key, run, NOTHING, entered);
     }
 
     #! Submits a task that makes the calls that are left; it takes over the stream from the caller
@@ -225,7 +416,19 @@ class HttpClientStreamListeners {
                 return False;
             }
         }
-        return defer_thread_cancel(\HttpClientStreamListeners::submitTaskIntern(), me, key, run, NOTHING, entered);
+        *code<nothing(code<nothing()>, bool)> submitter = sandboxed ? NOTHING : takeSubmitter(key);
+        if (submitter && ctx && submit_task_call && exists ctx.timeLimitRemainingUs()) {
+            # the call is left from a notification that sandboxed code made in a limited time: the task makes it in the
+            # sandbox of the listener and in that time
+            code<nothing()> governed = nothing sub () {
+                submitter(run, True);
+            };
+            return defer_thread_cancel(submit_task_call, me, key, governed, ctx, entered);
+        }
+        # after a notification of sandboxed code, the task keeps to the time that is left for that code: a timer that is
+        # refused as this time has passed must not be replaced by a task of the host
+        return defer_thread_cancel(\HttpClientStreamListeners::submitTaskIntern(), me, key, run, NOTHING, entered,
+            submitter);
     }
 
     #! Returns @ref True if @p candidate has more time left than @p current (no time limit beats any timed context)
@@ -249,9 +452,14 @@ class HttpClientStreamListeners {
     }
 
     #! Sets the listener of a stream and returns the one before
-    private synchronized *object put(string key, object listener) {
+    private synchronized *object put(string key, object listener, *code<nothing(code<nothing()>, bool)> submitter) {
         *object old = remove listeners{key};
         listeners{key} = listener;
+        if (submitter) {
+            submitters{key} = submitter;
+        } else {
+            remove submitters{key};
+        }
         remove released{key};
         return old;
     }
@@ -260,11 +468,39 @@ class HttpClientStreamListeners {
     private synchronized *object take(string key) {
         remove pending{key};
         remove kept{key};
+        remove submitters{key};
         released{key} = True;
         if (released.size() > MaxReleased) {
             remove released{released.firstKey()};
         }
         return remove listeners{key};
+    }
+
+    #! Takes a stream for the side of its listener and returns the call that runs a task there
+    /** @see @ref makeSubmitter()
+    */
+    private synchronized *code<nothing(code<nothing()>, bool)> takeSubmitter(string key) {
+        sides{key} = exists submitters{key};
+        return submitters{key};
+    }
+
+    #! Returns @ref True if the stream is taken for a listener of sandboxed code
+    private synchronized bool isForSandbox(string key) {
+        return sides{key} ?? False;
+    }
+
+    #! Returns @ref True if the listener of a stream that is taken belongs to the other side now; call it locked
+    private bool hasMoved(string key) {
+        return (exists listeners{key}) && ((exists submitters{key}) != (sides{key} ?? False));
+    }
+
+    #! Keeps a stream that is taken for the other side
+    /** The kept call context stays for a listener of sandboxed code, see @ref takeKept(); the calls of one of the host
+        do not use it
+    */
+    private setMoved(string key) {
+        running{key} = False;
+        sides{key} = exists submitters{key};
     }
 
     private synchronized bool isPending(string key) {
@@ -294,6 +530,7 @@ class HttpClientStreamListeners {
         remove pending{key};
         remove kept{key};
         running{key} = False;
+        sides{key} = exists submitters{key};
         return listener;
     }
 
@@ -301,8 +538,10 @@ class HttpClientStreamListeners {
     /** When @p entered is given (a follow-up task starting), @c running{key} and @c kept{key} are left intact so a
         better notification that arrived between submission and task start is not lost if this task's call hits its
         limit (at most one extra call if the call succeeds).
+
+        If the listener belongs to the other side now, @p moved is set, and the caller has the stream for handOver().
     */
-    private synchronized *object resume(string key, *Counter entered) {
+    private synchronized *object resume(string key, *Counter entered, reference<bool> moved) {
         *object listener = listeners{key};
         if (!listener) {
             leave(key, True);
@@ -311,6 +550,14 @@ class HttpClientStreamListeners {
             }
             return;
         }
+        if (hasMoved(key)) {
+            moved = True;
+            setMoved(key);
+            if (entered) {
+                entered.dec();
+            }
+            return listener;
+        }
         if (!entered) {
             running{key} = False;
             remove kept{key};
@@ -318,10 +565,15 @@ class HttpClientStreamListeners {
         return listener;
     }
 
+    #! Takes the call context that is kept for a stream
+    private synchronized *CallContext takeKept(string key) {
+        return remove kept{key};
+    }
+
     #! Takes a kept notification's context that arrived before a follow-up task started if it has more time left
     #! than @p cur, keeping stream ownership for immediate resubmission
     private synchronized *CallContext takeBetterKept(string key, *CallContext cur) {
-        if (!cur || !listeners{key} || released{key}) {
+        if (!cur || !listeners{key} || released{key} || hasMoved(key)) {
             return;
         }
         *CallContext cand = kept{key};
@@ -333,28 +585,82 @@ class HttpClientStreamListeners {
     }
 
     #! Ends a call; returns the listener if it is to be called again, and gives the stream back otherwise
-    private synchronized *object next(string key, reference<*CallContext> out_ctx) {
+    private synchronized *object next(string key, reference<*CallContext> out_ctx, reference<bool> moved) {
         if (running{key}) {
-            *CallContext k = remove kept{key};
-            *object listener = resume(key);
-            if (listener) {
+            *CallContext k = kept{key};
+            *object listener = resume(key, NOTHING, \moved);
+            if (listener && !moved) {
                 out_ctx = k;
             }
             return listener;
         }
         remove kept{key};
         remove running{key};
+        remove sides{key};
     }
 
-    #! Gives a stream back
+    #! Gives a stream back; see @ref giveBack()
     /** @param key the stream ID
         @param unserved if @ref True, a call that was to be made was not made
+        @param always if @ref True, the stream is given back in any case
+
+        @return @ref True if a call is left and the listener belongs to the other side now: the caller still has the
+        stream, for @ref handOver()
     */
-    private synchronized leave(string key, bool unserved) {
-        remove kept{key};
-        if ((remove running{key} || unserved) && !released{key}) {
+    private synchronized bool leave(string key, bool unserved, bool always = False) {
+        if ((running{key} || unserved) && !released{key}) {
+            if (!always && (exists running{key}) && hasMoved(key)) {
+                setMoved(key);
+                return True;
+            }
             pending{key} = True;
         }
+        remove kept{key};
+        remove running{key};
+        remove sides{key};
+        return False;
+    }
+}
+
+#! The stream of a listener that a timer of sandboxed code is to call; see @ref HttpClientStreamListeners
+/** The timer's closure alone holds it.  A timer that does not begin the calls has no other way to tell this: it was
+    dropped when its sandbox ended, or it was refused when it was due, for example as the time limit of its sandbox had
+    passed while it waited for a worker.  The stream would stay taken, and no notification would be delivered any more
+
+    Its replacement is a task of the controller's task pool, not of the host's callback workers.  It makes the calls
+    inside the sandbox and with its limits, and sandboxed code can submit such tasks itself, so that a sandbox whose
+    workers are all busy does not move the calls to its listeners to the host
+*/
+class HttpClientStreamTask {
+    private {
+        HttpClientStreamListeners listeners;
+        string key;
+        code run;
+        #! not zero until the calls have begun, which take over the stream
+        Counter entered;
+        bool armed = True;
+    }
+
+    constructor(HttpClientStreamListeners listeners, string key, code run, Counter entered) {
+        self.listeners = listeners;
+        self.key = key;
+        self.run = run;
+        self.entered = entered;
+    }
+
+    destructor() {
+        if (armed && entered.getCount()) {
+            HttpClientStreamListeners::replaceTimer(listeners, key, run, entered);
+        }
+    }
+
+    #! Called by the closure, which holds the object by this
+    use() {
+    }
+
+    #! There is no timer: the stream stays with the caller
+    disarm() {
+        armed = False;
     }
 }
 

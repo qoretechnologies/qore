@@ -25,7 +25,7 @@ Relevant code:
   `QoreModuleManager::delUser()`
 - `lib/QoreSandboxManager.cpp` — `qore_program_set_module_lifetime()`, `qore_release_module_program_pins()`
 - `include/qore/intern/ThreadPool.h` — `ThreadTask`; `lib/QC_ThreadPool.qpp` — `ThreadPoolThread::worker()`;
-  `lib/AsyncIoControllerPriv.cpp` — `capture_async_io_sandbox_context()`, `QoreCallDispatcher::workerLoop()`
+  `lib/AsyncIoControllerPriv.cpp` — `capture_async_io_sandbox_context()`, `QoreCallDispatchLane::workerLoop()`
 - `examples/test/ir/module-code-program-barrier.qtest`, `examples/test/ir/module-code-cleanup.qtest` and the tests
   named in them
 
@@ -225,7 +225,7 @@ The work that the cleanup hands to other threads is part of the cleanup, and the
   data
 - a timer or an asynchronous I/O operation that the cleanup thread adds to the asynchronous I/O controller: the
   context captured for it (`QoreSandboxContext::module_cleanup_delegate`, kept by
-  `capture_async_io_sandbox_context()` also without a sandbox) makes `QoreCallDispatcher::workerLoop()` apply the
+  `capture_async_io_sandbox_context()` also without a sandbox) makes `QoreCallDispatchLane::workerLoop()` apply the
   delegation around each of its callbacks and the release of the work item's own references.  The controller's own
   references to the work (a timer's callback, an operation's objects, Queues and data) are released later, off the
   I/O thread (`releaseOffIoThread()`), by a `DT_RELEASE` item, a synchronous caller or the thread that ends a debug

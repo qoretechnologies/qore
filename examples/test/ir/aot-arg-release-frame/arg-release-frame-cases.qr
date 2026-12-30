@@ -28,7 +28,8 @@ sub case_returns_argument() {
     printf("returns argument: %s\n", first("x", new ArgFrameMod::Rec("b")));
 }
 
-# a call of a function of another module, from a module (compiled modules call each other natively)
+# calls of functions of another module, from a module (compiled modules make the first one natively)
 ArgFrameUser::case_other_module();
+ArgFrameUser::case_object_parameter();
 case_recursive();
 case_returns_argument();

@@ -7185,6 +7185,14 @@ bool qore_socket_object_private::dbgTakeAcceptSetupError() {
     return false;
 }
 
+void qore_socket_object_private::dbgForceTlsTransportWriteError(int err) {
+    qore_socket_private::get(*priv->socket)->dbg_tls_transport_write_error.store(err, std::memory_order_release);
+}
+
+void qore_socket_object_private::dbgForceTlsTicketWriteError(int err) {
+    qore_socket_private::get(*priv->socket)->dbg_tls_ticket_write_error.store(err, std::memory_order_release);
+}
+
 void qore_socket_object_private::dbgForceStagedWriteFailure() {
     qore_socket_private::get(*priv->socket)->dbg_force_staged_write_failure.store(true, std::memory_order_release);
 }
@@ -7522,6 +7530,8 @@ bool QoreSocketObject::pendingHttpChunkedBody() const {
 
 void QoreSocketObject::setSslVerifyMode(int mode) {
     ExceptionSink xsink;
+    // the caller cannot see that the setting was not made (see QoreSocket::setSslVerifyMode())
+    QoreCancelDeferralHelper cdh;
     qore_socket_object_private(this).setSslVerifyMode(mode, &xsink);
     if (xsink) {
         xsink.clear();
@@ -7565,6 +7575,7 @@ int qore_socket_object_private::getSslVerifyModeSetting(ExceptionSink* xsink) {
 
 void QoreSocketObject::acceptAllCertificates(bool accept_all) {
     ExceptionSink xsink;
+    QoreCancelDeferralHelper cdh;
     qore_socket_object_private(this).acceptAllCertificates(accept_all, &xsink);
     if (xsink) {
         xsink.clear();
@@ -7600,6 +7611,7 @@ bool QoreSocketObject::getAcceptAllCertificates() const {
 
 bool QoreSocketObject::captureRemoteCertificates(bool set) {
     ExceptionSink xsink;
+    QoreCancelDeferralHelper cdh;
     int rc = qore_socket_object_exec_setup(this, new SocketSetupPollOperation(&xsink, this,
         SocketSetupPollOperation::ConfigAction::CaptureRemoteCertificates, set), "captureRemoteCertificates",
         "done", &xsink);

@@ -181,6 +181,9 @@ struct QoreExceptionBase {
     //! QoreException::rethrow() and cleared on other copies (such as stored static-init or chain copies) and on
     //! replaceTop() so a stale copy cannot carry a freed object's address (qore#9112)
     const void* deleted_obj = nullptr;
+    //! for SANDBOX-TIMEOUT raised by QoreSandboxBudgetStack::raise(), the unique ID of the QoreSandboxCallBudget
+    //! that raised it, or 0 for all other exceptions (used for exact-budget deduplication; qore#9788)
+    uint64_t sandbox_budget_id = 0;
     //! the Programs of each entry of \a callStack, in the same order, which decide whether code with a restricted
     //! view of the process sees its location (qore#9255); if the sizes differ, every entry is unknown (fails closed)
     std::vector<QoreCallStackFramePids> frame_pids;
@@ -769,6 +772,19 @@ struct qore_es_private {
     //! Returns true if \a xsink has at least one exception, no thread_exit, and every exception in it is
     //! OBJECT-ALREADY-DELETED raised by the runtime for \a obj itself (qore#9112)
     DLLLOCAL static bool isDeletedObjectExceptionOnly(const ExceptionSink* xsink, const QoreObject* obj);
+
+    //! Tags a newly appended SANDBOX-TIMEOUT exception in \a xsink with the unique ID of the budget that raised it
+    /** Only tags the tail when it differs from \a prev_tail (qore#9788).
+    */
+    DLLLOCAL static void markSandboxTimeoutException(ExceptionSink* xsink, uint64_t budget_id,
+        const QoreException* prev_tail);
+
+    //! Returns true if \a xsink already contains an exception tagged with \a budget_id (qore#9788)
+    DLLLOCAL static bool hasSandboxBudgetId(const ExceptionSink* xsink, uint64_t budget_id);
+
+    //! Unlinks and deletes only those exceptions in \a de whose sandbox_budget_id is non-zero and already present in
+    //! \a xsink or earlier in \a de; all other exceptions and thread_exit are preserved (qore#9788)
+    DLLLOCAL static void removeDuplicateSandboxTimeouts(ExceptionSink* de, const ExceptionSink* xsink);
 };
 
 // the members that code compiled before pending was added reads (qcc-compiled code tests head and thread_exit) keep

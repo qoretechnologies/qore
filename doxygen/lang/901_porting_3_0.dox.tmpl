@@ -24,6 +24,10 @@
 
     @section porting_3_0_language Language and Parsing
 
+    @par Comparisons After Built-in Type Names
+    In a call such as <tt>f(list &lt; b, c &gt; d)</tt>, leave a space before <tt>&lt;</tt> so that the parser
+    reads two comparisons even across lines (see @ref data_type_declarations "complex types").
+
     @par \%modern Is Now the Default for Non-.q Files
     Source files with any extension other than <tt>.q</tt>, or with none, are parsed in @ref modern "%modern" mode
     with all non-strict warnings, so legacy code in such files must be renamed to <tt>.q</tt>, get explicit parse
@@ -932,6 +936,12 @@
     functions do for an argument outside their domain (see @ref undefined_arithmetic "Undefined Arithmetic"); 2.2.1
     raised \c INVALID-POW-ARGUMENTS (issue #1034).
 
+    @par A Local Time Skipped by a Time Zone Is Moved Forward
+    A local time that does not exist as the clock is set forward is moved forward by the length of the gap in every time
+    zone, and no longer back in most of them: a date without a time stays on its day where midnight is skipped
+    (see @ref date_local_time_conversion "Converting Local Times to Dates";
+    <a href="https://github.com/qoretechnologies/qore/issues/10348">issue 10348</a>).
+
     @section porting_3_0_files Files, Processes and Signals
 
     @par Programs Started by the Process Inherit No File, Socket or Pipe
@@ -1164,6 +1174,16 @@
     \c Transfer-Encoding now wait for connection close instead of returning empty immediately, except for
     \c HEAD, \c 1xx, \c 204, \c 304, and \c 2xx to \c CONNECT (see @ref httpclient_response_body;
     <a href="https://github.com/qoretechnologies/qore/issues/10081">issue 10081</a>).
+
+    @par Proxy Credentials of the Caller Are Sent Only to a Proxy
+    A \c Proxy-Authorization header field given by the caller of an HTTP client is now left out, without an error, of
+    every request that does not go to a proxy named with the \c proxy option, also a \c CONNECT request sent directly
+    to a proxy as the client's URL (see @ref httpclient_proxy_authorization "HTTPClient proxy credentials").
+
+    @par A WebSocketClient Subclass Gives the Credentials for Another Server to connect()
+    A @ref websocketclientintro "WebSocketClient" subclass that changes the URL to another origin together with
+    credentials in the \c headers option must now give them to
+    @ref WebSocketClient::WebSocketClient::connect() "connect()" or return them from the \c handshake_hook.
 
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
@@ -1819,6 +1839,12 @@
     option and select the rows with their condition; see @ref dbdataprovider_v2_18 "DbDataProvider 2.18"
     (<a href="https://github.com/qoretechnologies/qore/issues/10202">issue 10202</a>).
 
+    @par A Commit or Rollback Ends the Open Searches of DbDataProvider
+    The next read raises \c SEARCH-TRANSACTION-ENDED after a commit or rollback; it gave the records again from the
+    first one.  Commit after the end of the search, which now commits the changes that data providers made, or use another
+    datasource for them; see @ref dbdataprovider_search_transactions "Searches and Transactions"
+    (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>).
+
     @par SqlUtil Updates and Deletes Check Their Options
     @ref SqlUtil::AbstractTable::update() "AbstractTable::update()", @ref SqlUtil::AbstractTable::del() "del()" and
     their variants raise \c OPTION-ERROR for an unknown option and for \c "returning", which only an insert supports;
@@ -1972,6 +1998,10 @@
     case-sensitive by default; globs accept POSIX bracket classes (<tt>[[:digit:]]</tt>), treat backslash and
     <tt>[^a]</tt> caret literally (negate with <tt>[!a]</tt>), and match dotfiles with <tt>*</tt>
     (@ref Util::filename_glob_to_regex() "Util::filename_glob_to_regex()"; <a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>).
+
+    @par Conditions of Data Providers Have a Largest Size
+    An expression or a condition of a search, an update or a delete of a data provider can have at most 1,000,000
+    values, lists, hashes and expressions; a larger one is refused (see @ref dataprovider_v3_71 "DataProvider v3.71").
 
     @par DataProvider Factory Strings Hold Literal Options Only
     The options of a factory string (\c "db{a=$<file>}") holding \c %EVAL= or a file or URL placeholder raise
@@ -2354,6 +2384,12 @@
     type, such as \c "abc" for an integer, and a query parameter that is no number or boolean, with
     \c SCHEMA-VALIDATION-ERROR; they were taken as \c 0 or @ref False (see @ref swagger_2_24 "Swagger v2.24";
     <a href="https://github.com/qoretechnologies/qore/issues/10342">issue 10342</a>).
+
+    @par Swagger Header Parameters Have Their Declared Type and Are Found in Any Case
+    A server with a @ref swaggerintro "Swagger" document gives a handler a header parameter that is a number, boolean or
+    array in that type under \c "headers", where it had the text.  Clients and servers now find a name such as
+    \c X-Limit in any case, and refuse a value that does not fit its declaration with \c SCHEMA-VALIDATION-ERROR, also
+    where it was not checked because of the case of the name (see @ref swagger_2_28 "Swagger v2.28").
 
     @section porting_3_0_sandboxing Sandboxing and Restricted Code
 

@@ -73,6 +73,9 @@ class SocketShutdownInUseTest inherits QUnit::Test {
         addTestCase("a shutdown while another thread connects", \connectTest());
         addTestCase("a shutdown ends a connection attempt that waits", \connectWaitTest());
         addTestCase("a socket that is not open", \notOpenTest());
+        addTestCase("the TLS settings of a cancelled thread", \settingsTest());
+        addTestCase("the TLS setting of an HTTP client made in a cancelled thread", \clientSettingTest());
+        addTestCase("the TLS settings that C++ code makes in a cancelled thread", \cppSettingsTest());
         set_return_value(main());
     }
 
@@ -266,13 +269,119 @@ class SocketShutdownInUseTest inherits QUnit::Test {
                 }
             };
             # a shutdown after the close started can find the connection shut down already
-            background run(auto sub () { client.shutdown(); return 0; });
+            background run(int sub () {
+                int rc = client.shutdown();
+                return rc && errno() == ENOTCONN ? 0 : rc;
+            });
             background run(int sub () { return client.close(); });
             assertEq((0, 0), (result.get(HangTimeout), result.get(HangTimeout)));
             assertFalse(client.isOpen());
             assertEq(tls && Option::HAVE_LIBRARY_DEBUGGING ? 1 : 0, alerts() - before);
             checkEnd(server);
             server.close();
+        }
+    }
+
+    #! The methods raise the cancellation, or the setting is made: the wait for it can be over before it starts
+    settingsTest() {
+        foreach hash<auto> i in ((
+            {
+                "make": sub (Socket s) { s.setSslVerifyMode(SSL_VERIFY_PEER); },
+                "check": bool sub (Socket s) { return s.getSslVerifyMode() == SSL_VERIFY_PEER; },
+            },
+            {
+                "make": sub (Socket s) { s.acceptAllCertificates(True); },
+                "check": bool sub (Socket s) { return s.getAcceptAllCertificates(); },
+            },
+        )) {
+            for (int n = 0; n < 20; ++n) {
+                Socket s();
+                assertFalse(i.check(s));
+                Queue result();
+                int tid = background sub () {
+                    waitForCancellation();
+                    try {
+                        i.make(s);
+                        result.push("set");
+                    } catch (hash<ExceptionInfo> ex) {
+                        result.push(ex.err);
+                    }
+                    clear_thread_cancel();
+                }();
+                cancel_thread(tid, "test");
+                # a cancelled call can have made the setting as well: only the wait for it is cancelled
+                if (result.get(HangTimeout) == "set") {
+                    assertTrue(i.check(s));
+                }
+            }
+        }
+    }
+
+    #! The constructor cannot report a cancellation: the client has the setting that its options give
+    /** Each value is the opposite of what the process-wide mode gives, so that a setting that was not made shows: the
+        certificate of the server is self-signed
+    */
+    clientSettingTest() {
+        enum<TlsVerifyMode> saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        foreach hash<auto> i in ((
+            {"verify": True, "global": TlsVerifyMode::Tolerant, "result": "SOCKET-SSL-ERROR"},
+            {"verify": False, "global": TlsVerifyMode::Strict, "result": "connected"},
+        )) {
+            set_global_tls_verify_mode(i."global");
+            for (int n = 0; n < 10; ++n) {
+                Socket ls();
+                on_exit ls.close();
+                ls.bindINET("127.0.0.1", "0", True);
+                ls.listen();
+                Counter done(1);
+                background sub () {
+                    on_exit done.dec();
+                    try {
+                        *Socket server = ls.accept(HangTimeout);
+                        server.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+                        server.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+                        server.upgradeServerToSSL(HangTimeout);
+                        # the connection stays until the client ends it
+                        server.recvBinary(1, HangTimeout);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the client refuses the certificate or ends the connection
+                    }
+                }();
+                string url = "https://127.0.0.1:" + ls.getSocketInfo(False).port;
+                string pending;
+                HTTPClient client = runCancelled(HTTPClient sub () {
+                    return new HTTPClient({"url": url, "ssl_verify_cert": i.verify, "http_version": "1.1"});
+                }, \pending);
+                assertEq("THREAD-CANCELLED", pending);
+                string result = "connected";
+                try {
+                    client.connect();
+                } catch (hash<ExceptionInfo> ex) {
+                    result = ex.err;
+                }
+                assertEq(i.result, result);
+                client.disconnect();
+                assertEq(0, done.waitForZero(HangTimeout));
+            }
+        }
+    }
+
+    #! The C++ methods cannot report a cancellation: they make the settings, and the thread stays cancelled
+    cppSettingsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_socket_cpp_tls_settings() requires a debug build");
+        }
+        for (int n = 0; n < 20; ++n) {
+            Socket s();
+            string pending;
+            runCancelled(sub () {
+                call_function("dbg_socket_cpp_tls_settings", s, SSL_VERIFY_PEER, True);
+            }, \pending);
+            assertEq("THREAD-CANCELLED", pending);
+            assertEq(SSL_VERIFY_PEER, s.getSslVerifyMode());
+            assertTrue(s.getAcceptAllCertificates());
+            assertTrue(s.captureRemoteCertificates(False), "the old value");
         }
     }
 

@@ -195,8 +195,8 @@ struct qore_encoding_private {
         return ascii_identical.load(std::memory_order_relaxed) == 1;
     }
 
-    //! returns true if every ASCII character is the same byte in the encoding and iconv can convert all of them
-    /** determined with iconv on the first call for the encoding
+    //! returns true if every ASCII character is the same byte in the encoding
+    /** determined on the first call or when the decoder confirms a known decode-only family
     */
     DLLLOCAL bool isAsciiIdentical() const {
         signed char v = ascii_identical.load(std::memory_order_relaxed);

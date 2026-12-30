@@ -446,6 +446,14 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
                     {"type": "Issue", "action": "create", "data": {"id": "i1", "team": {"id": "t7"}}},
                     {"type": "Issue", "action": "create", "data": {"id": "i2", "team": {"id": "t8"}}},
                 ),
+                # each delivery has the signature that the service makes with the secret of the registration
+                "sign": hash<auto> sub (hash<auto> event, hash<auto> request) {
+                    string body = make_json(event + {"webhookTimestamp": clock_getmillis()});
+                    return {
+                        "hdr": {"linear-signature": SHA256_hmac(body, request.body.variables.input.secret)},
+                        "body": body,
+                    };
+                },
                 "delivered": 1,
             },
             {
@@ -716,7 +724,8 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             if (c.path) {
                 handler.arrived.get(20s);
             }
-            foreach hash<auto> data_sent in (c.events) {
+            foreach hash<auto> event in (c.events) {
+                hash<auto> data_sent = c.sign ? c.sign(event, handler.requests[0]) : event;
                 map call_function($1, data_sent), webhooks;
             }
             # a trigger that asks the service stores its position after the event

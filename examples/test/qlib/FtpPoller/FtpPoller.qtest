@@ -130,7 +130,9 @@ class FtpPollerTest inherits QUnit::Test {
         addTestCase("a poller stopped by a post-transfer error in startInline() can be started again",
             \restartAfterInlinePostTransferErrorTest());
         addTestCase("a deleted object in the post-transfer code stops a started poller, which can be started again",
-            \deletedObjectPostTransferTest());
+            \deletedObjectPostTransferTest(), (False,));
+        addTestCase("a host thread starter receives a fatal post-transfer exception",
+            \deletedObjectPostTransferTest(), (True,));
         addTestCase("relative paths", \relativePathTest());
         addTestCase("a failed setup of a new connection is retried", \newConnectionSetupRetryTest());
         addTestCase("a failed setup of a new connection is retried by a started poller",
@@ -1464,7 +1466,14 @@ class FtpPollerTest inherits QUnit::Test {
 
     # an error of another deleted object in the post-transfer code of a started poller stops polling as any error of that
     # code does: the poller is stopped, and start() starts a new polling thread
-    private deletedObjectPostTransferTest() {
+    private deletedObjectPostTransferTest(bool hosted) {
+        Queue results();
+        *ThreadCapabilityScope scope;
+        if (hosted) {
+            scope = new ThreadCapabilityScope({"start_thread": int sub (code<nothing()> work) {
+                return background FtpPollerTest::runWorker(work, results);
+            }});
+        }
         FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
         on_exit serv.shutdown();
 
@@ -1483,9 +1492,27 @@ class FtpPollerTest inherits QUnit::Test {
         on_exit poller.stop();
         poller.waitStop();
         assertEq((basename(tf.path),), poller.files);
+        assertTrue(poller.isFatal());
+        assertEq(FtpPoller::ErrorFatal, poller.getLastError().type);
+        assertEq("OBJECT-ALREADY-DELETED", poller.getLastError().err);
+        int errors = poller.getLastError().count;
         int tid2 = poller.start();
         assertNeq(tid1, tid2, "a new polling thread was started");
         poller.waitStop();
+        assertEq(errors + 1, poller.getLastError().count, "the restarted worker reports the error once");
+        if (hosted) {
+            assertEq("OBJECT-ALREADY-DELETED", results.get(30s));
+            assertEq("OBJECT-ALREADY-DELETED", results.get(30s));
+        }
+    }
+
+    private static runWorker(code<nothing()> work, Queue results) {
+        try {
+            work();
+            results.push("finished");
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex.err);
+        }
     }
 
     # an error after a file was handled is fatal: polling stops, so the file is not handled more than once

@@ -872,6 +872,20 @@ if (!info.complete) {
                 try {
                     ctrl.submitTask(task, cancel_cb);
                 } catch (hash<ExceptionInfo> ex) {
+                    # the sandbox of the monitor has too many waiting tasks: the ping is made later; the new timer
+                    # takes the place of this one, so that it is not refused
+                    if (ex.err == "SANDBOX-QUEUE-LIMIT") {
+                        # the ping is taken back also if the monitor is destroyed meanwhile
+                        work.takeBack(gen);
+                        try {
+                            postponePing(conn_name, gen, ex);
+                        } catch (hash<ExceptionInfo> ex1) {
+                            if (!PollingConnectionMonitor::endedWithMonitor(work, ex1)) {
+                                rethrow;
+                            }
+                        }
+                        return;
+                    }
                     # at the end of the process, the module cleanup can refuse the task, whose cancel callback has
                     # taken the ping back then (qore#7116)
                     if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
@@ -1339,6 +1353,30 @@ if (!info.complete) {
             logDroppedPing(name, abort_ex);
         }
         # emitted here, as the handlers of the caller that flush its messages have run
+        flushDeferredLogs();
+    }
+
+    #! Schedules the next ping of a connection whose ping was refused as its sandbox has too many waiting tasks
+    /** Called by the timer of the ping, without the lock held
+
+        @param name the connection name
+        @param gen the generation of the refused ping
+        @param ex the refusal
+    */
+    private:internal postponePing(string name, int gen, hash<ExceptionInfo> ex) {
+        # Pin @c m across this method: see @ref pcm_lock_pin
+        Mutex m_pin = m;
+        # also in a cancelled thread, which gets no lock: the connection would never be polled again
+        defer_thread_cancel(sub () {
+            AutoLock al(m_pin);
+            if (cache{name} && active && cache{name}.ping_gen == gen && !cache{name}.ping_active) {
+                deferLog(LoggerLevel::WARN, sprintf("%y: the ping is postponed: %s", name,
+                    log_get_masked_exception_summary(ex)));
+                # the timer that fired
+                delete cache{name}.timer_id;
+                scheduleNextPing(name, ping_repeat);
+            }
+        });
         flushDeferredLogs();
     }
 

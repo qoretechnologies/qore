@@ -15,7 +15,27 @@
 
 %requires yaml
 
+%include ProviderIndexLargeType.qc
+
 %exec-class ProviderIndexActionMetadataTest
+
+#! A type whose first description fails for a reason unrelated to its size
+class FailingOptionType inherits HashDataType {
+    private {
+        bool first = True;
+    }
+
+    constructor() : HashDataType("FailingOption") {
+    }
+
+    hash<DataTypeInfo> getInfo(*bool simple) {
+        if (first) {
+            first = False;
+            throw "OPTION-TEST-ERROR", "cannot describe this option";
+        }
+        return HashDataType::getInfo(simple);
+    }
+}
 
 public class ProviderIndexActionMetadataTest inherits QUnit::Test {
     private {
@@ -47,6 +67,7 @@ public class ProviderIndexActionMetadataTest inherits QUnit::Test {
         addTestCase("indexed data provider info describes types with plain data", \dataProviderInfo());
         addTestCase("a removed app has no actions", \removedAppHasNoActions());
         addTestCase("a registered action is cached as an indexed action", \registeredActionIsIndexed());
+        addTestCase("a registered action with a large cyclic option type survives reload", \largeOption());
         addTestCase("reading the index returns indexed actions", \readIndex());
 
         string dir = make_tmp_dir();
@@ -312,6 +333,57 @@ public class ProviderIndexActionMetadataTest inherits QUnit::Test {
         assertEq(DataProviderGenericExpressions."==".return_type.getInfo().name,
             action.data_provider_info.expressions."==".return_type_info.name);
         assertEq(action.action, parse_json(make_json(action)).action);
+    }
+
+    largeOption() {
+        HashDataType top = large_index_type();
+        assertThrows("DATA-TYPE-INFO-ERROR", \top.getInfo());
+        AbstractDataProviderType small = AbstractDataProviderTypeMap."string";
+        hash<auto> expected = small.getInfo();
+        hash<string, hash<ActionOptionInfo>> options = {};
+        HashDataType wrapper("Wrapper", {"payload": new QoreDataField("payload", "wrapped item", top)});
+        hash<string, AbstractDataProviderType> types = {
+            "item": top, "other": top, "small": small, "wrapped": wrapper,
+        };
+        foreach string name in (keys types) {
+            options{name} = <ActionOptionInfo>{
+                "display_name": name,
+                "short_desc": name,
+                "desc": name,
+                "type": types{name},
+            };
+        }
+        options.item.sensitive_entries = SensitiveOptionEntries::HttpHeaderEntries;
+        hash<DataProviderActionInfo> registration = <DataProviderActionInfo>{
+            "app": CachedApp,
+            "action": "large",
+            "path": "/large",
+            "display_name": "Large",
+            "short_desc": "a large action",
+            "desc": "a large action",
+            "action_code": DPAT_API,
+            "options": options,
+            "input_data_types": {},
+            "output_data_type": DPAD_NORMAL,
+        };
+        ProviderIndexUtil::addActionToCache(registration);
+        registration.options.item.type = new FailingOptionType();
+        assertThrows("OPTION-TEST-ERROR", sub () { ProviderIndexUtil::addActionToCache(registration); });
+        foreach bool reload in ((False, True)) {
+            if (reload) {
+                ProviderIndexUtil::reloadIndex();
+            }
+            hash<auto> action = ProviderIndexUtil::tryGetActionMetadata(CachedApp, "large");
+            assertEq("large", action.action);
+            assertEq(SensitiveOptionEntries::HttpHeaderEntries, action.options.item.sensitive_entries);
+            assertEq(make_json(expected), make_json(action.options.small.type_info));
+            foreach string name in ("item", "other", "wrapped") {
+                hash<DataTypeInfo> info = action.options{name}.type_info;
+                # Even the first option sees the table completed by the last one.
+                assertEq(11, info.type_graph.size());
+                assertEq(types{name}.getInfoGraph(), AbstractDataProviderType::get(info).getInfoGraph());
+            }
+        }
     }
 
     readIndex() {

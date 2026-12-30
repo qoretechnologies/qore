@@ -1725,6 +1725,71 @@ bool qore_es_private::isDeletedObjectExceptionOnly(const ExceptionSink* xsink, c
     return true;
 }
 
+void qore_es_private::markSandboxTimeoutException(ExceptionSink* xsink, uint64_t budget_id,
+        const QoreException* prev_tail) {
+    if (!xsink || !budget_id || !xsink->priv->tail || xsink->priv->tail == prev_tail) {
+        return;
+    }
+    xsink->priv->tail->sandbox_budget_id = budget_id;
+}
+
+bool qore_es_private::hasSandboxBudgetId(const ExceptionSink* xsink, uint64_t budget_id) {
+    if (!xsink || !budget_id) {
+        return false;
+    }
+    for (const QoreException* e = xsink->priv->head; e; e = e->next) {
+        if (e->sandbox_budget_id == budget_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void qore_es_private::removeDuplicateSandboxTimeouts(ExceptionSink* de, const ExceptionSink* xsink) {
+    if (!de || !de->priv->head) {
+        return;
+    }
+    QoreException* prev = nullptr;
+    QoreException* cur = de->priv->head;
+    while (cur) {
+        QoreException* next = cur->next;
+        bool drop = false;
+        if (uint64_t bid = cur->sandbox_budget_id) {
+            if (hasSandboxBudgetId(xsink, bid)) {
+                drop = true;
+            } else {
+                for (const QoreException* e = de->priv->head; e != cur; e = e->next) {
+                    if (e->sandbox_budget_id == bid) {
+                        drop = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (drop) {
+            if (prev) {
+                prev->next = next;
+            } else {
+                de->priv->head = next;
+            }
+            if (de->priv->tail == cur) {
+                de->priv->tail = prev;
+            }
+            if (!de->priv->externally_managed) {
+                assert(de->priv->count > 0);
+                --de->priv->count;
+                inc_active_exceptions(-1);
+            }
+            cur->next = nullptr;
+            cur->del(nullptr);
+        } else {
+            prev = cur;
+        }
+        cur = next;
+    }
+    de->priv->syncPending();
+}
+
 static void qore_raise_deleted_object_v(ExceptionSink* xsink, const QoreObject* obj, const char* fmt, va_list args) {
     if (!xsink) {
         return;

@@ -126,13 +126,13 @@ class SandboxManagerTest inherits QUnit::Test {
             assertFalse(sm.hasCallableMethod(method), method + "() does not exist");
         }
         foreach string method in ("setMaxThreads", "getMaxThreads", "setWallTimeLimit", "getWallTimeLimit",
-                "setCPUTimeLimit", "getCPUTimeLimit", "setMaxStackSize", "getMaxStackSize", "setMemoryLimit",
-                "getMemoryLimit", "getMemoryUsage") {
+                "setCPUTimeLimit", "getCPUTimeLimit", "setCPUPeriodLimit", "getCPUPeriodLimit", "getCallCPUTimes",
+                "setMaxStackSize", "getMaxStackSize", "setMemoryLimit", "getMemoryLimit", "getMemoryUsage") {
             assertTrue(sm.hasCallableMethod(method), method + "() exists");
         }
-        assertEq(("filesystem", "network", "max_threads", "wall_time_limit", "cpu_time_limit", "max_stack_size",
-            "memory_limit", "interrupt_requested", "uncontrolled_api_policy", "raw_datasource_policy", "raw_sql_policy",
-            "enforcement_level"),
+        assertEq(("filesystem", "network", "max_threads", "wall_time_limit", "cpu_time_limit", "cpu_period_limit",
+            "cpu_period", "max_stack_size", "memory_limit", "interrupt_requested", "uncontrolled_api_policy",
+            "raw_datasource_policy", "raw_sql_policy", "enforcement_level"),
             keys sm.getConfiguration(),
             "the configuration has the enforced resource limits only");
     }

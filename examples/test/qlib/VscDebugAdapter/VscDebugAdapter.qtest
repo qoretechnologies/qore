@@ -328,6 +328,27 @@ public class VscDebugAdapterTest inherits QUnit::Test {
             "}\n"
             "started.waitForZero();\n";
 
+        #! the main code ends while the threads that it has just started enter the program
+        const StartingThreadsProgram = "%modern\n"
+            "for (int i = 0; i < 12; ++i) {\n"
+            "    background sub () { stdout.print('t'); }();\n"
+            "}\n";
+
+        #! ends with an exception; before it is written, the destructor of a global object waits for a line
+        const LateExceptionProgram = "%modern\n"
+            "class Last {\n"
+            "    private { File f(); }\n"
+            "    constructor(string path) {\n"
+            "        f.open2(path, O_RDWR);\n"
+            "    }\n"
+            "    destructor() {\n"
+            "        stdout.print('destructor\\n');\n"
+            "        f.readLine();\n"
+            "    }\n"
+            "}\n"
+            "our Last last(ARGV[0]);\n"
+            "throw 'MAIN-ERROR', 'the last words';\n";
+
         #! an adapter whose debug server is the script itself; the test sends its events with the "testEvent" request
         /** with the argument "silent", the server gives two threads and does not answer a later request for them;
             otherwise it gives none; a "shutdown" command is written as output
@@ -504,6 +525,8 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         addTestCase("a thread that ends after the main code of its program", \lateThreadTest());
         addTestCase("a late thread that the IDE has not asked for", \lateThreadUnlistedTest());
         addTestCase("the end of a program with many threads is reported once", \shortThreadsTest());
+        addTestCase("threads that start when the main code ends", \startingThreadsTest());
+        addTestCase("the exception of the program is sent before the end", \exceptionBeforeEndTest());
         addTestCase("the events of threads after the end of the program", \lateEventsTest());
         addTestCase("a debug server that does not answer in time", \silentServerTest());
         addTestCase("output written before a stop is sent before it", \outputOrderTest());
@@ -2707,8 +2730,53 @@ string sub gate() {
 
     #! The end of the program is reported once, however many of its threads end at the same time
     shortThreadsTest() {
+        manyThreads(ShortThreadsProgram);
+    }
+
+    #! Threads that have not entered the program yet when its main code ends belong to it as well
+    startingThreadsTest() {
+        manyThreads(StartingThreadsProgram);
+    }
+
+    #! The exception that ends the program is shown before the session ends
+    exceptionBeforeEndTest() {
         TmpDir tmp("qore-vda-test-");
-        string path = writeProgram(tmp, ShortThreadsProgram);
+        string path = writeProgram(tmp, LateExceptionProgram);
+        string fifo = tmp.path + "/go";
+        assertEq(0, mkfifo(fifo), "the named pipe is created");
+        File go();
+        go.open2(fifo, O_RDWR);
+
+        Process proc = startAdapter();
+        on_exit if (proc.running()) {
+            proc.terminate();
+        }
+        DapClient dap(proc);
+        launch(dap, {"program": path, "args": (fifo,), "stopOnEntry": False});
+        hash<auto> r = dap.request("configurationDone");
+        assertTrue(r.success, r.message);
+
+        # the main code has ended and its thread has left the program, but the exception has not been written
+        dap.waitForEvent("exited");
+        dap.waitFor(bool sub (hash<auto> m) {
+            return m.event == "output" && m.body.output =~ /destructor/;
+        }, "the output of the destructor");
+        r = dap.request("threads", NOTHING, False);
+        assertTrue(r.success, r.message);
+        assertEq((), dap.getEvents("terminated"));
+        assertEq((), dap.getOutput("stderr"));
+        go.write("go\n");
+
+        dap.waitForEvent("terminated");
+        assertRegex("MAIN-ERROR.*the last words", join("", dap.getOutput("stderr")));
+        assertEq((), dap.stray);
+        assertEq(0, endSession(dap, proc));
+    }
+
+    #! Runs a program with 12 threads that end at once, to the end of the session
+    private manyThreads(string program) {
+        TmpDir tmp("qore-vda-test-");
+        string path = writeProgram(tmp, program);
         Process proc = startAdapter();
         on_exit if (proc.running()) {
             proc.terminate();

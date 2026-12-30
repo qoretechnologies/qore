@@ -8,6 +8,19 @@
 
     The types in the following table can be used as well as any class name or \c '*classname' (i.e. an asterix followed by the class name), meaning either the given class or @ref nothing (no value).
 
+    Inside the angle brackets of a built-in complex type, line breaks and comments can separate the parts of
+    the declaration. This also applies to a user-defined type nested inside it. When a user-defined generic
+    class, function or method is the outermost name, keep its type arguments on one line so that the parser
+    can distinguish them from comparisons. The same restriction applies to typed hash literals such as
+    @c hash<ExceptionInfo>{} and to static calls such as @c sized on @c buffer<int32>.
+    @code{.py}
+class Box<T> {}
+list<
+    Box<int>  # the outer type is list
+> boxes;
+Box<list<int>> box;
+    @endcode
+
     Type arguments can be nested in at most 128 levels, and the name of a type can have at most 16384 characters; types
     that are written in code or named by a string have further limits; see @ref type_limits.
 

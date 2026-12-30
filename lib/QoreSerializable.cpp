@@ -1848,6 +1848,12 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     && checkProgramDeserializeClass(context, cname, xsink)) {
                     return QoreValue();
                 }
+                // Rule 3 (qore#9788): check cheap thread-over flag before walking class hierarchy
+                if (qore_sandbox_seen() && qore_sandbox_has_over_on_thread()
+                        && qore_class_private::get(*cls)->hasGovernedHierarchyDestructor()
+                        && qore_class_private::get(*cls)->checkPostExpiryConstruction(xsink, "deserialization")) {
+                    return QoreValue();
+                }
                 // the object has the Program of its class, as a constructed or copied object does; the deserializing
                 // Program only for a class without one
                 QoreProgram* obj_pgm = cls->getProgram();

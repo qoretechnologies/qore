@@ -1,0 +1,79 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file LentRegistrarLibrary.qm library code for StreamListenerOwner.qtest
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    A class of a module that registers a stream listener for its owner, as a WebSocket client does: only the code of a
+    module has no caller in a trusted build.
+*/
+
+%modern
+%requires HttpClientIo
+
+module LentRegistrarLibrary {
+    version = "1.0";
+    desc = "test module: an object that registers a stream listener for its owner";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LentRegistrarLibrary {
+#! Registers a listener as a client does: through the view of the connection of the stream
+public sub register_listener(HttpClientIo::HttpClientStreamHandle stream, object listener) {
+    HttpClientIo::HttpClientConnectionView view = stream.getConnectionView();
+    int id = stream.getStreamId();
+    if (view.getProtocol() == "h2") {
+        view.registerStreamListener(id, listener);
+    } else {
+        view.registerStreamNotifyAndListener(id, listener);
+    }
+}
+
+#! An object that its owner lends: it registers a listener for the owner in a call of the borrower
+public class LentRegistrar inherits HttpClientIo::AbstractOwnedObjects {
+    private {
+        #! the arguments of the current call
+        *HttpClientIo::HttpClientStreamHandle stream;
+        *object listener;
+        *code call;
+    }
+
+    private:internal {
+        #! Registers a listener as library code that does not say for whom
+        static code build = call_static_method("SandboxManager", "createTrustedBuildCall",
+            \LentRegistrarLibrary::register_listener(), True);
+    }
+
+    #! Registers the listener
+    registerFor(HttpClientIo::HttpClientStreamHandle stream, object listener) {
+        self.stream = stream;
+        self.listener = listener;
+        on_exit {
+            remove self.stream;
+            remove self.listener;
+        }
+        makeForOwner("listener");
+    }
+
+    #! Registers the listener in a trusted build, but not for the owner
+    registerForNobody(HttpClientIo::HttpClientStreamHandle stream, object listener) {
+        build(stream, listener);
+    }
+
+    #! Calls code of the caller while the object works for its owner
+    callFor(code call) {
+        self.call = call;
+        on_exit remove self.call;
+        makeForOwner("call");
+    }
+
+    private nothing makeOwned(string what) {
+        if (what == "call") {
+            call();
+            return;
+        }
+        register_listener(stream, listener);
+    }
+}
+}

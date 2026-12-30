@@ -37,13 +37,13 @@ paths:
             schema:
               $ref: "#/components/schemas/EmbedRequest"
       responses:
-        200:
+        "200":
           description: "OK"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/EmbeddingsList"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -57,7 +57,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -71,7 +71,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -108,13 +108,13 @@ paths:
             schema:
               $ref: "#/components/schemas/RerankRequest"
       responses:
-        200:
+        "200":
           description: "OK"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RerankResult"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
@@ -128,7 +128,7 @@ paths:
                       code: "INVALID_ARGUMENT"
                       message: "Bad request. The request body included invalid request parameters."
                     status: 400
-        401:
+        "401":
           description: "Unauthorized. Possible causes: Invalid API key."
           content:
             application/json:
@@ -142,7 +142,7 @@ paths:
                       code: "UNAUTHENTICATED"
                       message: "Invalid API key."
                     status: 401
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -161,7 +161,7 @@ paths:
       tags:
       - "Inference"
       summary: "List available models"
-      description: "List the embedding and reranking models hosted by Pinecone. \n\nYou can use hosted models as an integrated part of Pinecone operations or for standalone embedding and reranking. For more details, see [Vector embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) and [Rerank results](https://docs.pinecone.io/guides/search/rerank-results)."
+      description: "List the embedding and reranking models hosted by Pinecone. \n\nYou can use hosted models for integrated inference in Pinecone operations, such as integrated-embedding fields in a document index, or for standalone embedding and reranking. For more details, see [Vector embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) and [Rerank results](https://docs.pinecone.io/guides/search/rerank-results)."
       operationId: "list_models"
       parameters:
       - in: "header"
@@ -176,7 +176,7 @@ paths:
         name: "type"
         description: "Filter models by type ('embed' or 'rerank')."
         schema:
-          description: "Filter models by type.\nPossible values: `embed` or `rerank`."
+          description: "Filter models by type.\n\nPossible values: `embed` or `rerank`."
           x-enum:
           - "embed"
           - "rerank"
@@ -187,7 +187,7 @@ paths:
         name: "vector_type"
         description: "Filter embedding models by vector type ('dense' or 'sparse'). Only relevant when `type=embed`."
         schema:
-          description: "Filter models by vector type.\nPossible values: `dense` or `sparse`."
+          description: "Filter models by vector type.\n\nPossible values: `dense` or `sparse`."
           x-enum:
           - "dense"
           - "sparse"
@@ -195,7 +195,7 @@ paths:
         example: "sparse"
         style: "form"
       responses:
-        200:
+        "200":
           description: "The list of available models."
           content:
             application/json:
@@ -257,21 +257,7 @@ paths:
                         type: "any"
                         value_type: "boolean"
                       type: "rerank"
-        401:
-          description: "Unauthorized. Possible causes: Invalid API key."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              examples:
-                unauthorized:
-                  summary: "Unauthorized"
-                  value:
-                    error:
-                      code: "UNAUTHENTICATED"
-                      message: "Invalid API key."
-                    status: 401
-        404:
+        "404":
           description: "Model not found."
           content:
             application/json:
@@ -285,7 +271,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Model example-model not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -299,12 +285,13 @@ paths:
                       code: "UNKNOWN"
                       message: "Internal server error"
                     status: 500
+      security: []
   /models/{model_name}:
     get:
       tags:
       - "Inference"
       summary: "Describe a model"
-      description: "Get a description of a model hosted by Pinecone. \n\nYou can use hosted models as an integrated part of Pinecone operations or for standalone embedding and reranking. For more details, see [Vector embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) and [Rerank results](https://docs.pinecone.io/guides/search/rerank-results)."
+      description: "Get a description of a model hosted by Pinecone. \n\nYou can use hosted models for integrated inference in Pinecone operations, such as integrated-embedding fields in a document index, or for standalone embedding and reranking. For more details, see [Vector embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) and [Rerank results](https://docs.pinecone.io/guides/search/rerank-results)."
       operationId: "get_model"
       parameters:
       - in: "header"
@@ -324,7 +311,7 @@ paths:
         example: "multilingual-e5-large"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "The model details."
           content:
             application/json:
@@ -388,21 +375,7 @@ paths:
                       type: "any"
                       value_type: "boolean"
                     type: "rerank"
-        401:
-          description: "Unauthorized. Possible causes: Invalid API key."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              examples:
-                unauthorized:
-                  summary: "Unauthorized"
-                  value:
-                    error:
-                      code: "UNAUTHENTICATED"
-                      message: "Invalid API key."
-                    status: 401
-        404:
+        "404":
           description: "Model not found."
           content:
             application/json:
@@ -416,7 +389,7 @@ paths:
                       code: "NOT_FOUND"
                       message: "Model example-model not found."
                     status: 404
-        500:
+        "500":
           description: "Internal server error."
           content:
             application/json:
@@ -430,6 +403,7 @@ paths:
                       code: "UNKNOWN"
                       message: "Internal server error"
                     status: 500
+      security: []
 components:
   schemas:
     DenseEmbedding:
@@ -552,7 +526,7 @@ components:
           type: "object"
           properties:
             code:
-              description: "The error code.\nPossible values: `OK`, `UNKNOWN`, `INVALID_ARGUMENT`, `DEADLINE_EXCEEDED`, `QUOTA_EXCEEDED`, `NOT_FOUND`, `ALREADY_EXISTS`, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `ABORTED`, `OUT_OF_RANGE`, `UNIMPLEMENTED`, `INTERNAL`, `UNAVAILABLE`, `DATA_LOSS`, or `FORBIDDEN`."
+              description: "The error code.\n\nPossible values: `OK`, `UNKNOWN`, `INVALID_ARGUMENT`, `DEADLINE_EXCEEDED`, `QUOTA_EXCEEDED`, `NOT_FOUND`, `ALREADY_EXISTS`, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `ABORTED`, `OUT_OF_RANGE`, `UNIMPLEMENTED`, `INTERNAL`, `UNAVAILABLE`, `DATA_LOSS`, or `FORBIDDEN`."
               x-enum:
               - "OK"
               - "UNKNOWN"
@@ -648,6 +622,15 @@ components:
           type: "array"
           items:
             $ref: "#/components/schemas/ModelInfoSupportedParameter"
+        supported_on:
+          description: "The APIs and index types this model works with.\n\n- `standalone_inference`: The Inference API (`/embed`, `/rerank`).\n- `integrated_index`: A legacy integrated index created with `create-for-model`.\n- `document_index`: An `embed` or `sparse_embed` field in a document index schema.\n\nOmitted when not set."
+          type: "array"
+          items:
+            x-enum:
+            - "standalone_inference"
+            - "integrated_index"
+            - "document_index"
+            type: "string"
       required:
       - "model"
       - "short_description"
@@ -663,7 +646,7 @@ components:
           items:
             $ref: "#/components/schemas/ModelInfo"
     ModelInfoMetric:
-      description: "A distance metric that the embedding model supports for similarity searches.\nPossible values: `cosine`, `euclidean`, or `dotproduct`."
+      description: "Possible values: `cosine`, `euclidean`, or `dotproduct`."
       x-enum:
       - "cosine"
       - "euclidean"

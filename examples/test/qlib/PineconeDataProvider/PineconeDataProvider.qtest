@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - schema action requests over loopback HTTP
 
 %modern
 %allow-injection
@@ -15,6 +16,7 @@
 %requires PineconeDataProvider
 %requires RestSchemaActions
 
+%requires ../../RestActionWire.qm
 %exec-class PineconeDataProviderTest
 
 public class PineconeDataProviderTest inherits QUnit::Test {
@@ -65,6 +67,7 @@ public class PineconeDataProviderTest inherits QUnit::Test {
     constructor() : Test("PineconeDataProvider Test", "1.0", \ARGV, MyOpts) {
         conn_name = LiveProvider::get("pinecone", "PINECONE_CONNECTION", m_options.conn);
 
+        addTestCase("updated action fields over HTTP", \vendorWireTest());
         addTestCase("factory + app + actions registered", \registrationTest());
         addTestCase("read-only operations declare that they change nothing", \readOnlyActionsTest());
         addTestCase("the manifests agree with the pinned schemas", \schemaTest());
@@ -168,7 +171,7 @@ public class PineconeDataProviderTest inherits QUnit::Test {
             assertTrue(p.source_paths > 0, sprintf("%s: path count", i.key));
             assertEq(0, p.source_webhooks, sprintf("%s: no webhooks", i.key));
         }
-        assertEq(24, PineconeSchema::ControlProvenance.source_operations);
+        assertEq(28, PineconeSchema::ControlProvenance.source_operations);
         assertEq(24, PineconeSchema::DataProvenance.source_operations);
         assertEq(4, PineconeSchema::InferenceProvenance.source_operations);
 
@@ -734,5 +737,20 @@ public class PineconeDataProviderTest inherits QUnit::Test {
         });
         assertFalse(gone.vectors.v1.val(), "the deleted record can no longer be read");
         assertFalse(gone.vectors.v2.val(), "neither can the other one");
+    }
+
+    private vendorWireTest() {
+        RestSchemaActionSet inference = PineconeSchema::getInferenceActionSet();
+        assertTrue(inference.getOperationEx("describe-model").getResponseType().getFields().hasKey("supported_on"));
+        hash<auto> req = RestActionWire::record(inference,
+            "describe-model", {"model_name": "sample"}, {"supported_on": ("document_index",)},
+            {"X-Pinecone-Api-Version": "2026-07"});
+        assertRegex("models/sample", req.path);
+        assertEq(("document_index",), req.answer.supported_on);
+        req = RestActionWire::record(PineconeSchema::getControlActionSet(), "create-index-from-backup", {
+            "backup_id": "00000000-0000-4000-8000-000000000001", "name": "sample",
+            "deployment": {"deployment_type": "managed", "cloud": "aws", "region": "us-east-1"},
+        }, {"restore_job_id": "sample"}, {"X-Pinecone-Api-Version": "2026-07"});
+        assertEq("us-east-1", req.body.deployment.region);
     }
 }

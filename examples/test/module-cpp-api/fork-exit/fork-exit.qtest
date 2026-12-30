@@ -161,10 +161,10 @@ class ForkExitTest inherits QUnit::Test {
         string exe = tmp.path + DirSep + "fork-exit-entry";
         string sdir = get_script_dir() + DirSep;
         compile(sprintf("%s -o '%s' '%sForkExitEntryLib.qr' '%sForkExitEntry.qr'", qcc_bin, exe, sdir, sdir), exe);
-        # the generated main() ends the process with 0 when main() returns and with 1 when it raises an exception
+        # the process ends with the exit status of qore: 0 when main() returns and 3 when it raises an exception
         checkOutput(ExecModeHarness::run_command(sprintf("%s '%s'", env, exe)),
             "main() (executable from script objects)",
-            ("child return markers= status=0", "child uncaught markers= status=1"));
+            ("child return markers= status=0", "child uncaught markers= status=3"));
     }
 
     #! compiles an executable with qcc

@@ -40,7 +40,7 @@ public class DbSelectRecordIterator inherits AbstractDbRecordIterator {
             : AbstractDbRecordIterator(
                 !ds.currentThreadInTransaction() && !select_options.forupdate,
                 DbSelectRecordIterator::prepareStatement(ds, where_cond, select_options),
-                select_options
+                select_options, ds
             ) {
     }
 

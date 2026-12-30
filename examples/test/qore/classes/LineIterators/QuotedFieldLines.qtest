@@ -297,14 +297,10 @@ class QuotedFieldLinesTest inherits QUnit::Test {
         code<string(string)> to_enc = string sub (string text) {
             return enc == "GBK" ? toGbk(text) : convert_encoding(text, enc);
         };
-        string data = quote + strmul(line + "\n", lines) + quote + ",2";
-        # the line end of a DataLineIterator is converted to the encoding of the data, which musl cannot do for GBK
-        AbstractLineIterator i = enc == "GBK"
-            ? new GivenLines(cast<list<string>>(map to_enc($1), data.split("\n")))
-            : new DataLineIterator(to_enc(data));
+        DataLineIterator i(to_enc(quote + strmul(line + "\n", lines) + quote + ",2"));
         i.next();
         int start = dbg_get_string_scan_bytes();
-        list<string> l = i.getSplitLine(to_enc(","), to_enc(quote), to_enc("\n"), quote_escape: to_enc(quote));
+        list<string> l = i.getSplitLine(",", quote, quote_escape: quote);
         int rv = dbg_get_string_scan_bytes() - start;
         if (l.size() != 2) {
             throw "TEST-ERROR", sprintf("%d fields", l.size());

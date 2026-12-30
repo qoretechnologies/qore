@@ -54,7 +54,9 @@ public class GroundingRule inherits AbstractGuardrailRule {
             - \c sources_key (string): evaluation context key for sources, default "sources"
             - \c sources_ctx_key (string): compatibility alias for \c sources_key
             - \c require_sources (bool): fail when no sources are present
-            - \c require_citations (bool): require citations in the answer
+            - \c require_citations (bool): the answer must cite at least one source, if there are any, and must have
+              no typed citation marker, such as <tt>[source:policy-9]</tt>, of a source that was not supplied (see
+              @ref QoreLlmUtils::CitationValidator); without sources, this is checked without the LLM
             - \c min_grounding_score (float): default 0.7
             - \c min_citation_coverage (float): default 0.0
         @param llm_config optional LlmBackendConfig for the verifier
@@ -128,7 +130,9 @@ public class GroundingRule inherits AbstractGuardrailRule {
                 "display_name": "Require citations",
                 "short_desc": "Require answer citations to supplied source ids",
                 "desc": "When enabled, the answer must cite at least one "
-                    "supplied source id with a supported citation marker.",
+                    "supplied source id with a supported citation marker, and "
+                    "must not cite a source that was not supplied, such as "
+                    "`[source:unknown]`.",
                 "default_value": False,
                 "required": False,
             },
@@ -168,7 +172,7 @@ public class GroundingRule inherits AbstractGuardrailRule {
             return result;
         }
         if (!sources) {
-            hash<GuardrailResult> result = makePassResult();
+            hash<GuardrailResult> result = require_citations ? checkWithoutSources(text) : makePassResult();
             result.duration_ms = getElapsedMs(start_us);
             return result;
         }
@@ -220,6 +224,26 @@ public class GroundingRule inherits AbstractGuardrailRule {
         hash<GuardrailResult> result = makePassResult();
         result.duration_ms = getElapsedMs(start_us);
         return result;
+    }
+
+    #! Fails for a text that cites a source, as none were supplied
+    private hash<GuardrailResult> checkWithoutSources(string text) {
+        try {
+            hash<QoreLlmUtils::CitationValidationResult> checked =
+                QoreLlmUtils::CitationValidator::validate(text, (), {"require_citations": True});
+            if (!checked.passed) {
+                return makeFailResult("response cites sources that were not supplied", NOTHING, {
+                    "reason_code": "invalid-citation",
+                    "invalid_citations": checked.invalid_citations,
+                });
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (getFailClosed()) {
+                return makeFailResult(sprintf("citation check failed: %s", ex.desc), NOTHING,
+                    {"reason_code": "verifier-error", "error_type": ex.err});
+            }
+        }
+        return makePassResult();
     }
 
     private list<hash<QoreLlmUtils::LlmSourceRef>> extractSources(

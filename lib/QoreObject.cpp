@@ -2118,10 +2118,11 @@ bool qore_object_private::inOwnUpdateScope(bool governed) const {
         return false;
     }
     const QoreProgram* pgm = getProgram();
+    const QoreEnteredCode code = governed ? QoreEnteredCode::GOVERNED : QoreEnteredCode::SHARED_OBJECTS;
     // decided once, only for a scope of the object that another Program's code opened: -1: not decided
     int inherited = -1;
     for (const SharedUpdateScope& scope : qore_shared_update_scopes) {
-        if (scope.obj != this || qore_thread_sandboxed_entered_since(scope.marker, governed)) {
+        if (scope.obj != this || qore_thread_sandboxed_entered_since(scope.marker, code)) {
             continue;
         }
         if (scope.pgm == pgm) {
@@ -2148,7 +2149,7 @@ bool qore_object_private::inProgramUpdateScope() const {
     const SharedUpdateScope& scope = qore_shared_update_scopes.back();
     const QoreProgram* cur_pgm = ::getProgram();
     return cur_pgm && pgm == cur_pgm && scope.pgm == cur_pgm
-        && !qore_thread_sandboxed_entered_since(scope.marker, false)
+        && !qore_thread_sandboxed_entered_since(scope.marker)
         && !qore_thread_restricted_entered_since(scope.marker);
 }
 
@@ -7065,11 +7066,27 @@ AbstractPrivateData* qore_object_private::getScanPrivateData(qore_classid_t key)
     return privateData->getReferencedPrivateData(key);
 }
 
+void qore_object_private::activateReleaseBudget(QoreObjectReleaseBudgetGuard& guard) const {
+    if (sandbox_provenance && (sandbox_provenance->manager || sandbox_provenance->provenance_manager)) {
+        guard.activate(sandbox_provenance->manager, sandbox_provenance->provenance_manager);
+    }
+}
+
 void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
     printd(5, "qore_object_private::doDeleteIntern() execing destructor() obj: %p\n", obj);
 
     // the destructor can run while a value is converted
     QoreUncheckedConversionHelper checked(false);
+
+    // destructors run by releasing a governed object and its members share a per-owner budget (qore#9788);
+    // host objects start no scope so their destructors and calls into sandboxes remain independent, and a 1-pointer
+    // guard keeps the non-governed fast path to a single null check with no vector construction or out-of-line call
+    QoreObjectReleaseBudgetGuard release_budget;
+    if (sandbox_provenance) {
+        if (sandbox_provenance->manager || sandbox_provenance->provenance_manager) {
+            release_budget.activate(sandbox_provenance->manager, sandbox_provenance->provenance_manager);
+        }
+    }
 
     // increment reference count temporarily for destructor, unless the dereference that decided to delete the object
     // has taken it while marking the object (takeLastDeleteReference(), takeCollectDeleteReference()); an explicit

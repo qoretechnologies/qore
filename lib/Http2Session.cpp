@@ -2185,9 +2185,12 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
                             rc == SOCK_POLLIN ? "POLLIN" : "POLLOUT", send_buffer.size() - send_offset);
                         return rc;  // Return actual poll direction needed
                     }
-                    // rc < 0 but no exception - shouldn't happen
-                    printd(5, "sendPendingData() SSL unexpected: rc=%zd (breaking)\n", rc);
-                    break;
+                    // the TLS layer returns an error code only with an exception
+                    // (SSLSocketHelper::doNonBlockingIo()); the unsent data must never be reported as sent
+                    assert(!"the TLS layer returned an error code without an exception");
+                    xsink->raiseException("SOCKET-SSL-ERROR", "error in sendPendingData(): the TLS layer returned "
+                        "code %zd without an exception", rc);
+                    return -1;
                 } else {
                     // Non-SSL: use regular send
                     rc = ::send(io_use.getDescriptor(), send_buffer.data() + send_offset, to_send, 0);

@@ -2590,6 +2590,9 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         @throw INVALID-FUNCTION-ACCESS the calling code may not read external information; see
         @ref providerindexutil_published_index
 
+        Option types that exceed the tree description limit share a type table for this action. Each such option
+        gives the table in \c type_info.type_graph, so its type can be restored from its description alone.
+
         @note The action replaces any indexed action with the same name, and is kept when the index is reloaded with
         @ref reloadIndex()
     */
@@ -2600,7 +2603,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             throw "PROVIDER-INDEX-ERROR", sprintf("Cannot add action %y of app %y to the cache while the data "
                 "provider index is initializing", action.action, action.app);
         }
-        action = getIndexedAction(action, getMetadataContext());
+        action = getIndexedAction(action, getMetadataContext(), False, describeCachedOptions(action.options));
         hash<auto> summary = castActionSummary(getSerializedActionSummary(action), getMetadataContext());
         while (True) {
             int gen = index_generation;
@@ -5889,16 +5892,67 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         return getIndexedAction(action, createMetadataDeserializeContext(), True);
     }
 
+    #! Keep the existing tree form for small options, even in an action that also needs a type table
+    private:internal static hash<auto> describeCachedOptions(*hash<auto> options) {
+        hash<auto> descriptions = {};
+        hash<auto> roots = {};
+        list<string> large = ();
+        *object builder;
+        if (!options) {
+            return descriptions;
+        }
+        foreach hash<auto> i in (options.pairIterator()) {
+            # Leave an existing description to getOptionTypeInfo(), as for an indexed action.
+            if (i.value.hasKey("type_info") && (i.value.type_info.typeCode() == NT_INT || i.value.type_info)) {
+                continue;
+            }
+            auto type = i.value.type;
+            if (type.typeCode() != NT_OBJECT) {
+                continue;
+            }
+            string key = get_object_unique_hash(type);
+            if (!roots.hasKey(key)) {
+                try {
+                    descriptions{i.key} = type.getInfo();
+                    continue;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "DATA-TYPE-INFO-ERROR") {
+                        rethrow;
+                    }
+                }
+                # As in getIndexedActionInfo(), DataProvider cannot be required here.
+                if (!builder) {
+                    builder = Class::forName("DataProvider::DataTypeGraphBuilder").newObject();
+                }
+                roots{key} = builder.add(type);
+            }
+            descriptions{i.key} = roots{key};
+            push large, i.key;
+        }
+        if (builder) {
+            # Attach the final table once all roots are known. Adding a type after handing out the
+            # table would copy the previous table for each subsequent option.
+            auto table = builder.getTypes();
+            foreach string name in (large) {
+                if (IndexedTypeGraphForm::refersToTypeGraph(descriptions{name})) {
+                    descriptions{name}.type_graph = table;
+                }
+            }
+        }
+        return descriptions;
+    }
+
     #! Returns the given action as a DataProviderIndexedActionInfo hash
     /** @param action the action as stored in the index, or a registered action
         @param ctx the prepared deserialization context
         @param indexed @ref True if @a action is stored in the index, in which case its nested data provider info
         is in serialized form
+        @param cached_options the option descriptions for an action being added to the cache
 
         @return a \c DataProvider::DataProviderIndexedActionInfo hash
     */
     static private:internal hash<auto> getIndexedAction(hash<auto> action, hash<MetadataDeserializeContext> ctx,
-            *bool indexed) {
+            *bool indexed, *hash<auto> cached_options) {
         # the type description tables of the action's chunk, if it stores its type descriptions in tables; a
         # registered action is a typed hash without this key
         *IndexedTypeTable types = action.hasKey(IndexedTypeTableKey) ? action{IndexedTypeTableKey} : NOTHING;
@@ -5912,7 +5966,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             "options": (exists action.options ? ctx.option_info_th.doCastValuesWithOverrides(
                 (map {$1.key: $1.value - "type"}, action.options.pairIterator()), map {
                 $1.key: getBaseOptionOverrides($1.value, ctx) + {
-                    "type_info": getOptionTypeInfo(action, $1.key, $1.value, ctx, types),
+                    "type_info": cached_options{$1.key} ?? getOptionTypeInfo(action, $1.key, $1.value, ctx, types),
                     "default_view": indexed ? ctx.ui_view_map{$1.value.default_view} : $1.value.default_view,
                 }
             }, action.options.pairIterator()) : NOTHING),
