@@ -437,6 +437,10 @@ module OpenSearchDataProvider {
     @section opensearchdataprovider_relnotes Release Notes
 
     @subsection opensearchdataprovider_v1_9 OpenSearchDataProvider v1.9
+    - added the \c highlight request parameter to
+      @ref OpenSearchDataProvider::OpenSearchIndexSearchRequestDataType "OpenSearchIndexSearchRequestDataType" and
+      typed hit results (including \c highlight) to
+      @ref OpenSearchDataProvider::OpenSearchIndexSearchResponseDataType "OpenSearchIndexSearchResponseDataType"
     - fixed @ref OpenSearchDataProvider::OpenSearchIndexTableDataProvider "OpenSearchIndexTableDataProvider" record
       creation with an explicit \c _id to send the encoded ID in the request path (\c PUT \c <index>/_create/<id> by
       default, raising \c DUPLICATE-RECORD on HTTP 409, or \c PUT \c <index>/_doc/<id> when \c op_type is \c "index")

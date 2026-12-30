@@ -264,6 +264,10 @@ module ElasticSearchDataProvider {
     @section elasticsearchdataprovider_relnotes Release Notes
 
     @subsection elasticsearchdataprovider_v1_12 ElasticSearchDataProvider v1.12
+    - added the \c highlight request parameter to
+      @ref ElasticSearchDataProvider::ElasticSearchIndexSearchRequestDataType "ElasticSearchIndexSearchRequestDataType"
+      and typed hit results (including \c highlight) to
+      @ref ElasticSearchDataProvider::ElasticSearchIndexSearchResponseDataType "ElasticSearchIndexSearchResponseDataType"
     - fixed @ref ElasticSearchDataProvider::ElasticSearchIndexTableDataProvider "ElasticSearchIndexTableDataProvider"
       record creation with an explicit \c _id to send the encoded ID in the request path (\c PUT \c <index>/_create/<id>
       by default, raising \c DUPLICATE-RECORD on HTTP 409, or \c PUT \c <index>/_doc/<id> when \c op_type is \c "index")

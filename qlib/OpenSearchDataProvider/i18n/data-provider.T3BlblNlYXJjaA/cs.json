@@ -927,6 +927,18 @@
           "source": "Starting document offset (default `0`). Needs to be non-negative and defaults to `0`.\n\nBy default, you cannot page through more than 10,000 hits using the from and size parameters. To page through more hits, use the `search_after` parameter",
           "message": "Počáteční posun dokumentu (výchozí hodnota `0`). Musí být nezáporný a výchozí hodnota je `0`.\n\nVe výchozím nastavení nelze pomocí parametrů from a size procházet více než 10 000 výsledků. Pro procházení více výsledků použijte parametr `search_after`"
         },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.display_name": {
+          "source": "Highlight",
+          "message": "Zvýraznění"
+        },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.short_desc": {
+          "source": "Highlight matching snippets",
+          "message": "Zvýraznit odpovídající úryvky"
+        },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.desc": {
+          "source": "Retrieves highlighted snippets from one or more fields in the search results.\n\nCommon properties of the `highlight` object:\n- `fields`: (Required, object) Maps field names (wildcards supported) to per-field highlighter configuration objects (use `{}` for defaults)\n- `pre_tags`: (Optional, list of strings) Opening tags used to wrap highlighted text (default `[\"<em>\"]`)\n- `post_tags`: (Optional, list of strings) Closing tags used to wrap highlighted text (default `[\"</em>\"]`)\n- `fragment_size`: (Optional, integer) Size of each highlighted fragment in characters (default `100`)\n- `number_of_fragments`: (Optional, integer) Maximum number of fragments to return per field (default `5`; `0` returns the entire field)\n- `type`: (Optional, string) Highlighter type: `unified` (default), `plain`, or `fvh`\n- `order`: (Optional, string) Set to `score` to sort highlighted fragments by score\n- `encoder`: (Optional, string) Encoding for highlighted text: `default` or `html`\n- `require_field_match`: (Optional, boolean) If `true` (default), highlights only fields that matched the query\n- `highlight_query`: (Optional, object) Custom query to use for highlighting instead of the search query",
+          "message": "Získá zvýrazněné úryvky z jednoho nebo více polí ve výsledcích vyhledávání.\n\nBěžné vlastnosti objektu `highlight`:\n- `fields`: (Povinné, objekt) Mapuje názvy polí (jsou podporovány zástupné znaky) na objekty konfigurace zvýrazňovače pro jednotlivá pole (použijte `{}` pro výchozí nastavení)\n- `pre_tags`: (Volitelné, seznam řetězců) Otevírací značky použité k obalení zvýrazněného textu (výchozí `[\"<em>\"]`)\n- `post_tags`: (Volitelné, seznam řetězců) Uzavírací značky použité k obalení zvýrazněného textu (výchozí `[\"</em>\"]`)\n- `fragment_size`: (Volitelné, celé číslo) Velikost každého zvýrazněného fragmentu ve znacích (výchozí `100`)\n- `number_of_fragments`: (Volitelné, celé číslo) Maximální počet fragmentů vrácených pro každé pole (výchozí `5`; `0` vrátí celé pole)\n- `type`: (Volitelné, řetězec) Typ zvýrazňovače: `unified` (výchozí), `plain` nebo `fvh`\n- `order`: (Volitelné, řetězec) Nastavte na `score` pro seřazení zvýrazněných fragmentů podle skóre\n- `encoder`: (Volitelné, řetězec) Kódování zvýrazněného textu: `default` nebo `html`\n- `require_field_match`: (Volitelné, logická hodnota) Pokud je `true` (výchozí), zvýrazní pouze pole, která odpovídala dotazu\n- `highlight_query`: (Volitelné, objekt) Vlastní dotaz použitý pro zvýraznění místo vyhledávacího dotazu"
+        },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aW5kaWNlc19ib29zdA.display_name": {
           "source": "Indices boost",
           "message": "Zvýšení skóre indexů"
