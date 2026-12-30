@@ -353,7 +353,8 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
                         return rest.restDoRequest(method, path, body, hdr);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries, method)) {
+                bool read_only = method == "POST" && path == "messages/count_tokens";
+                if (retry(ex, \retries, method, read_only)) {
                     continue;
                 }
                 rethrow ex.err, sprintf("%s (request path: %y)", ex.desc,
@@ -363,10 +364,11 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
     }
 
     #! Returns True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries, string method) {
+    private bool retry(hash<ExceptionInfo> ex, reference<int> retries, string method,
+            bool read_only = False) {
         # nothing is retried while retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
         if (DataProviderRetryUtil::retriesSuppressed()
-                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex, read_only)) {
             return False;
         }
         # retry on I/O errors
