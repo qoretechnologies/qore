@@ -924,6 +924,15 @@ DLLLOCAL bool qore_call_reference_has_recorded_provenance(const ResolvedCallRefe
 #endif
 DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
     ExceptionSink* xsink, int64 relief_classes = 0);
+//! Returns true if a sandbox that does not trust its code governs the code of the closure or call reference, or if
+//! restricted code created it (see SandboxManager::isCodeFromRestrictedProgram())
+DLLLOCAL bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c);
+//! Creates a capability that calls a fixed callback with the exception being handled and its places in trusted code
+/** See SandboxManager::createExceptionOriginCall(); raises SANDBOX-CAPABILITY-ERROR and returns nullptr if the creation
+    is refused
+*/
+DLLLOCAL ResolvedCallReferenceNode* qore_create_exception_origin_call(const ResolvedCallReferenceNode* callback,
+    ExceptionSink* xsink);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())
 /** Raises SANDBOX-CAPABILITY-ERROR and returns nullptr if the creation is refused
 

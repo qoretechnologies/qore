@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.40";
+    version = "1.41";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -581,8 +581,13 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+    @section http1_41 HttpServer 1.41
+    - a message body that cannot grow for lack of memory raises \c SOCKET-RECV-ERROR as before, now that appending
+      binary data raises \c MEMORY-ALLOCATION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10028">issue 10028</a>)
+
     @section http1_40 HttpServer 1.40
-    - a stop of a server or a listener no longer waits for callbacks of sandboxed code that do not belong to it
+    - stopping a server or a listener no longer waits for unrelated callbacks of sandboxed code
 
     @section http1_39 HttpServer 1.39
     - a connection is closed when a request's body was not read
@@ -8457,10 +8462,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             return;
         }
         int size = body_data.size();
-        body_data += chunk;
-        if (body_data.size() != size + chunk.size()) {
-            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be "
-                "allocated", size + chunk.size());
+        try {
+            body_data += chunk;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be "
+                    "allocated", size + chunk.size());
+            }
+            rethrow;
         }
     }
 

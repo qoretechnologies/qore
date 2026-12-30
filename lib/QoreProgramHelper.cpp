@@ -33,6 +33,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/QoreProgramObjectLockOps.h"
 
 //! Creates a Program with the given options, or raises OPTION-ERROR if they have %modern and a compatibility option
 //! that it does not allow (issue #5682)
@@ -72,11 +73,19 @@ QoreProgramHelper::~QoreProgramHelper() {
     if (q_thread_refused_at_exit()) {
         return;
     }
+    // a pending thread cancellation or program interrupt on the main thread must not abort process-end teardown
+    // (exit hooks, thread drain, and main Program cleanup); the request stays pending, sandbox limits remain
+    // active, and child Program deletion (which does not use QoreProgramHelper) stays interruptible.  For a foreign
+    // thread not yet registered before QoreForeignThreadHelper runs below, thread_data is null so this helper is a
+    // no-op, which is harmless because a freshly registered foreign thread has no pending cancellation request
+    // (qore#10197)
+    QoreProcessEndCancelDeferralHelper cdh;
+
     // the exit hooks can stop threads that would otherwise run forever
     qore_run_exit_hooks(nullptr);
 
-    // waits for all background threads to execute
-    thread_counter.waitForZero(&xsink);
+    // waits for all background threads to execute; process-end teardown cannot be interrupted, as in qore_cleanup()
+    qore_counter_ops(thread_counter).waitForZero();
 
     // issue #4228: ensure we are running in a qore thread
     QoreForeignThreadHelper qfth;

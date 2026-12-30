@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractDataProviderBulkOperation class definition
 
-/** AbstractDataProviderBulkOperation.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* AbstractDataProviderBulkOperation.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -391,7 +391,9 @@ map op2.queueData($1), data2.iterator();
         int limit = block_size > 0 ? block_size : 1;
         while (count > 0) {
             int ns = min(count, limit - buf_rows);
-            foreach string key in (keys buf) {
+            # a loop over "keys buf" would hold the buffer, and the first push to each column would copy the column
+            *list<string> columns = keys buf;
+            foreach string key in (columns) {
                 for (int row = 0; row < ns; ++row) {
                     push buf{key}, NOTHING;
                 }
@@ -426,7 +428,9 @@ map op2.queueData($1), data2.iterator();
                 push buf{key}, NOTHING;
             }
         }
-        foreach string key in (keys buf) {
+        # a loop over "keys buf" would hold the buffer, and the first push to each column would copy the column
+        *list<string> columns = keys buf;
+        foreach string key in (columns) {
             if (!recs.hasKey(key)) {
                 for (int row = 0; row < count; ++row) {
                     push buf{key}, NOTHING;

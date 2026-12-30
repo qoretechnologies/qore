@@ -39,7 +39,7 @@ module TableauDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and finishes
     # its work for an event or a webhook also in a thread that is cancelled
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for Tableau analytics and content management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -648,6 +648,13 @@ module TableauDataProvider {
     All the public symbols in the module are defined in the TableauDataProvider namespace.
 
     @section tableaudataproviderrelnotes Release Notes
+
+    @subsection tableaudataproviderv1_8 TableauDataProvider v1.8
+    - the triggers for new data sources and new projects ask Tableau for the ones created at or after the last one
+      reported, and read all pages; before, they read only 100 at each look, so new ones could be missed. The start
+      date includes that very time
+    - these two triggers go by the time of creation; before, a change of a data source or a project could be reported
+      as a new one
 
     @subsection tableaudataproviderv1_7 TableauDataProvider v1.7
     - the triggers for datasources and extract refreshes work: they create a webhook in Tableau when they start and

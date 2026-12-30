@@ -958,14 +958,17 @@ public class EventActionOptionsTest inherits QUnit::Test {
         hash<string, hash<auto>> versions = {
             GoHighLevelDataProvider::AppName + " new-appointment": {"version": 2},
             GoHighLevelDataProvider::AppName + " new-message": {"version": 2},
+            SendCloudDataProvider::AppName + " parcel-status-changed": {"version": 2},
+            ShippoDataProvider::AppName + " new-order": {"version": 2},
         };
-        # Kit gives no date for them, and BigCommerce none for an address, so that there is nothing to compare a start
-        # with
+        # these records have no date, so that there is nothing to compare a start with
         hash<string, bool> without_start = {
             BigCommerceDataProvider::AppName + " customer-address-created": True,
             BigCommerceDataProvider::AppName + " customer-address-updated": True,
             KitDataProvider::AppName + " subscriber-bounce": True,
             KitDataProvider::AppName + " subscriber-complain": True,
+            SendCloudDataProvider::AppName + " return-updated": True,
+            SystemeIoDataProvider::AppName + " new-tag": True,
         };
         int count = 0;
         foreach hash<auto> app in (getApplications()) {

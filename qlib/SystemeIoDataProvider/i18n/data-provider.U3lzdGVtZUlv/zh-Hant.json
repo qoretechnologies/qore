@@ -1464,12 +1464,12 @@
           "message": "開始日期"
         },
         "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
+          "source": "Only report events at or after this date",
+          "message": "僅回報此日期或之後的事件"
         },
         "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "僅回報此日期/時間或之後的事件。若未提供,則從現在開始。"
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.display_name": {
           "source": "New tag",
@@ -1480,8 +1480,8 @@
           "message": "在建立新標籤時觸發"
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.desc": {
-          "source": "Fires when a new tag is created in Systeme.io",
-          "message": "在 Systeme.io 中建立新標籤時觸發"
+          "source": "Fires when a new tag is created in Systeme.io. The tags that are there at the first look are not reported; at most 10,000 tags can be watched.",
+          "message": "在 Systeme.io 中建立新標籤時觸發。首次查詢時已存在的標籤不會回報；最多可監看 10,000 個標籤。"
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1494,18 +1494,6 @@
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum 60)",
           "message": "輪詢間隔(秒,最少 60)"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "開始日期"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
         }
       }
     }

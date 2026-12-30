@@ -487,6 +487,15 @@ private:
     //! True if the most recent setVerifyMode() call failed to apply the host name or CA configuration (qore#8538)
     std::atomic<bool> verify_setup_failed{false};
 
+    //! The error with which a verification callback refused the certificate of the peer; X509_V_OK = none (qore#10219)
+    /** Written and read by the thread that runs the TLS operation: the callback is called in the operation whose
+        failure is reported afterwards.  SSL_get_verify_result() cannot be used instead, as it also has the error of a
+        certificate that was accepted in spite of it.
+    */
+    long verify_error = X509_V_OK;
+    //! The depth of @ref verify_error in the certificate chain: 0 = the certificate of the peer
+    int verify_error_depth = 0;
+
     //! The result of the ALPN negotiation, recorded when the handshake completed: 1 for "h2", 0 for another or no
     //! protocol, -1 before the handshake completed (qore#7223)
     std::atomic<int> h2_negotiated{-1};
@@ -549,6 +558,17 @@ private:
     DLLLOCAL static long transportBioCallbackCtrl(BIO* bio, int cmd, BIO_info_cb* fp);
     DLLLOCAL static int transportBioCreate(BIO* bio);
 
+    //! Records the error of the certificate that a verification callback refuses (qore#10219)
+    /** @param x509_ctx the store context of the callback, with the error set
+    */
+    DLLLOCAL static void recordVerifyError(X509_STORE_CTX* x509_ctx);
+
+    //! The verification callback of a connection that verifies the certificate of the peer
+    DLLLOCAL static int verifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx);
+
+    //! The verification callback of a connection whose verification could not be set up: refuses every certificate
+    DLLLOCAL static int rejectSetupErrorCallback(int preverify_ok, X509_STORE_CTX* x509_ctx);
+
     //! Returns the BIO method that reads and writes through the outer connection of a layered connection
     DLLLOCAL static BIO_METHOD* getLayeredBioMethod();
     DLLLOCAL static int layeredBioWrite(BIO* bio, const char* data, size_t len, size_t* written);
@@ -588,6 +608,11 @@ private:
 
     //! Reports a failed SSL call that returned SSL_ERROR_SYSCALL; must be called as sslError()
     DLLLOCAL int sysCallError(ExceptionSink* xsink, int rc, const char* mname, const char* ssl_func);
+
+    //! Returns the argument of an exception of a connection whose certificate was refused (see @ref verify_error)
+    /** @return a new hash; the caller owns the reference
+    */
+    DLLLOCAL QoreHashNode* getVerifyErrorArg(ExceptionSink* xsink) const;
 
     //! Reports one OpenSSL error-queue entry, or the failure of a call that queued nothing
     /** @param e a packed @c ERR_get_error() code, or 0 when the OpenSSL error queue was empty; what

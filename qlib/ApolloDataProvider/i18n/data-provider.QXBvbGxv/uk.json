@@ -1276,12 +1276,12 @@
           "message": "Дата початку"
         },
         "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Виявляти лише записи, створені після цієї дати"
+          "source": "Only detect records created at or after this date",
+          "message": "Виявляти лише записи, створені починаючи з цієї дати"
         },
         "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Виявляти лише записи, створені після цієї дати й часу"
+          "source": "Only detect records created at or after this date/time",
+          "message": "Виявляти лише записи, створені починаючи з цієї дати й часу"
         },
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
@@ -1312,12 +1312,12 @@
           "message": "Дата початку"
         },
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Виявляти лише записи, створені після цієї дати"
+          "source": "Only detect records created at or after this date",
+          "message": "Виявляти лише записи, створені починаючи з цієї дати"
         },
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Виявляти лише записи, створені після цієї дати й часу"
+          "source": "Only detect records created at or after this date/time",
+          "message": "Виявляти лише записи, створені починаючи з цієї дати й часу"
         },
         "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.display_name": {
           "source": "Account created",
@@ -1348,12 +1348,12 @@
           "message": "Дата початку"
         },
         "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Виявляти лише записи, створені після цієї дати"
+          "source": "Only detect records created at or after this date",
+          "message": "Виявляти лише записи, створені починаючи з цієї дати"
         },
         "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Виявляти лише записи, створені після цієї дати й часу"
+          "source": "Only detect records created at or after this date/time",
+          "message": "Виявляти лише записи, створені починаючи з цієї дати й часу"
         },
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.display_name": {
           "source": "Deal created",
@@ -1384,12 +1384,12 @@
           "message": "Дата початку"
         },
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Виявляти лише записи, створені після цієї дати"
+          "source": "Only detect records created at or after this date",
+          "message": "Виявляти лише записи, створені починаючи з цієї дати"
         },
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Виявляти лише записи, створені після цієї дати й часу"
+          "source": "Only detect records created at or after this date/time",
+          "message": "Виявляти лише записи, створені починаючи з цієї дати й часу"
         }
       }
     }

@@ -1,0 +1,497 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientRetryLoggerTest
+
+#! Answers each request, one for "/wait" only when it is told to
+class TestHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter gate(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.url.path == "wait") {
+            gate.waitForZero(30s);
+        }
+        return makeResponse(200, "reached", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! A server that handles its connections one after the other with a closure, until it is closed
+class RawServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Counter done(1);
+        bool stop;
+        code handler;
+        #! the connections accepted, which are open until the server is closed
+        list<Socket> peers = ();
+    }
+
+    #! Creates the server
+    /** @param handler called with each connection and its number, from 1 on
+    */
+    constructor(code handler) {
+        self.handler = handler;
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getPort();
+        background run();
+    }
+
+    close() {
+        stop = True;
+        done.waitForZero();
+        map $1.close(), peers;
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (!stop) {
+            if (*Socket s = listener.accept(100ms)) {
+                push peers, s;
+                try {
+                    handler(s, peers.size());
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client closed the connection
+                }
+            }
+        }
+    }
+}
+
+#! A log appender that throws at the messages of the thread that creates it that match a pattern
+class ThrowingAppender inherits LoggerAppenderWithLayout {
+    private {
+        string pattern;
+        #! the messages of the I/O threads come at any time
+        int tid = gettid();
+    }
+
+    constructor(string pattern) : LoggerAppenderWithLayout("throwing-appender", new LoggerLayoutPattern("%m")) {
+        self.pattern = pattern;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && gettid() == tid && sprintf("%y", params).regex(pattern)) {
+            throw "TEST-LOGGER-ERROR", "the test logger refuses the message";
+        }
+    }
+}
+
+#! A log appender that waits at the first message that matches a pattern until its thread is cancelled
+class CancellingAppender inherits LoggerAppenderWithLayout {
+    private {
+        string pattern;
+        #! gets the ID of the thread that waits
+        Queue waiting;
+        int tid = gettid();
+        bool done;
+    }
+
+    constructor(string pattern, Queue waiting)
+            : LoggerAppenderWithLayout("cancelling-appender", new LoggerLayoutPattern("%m")) {
+        self.pattern = pattern;
+        self.waiting = waiting;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && !done && gettid() == tid && sprintf("%y", params).regex(pattern)) {
+            done = True;
+            waiting.push(tid);
+            sleep(60s);
+        }
+    }
+}
+
+#! Counts the evictions of dead connections, and lets attempts fail
+class TestManager inherits HttpClientConnectionManager {
+    public {
+        #! the number of times that dead connections were evicted
+        int evictions = 0;
+        #! the connections made
+        list<HttpClientConnection> conns = ();
+        #! @ref True to close the connection of the next attempt before its request is sent
+        bool close_next = False;
+        #! @ref True to take the error of that attempt for one of a request on an open HTTP/3 connection that closes
+        bool closed_open = False;
+        #! the inactivity timeout of each attempt in ms, 0 for none
+        int io_timeout_ms = 0;
+        #! @ref True to refuse to submit a connection
+        bool refuse_submit = False;
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    private HttpClientStreamHandle acquireStreamUntil(string url, *bool non_blocking, *int deadline,
+            *reference<bool> expired_before_wait, *bool verify_tls) {
+        HttpClientStreamHandle stream = HttpClientConnectionManager::acquireStreamUntil(url, non_blocking, deadline,
+            \expired_before_wait, verify_tls);
+        stream.setIoTimeout(io_timeout_ms);
+        if (close_next) {
+            close_next = False;
+            conns.last().close();
+        }
+        return stream;
+    }
+
+    private bool isHttp3ConnectionCloseError(string err) {
+        return closed_open || HttpClientConnectionManager::isHttp3ConnectionCloseError(err);
+    }
+
+    private evictDeadConnections(string url) {
+        ++evictions;
+        HttpClientConnectionManager::evictDeadConnections(url);
+    }
+
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        if (initial) {
+            conns += conn;
+        }
+        if (refuse_submit) {
+            throw "TEST-SUBMIT-ERROR", "the test refuses the connection";
+        }
+        HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+    }
+
+    #! Ends a race that HTTP/2 won; returns the candidates, HTTP/3 first
+    list<HttpClientConnection> endRace(string url) {
+        hash<auto> url_info = parseRequestUrl(url);
+        string key = getPoolKey(url_info);
+        Http3ClientConnection h3 = cast<Http3ClientConnection>(createConnection(url_info, key, "h3"));
+        Http2ClientConnection h2 = cast<Http2ClientConnection>(createConnection(url_info, key, "h2"));
+        conns += h3;
+        conns += h2;
+        heCommitWinner(h2, h3, h2, NOTHING, key);
+        return conns;
+    }
+
+    #! Starts the HTTP/1.1 candidate of a race
+    startH1Candidate(string url) {
+        hash<auto> url_info = parseRequestUrl(url);
+        heStartH1Leg(url_info, getPoolKey(url_info));
+    }
+
+    #! Returns the number of connections in the pool
+    int getPoolSize() {
+        int rv = 0;
+        foreach string key in (keys pool) {
+            rv += pool{key}.size();
+        }
+        return rv;
+    }
+}
+
+#! A connection is closed also if the logger throws at a message about it
+/** See the HttpClientIo 1.47 release notes
+*/
+public class HttpClientRetryLoggerTest inherits QUnit::Test {
+    constructor() : Test("HttpClientRetryLoggerTest", "1.0") {
+        addTestCase("a closed HTTP/3 connection", \closedHttp3Test());
+        addTestCase("the decision to send a request again", \resendTest());
+        addTestCase("a stale pooled connection", \staleTest());
+        addTestCase("a stale pooled HTTP/3 connection", \staleHttp3Test());
+        addTestCase("the challenge of a proxy", \proxyTest());
+        addTestCase("closing the manager", \closeAllTest());
+        addTestCase("closing idle connections", \idleTest());
+        addTestCase("a cancellation in the logger", \cancelTest());
+        addTestCase("the candidates of a race", \raceTest());
+        set_return_value(main());
+    }
+
+    #! An HTTP/3 connection that closes
+    /** A connection that closes just while the request is sent cannot be had at will: it is closed before, and its
+        error is taken for that of the other case
+    */
+    closedHttp3Test() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        string url = startHttp3(server, new TestHandler());
+        foreach hash<auto> i in ({"streaming": "streaming HTTPCLIENT.*retrying", "async": "async HTTPCLIENT.*retrying"}
+                .pairIterator()) {
+            TestManager mgr = getManager({"protocol": "h3", "accept_all_certs": True});
+            on_exit mgr.closeAll();
+            code call = sub () {
+                if (i.key == "async") {
+                    mgr.submitRequestAsync(url, "GET", "/").future.get(60s);
+                } else {
+                    mgr.acquireAndStartStreaming(url, "GET", "/").cancel();
+                }
+            };
+            mgr.closed_open = True;
+            # without a logger, the request is sent again
+            call();
+            mgr.evictions = 0;
+            mgr.close_next = True;
+            call();
+            assertEq(1, mgr.evictions, i.key + ": premise: one attempt failed");
+
+            mgr.evictions = 0;
+            mgr.close_next = True;
+            mgr.setLogger(getThrowingLogger(i.value));
+            assertThrows("TEST-LOGGER-ERROR", call);
+            mgr.setLogger();
+            assertEq(1, mgr.evictions, i.key);
+        }
+    }
+
+    #! resendRequest() decides for request() and for the poll operations
+    resendTest() {
+        TestManager mgr = getManager({});
+        on_exit mgr.closeAll();
+        foreach hash<auto> i in ({
+            "HTTP2-STREAM-REFUSED": "did not process the request",
+            "HTTP3-CONNECTION-CLOSED": "sending the request again once",
+        }.pairIterator()) {
+            hash<HttpClientResendInfo> state();
+            mgr.evictions = 0;
+            mgr.setLogger(getThrowingLogger(i.value));
+            try {
+                mgr.resendRequest("http://127.0.0.1:1", "GET", NOTHING, <ExceptionInfo>{"err": i.key, "desc": "test"},
+                    \state);
+                fail(i.key + ": no exception raised");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEST-LOGGER-ERROR", ex.err, i.key + ": " + ex.desc);
+            }
+            mgr.setLogger();
+            assertEq(1, mgr.evictions, i.key);
+        }
+    }
+
+    #! A pooled connection on which a request had no answer in time
+    staleTest() {
+        foreach string pattern in ("request timed out on pooled", "closing h1 connection") {
+            RawServer server(sub (Socket s, int number) {
+                s.readHTTPHeader(30s);
+                s.send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n");
+                # the second request on the first connection has no answer
+            });
+            on_exit server.close();
+            string url = sprintf("http://127.0.0.1:%d", server.port);
+            TestManager mgr = getManager({"protocol": "h1"});
+            on_exit mgr.closeAll();
+            assertEq(200, mgr.request(url, "GET", "/").status_code, pattern);
+            assertEq(1, mgr.conns.size(), pattern);
+            mgr.io_timeout_ms = 250;
+            mgr.setLogger(getThrowingLogger(pattern));
+            assertThrows("TEST-LOGGER-ERROR", \mgr.request(), (url, "GET", "/"));
+            mgr.setLogger();
+            assertTrue(mgr.conns[0].isClosed(), pattern);
+            # the connection is evicted before the first message; its stream has closed it already
+            assertEq(pattern =~ /pooled/ ? 1 : 0, mgr.evictions, pattern);
+            # the next request has a new connection
+            mgr.io_timeout_ms = 0;
+            assertEq(200, mgr.request(url, "GET", "/").status_code, pattern);
+            assertEq(2, mgr.conns.size(), pattern);
+        }
+    }
+
+    #! The same for HTTP/3, where the connection stays open when one of its streams ends
+    staleHttp3Test() {
+        TestHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        on_exit handler.gate.dec();
+        string url = startHttp3(server, handler);
+        foreach string pattern in ("request timed out on pooled", "closing h3 connection") {
+            TestManager mgr = getManager({"protocol": "h3", "accept_all_certs": True});
+            on_exit mgr.closeAll();
+            assertEq("reached", mgr.request(url, "GET", "/").body, pattern);
+            mgr.io_timeout_ms = 250;
+            mgr.setLogger(getThrowingLogger(pattern));
+            assertThrows("TEST-LOGGER-ERROR", \mgr.request(), (url, "GET", "/wait"));
+            mgr.setLogger();
+            assertTrue(mgr.conns[0].isClosed(), pattern);
+            mgr.io_timeout_ms = 0;
+            assertEq("reached", mgr.request(url, "GET", "/").body, pattern);
+            assertEq(2, mgr.conns.size(), pattern);
+        }
+    }
+
+    #! closeAll() closes every connection, and no error of the logger ends it early
+    closeAllTest() {
+        RawServer server1(\keepAlive());
+        on_exit server1.close();
+        RawServer server2(\keepAlive());
+        on_exit server2.close();
+        TestManager mgr = getManager({"protocol": "h1"});
+        openTwo(mgr, server1, server2);
+        mgr.setLogger(getThrowingLogger("closing h1 connection"));
+        mgr.closeAll();
+        assertEq((True, True), (map $1.isClosed(), mgr.conns));
+        assertEq(2, mgr.getStats().recent_closes.size());
+    }
+
+    #! closeIdleConnections() closes every idle connection before the error of the logger is raised
+    idleTest() {
+        RawServer server1(\keepAlive());
+        on_exit server1.close();
+        RawServer server2(\keepAlive());
+        on_exit server2.close();
+        TestManager mgr = getManager({"protocol": "h1"});
+        on_exit mgr.closeAll();
+        openTwo(mgr, server1, server2);
+        mgr.setLogger(getThrowingLogger("closing h1 connection"));
+        assertThrows("TEST-LOGGER-ERROR", \mgr.closeIdleConnections());
+        mgr.setLogger();
+        assertEq((True, True), (map $1.isClosed(), mgr.conns));
+        assertEq(0, mgr.getPoolSize());
+    }
+
+    #! A cancellation that arrives in the logger ends the work of the caller, with every connection closed
+    cancelTest() {
+        foreach hash<auto> i in ({
+            "idle": "closing idle connection",
+            "idle, at the record": "closing h1 connection",
+            "all": "closing h1 connection",
+        }.pairIterator()) {
+            RawServer server1(\keepAlive());
+            on_exit server1.close();
+            RawServer server2(\keepAlive());
+            on_exit server2.close();
+            TestManager mgr = getManager({"protocol": "h1"});
+            on_exit mgr.closeAll();
+            openTwo(mgr, server1, server2);
+            Queue waiting();
+            Queue result();
+            background sub () {
+                try {
+                    Logger logger("cancelling", LoggerLevel::getLevelAll());
+                    logger.addAppender(new CancellingAppender(i.value, waiting));
+                    mgr.setLogger(logger);
+                    if (i.key == "all") {
+                        mgr.closeAll();
+                    } else {
+                        mgr.closeIdleConnections();
+                    }
+                    # the next cancellation point of the caller, if the call did not raise it
+                    usleep(1000);
+                    result.push("not cancelled");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+            }();
+            assertTrue(cancel_thread(waiting.get(60s), "test"), i.key);
+            assertEq("THREAD-CANCELLED", result.get(60s), i.key);
+            mgr.setLogger();
+            assertEq((True, True), (map $1.isClosed(), mgr.conns), i.key);
+        }
+    }
+
+    #! The candidates that lose a race, and a candidate that cannot be started
+    raceTest() {
+        foreach string pattern in ("happy eyeballs: h2 won", "closing h3 connection") {
+            TestManager mgr = getManager({"accept_all_certs": True});
+            on_exit mgr.closeAll();
+            mgr.setLogger(getThrowingLogger(pattern));
+            list<HttpClientConnection> conns = mgr.endRace("https://127.0.0.1:1");
+            mgr.setLogger();
+            assertTrue(conns[0].isClosed(), pattern);
+            assertFalse(conns[1].isClosed(), pattern);
+            conns[1].close();
+        }
+        TestManager mgr = getManager({"accept_all_certs": True});
+        on_exit mgr.closeAll();
+        mgr.refuse_submit = True;
+        mgr.setLogger(getThrowingLogger("closing h1 connection"));
+        assertThrows("TEST-LOGGER-ERROR", \mgr.startH1Candidate(), "https://127.0.0.1:1");
+        mgr.setLogger();
+        assertTrue(mgr.conns[0].isClosed());
+
+        # the HTTP/3 candidate cannot be started
+        foreach hash<auto> i in ({
+            "sync": \mgr.request(),
+            "async": \mgr.submitRequestAsync(),
+        }.pairIterator()) {
+            mgr.conns = ();
+            mgr.setLogger(getThrowingLogger("H3 creation for"));
+            assertThrows("TEST-LOGGER-ERROR", i.value, ("https://127.0.0.1:1", "GET", "/"));
+            mgr.setLogger();
+            assertEq("h3", mgr.conns[0].getProtocol(), i.key);
+            assertTrue(mgr.conns[0].isClosed(), i.key);
+        }
+    }
+
+    #! Answers the first request of a connection, which stays open
+    private static keepAlive(Socket s, int number) {
+        s.readHTTPHeader(30s);
+        s.send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n");
+    }
+
+    #! Lets the manager open a connection to each server
+    private openTwo(TestManager mgr, RawServer server1, RawServer server2) {
+        foreach RawServer server in (server1, server2) {
+            assertEq(200, mgr.request(sprintf("http://127.0.0.1:%d", server.port), "GET", "/").status_code);
+        }
+        assertEq(2, mgr.conns.size());
+        assertEq(2, mgr.getPoolSize());
+    }
+
+    #! A proxy that asks for another login
+    proxyTest() {
+        RawServer proxy(sub (Socket s, int number) {
+            s.readHTTPHeader(30s);
+            s.send("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Digest realm=\"test\", "
+                "nonce=\"abc\", qop=\"auth\", algorithm=SHA-256\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            s.close();
+        });
+        on_exit proxy.close();
+        TestManager mgr = getManager({
+            "protocol": "h1",
+            "proxy_url": sprintf("http://user:invented@127.0.0.1:%d", proxy.port),
+        });
+        on_exit mgr.closeAll();
+        mgr.setLogger(getThrowingLogger("answering the authentication challenge"));
+        assertThrows("TEST-LOGGER-ERROR", \mgr.request(), ("https://example.invalid", "GET", "/"));
+        mgr.setLogger();
+        assertEq(1, mgr.evictions);
+    }
+
+    #! Starts an HTTP/3 listener and returns its URL
+    private static string startHttp3(HttpServer server, TestHandler handler) {
+        server.setDefaultHandler("test", handler);
+        server.waitForAsyncIo();
+        return sprintf("https://127.0.0.1:%d", server.addQuicListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port);
+    }
+
+    #! Returns a logger that throws at the messages that match the pattern
+    private static Logger getThrowingLogger(string pattern) {
+        Logger rv("throwing", LoggerLevel::getLevelAll());
+        rv.addAppender(new ThrowingAppender(pattern));
+        return rv;
+    }
+
+    #! Returns a connection manager that sends a request again once; the timeouts are long enough for a slow host
+    private static TestManager getManager(hash<auto> opts) {
+        return new TestManager(cast<hash<HttpClientConnectionManagerOptions>>({
+            "connect_timeout": 30s,
+            "request_timeout": 60s,
+            "max_request_retries": 1,
+        } + opts));
+    }
+}

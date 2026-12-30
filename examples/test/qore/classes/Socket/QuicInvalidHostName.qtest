@@ -126,6 +126,9 @@ class QuicInvalidHostNameTest inherits QUnit::Test {
             # OpenSSL 4 refuses the name as the expected host (the certificate is refused by the reject callback); an
             # earlier OpenSSL takes it, and the certificate does not match it
             assertRegex("OpenSSL cannot use the host name|hostname mismatch", ex.desc);
+            # X509_V_ERR_APPLICATION_VERIFICATION or X509_V_ERR_HOSTNAME_MISMATCH (qore#10219)
+            assertEq(ex.desc =~ /hostname mismatch/ ? 62 : 50, ex.arg.ssl_verify_error, ex.desc);
+            assertEq(0, ex.arg.ssl_verify_depth, ex.desc);
         }
     }
 

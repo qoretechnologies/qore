@@ -277,9 +277,9 @@ class DateTextSentTest inherits QUnit::Test {
         }
     }
 
-    #! The values that an alternative for an object converts are not sent, so dates are checked there as dates
-    /** This is a limit: a date value is refused by the alternative if the "enum" has the same date without quotes,
-        which is a date value in YAML; "const" accepts it
+    #! The values that an alternative for an object converts are sent, so a date is compared there as the text that is
+    #! sent
+    /** The dates in the schema have no quotes, so they are date values in YAML
     */
     private objectAlternativeTest() {
         foreach string keyword in ("oneOf", "anyOf") {
@@ -287,8 +287,9 @@ class DateTextSentTest inherits QUnit::Test {
                 object schema = loadYaml("OpenApi3", sprintf("{%s: [{type: object, required: [d], properties: "
                     "{d: {type: string, format: date, %s}}}, {type: integer}]}", keyword, rule));
                 string label = keyword + ", " + rule;
-                assertEq(rule =~ /enum/ ? "SCHEMA-VALIDATION-ERROR" : "accepted",
-                    check(schema, True, {"d": 2026-01-02Z}), label);
+                auto value = {"d": 2026-01-02Z};
+                schema.check(True, True, "/", "POST", "value", \value);
+                assertEq({"d": "2026-01-02"}, value, label);
                 assertEq("SCHEMA-VALIDATION-ERROR", check(schema, True, {"d": 2026-01-03Z}), label);
             }
             # the property beside the alternatives is converted

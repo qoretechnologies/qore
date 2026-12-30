@@ -2196,12 +2196,12 @@
           "message": "開始日期"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Follow trackings updated after this date",
-          "message": "追蹤在此日期之後更新的貨件"
+          "source": "Follow trackings updated at or after this date",
+          "message": "追蹤在此日期或之後更新的貨件"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Follow trackings that were updated after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
-          "message": "追蹤在此日期/時間之後更新的貨件。貨件首次找到的狀態僅會記錄,之後的每次變更都會回報。若未提供,則從現在開始。"
+          "source": "Follow trackings that were updated at or after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
+          "message": "追蹤在此日期/時間或之後更新的貨件。貨件首次找到的狀態僅會記錄,之後的每次變更都會回報。若未提供,則從現在開始。"
         }
       }
     }

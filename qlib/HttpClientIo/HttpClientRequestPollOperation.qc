@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file HttpClientRequestPollOperation.qc a non-blocking HTTP request that follows redirects
 
-/** HttpClientRequestPollOperation.qc Copyright 2026 Qore Technologies, s.r.o.
+/* HttpClientRequestPollOperation.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

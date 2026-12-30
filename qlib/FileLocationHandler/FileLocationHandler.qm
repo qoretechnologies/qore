@@ -38,7 +38,7 @@
 %requires FtpClientIo >= 1.2
 
 module FileLocationHandler {
-    version = "3.25";
+    version = "3.26";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -724,6 +724,17 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_26 FileLocationHandler v3.26
+    - a handler bound to an @ref Qore::HTTPClient "HTTPClient" (see
+      @ref FileLocationHandler::FileLocationHandler::getHttpHandlerForClient() "getHttpHandlerForClient()") passes
+      client TLS credentials supplied as @ref Qore::SSLCertificate "SSLCertificate" and
+      @ref Qore::SSLPrivateKey "SSLPrivateKey" objects directly to the connection manager for their configured origins
+      without exporting key material; redirects to origins other than the client's configured origins are refused with
+      \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR, as with @ref Qore::HTTPClient "HTTPClient" itself
+      (<a href="https://github.com/qoretechnologies/qore/issues/10361">issue 10361</a>)
+    - the input streams of HTTP and REST locations cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
 
     @section filelocationhandler_v3_25 FileLocationHandler v3.25
     - the input streams and stream readers of \c rest:// and \c rests:// locations, and of locations of REST

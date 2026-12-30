@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore OpenSearchScrollRecordIterator class definition
 
-/** OpenSearchScrollRecordIterator.qc Copyright 2026 Qore Technologies, s.r.o.
+/* OpenSearchScrollRecordIterator.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -63,11 +63,23 @@ public class OpenSearchScrollRecordIterator inherits DataProvider::AbstractDataP
         #! Whether we have exhausted all results
         bool exhausted = False;
 
-        #! Batch size for scroll requests
-        int batch_size;
+        #! Exact snapshot size, when supplied, and the number of hits received
+        *int total;
+        int minimum;
+        int received;
+        # Only the preceding page is needed to detect a stalled scroll.
+        hash<string, bool> previous_hits = {};
 
         #! Query match options
         const list<string> MatchOptions = ("operator",);
+    }
+
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
     }
 
     #! Creates the scroll iterator
@@ -84,16 +96,30 @@ public class OpenSearchScrollRecordIterator inherits DataProvider::AbstractDataP
             hash<string, DataProvider::AbstractDataField> record_type, *hash<auto> where_cond,
             *hash<auto> search_options, string scroll_timeout = "1m", int batch_size = 1000)
             : AbstractDataProviderRecordIterator(search_options.requires_result ?? True,
-                search_options.max_records ?? -1) {
+                search_options.max_records ?? -1, search_options.limit) {
+        holder_id = get_object_unique_hash(self);
         self.rest = rest;
         self.name = name;
         self.index = index;
         self.record_type = record_type;
         self.scroll_timeout = scroll_timeout;
-        self.batch_size = batch_size;
+        if (exists search_options.limit && !search_options.limit) {
+            exhausted = True;
+            return;
+        }
+        if (exists search_options.limit && search_options.limit < 0) {
+            throw "SEARCH-OPTION-ERROR", "the search limit must be nonnegative";
+        }
+        if (batch_size <= 0) {
+            throw "SEARCH-OPTION-ERROR", "the scroll batch size must be positive";
+        }
+        if (search_options.limit && search_options.limit < batch_size) {
+            batch_size = search_options.limit;
+        }
 
         # Make initial scroll request
-        string uri = sprintf("%s/_search?scroll=%s&size=%d", OpenSearchIndexTableDataProvider::getIndexPath(name),
+        string uri = sprintf("%s/_search?scroll=%s&size=%d&track_total_hits=true",
+            OpenSearchIndexTableDataProvider::getIndexPath(name),
             encode_url(scroll_timeout, True), batch_size);
 
         if (search_options) {
@@ -105,9 +131,9 @@ public class OpenSearchScrollRecordIterator inherits DataProvider::AbstractDataP
         *hash<auto> query_body = makeQuery(where_cond, search_options);
         try {
             hash<auto> response = rest.restPost(uri, query_body).body;
-            scroll_id = response._scroll_id;
-            processHits(response.hits.hits);
+            processPage(response);
         } catch (hash<ExceptionInfo> ex) {
+            clearScroll();
             # Ensure that any error response body is included in the exception; RestClientIo
             # throws REST-RESPONSE-ERROR with a RestResponseInfo hashdecl in ex.arg
             # hash<auto!>: the literal is narrowed to the query's type; adding the response code would throw
@@ -123,8 +149,20 @@ public class OpenSearchScrollRecordIterator inherits DataProvider::AbstractDataP
         }
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the scroll context on the server with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     #! Destructor - cleans up the scroll context
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         clearScroll();
     }
 
@@ -195,6 +233,10 @@ public class OpenSearchScrollRecordIterator inherits DataProvider::AbstractDataP
     /** @return @ref True if there is a row to retrieve, @ref False if not (no more rows to be retrieved)
     */
     private bool nextImpl() {
+        if (getLimit() && getRecordCount() >= getLimit()) {
+            batch_index = current_batch.size();
+            return False;
+        }
         ++batch_index;
 
         # Check if we need to fetch the next batch
@@ -203,7 +245,7 @@ public class OpenSearchScrollRecordIterator inherits DataProvider::AbstractDataP
                 return False;
             }
             fetchNextBatch();
-            if (exhausted || current_batch.empty()) {
+            if (current_batch.empty()) {
                 return False;
             }
             batch_index = 0;
@@ -225,16 +267,7 @@ public class OpenSearchScrollRecordIterator inherits DataProvider::AbstractDataP
                 "scroll_id": scroll_id,
             }).body;
 
-            # Update scroll_id (it may change between requests)
-            scroll_id = response._scroll_id;
-
-            processHits(response.hits.hits);
-
-            if (current_batch.empty()) {
-                # No more results
-                exhausted = True;
-                clearScroll();
-            }
+            processPage(response);
         } catch (hash<ExceptionInfo> ex) {
             exhausted = True;
             clearScroll();
@@ -248,13 +281,68 @@ public class OpenSearchScrollRecordIterator inherits DataProvider::AbstractDataP
         }
     }
 
-    #! Processes the hits from a scroll response
-    private processHits(*list<hash<auto>> hits) {
-        if (!hits) {
-            current_batch = ();
-            return;
+    #! The last record remains readable until the caller advances again
+    private lastRecordImpl() {
+        exhausted = True;
+        clearScroll();
+    }
+
+    private processPage(hash<auto> response) {
+        # Keep the previous ID for cleanup if the server omits the continuation.
+        bool continuation = response._scroll_id.typeCode() == NT_STRING && response._scroll_id.val();
+        if (continuation) {
+            scroll_id = response._scroll_id;
+        }
+        if (response.timed_out || response.terminated_early || response._shards.failed
+                || response.hits.hits.typeCode() != NT_LIST) {
+            throw "SEARCH-ERROR", "incomplete scroll response";
+        }
+        auto hit_count = response.hits.total;
+        if (hit_count.typeCode() == NT_HASH) {
+            if (hit_count.value.typeCode() != NT_INT || (hit_count.relation != "eq" && hit_count.relation != "gte")) {
+                throw "SEARCH-ERROR", "invalid scroll result count";
+            }
+            if (hit_count.relation == "gte") {
+                if (hit_count.value > minimum) {
+                    minimum = hit_count.value;
+                }
+            } else {
+                hit_count = hit_count.value;
+            }
+        } else if (exists hit_count && hit_count.typeCode() != NT_INT) {
+            throw "SEARCH-ERROR", "invalid scroll result count";
+        }
+        if (hit_count.typeCode() == NT_INT) {
+            if (exists total && total != hit_count) {
+                throw "SEARCH-ERROR", "the scroll result count changed";
+            }
+            total = hit_count;
+        }
+        list<hash<auto>> hits = response.hits.hits;
+        hash<string, bool> ids = {};
+        foreach hash<auto> hit in (hits) {
+            if (hit._id.typeCode() != NT_STRING) {
+                throw "SEARCH-ERROR", "missing hit ID in scroll response";
+            }
+            # The length prefix separates the index and ID even when either contains a colon.
+            string idx = hit._index ?? name;
+            ids{sprintf("%d:%s%s", idx.size(), idx, hit._id)} = True;
+        }
+        if (ids && ids == previous_hits) {
+            throw "SEARCH-ERROR", "repeated scroll page";
+        }
+        previous_hits = ids;
+        received += hits.size();
+        if ((!hits && received < minimum)
+                || (exists total && (received > total || total < minimum || (!hits && received < total)))) {
+            throw "SEARCH-ERROR", "inconsistent scroll result count";
         }
         current_batch = map $1{"_id", "_score"} + $1._source, hits;
+        if (!hits || (exists total && received == total) || (getLimit() && received >= getLimit())) {
+            lastRecordImpl();
+        } else if (!continuation) {
+            throw "SEARCH-ERROR", "missing scroll ID for the next page";
+        }
     }
 }
 }

@@ -1,0 +1,332 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+%modern
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires DataProvider
+%requires HttpClientStreamingIo
+%requires HttpServer
+%requires RestClientIo
+%requires GoogleRestClient
+%requires GoogleCloudStorageRestClient
+%requires GoogleDocumentAiRestClient
+%requires PdfCoRestClient
+%requires OneDriveRestClient
+%requires ConvertApiRestClient
+%requires StripeRestClient
+%exec-class AppWriteRedirectTest
+
+class RedirectOrigin inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        int status;
+        string target;
+        string query = "";
+        Queue seen();
+    }
+
+    hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        seen.push((hdr.method, hdr.path));
+        if (hdr.path == "typed") {
+            return makeResponse(400, "{\"err\":\"EXAMPLE-ERROR\",\"desc\":\"application message\"}",
+                {"Content-Type": "application/json"});
+        }
+        if (hdr.path == "landing") {
+            return makeResponse(200, "{}", {"Content-Type": "application/json"});
+        }
+        if (hdr.path == "drive" || hdr.path == "storage") {
+            return makeResponse(308, "", {"Range": "bytes=0-2"});
+        }
+        return makeResponse(status, "", {"Location": target + "/landing" + query,
+            "X-Private-Reply": "hidden-response-value"});
+    }
+}
+
+class RedirectObserver inherits DataProvider::Observer {
+    public {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events.push({"id": event_id, "data": data_});
+    }
+}
+
+class AppWriteRedirectTest inherits QUnit::Test {
+    private {
+        HttpServer::HttpServer origin;
+        HttpServer::HttpServer other;
+        RedirectOrigin source();
+        RedirectOrigin target();
+        string url;
+        string alternate;
+        const Codes = (301, 302, 303, 307, 308);
+    }
+
+    constructor() : Test("AppWriteRedirect", "1.0", \ARGV) {
+        addTestCase("write redirects stay at the first response", \writes());
+        addTestCase("typed errors on reads and ordinary clients", \typedErrors());
+        addTestCase("Google upload response envelope", \uploads());
+        addTestCase("reads on the same client still follow redirects", \reads());
+        addTestCase("ordinary POST redirect behavior is unchanged", \ordinary());
+        addTestCase("signed write", \signedWrite());
+        addTestCase("SSE reader write", \readerWrite());
+        addTestCase("SSE observable write", \observableWrite());
+        addTestCase("redirect exception hides Location query", \privateLocation());
+        addTestCase("explicit redirect passthrough", \passthrough());
+        set_return_value(main());
+    }
+
+    setUp() {
+        source = new RedirectOrigin();
+        target = new RedirectOrigin();
+        origin = new HttpServer::HttpServer();
+        other = new HttpServer::HttpServer();
+        origin.setDefaultHandler("source", source);
+        other.setDefaultHandler("target", target);
+        url = listen(origin);
+        alternate = listen(other);
+    }
+
+    private string listen(HttpServer::HttpServer server) {
+        return "http://127.0.0.1:" + server.addListener(<HttpServer::HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0}).port;
+    }
+
+    tearDown() {
+        delete origin;
+        delete other;
+    }
+
+    private typedErrors() {
+        hash<auto> opts = {"url": url, "timeout": 30000, "data": "json"};
+        RestClientIo::RestClientIo ordinary(opts);
+        GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo app(opts);
+        assertThrows("EXAMPLE-ERROR", sub () { ordinary.restPost("typed", {}); });
+        assertThrows("EXAMPLE-ERROR", sub () { app.restGet("typed"); });
+        assertThrows("REST-REMOTE-ERROR", "HTTP 400", sub () { app.restPost("typed", {}); });
+        assertEq(3, source.seen.size());
+    }
+
+    private writes() {
+        # The first request also compiles the loopback handler under JIT on loaded test hosts.
+        hash<auto> opts = {"url": url, "timeout": 30000};
+        hash<auto> oauth = opts + {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"};
+        checkWrites(new GoogleRestClient::GoogleRestClientIo(oauth));
+        checkWrites(new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo(opts));
+        checkWrites(new PdfCoRestClient::PdfCoRestClientIo(opts + {"apikey": "dummy"}));
+        # Document AI validates its service host. Exercise the redirect decision without connecting to it.
+        GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo doc({
+            "url": "https://us-documentai.googleapis.com",
+        });
+        foreach int status in (Codes) {
+            assertThrows("REST-RESPONSE-ERROR", "may have acted", sub () {
+                doc.allowAsyncRedirect("POST", {"status_code": status}, False);
+            });
+        }
+        checkWrites(new OneDriveRestClient::OneDriveRestClientIo(oauth), "v1.0/");
+        checkWrites(new ConvertApiRestClient::ConvertApiRestClientIo(opts + {"apikey": "dummy"}));
+        checkWrites(new StripeRestClient::StripeRestClientIo(opts + {"api_key": "dummy"}));
+        checkWrites(new GoogleRestClient::GoogleRestClientIo(oauth + {"error_passthru": True}));
+    }
+
+    private checkWrites(RestClientIo::RestClientIo client, string prefix = "") {
+        foreach string dest in (url, alternate) {
+            source.target = dest;
+            foreach int code in (Codes) {
+                source.status = code;
+                foreach string method in ("POST", "PUT", "PATCH", "DELETE") {
+                    *hash<ExceptionInfo> caught;
+                    try {
+                        client.restDoRequestWithOptions(method, "change", {"name": "sample"}, NOTHING,
+                            {"redirect_passthru": False});
+                    } catch (hash<ExceptionInfo> ex) {
+                        caught = ex;
+                    }
+                    assertEq("REST-RESPONSE-ERROR", caught.err, sprintf("%s %d", method, code));
+                    assertEq(code, caught.arg.status_code);
+                    assertRegex("may have acted", caught.desc);
+                    assertEq((method, prefix + "change"), source.seen.get(3s));
+                    assertEq(0, source.seen.size());
+                    assertEq(0, target.seen.size());
+                }
+            }
+        }
+        # A timed request is submitted asynchronously and has a separate redirect follower.
+        source.status = 302;
+        assertThrows("REST-RESPONSE-ERROR", "302", sub () {
+            client.restDoRequestWithTimeout("POST", "change", {"name": "sample"}, NOTHING, 30000);
+        });
+        assertEq(("POST", prefix + "change"), source.seen.get(3s));
+        assertEq(0, source.seen.size());
+        assertEq(0, target.seen.size());
+        # The request option must not stick to the shared client.
+        assertEq(200, client.restGet("read").status_code);
+        assertEq(("GET", prefix + "read"), source.seen.get(3s));
+        assertEq(("GET", "landing"), target.seen.get(3s));
+    }
+
+    private uploads() {
+        StripeRestClient::StripeRestClientIo client({"url": url, "api_key": "dummy", "timeout": 30000});
+        foreach string service in ("drive", "storage") {
+            *hash<ExceptionInfo> caught;
+            try {
+                client.restDoRawRequestWithOptions("PUT", service, binary("abc"),
+                    {"Content-Range": "bytes 0-2/6", "Content-Type": "application/octet-stream"},
+                    {"redirect_passthru": True});
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertEq("REST-RESPONSE-ERROR", caught.err, service);
+            assertEq(308, caught.arg.status_code);
+            assertEq("bytes=0-2", caught.arg.headers.range, sprintf("%y", caught.arg));
+            assertFalse(exists caught.arg.headers.location);
+            assertEq(("PUT", service), source.seen.get(3s));
+            assertEq(0, source.seen.size());
+            assertEq(0, target.seen.size());
+        }
+    }
+
+    private StripeRestClient::StripeRestClientIo writeClient() {
+        source.target = alternate;
+        source.status = 307;
+        return new StripeRestClient::StripeRestClientIo({"url": url, "api_key": "dummy", "timeout": 30000});
+    }
+
+    private checkStopped(hash<auto> ex) {
+        assertEq("REST-RESPONSE-ERROR", ex.err);
+        assertEq(307, ex.arg.status_code);
+        assertRegex("may have acted", ex.desc);
+        assertEq(("POST", "change"), source.seen.get(3s));
+        assertEq(0, source.seen.size());
+        assertEq(0, target.seen.size());
+    }
+
+    static auto runPoller(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(30s);
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (op.goalReached()) {
+                break;
+            }
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete", op.getGoal());
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+        return op.getOutput();
+    }
+
+    private privateLocation() {
+        StripeRestClient::StripeRestClientIo client = writeClient();
+        client.addSensitiveHeaders("X-Private-Reply");
+        source.query = "?signature=hidden-query-value";
+        foreach string mode in (("blocking", "timed", "poll", "stream")) {
+            try {
+                switch (mode) {
+                    case "blocking": client.restPost("change", {}); break;
+                    case "timed": client.restDoRequestWithTimeout("POST", "change", {}, NOTHING, 30000); break;
+                    case "stream":
+                        client.restDoRawRequestInputStream("POST", "change", binary("abc"), NOTHING, NOTHING);
+                        break;
+                    case "poll": runPoller(client.startPollRequest("POST", "change", {})); break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                checkStopped(ex);
+                assertEq({"status_code": 307}, ex.arg);
+                assertFalse(sprintf("%y", ex) =~ /hidden-query-value|hidden-response-value/, mode);
+                continue;
+            }
+            fail("expected redirect error for " + mode);
+        }
+    }
+
+    private passthrough() {
+        source.target = alternate;
+        source.status = 307;
+        hash<auto> opts = {"url": url, "api_key": "dummy", "timeout": 30000, "error_passthru": True};
+        StripeRestClient::StripeRestClientIo client(opts);
+        StripeRestClient::StripeRestClientIo explicit_client(opts + {"redirect_passthru": True});
+        assertEq(307, client.restDoRequestWithOptions("POST", "change", {}, NOTHING,
+            {"redirect_passthru": True}).status_code);
+        assertEq(307, explicit_client.restPost("change", {}).status_code);
+        assertThrows("REST-RESPONSE-ERROR", "307", sub () { client.restPost("change", {}); });
+        assertThrows("REST-RESPONSE-ERROR", "307", sub () {
+            explicit_client.restDoRequestWithOptions("POST", "change", {}, NOTHING, {"redirect_passthru": False});
+        });
+        StripeRestClient::StripeRestClientIo normal(opts - "error_passthru");
+        assertThrows("REST-RESPONSE-ERROR", "HTTP 307 response received", sub () {
+            normal.restDoRequestWithOptions("POST", "change", {}, NOTHING, {"redirect_passthru": True});
+        });
+        assertEq(307, client.restDoRawRequestInputStream("POST", "change", binary("abc"), NOTHING,
+            {"redirect_passthru": True}).info.status_code);
+        assertThrows("REST-RESPONSE-ERROR", "307", sub () {
+            explicit_client.restDoRawRequestInputStream("POST", "change", binary("abc"), NOTHING,
+                {"redirect_passthru": False});
+        });
+        assertEq(7, source.seen.size());
+        assertEq(0, target.seen.size());
+    }
+
+    private signedWrite() {
+        StripeRestClient::StripeRestClientIo client = writeClient();
+        try {
+            client.doSignedRequest("X-Signature", string sub (hash<auto> req) { return "dummy"; },
+                "POST", "change", {"name": "sample"});
+        } catch (hash<ExceptionInfo> ex) {
+            checkStopped(ex);
+            return;
+        }
+        fail("signed write followed a redirect");
+    }
+
+    private readerWrite() {
+        StripeRestClient::StripeRestClientIo client = writeClient();
+        try {
+            client.restSseReader("POST", "change", NOTHING, "sample");
+        } catch (hash<ExceptionInfo> ex) {
+            checkStopped(ex);
+            return;
+        }
+        fail("event stream followed a redirect");
+    }
+
+    private observableWrite() {
+        StripeRestClient::StripeRestClientIo client = writeClient();
+        HttpClientStreamingIo::SseObservable obs = client.restObserveSse("POST", "change", {"name": "sample"});
+        RedirectObserver observer();
+        obs.registerObserver(observer);
+        obs.observersReady();
+        on_exit obs.stopEvents();
+        hash<auto> event = observer.events.get(30s);
+        assertEq(HttpClientStreamingIo::EVENT_SSE_CLOSED, event.id);
+        checkStopped(event.data.error);
+    }
+
+    private reads() {
+        StripeRestClient::StripeRestClientIo client({"url": url, "api_key": "dummy", "timeout": 30000});
+        source.target = alternate;
+        foreach int code in (Codes) {
+            source.status = code;
+            foreach string method in ("GET", "HEAD") {
+                assertEq(200, client.restDoRequest(method, "read", NOTHING).status_code);
+                assertEq((method, "read"), source.seen.get(3s));
+                assertEq((method, "landing"), target.seen.get(3s));
+            }
+        }
+    }
+
+    private ordinary() {
+        RestClientIo::RestClientIo client({"url": url, "timeout": 30000});
+        source.target = alternate;
+        source.status = 302;
+        assertEq(200, client.restPost("change", {}).status_code);
+        assertEq(("POST", "change"), source.seen.get(3s));
+        assertEq(("GET", "landing"), target.seen.get(3s));
+    }
+}

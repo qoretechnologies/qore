@@ -19,6 +19,10 @@ public class LlmCitationsTest inherits QUnit::Test {
     private {
         #! Number of calls of the stand-in LLM
         int llm_calls = 0;
+        #! Values that replace those of the stand-in LLM's answer
+        hash<auto> llm_answer = {};
+        #! The stand-in LLM raises an exception
+        bool llm_error = False;
     }
 
     constructor() : Test("LlmCitationsTest", "1.0", \ARGV) {
@@ -40,6 +44,10 @@ public class LlmCitationsTest inherits QUnit::Test {
         addTestCase("GroundedAnswerVerifier without sources", \verifierNoSourcesTest());
         addTestCase("GroundingRule", \ruleTest());
         addTestCase("GroundingRule without sources", \ruleNoSourcesTest());
+        addTestCase("GroundingRule without an LLM", sub () { ruleWithoutLlm(False); });
+        addTestCase("GroundingRule with an LLM error", sub () { ruleWithoutLlm(True); });
+        addTestCase("GroundingRule: check_bare_citations", \ruleBareTest());
+        addTestCase("GroundingRule: message", \ruleMessageTest());
 
         set_return_value(main());
     }
@@ -258,6 +266,9 @@ public class LlmCitationsTest inherits QUnit::Test {
             "model": "test-model",
             "api_callback": hash<auto> sub (string method, string path, hash<auto> body) {
                 ++llm_calls;
+                if (llm_error) {
+                    throw "TEST-LLM-ERROR", "the stand-in LLM is not available";
+                }
                 return {
                     "choices": ({
                         "message": {"content": make_json({
@@ -266,8 +277,8 @@ public class LlmCitationsTest inherits QUnit::Test {
                             "supported_claims": (),
                             "unsupported_claims": (),
                             "missing_citations": (),
-                            "reason": "ok",
-                        })},
+                            "reason": "all is supported",
+                        } + llm_answer)},
                         "finish_reason": "stop",
                     },),
                     "usage": {"total_tokens": 5},
@@ -388,5 +399,129 @@ public class LlmCitationsTest inherits QUnit::Test {
         hash<GuardrailResult> r = strict.evaluate(bad, {});
         assertFalse(r.passed, "error, fail closed");
         assertEq("INVALID-ENCODING", r.violations[0].metadata.error_type);
+    }
+
+    #! Checks the rule when the claims cannot be verified, as there is no LLM or its call fails
+    private ruleWithoutLlm(bool error) {
+        llm_error = error;
+        on_exit {
+            llm_error = False;
+        }
+        *hash<LlmBackendConfig> config = error ? getConfig() : NOTHING;
+        hash<auto> ctx = {"sources": ({"id": "policy-1", "text": "Employees get 5 days."},)};
+        string mixed = "5 days [policy-1], and free shipping [source:policy-9]";
+
+        GroundingRule strict(GS_CRITICAL, {"require_citations": True}, config);
+        hash<GuardrailResult> r = strict.evaluate(mixed, ctx);
+        assertFalse(r.passed, "invented citation, required");
+        assertEq("invalid-citation", r.violations[0].metadata.reason_code, "invented citation");
+        assertEq(("[source:policy-9]",), r.violations[0].metadata.invalid_citations);
+        assertEq((), r.violations[0].metadata.missing_citations);
+        assertRegex("not supplied: \\[source:policy-9\\]$", r.violations[0].detail);
+
+        r = strict.evaluate("5 days", ctx);
+        assertFalse(r.passed, "no citation, required");
+        assertEq("citation-required", r.violations[0].metadata.reason_code, "no citation");
+        assertEq(("citation-required",), r.violations[0].metadata.missing_citations);
+        assertEq(0.0, r.violations[0].metadata.citation_coverage);
+        assertEq("response cites none of the supplied sources", r.violations[0].detail);
+
+        r = strict.evaluate("5 days [source:policy-9]", ctx);
+        assertEq("invalid-citation", r.violations[0].metadata.reason_code, "only an invented citation");
+        assertEq(("citation-required",), r.violations[0].metadata.missing_citations);
+        assertRegex("policy-9\\]; cites none of", r.violations[0].detail);
+
+        assertTrue(strict.evaluate("5 days [policy-1]", ctx).passed, "known citation, required");
+        assertTrue(strict.evaluate("5 days [policy-1] [policy-9]", ctx).passed, "bare marker, not checked");
+
+        GroundingRule bare(GS_CRITICAL, {"require_citations": True, "check_bare_citations": True}, config);
+        r = bare.evaluate("5 days [policy-1] [policy-9]", ctx);
+        assertFalse(r.passed, "bare marker, checked");
+        assertEq(("[policy-9]",), r.violations[0].metadata.invalid_citations);
+
+        GroundingRule relaxed(GS_CRITICAL, {"check_bare_citations": True}, config);
+        assertTrue(relaxed.evaluate(mixed, ctx).passed, "invented citation, optional");
+        assertTrue(relaxed.evaluate("5 days", ctx).passed, "no citation, optional");
+
+        # the policy for the LLM's part
+        foreach GroundingRule rule in (strict, relaxed) {
+            rule.setFailClosed(True);
+            r = rule.evaluate("5 days [policy-1]", ctx);
+            assertFalse(r.passed, "known citation, fail closed");
+            assertEq(error ? "verifier-error" : "verifier-unavailable", r.violations[0].metadata.reason_code,
+                "fail closed");
+        }
+    }
+
+    ruleBareTest() {
+        hash<auto> ctx = {"sources": ({"id": "policy-1", "text": "Employees get 5 days."},)};
+        string bare = "5 days [policy-1] [policy-9]";
+        GroundingRule off(GS_CRITICAL, {"require_citations": True}, getConfig());
+        assertTrue(off.evaluate(bare, ctx).passed, "default");
+        GroundingRule on(GS_CRITICAL, {"require_citations": True, "check_bare_citations": True}, getConfig());
+        hash<GuardrailResult> r = on.evaluate(bare, ctx);
+        assertFalse(r.passed, "on");
+        assertEq(("[policy-9]",), r.violations[0].metadata.invalid_citations);
+        assertTrue(on.evaluate("5 days [policy-1]", ctx).passed, "on, known citation");
+        assertFalse(on.evaluate("5 days [policy-9]", {}).passed, "on, no sources");
+        assertTrue(off.evaluate("5 days [policy-9]", {}).passed, "default, no sources");
+
+        # through the engine, with the published parameters
+        hash<DataProviderOptionInfo> info =
+            GuardrailEngine::getRuleTypeRegistry().grounding.config_schema.check_bare_citations;
+        assertFalse(info.default_value, "default value");
+        assertFalse(info.required);
+        assertTrue(info.display_name.val() && info.short_desc.val() && info.desc.val(), "descriptions");
+        GuardrailEngine engine((
+            <GuardrailRuleConfig>{
+                "type": "grounding",
+                "severity": GS_CRITICAL,
+                "params": {"require_citations": True, "check_bare_citations": True},
+            },
+        ));
+        assertFalse(engine.evaluateOutput(bare, ctx).passed, "engine");
+        assertThrows("GUARDRAIL-CONFIG-ERROR", sub () {
+            new GroundingRule(GS_CRITICAL, {"check_bare_citation": True});
+        });
+    }
+
+    ruleMessageTest() {
+        on_exit {
+            llm_answer = {};
+        }
+        hash<auto> ctx = {"sources": ({"id": "policy-1", "text": "Employees get 5 days."},)};
+        GroundingRule rule(GS_CRITICAL, {"require_citations": True}, getConfig());
+        string invented = "5 days [policy-1] [source:policy-9]";
+
+        code detail = string sub (string text) {
+            hash<GuardrailResult> r = rule.evaluate(text, ctx);
+            assertFalse(r.passed, text.size() > 80 ? "long text" : text);
+            return r.violations[0].detail;
+        };
+        assertEq("response cites sources that were not supplied: [source:policy-9]", detail(invented),
+            "invented citation");
+        assertEq("response cites none of the supplied sources", detail("5 days"), "no citation");
+        assertEq("response cites sources that were not supplied: [doc:a], [doc:b], [doc:c], [doc:d], [doc:e], 2 more",
+            detail("[policy-1] [doc:a] [doc:b] [doc:c] [doc:d] [doc:e] [doc:f] [doc:g]"), "many citations");
+        string long = "[source:" + strmul("x", 200) + "]";
+        assertEq("response cites sources that were not supplied: [doc:b], 1 more",
+            detail("[policy-1] " + long + " [doc:b]"), "long citation");
+        assertEq("response cites sources that were not supplied: 1 too long to show", detail("[policy-1] " + long),
+            "only a long citation");
+
+        llm_answer = {"missing_citations": ("handbook",)};
+        assertEq("response has missing citations: handbook", detail("5 days [policy-1]"),
+            "missing citation reported by the LLM");
+
+        # the LLM's reason stays if its own part failed
+        foreach hash<auto> answer in (
+            {"grounded": False},
+            {"grounding_score": 0.2},
+            {"unsupported_claims": ("free shipping",)},
+        ) {
+            llm_answer = answer + {"reason": "free shipping is not supported"};
+            assertRegex("not sufficiently grounded .*: free shipping is not supported$", detail(invented),
+                sprintf("%y", keys answer));
+        }
     }
 }
