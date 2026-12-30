@@ -148,6 +148,10 @@ public class ResilientKeyProvider inherits AbstractKeyProvider {
         Mutex lck();
         #! circuit breaker state by key generation
         hash<string, hash<KeyProviderCircuitState>> circuits;
+        #! the ID of the trial call in flight by key generation
+        hash<string, int> trials = {};
+        #! the ID of the last trial call
+        int last_trial = 0;
     }
 
     #! Creates the decorator
@@ -251,11 +255,14 @@ public class ResilientKeyProvider inherits AbstractKeyProvider {
 
     #! Runs an operation with bounded retry under a circuit breaker
     private auto callWithResilience(string circuit_key, code<auto()> operation) {
-        checkCircuit(circuit_key);
-        # release the half-open trial slot on every exception path, including one
-        # raised by an injected delay handler; recordSuccess() and recordFailure()
-        # release it on the paths they own, and clearTrial() is then a no-op
-        on_error clearTrial(circuit_key);
+        *int trial = checkCircuit(circuit_key);
+        # release the half-open trial slot of this call on every exception path,
+        # including one raised by an injected delay handler; recordSuccess() and
+        # recordFailure() release it on the paths they own, and clearTrial() is then
+        # a no-op, also if another call holds the slot by then
+        on_error if (exists trial) {
+            clearTrial(circuit_key, trial);
+        }
 
         int attempt = 0;
         int delay_ms = opts.initial_delay_ms;
@@ -297,8 +304,10 @@ public class ResilientKeyProvider inherits AbstractKeyProvider {
         every thread blocked on a failing provider would be released at the same
         moment the cooldown elapsed, which is the load the circuit breaker exists
         to prevent.
+
+        @return the ID of the trial call if the call is admitted as one
     */
-    private checkCircuit(string circuit_key) {
+    private *int checkCircuit(string circuit_key) {
         AutoLock al(lck);
         hash<KeyProviderCircuitState> circuit = getCircuitLocked(circuit_key);
 
@@ -321,17 +330,24 @@ public class ResilientKeyProvider inherits AbstractKeyProvider {
             }
             circuit.trial_in_flight = True;
             circuits{circuit_key} = circuit;
+            trials{circuit_key} = ++last_trial;
+            return last_trial;
         }
+        return NOTHING;
     }
 
-    #! Releases a half-open trial slot without recording a health verdict
-    private clearTrial(string circuit_key) {
+    #! Releases the half-open trial slot of a call without recording a health verdict
+    /** @param circuit_key the key generation
+        @param trial the ID of the trial call; the slot of another call is kept
+    */
+    private clearTrial(string circuit_key, int trial) {
         defer_thread_cancel(sub () {
             AutoLock al(lck);
-            *hash<KeyProviderCircuitState> circuit = circuits{circuit_key};
-            if (!exists circuit || !circuit.trial_in_flight) {
+            if (trials{circuit_key} !== trial) {
                 return;
             }
+            remove trials{circuit_key};
+            hash<KeyProviderCircuitState> circuit = getCircuitLocked(circuit_key);
             circuit.trial_in_flight = False;
             circuits{circuit_key} = circuit;
         });
@@ -343,6 +359,7 @@ public class ResilientKeyProvider inherits AbstractKeyProvider {
         hash<KeyProviderCircuitState> circuit = getCircuitLocked(circuit_key);
         circuit.state = KEY_PROVIDER_CIRCUIT_CLOSED;
         circuit.trial_in_flight = False;
+        remove trials{circuit_key};
         circuit.consecutive_failures = 0;
         ++circuit.total_successes;
         circuit.opened = NOTHING;
@@ -363,6 +380,7 @@ public class ResilientKeyProvider inherits AbstractKeyProvider {
         bool opened = circuit.state == KEY_PROVIDER_CIRCUIT_HALF_OPEN
             || circuit.consecutive_failures >= opts.failure_threshold;
         circuit.trial_in_flight = False;
+        remove trials{circuit_key};
         if (opened) {
             date now = clock();
             circuit.state = KEY_PROVIDER_CIRCUIT_OPEN;
