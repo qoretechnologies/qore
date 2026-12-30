@@ -40,6 +40,9 @@ public hashdecl DataProviderConditionTerm {
     #! The checked argument of a comparison; a list for \c "between" and \c "in"
     auto arg;
 
+    #! The argument of a comparison of equality or order as it was given, before text was read as a number
+    auto given;
+
     #! The type codes of the field's values; @ref nothing if the type is not known
     *hash<string, bool> value_types;
 
@@ -83,7 +86,11 @@ private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options
     - a date is compared as a date even if the record holds it as ISO-8601 text; text without a time zone is in the
       current time zone; a relative date, such as \c 5D, can only be compared with a relative date
     - numbers are compared by their exact values if one of them is a whole number; a decimal number is compared with a
-      floating-point number as a floating-point number
+      floating-point number as a floating-point number; a search compares these two by 15 digits, so the condition is
+      refused if the record's number is so near to the given one that a search with the same operator has another
+      result.  One such record refuses the whole update or delete, also with \c "<" and \c ">".  Text stands for the
+      number that it holds, but text with up to 15 characters and without an exponent is not refused, although a search
+      compares it with a floating-point number as text with \c "==", \c "!=" and \c "in", and can have another result
     - a boolean value is compared with a boolean value; the numbers \c 1 and \c 0 and the text \c "true" and
       \c "false" in a record are the values of a boolean field that is stored in another type
     - a value of a record that cannot be read as the type of the field, such as text that is not a number in a number
@@ -520,6 +527,7 @@ public final class DataProviderCondition {
                 "field": field,
                 "path": path,
                 "arg": DataProviderCondition::checkValue(field, DP_SEARCH_OP_EQ, val, type),
+                "given": val,
                 "value_types": type ? type.getValueTypeCodes() : NOTHING,
             },);
         }
@@ -585,6 +593,7 @@ public final class DataProviderCondition {
             "op": op,
             "field": field,
             "path": path,
+            "given": arg,
             "value_types": type ? type.getValueTypeCodes() : NOTHING,
         };
         switch (op) {
@@ -1113,8 +1122,8 @@ public final class DataProviderCondition {
         }
         switch (term.op) {
             case DP_SEARCH_OP_BETWEEN:
-                return DataProviderCondition::isInOrder(DP_SEARCH_OP_GE, term.field, val, term.arg[0])
-                    && DataProviderCondition::isInOrder(DP_SEARCH_OP_LE, term.field, val, term.arg[1]);
+                return DataProviderCondition::isInOrder(DP_SEARCH_OP_GE, term.field, val, term.arg[0], term.given[0])
+                    && DataProviderCondition::isInOrder(DP_SEARCH_OP_LE, term.field, val, term.arg[1], term.given[1]);
             case DP_SEARCH_OP_IN:
                 return DataProviderCondition::isAnyEqual(term, val, term.arg);
             case DP_SEARCH_OP_REGEX:
@@ -1126,7 +1135,7 @@ public final class DataProviderCondition {
                     DataProviderCondition::getRecordText(term.field, val));
         }
         @assert(OrderOps{term.op}, "unexpected operator");
-        return DataProviderCondition::isInOrder(term.op, term.field, val, term.arg);
+        return DataProviderCondition::isInOrder(term.op, term.field, val, term.arg, term.given);
     }
 
     #! Returns @ref True if a value of a record equals one of the checked values of a condition
@@ -1136,7 +1145,8 @@ public final class DataProviderCondition {
     private static bool isAnyEqual(hash<DataProviderConditionTerm> term, auto val, list<auto> args) {
         *string wrong;
         foreach auto arg in (args) {
-            *bool equal = DataProviderCondition::isEqual(term, val, arg);
+            *bool equal = DataProviderCondition::isEqual(term, val, arg,
+                term.op == DP_SEARCH_OP_IN ? term.given[$#] : term.given);
             if (equal) {
                 return True;
             }
@@ -1152,7 +1162,7 @@ public final class DataProviderCondition {
     }
 
     #! Returns if a value of a record equals a checked value of a condition; @ref nothing if they cannot be compared
-    private static *bool isEqual(hash<DataProviderConditionTerm> term, auto val, auto arg) {
+    private static *bool isEqual(hash<DataProviderConditionTerm> term, auto val, auto arg, auto given) {
         if (DataProviderCondition::isUnset(val) || DataProviderCondition::isUnset(arg)) {
             return DataProviderCondition::isUnset(val) && DataProviderCondition::isUnset(arg);
         }
@@ -1161,7 +1171,7 @@ public final class DataProviderCondition {
         }
         *list<auto> pair = DataProviderCondition::getComparable(term.field, val, arg);
         if (pair) {
-            return pair[0] == pair[1];
+            return DataProviderCondition::checkSearch(DP_SEARCH_OP_EQ, term.field, val, arg, given, pair[0] == pair[1]);
         }
         if (DataProviderCondition::isDifferent(term, val, arg)) {
             return False;
@@ -1227,21 +1237,65 @@ public final class DataProviderCondition {
     }
 
     #! Returns @ref True if a value of a record has the given order to a checked value of a condition
-    private static bool isInOrder(string op, string field, auto val, auto arg) {
+    private static bool isInOrder(string op, string field, auto val, auto arg, auto given) {
         *list<auto> pair = DataProviderCondition::getComparable(field, val, arg);
         if (!pair) {
             throw "WHERE-ERROR", sprintf("field %y: the record's value of type %y has no order to a value of type %y",
                 field, val.type(), arg.type());
         }
+        bool result;
         switch (op) {
             case DP_SEARCH_OP_LT:
-                return pair[0] < pair[1];
+                result = pair[0] < pair[1];
+                break;
             case DP_SEARCH_OP_LE:
-                return pair[0] <= pair[1];
+                result = pair[0] <= pair[1];
+                break;
             case DP_SEARCH_OP_GT:
-                return pair[0] > pair[1];
+                result = pair[0] > pair[1];
+                break;
+            default:
+                result = pair[0] >= pair[1];
         }
-        return pair[0] >= pair[1];
+        return DataProviderCondition::checkSearch(op, field, val, arg, given, result);
+    }
+
+    #! Returns the result of a comparison after checking that a search with the given value has the same one
+    /** Only a float and a decimal number are checked, also one that is given as longer text or with an exponent: a
+        search compares them by 15 digits.  An integer has an exact value in both.  Shorter text is not checked: a
+        search compares it with a float as text for equality, and here it stands for its number.
+    */
+    private static bool checkSearch(string op, string field, auto val, auto arg, auto given, bool result) {
+        if (!((val.typeCode() == NT_FLOAT && (arg.typeCode() == NT_NUMBER || arg.typeCode() == NT_STRING))
+            || (arg.typeCode() == NT_FLOAT && (val.typeCode() == NT_NUMBER || val.typeCode() == NT_STRING)))) {
+            return result;
+        }
+        if ((val.typeCode() == NT_STRING && dp_cmp_text(val, given).typeCode() == NT_STRING)
+            || (given.typeCode() == NT_STRING && dp_cmp_text(given, val).typeCode() == NT_STRING)) {
+            return result;
+        }
+        bool search;
+        switch (op) {
+            case DP_SEARCH_OP_EQ:
+                search = dp_eq(val, given);
+                break;
+            case DP_SEARCH_OP_LT:
+                search = dp_lt(val, given);
+                break;
+            case DP_SEARCH_OP_LE:
+                search = dp_le(val, given);
+                break;
+            case DP_SEARCH_OP_GT:
+                search = dp_gt(val, given);
+                break;
+            default:
+                search = dp_ge(val, given);
+        }
+        if (search != result) {
+            throw "WHERE-ERROR", sprintf("field %y: a decimal number and a floating-point number that are equal only "
+                "by rounding cannot be compared", field);
+        }
+        return result;
     }
 
     #! Returns two values as values that can be compared, or @ref nothing if they cannot be compared

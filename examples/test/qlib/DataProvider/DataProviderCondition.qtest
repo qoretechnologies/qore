@@ -936,6 +936,97 @@ public class DataProviderConditionTest inherits QUnit::Test {
             }
             assertFalse(fits({"f": dp_op_eq(val)}, 6.0));
         }
+        # near numbers: an update or a delete has the result of a search with the same condition, or is refused
+        hash<string, code> ops = {
+            "==": \dp_op_eq(), "!=": \dp_op_ne(), "<": \dp_op_lt(), "<=": \dp_op_le(), ">": \dp_op_gt(),
+            ">=": \dp_op_ge(),
+            "in": hash<auto> sub (auto v) { return dp_op_in(1, v); },
+            "not ==": hash<auto> sub (auto v) { return dp_op_not(dp_op_eq(v)); },
+            "not in": hash<auto> sub (auto v) { return dp_op_not(dp_op_in(1, v)); },
+        };
+        list<string> equality = ("==", "!=", "in", "not ==", "not in");
+        foreach hash<auto> i in ((
+            # equal by 15 digits only; the float is the greater one, so "<" and ">=" have the same result in a search
+            {"val": 0.1 + 0.2, "arg": 0.3n, "refused": equality + ("<=", ">")},
+            {"val": 3.0000000000000004, "arg": 3n, "refused": equality + ("<=", ">")},
+            {"val": 3.0000000000000004, "arg": 3.0n, "refused": equality + ("<=", ">")},
+            # the float is the smaller one
+            {"val": 2.9999999999999996, "arg": 3n, "refused": equality + ("<", ">=")},
+            {"val": 1234567890123456.5, "arg": 1234567890123460n, "refused": equality + ("<", ">=")},
+            # equal as floats only
+            {"val": 0.1, "arg": 0.1000000000000000055511151231257827021181583404541015625n, "refused": keys ops},
+            # a search compares longer text, and text with an exponent, as a decimal number
+            {"val": 0.1 + 0.2, "arg": "0.30000000000000", "refused": equality + ("<=", ">")},
+            {"val": 0.1 + 0.2, "arg": "3e-1", "refused": equality + ("<=", ">")},
+            {"val": "0.30000000000000", "arg": 0.1 + 0.2, "refused": equality + ("<", ">=")},
+            # text that a search and an update read alike
+            {"val": 0.3, "arg": "0.3"},
+            {"val": 0.5, "arg": "0.3"},
+            # other numbers
+            {"val": 0.3, "arg": 0.3n},
+            {"val": 3.0, "arg": 3n},
+            {"val": 1.3, "arg": 0.3n},
+            {"val": -0.7, "arg": 0.3n},
+            {"val": 3.0000000000000004, "arg": 3},
+        )) {
+            foreach hash<auto> op in (ops.pairIterator()) {
+                hash<auto> cond = {"f": op.value(i.arg)};
+                string label = sprintf("%y %s %y", i.val, op.key, i.arg);
+                if (inlist(op.key, i.refused ?? ())) {
+                    assertThrows("WHERE-ERROR", "field \"f\"", fits, (cond, i.val), label);
+                } else {
+                    assertEq(AbstractDataProviderRecordIterator::matchGeneric({"f": i.val}, cond), fits(cond, i.val),
+                        label);
+                }
+            }
+        }
+        # short text stands for its number in an update and a delete; a search compares it as text for equality
+        foreach hash<auto> i in ((
+            {"val": 0.1 + 0.2, "arg": "0.3", "order": 1},
+            {"val": 3.0000000000000004, "arg": "3", "order": 1},
+            {"val": 2.9999999999999996, "arg": "3.0", "order": -1},
+            {"val": "0.3", "arg": 0.1 + 0.2, "order": -1},
+            {"val": 0.3, "arg": "0.30", "order": 0},
+            {"val": 0.3n, "arg": "0.30", "order": 0},
+            {"val": "0.30", "arg": 0.3, "order": 0},
+            {"val": 123456789.12, "arg": "123456789.12", "order": 0},
+        )) {
+            hash<string, bool> expected = {
+                "==": !i.order, "!=": i.order != 0, "<": i.order < 0, "<=": i.order <= 0, ">": i.order > 0,
+                ">=": i.order >= 0, "in": !i.order, "not ==": i.order != 0, "not in": i.order != 0,
+            };
+            foreach hash<auto> op in (ops.pairIterator()) {
+                hash<auto> cond = {"f": op.value(i.arg)};
+                string label = sprintf("%y %s %y", i.val, op.key, i.arg);
+                assertEq(expected{op.key}, fits(cond, i.val), label);
+                # the order of a number and text is that of two numbers in a search as well
+                if (inlist(op.key, ("<", "<=", ">", ">="))) {
+                    assertEq(expected{op.key}, AbstractDataProviderRecordIterator::matchGeneric({"f": i.val}, cond),
+                        "search " + label);
+                }
+            }
+        }
+        list<hash<auto>> rows = map Row + {"rate": $1}, (0.1 + 0.2, 0.3, 0.2, 0.5);
+        foreach hash<auto> i in ((
+            {"op": "==", "n": 1}, {"op": "!=", "n": 3}, {"op": "<", "n": 1}, {"op": "<=", "n": 2}, {"op": ">", "n": 2},
+            {"op": ">=", "n": 3}, {"op": "in", "n": 1}, {"op": "not ==", "n": 3}, {"op": "not in", "n": 3},
+        )) {
+            hash<auto> cond = {"rate": ops{i.op}("0.3")};
+            MemoryProvider p(rows);
+            assertEq(i.n, p.updateRecords({"name": "x"}, cond), "update " + i.op);
+            assertEq(i.n, p.deleteRecords(cond), "delete " + i.op);
+        }
+        # one record that is near to the number refuses the whole condition
+        MemoryProvider near_provider(rows);
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field \"rate\": a decimal number and a floating-point "
+            "number that are equal only by rounding", \near_provider.deleteRecords(), {"rate": dp_op_gt(0.3n)});
+        assertEq(0, near_provider.changes);
+        # an integer and a float have exact values
+        assertFalse(fits({"f": dp_op_eq(3)}, 3.0000000000000004));
+        assertTrue(fits({"f": dp_op_ne(3)}, 3.0000000000000004));
+        assertTrue(fits({"f": dp_op_gt(3)}, 3.0000000000000004));
+        assertTrue(fits({"f": dp_op_eq(3n)}, 3.0));
+        assertTrue(fits({"f": dp_op_eq(0.3n)}, 0.3));
         assertFalse(fits({"f": dp_op_eq(100000000000000020n)}, 100000000000000016.0));
         assertFalse(fits({"f": dp_op_eq(100000000000000020)}, 100000000000000016.0));
         assertTrue(fits({"f": dp_op_eq(100000000000000016n)}, 100000000000000016.0));
