@@ -41,7 +41,7 @@
 %requires Util
 
 module QUnit {
-    version = "0.5.3";
+    version = "0.5.4";
     desc = "User module for unit testing with dependency injection support";
     author = "Zdenek Behan <zdenek.behan@qoretechnologies.com>";
     url = "http://qore.org";
@@ -219,6 +219,13 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
 */
 /** @page qunit_relnotes Release Notes
 
+
+    @section qunit_v0_5_4 Version 0.5.4
+    - The name of an assertion that is not valid in its character encoding, or cannot be converted to the encoding of
+      the output, is accepted: the output shows it with each byte that is not printable ASCII as two hexadecimal digits
+      in angle brackets.  The JUnit report gives the names of tests and test cases that are not valid in the same form,
+      and every name there without the control characters that XML 1.0 does not allow
+    - The report of a failed comparison accepts values that are not valid in their character encoding
 
     @section qunit_v0_5_3 Version 0.5.3
     - \c * and \c ? in the patterns of the \c --include and \c --exclude options match line breaks, and a pattern matches
@@ -430,6 +437,55 @@ namespace Priv {
             }
         }
         return True;
+    }
+
+    #! Returns @ref True if the error is that a string is not valid in its encoding or cannot be converted
+    bool sub isEncodingError(hash<ExceptionInfo> ex) {
+        return ex.err == "INVALID-ENCODING" || ex.err == "ENCODING-CONVERSION-ERROR";
+    }
+
+    #! Returns the bytes of a string as ASCII text, for a name that cannot be processed or converted
+    /** Printable ASCII characters stay, and every other byte is given as two hexadecimal digits in angle brackets, such
+        as \c "<c3>".  Line breaks and carriage returns stay too if they are the same bytes in the encoding of the
+        string as in ASCII; in UTF-16, for example, such a byte can be a part of another character.
+
+        @param str the string
+        @param max the conversion ends with the first byte after this number of characters; 0 means no limit
+    */
+    string sub getByteText(string str, int max = 0) {
+        bool ascii_breaks = False;
+        try {
+            ascii_breaks = binary(convert_encoding("\n", str.encoding())) == <0a>;
+        } catch (hash<ExceptionInfo> ex) {
+            # an encoding that the system cannot convert to
+            if (!isEncodingError(ex)) {
+                rethrow;
+            }
+        }
+        string rv = "";
+        int size = str.size();
+        for (int i = 0; i < size && (max <= 0 || rv.size() <= max); ++i) {
+            int b = get_byte(str, i);
+            rv += (b >= 0x20 && b < 0x7f) || (ascii_breaks && (b == 0x0a || b == 0x0d))
+                ? chr(b)
+                : sprintf("<%02x>", b);
+        }
+        return rv;
+    }
+
+    #! Returns the name of an assertion in quotes for a report
+    /** A name that cannot be converted to the encoding of the output is given as the text of its bytes; see
+        getByteText()
+    */
+    string sub formatName(string name) {
+        try {
+            return sprintf("%y", name);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!isEncodingError(ex)) {
+                rethrow;
+            }
+        }
+        return sprintf("%y", getByteText(name));
     }
 
     #! Prints the call stacks of all threads and reports to \c run_tests.sh that they have been printed
@@ -869,11 +925,11 @@ public class TestCase {
                 pos = TestCase::getPos(e);
             if (e.err == "TEST-SKIPPED-EXCEPTION") {
                 string txt = sprintf("%s: Skip %srequested", getTimestamp(),
-                    assertion_name ? sprintf("of %y ", assertion_name) : NOTHING);
+                    assertion_name ? sprintf("of %s ", QUnit::Priv::formatName(assertion_name)) : NOTHING);
                 test.addTestResult(self, TestReporter::TEST_SKIPPED, txt, pos, e.desc);
             } else {
                 string txt = sprintf("%s: Assertion %sfailure", getTimestamp(),
-                    assertion_name ? sprintf("%y ", assertion_name) : NOTHING);
+                    assertion_name ? QUnit::Priv::formatName(assertion_name) + " " : NOTHING);
                 test.addTestResult(self, TestReporter::TEST_FAILURE, txt, pos, e.desc, e.err);
             }
         } else {
@@ -1353,8 +1409,8 @@ public class TestReporter {
             float time = result.time ?? 0.0;
             total_time += time;
             hash<auto> testcase;
-            testcase."^attributes^".name = result.testcase.getName();
-            testcase."^attributes^".classname = m_name;
+            testcase."^attributes^".name = TestReporter::xmlName(result.testcase.getName());
+            testcase."^attributes^".classname = TestReporter::xmlName(m_name);
             testcase."^attributes^".time = TestReporter::junitTime(time);
             switch (result.result) {
                 case TEST_FAILURE:
@@ -1393,8 +1449,9 @@ public class TestReporter {
         counts.skipped = countResults(TEST_SKIPPED);
         counts.time = TestReporter::junitTime(total_time);
 
+        string suite_name = TestReporter::xmlName(m_name);
         hash<auto> suite;
-        suite."^attributes^".name = m_name;
+        suite."^attributes^".name = suite_name;
         suite."^attributes^" += counts;
         suite."^attributes^".timestamp = m_suite_start.format("YYYY-MM-DD") + "T"
             + m_suite_start.format("HH:mm:SS");
@@ -1404,7 +1461,7 @@ public class TestReporter {
             suite.testcase = testcases;
         }
         hash<auto> junit;
-        junit.testsuites."^attributes^".name = m_name;
+        junit.testsuites."^attributes^".name = suite_name;
         junit.testsuites."^attributes^" += counts;
         junit.testsuites.testsuite = suite;
 
@@ -1425,6 +1482,13 @@ public class TestReporter {
         }
         str =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f]//g;
         return str;
+    }
+
+    #! returns a name without the characters that XML 1.0 does not allow
+    /** A name that is not valid in its encoding is given as the text of its bytes, so that names stay different
+    */
+    private:internal static string xmlName(string name) {
+        return TestReporter::xmlText(name.isEncodingValid() ? name : QUnit::Priv::getByteText(name));
     }
 
     #! returns the number of test results of the given kind
@@ -1811,7 +1875,10 @@ addTestCase(obj);
         string result = "";
         if (!multiline) {
             # For some very simple values that fit on one line, just put it on one line. For values that would overflow the standard line size, do two lines.
-            bool twoline = length(expected) + length(actual) > 40;
+            # the characters of a text that is not valid in its encoding cannot be counted
+            int len = (expected.isEncodingValid() ? expected.length() : expected.size())
+                + (actual.isEncodingValid() ? actual.length() : actual.size());
+            bool twoline = len > 40;
             result += sprintf("%s: %s%sActual: %s", comp, expected, twoline ? "\n" : ", ", actual);
             # For numeric values, when really verbose or difference not visible, compute and show the difference.
             if ((m_options.verbose > 1 || sprintf("%y", exp) == sprintf("%y", act)) &&
@@ -3148,11 +3215,21 @@ fail("Unexpected code executed");
     #! returns the assertion name for display purposes
     /** Truncates long or multi-line names so verbose OK / SKIP output stays scannable when
         callers misuse the \c name argument as a long description; failure output paths use the
-        raw name and are unaffected. See @ref QUnit::name_max_chars and \c QUNIT_NAME_MAX_CHARS.
+        whole name and are unaffected. See @ref QUnit::name_max_chars and \c QUNIT_NAME_MAX_CHARS.
     */
     static string getAssertionName(*string name) {
-        if (exists name)
-            return sprintf("%y", Test::truncateAssertionName(name));
+        if (exists name) {
+            string txt = Test::truncateAssertionName(name);
+            try {
+                return sprintf("%y", txt);
+            } catch (hash<ExceptionInfo> ex) {
+                if (!QUnit::Priv::isEncodingError(ex)) {
+                    rethrow;
+                }
+            }
+            # the name cannot be converted to the encoding of the output
+            return sprintf("%y", Test::truncateAssertionName(QUnit::Priv::getByteText(name)));
+        }
         *string np;
         {
             list<auto> l = TestCase::getStackList(get_thread_call_stack());
@@ -3167,12 +3244,27 @@ fail("Unexpected code executed");
         multi-line description collapses to its first line, then enforces a character (not byte) cap and
         appends \c "..." to indicate truncation. The final string is at most @ref QUnit::name_max_chars
         characters. A non-positive limit disables truncation.
+
+        The characters of a name that is not valid in its encoding cannot be counted: such a name is returned with each
+        byte that is not printable ASCII as two hexadecimal digits in angle brackets, such as \c "<c3>".
     */
     static string truncateAssertionName(string name) {
         int max = QUnit::name_max_chars ?? QUnit::DefaultNameMaxChars;
         if (max <= 0) {
             return name;
         }
+        try {
+            return Test::truncateName(name, max);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!QUnit::Priv::isEncodingError(ex)) {
+                rethrow;
+            }
+        }
+        return Test::truncateName(QUnit::Priv::getByteText(name, max), max);
+    }
+
+    #! truncates a name to the given number of characters; see truncateAssertionName()
+    private:internal static string truncateName(string name, int max) {
         bool truncated = False;
         int nl = name.find("\n");
         if (nl >= 0) {
