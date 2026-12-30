@@ -747,7 +747,7 @@ public namespace Obligations {
             AutoLock al(lifecycle);
             if (tid === NOTHING) {
                 ObligationWorker w(clock, store);
-                on_error defer_thread_cancel(sub () { joinWorker(w); });
+                on_error defer_thread_cancel(sub () { joinWorker(); });
                 {
                     AutoLock publish(publication);
                     worker = w;
@@ -759,9 +759,9 @@ public namespace Obligations {
         }
 
         # Called with lifecycle held, including on an interrupted or failed start.
-        private joinWorker(ObligationWorker w) {
+        private:internal joinWorker() {
             if (tid !== NOTHING) {
-                w.signalChange(True);
+                worker.signalChange(True);
                 thread_join(tid);
                 tid = NOTHING;
             }
@@ -774,7 +774,7 @@ public namespace Obligations {
             AutoLock al(lifecycle);
             if (tid !== NOTHING) {
                 ObligationWorker w = worker;
-                defer_thread_cancel(sub () { joinWorker(w); });
+                defer_thread_cancel(sub () { joinWorker(); });
                 w.check();
             }
         }
