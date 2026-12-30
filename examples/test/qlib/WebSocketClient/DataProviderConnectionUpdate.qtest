@@ -16,6 +16,10 @@ class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
     public {
         int connects = 0;
         int disconnects = 0;
+        #! disconnect() fails
+        bool fail = False;
+        #! the client is connected
+        bool open = False;
     }
 
     constructor() : WebSocketClientWithSerialization({"url": "ws://127.0.0.1:1"}) {
@@ -26,7 +30,14 @@ class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
         return {};
     }
 
+    bool isOpen() {
+        return open;
+    }
+
     disconnect() {
+        if (fail) {
+            throw "WEBSOCKET-ACTION-TIMEOUT", "test";
+        }
         ++disconnects;
         WebSocketClientWithSerialization::disconnect();
     }
@@ -59,10 +70,75 @@ class TestProvider inherits WebSocketClient::WebSocketClientDataProviderBase {
     }
 }
 
+class TestDelayedProvider inherits WebSocketClient::WebSocketClientDelayedDataProvider {
+    constructor(OfflineClient client) : WebSocketClientDelayedDataProvider({"wsclient": client}) {
+    }
+
+    object current() {
+        return client;
+    }
+}
+
 class DataProviderConnectionUpdateTest inherits QUnit::Test {
     constructor() : QUnit::Test("DataProviderConnectionUpdate", "1.0", \ARGV) {
         addTestCase("update", \updateTest());
+        addTestCase("the new client connects once", \connectTest());
+        addTestCase("a client that cannot be disconnected", \failedDisconnectTest());
         set_return_value(main());
+    }
+
+    #! The new client connects once, and not before the observers of a delayed provider are ready
+    connectTest() {
+        foreach bool open in ((False, True)) {
+            foreach string kind in (("provider", "delayed provider")) {
+                string label = sprintf("%s, new client connected: %y", kind, open);
+                OfflineClient first();
+                object provider = kind == "provider" ? new TestProvider(first) : new TestDelayedProvider(first);
+                OfflineClient second();
+                second.open = open;
+                provider.updateConnectionObjects(second, second);
+                assertEq(kind == "provider" && !open ? 1 : 0, second.connects, label);
+                int before = second.connects;
+                provider.observersReady();
+                assertEq(before + 1, second.connects, label + ": observers ready");
+                OfflineClient third();
+                third.open = open;
+                provider.updateConnectionObjects(third, third);
+                assertEq(open ? 0 : 1, third.connects, label + ": after the start");
+            }
+        }
+    }
+
+    #! The provider keeps a client that cannot be disconnected, and the client its observers
+    failedDisconnectTest() {
+        foreach int count in ((0, 2)) {
+            string label = sprintf("%d observers", count);
+            OfflineClient first();
+            list<RecordingObserver> observers = map new RecordingObserver(), xrange(count);
+            map first.registerObserver($1), observers;
+            TestProvider provider(first);
+            OfflineClient second();
+            RecordingObserver other();
+            second.registerObserver(other);
+            first.fail = True;
+            assertThrows("WEBSOCKET-ACTION-TIMEOUT", \provider.updateConnectionObjects(), (second, second), label);
+            assertTrue(provider.current() === first, label);
+            assertEq(count, first.getObserverCount(), label);
+            # its own observer only if the provider had none to hand over
+            assertEq(count ? 0 : 1, second.getObserverCount(), label);
+            assertEq(0, second.connects, label);
+            first.notifyObservers("still here", {});
+            list<string> events = ("still here",);
+            assertEq((map events, observers), (map $1.seen, observers), label);
+            # the next change is made
+            first.fail = False;
+            OfflineClient third();
+            provider.updateConnectionObjects(third, third);
+            assertTrue(provider.current() === third, label);
+            assertEq(1, first.disconnects, label);
+            assertEq(0, first.getObserverCount(), label);
+            assertEq(count, third.getObserverCount(), label);
+        }
     }
 
     #! A provider changes its connection, also when its client has no observer

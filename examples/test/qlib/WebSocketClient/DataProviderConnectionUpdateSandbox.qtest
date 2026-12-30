@@ -286,15 +286,12 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         return observer;
     }
 
-    #! The new connections of the server have the path, and the messages of the last one reach the observer
-    /** A provider whose observers are ready connects its new client twice
-    */
+    #! The server has one new connection, with the path, and its messages reach the observer
     private checkMessage(RecordingObserver observer, string path) {
-        RecordedConnection conn;
-        do {
-            conn = handler.opened.get(20s);
-            assertEq(path, conn.path);
-        } while (handler.opened.size());
+        RecordedConnection conn = handler.opened.get(20s);
+        assertEq(path, conn.path);
+        # the client is connected when the call has returned: another connection would have been made by now
+        assertEq(0, handler.opened.size());
         conn.send("message to " + path);
         assertEq("message to " + path, observer.messages.get(20s));
     }

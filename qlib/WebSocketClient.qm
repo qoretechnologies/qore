@@ -544,6 +544,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       @ref WebSocketClient::WebSocketClientDataProviderBase::updateConnectionObjects() "updateConnectionObjects()"
       stays connected for the trusted code when the provider is deleted, unless the same trusted code created the
       provider
+    - @ref WebSocketClient::WebSocketClientDataProviderBase::updateConnectionObjects() "updateConnectionObjects()"
+      connects the new client once; it connected the client of a provider that raises events twice, connected a client
+      that was already connected again, and connected the client of a delayed provider before its observers were ready;
+      if the old client cannot be disconnected, it keeps its observers
     - fixed @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()": it could return @ref True without a
       reconnect while another reconnect, stopped or failed, was still ending
     - @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()" takes the place of an automatic reconnect that
@@ -11360,7 +11364,9 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         The code that calls the method decides if the client can be changed, also if the provider was created for
         sandboxed code: the old client is disconnected then, whoever created it.  The new client connects under the
-        sandbox of the provider.
+        sandbox of the provider, unless it is connected already; the client of a
+        @ref DataProvider::DelayedObservable "DelayedObservable" provider whose observers are not ready connects in
+        @ref observersReady().
 
         A provider that sandboxed code created itself in a @ref Qore::Program "Program" whose parse options also
         restrict it from the file system, the network or external information (ex: @ref Qore::PO_NO_FILESYSTEM) can be
@@ -11378,6 +11384,8 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
         restricted as above, or the call is made by a module as above, and the sandbox of the provider did not create
         both clients; nothing was changed
+        @throw WEBSOCKET-ACTION-TIMEOUT the old client could not be disconnected; the provider keeps it with its
+        observers
     */
     updateConnectionObjects(object conn, object connobj) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
@@ -11404,10 +11412,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         # async-shutdown drain while valid) rather than force-deleting it while in-flight async I/O
         # callbacks still log through it
         if (!shared) {
-            replace(old_client, new_client, !stop_call);
-            if (stop_call) {
-                stop_call();
-            }
+            replace(old_client, new_client, stop_call);
         }
         if (!shared || new_client !== old_client) {
             # also a copy has a client of its own from now on
@@ -11417,13 +11422,13 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         remove old_client;
         takeStopCall();
         # with the rights of the provider: the new client connects only where the sandbox of the provider may
-        if (!client.isOpen()) {
-            client.connect();
-        } else {
+        if (client.isOpen()) {
             info("WebSocketClientDataProvider: new WebSocket client is already connected");
-        }
-        if (observers_ready) {
+        } else if (observers_ready) {
+            # connects the client
             client.observersReady();
+        } else if (!(self instanceof DelayedObservable)) {
+            client.connect();
         }
     }
 
@@ -11496,10 +11501,26 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
     }
 
     #! Hands the observers of a client over to its replacement and disconnects it
+    /** The client gets its observers back if it cannot be disconnected, as the provider keeps it then
+
+        @param old_client the client that is replaced
+        @param new_client the client that replaces it
+        @param stop_call the call that disconnects the old client, if the provider has one
+    */
     private:internal static nothing replaceClientIntern(WebSocketClientWithSerialization old_client,
-            WebSocketClientWithSerialization new_client, bool disconnect) {
+            WebSocketClientWithSerialization new_client, *code<nothing()> stop_call) {
+        # without observers, those of the other client stay where they are
+        bool observed = old_client.getObserverCount() > 0;
         DataProvider::Observable::handoverObserversOf(old_client, new_client);
-        if (disconnect) {
+        on_error if (observed) {
+            # also if the time of the calling code is over
+            defer_thread_cancel(sub () {
+                DataProvider::Observable::handoverObserversOf(new_client, old_client);
+            });
+        }
+        if (stop_call) {
+            stop_call();
+        } else {
             old_client.disconnect();
         }
     }
