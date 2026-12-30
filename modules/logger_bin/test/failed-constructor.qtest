@@ -70,6 +70,25 @@ class TestFilter inherits LoggerFilter {
     }
 }
 
+#! has the method that the constructor of LoggerEvent calls
+class NamedObject {
+    private {
+        string my_name;
+    }
+
+    constructor(string name) {
+        my_name = name;
+    }
+
+    destructor() {
+        Shared::deleted.push(my_name);
+    }
+
+    string getName() {
+        return my_name;
+    }
+}
+
 #! deletes the event while the appender processes it
 class DeletingFilter inherits LoggerFilter {
     int eval(LoggerEvent event) {
@@ -165,6 +184,7 @@ class FailedConstructorTest inherits QUnit::Test {
         addTestCase("an event that is deleted while it is processed", \deletedEventTest());
         addTestCase("a RestrictedLogger that is deleted in a call", \restrictedTest());
         addTestCase("copies", \copyTest());
+        addTestCase("an event of a logger that is not a Logger", \eventLoggerTest());
         set_return_value(main());
     }
 
@@ -292,5 +312,19 @@ class FailedConstructorTest inherits QUnit::Test {
         if (!stays) {
             testSkip("the appender of a parent logger did not stay");
         }
+    }
+
+    #! the constructor takes any object with a name, and the event holds it
+    eventLoggerTest() {
+        NamedObject obj("named");
+        LoggerEvent event(obj, LoggerLevel::getLevelInfo(), "message");
+        assertEq("named", event.getCategoryName());
+        delete event;
+        assertEq("named", obj.getName(), "the event has released its own reference only");
+        # the last reference to the object is the event's
+        event = new LoggerEvent(new NamedObject("held"), LoggerLevel::getLevelInfo(), "message");
+        assertEq((), Shared::take(Shared::deleted));
+        delete event;
+        assertEq(("held",), Shared::take(Shared::deleted));
     }
 }
