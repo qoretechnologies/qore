@@ -46,7 +46,7 @@ class TestGetOrders inherits SquareDataProvider::SquareGetOrdersDataProvider {
     constructor(SquareRestClient::SquareRestClientIo rest) : SquareGetOrdersDataProvider(rest) {
     }
 
-    hash<auto> doPost(string path, *hash<auto> body) {
+    hash<auto> doPost(string path, *hash<auto> body, bool replay_safe = False) {
         return rec.post(path, body);
     }
 }
@@ -59,7 +59,7 @@ class TestCancelBooking inherits SquareDataProvider::SquareCancelBookingDataProv
     constructor(SquareRestClient::SquareRestClientIo rest) : SquareCancelBookingDataProvider(rest) {
     }
 
-    hash<auto> doPost(string path, *hash<auto> body) {
+    hash<auto> doPost(string path, *hash<auto> body, bool replay_safe = False) {
         return rec.post(path, body);
     }
 }
@@ -72,7 +72,7 @@ class TestCreatePaidOrder inherits SquareDataProvider::SquareCreatePaidOrderData
     constructor(SquareRestClient::SquareRestClientIo rest) : SquareCreatePaidOrderDataProvider(rest) {
     }
 
-    hash<auto> doPost(string path, *hash<auto> body) {
+    hash<auto> doPost(string path, *hash<auto> body, bool replay_safe = False) {
         return rec.post(path, body);
     }
 }
@@ -85,7 +85,7 @@ class TestServices inherits SquareDataProvider::SquareServicesDataProvider {
     constructor(SquareRestClient::SquareRestClientIo rest) : SquareServicesDataProvider(rest) {
     }
 
-    hash<auto> doPost(string path, *hash<auto> body) {
+    hash<auto> doPost(string path, *hash<auto> body, bool replay_safe = False) {
         return rec.post(path, body);
     }
 }
@@ -98,7 +98,7 @@ class TestWatchNewEvents inherits SquareDataProvider::SquareWatchNewEventsDataPr
     constructor(SquareRestClient::SquareRestClientIo rest) : SquareWatchNewEventsDataProvider(rest) {
     }
 
-    hash<auto> doPost(string path, *hash<auto> body) {
+    hash<auto> doPost(string path, *hash<auto> body, bool replay_safe = False) {
         return rec.post(path == "events" ? "events/search" : path, body);
     }
 

@@ -52,6 +52,16 @@ class LogAppender inherits LoggerAppenderWithLayout {
     }
 }
 
+#! A logger whose warnings cannot be written
+class RefusingLogger inherits Logger {
+    constructor() : Logger("test", LoggerLevel::getLevelInfo()) {
+    }
+
+    warn(string message, ...) {
+        throw "TEST-LOG-ERROR", "the line cannot be written";
+    }
+}
+
 #! Counts the events of a trigger
 class EventObserver inherits Observer {
     public {
@@ -97,6 +107,8 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         *string plain;
         #! True if that answer also repeats the login of the request, as it is, decoded, and each part of it alone
         bool repeat_login;
+        #! the login is repeated without its last characters, which the client cannot find in the answer
+        bool shorten_login;
         #! the number of the registrations
         int registered = 0;
         #! True if the answer to a registration has no secret
@@ -131,6 +143,11 @@ class ApiHandler inherits AbstractHttpRequestHandler {
                 if (*string encoded = (login =~ x/^Basic (.*)$/i)[0]) {
                     string decoded = parse_base64_string_to_string(encoded);
                     login += sprintf(" %s, user %s", decoded, (foldl $1 + ", password " + $2, decoded.split(":")));
+                    if (shorten_login) {
+                        login = foldl $1 + ", " + $2, (map $1.substr(0, -2) + "...", decoded.split(":"), $1);
+                    }
+                } else if (shorten_login) {
+                    login = (login =~ x/([^ ]+)$/)[0].substr(0, -2) + "...";
                 }
                 hash<HttpResponseInfo> reply = makeReply({"message": "no access with " + login});
                 reply.code = 401;
@@ -162,6 +179,9 @@ class ApiHandler inherits AbstractHttpRequestHandler {
                     call();
                 }
                 deleted += request.variables.id;
+                if (status) {
+                    return makeReply({"errors": ({"message": "no access to " + request.variables.id},)});
+                }
                 return makeReply({"data": {"webhookDelete": {"success": True}}});
             }
             ++registered;
@@ -334,6 +354,7 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             addTestCase(service + ": a registration that is refused", \refusedTest(), (service,));
             addTestCase(service + ": a stop while a registration is refused", \refusedTest(), (service, True));
             addTestCase(service + ": a service that repeats the login", \loginTest(), (service,));
+            addTestCase(service + ": a service that repeats a part of the login", \loginPartTest(), (service,));
             addTestCase(service + ": a registration that is refused with a plain text", \plainTest(), (service,));
             addTestCase(service + ": a webhook that the service does not delete", \deletionStatusTest(), (service,));
             addTestCase(service + ": a stop during the start", \stopTest(), (service,));
@@ -361,6 +382,9 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             addTestCase(service + ": a registration without a secret", \noSecretTest(), (service,));
             addTestCase(service + ": a delivery before the secret is known", \earlyDeliveryTest(), (service,));
         }
+        foreach string service in (("GitHub", "Linear")) {
+            addTestCase(service + ": an ID that is no plain one is not in the log", \shownIdTest(), (service,));
+        }
         addTestCase("EasyPost: a registration whose answer is lost", \lostAnswerTest());
         addTestCase("ShipStation: a stop and another start during the start", \restartTest());
         addTestCase("ShipStation: the infrastructure makes no webhook", \noWebhookTest());
@@ -372,11 +396,27 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         addTestCase("the state of a trigger", \stateTest());
         addTestCase("several webhooks that the infrastructure cannot delete", \severalLeftTest());
         addTestCase("a webhook that the infrastructure does not have any more", \givenUpTest());
+        addTestCase("a webhook that is given up without a line in the log", \givenUpWithoutLineTest());
         addTestCase("a cancellation after a registration that came too late", \cancelledLateTest());
         addTestCase("the ID of a webhook in a cancelled thread", \cancelledIdTest());
+        foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
+            addTestCase("a registration that ends after " + limit, \limitedIdTest(), (limit,));
+        }
         addTestCase("the address of a webhook in the error of its deletion", \deletionErrorTest());
         addTestCase("an error of the deletion at the service", \unregisterErrorTest());
         addTestCase("the last stop with webhooks of earlier stops", \lastStopTest());
+        foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT", "THREAD-CANCELLED")) {
+            addTestCase("the last stop with webhooks of the infrastructure after " + limit, \lastWebhookTest(),
+                (limit,));
+        }
+        foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT", "THREAD-CANCELLED")) {
+            foreach bool stop_first in ((False, True)) {
+                addTestCase("the last stop with an ordinary error and " + limit
+                    + (stop_first ? " before it" : " after it"), \lastMixedTest(), (limit, stop_first));
+            }
+        }
+        addTestCase("the last stop in a thread that is cancelled when nothing is left", \lastNoneLeftTest());
+        addTestCase("the last stop with a webhook that the infrastructure cannot delete", \lastRefusedTest());
         addTestCase("Lemlist: the ID has one of two names", \namesTest());
         addTestCase("the error of a registration", \errorTest());
         addTestCase("the reason that the service gives", \reasonTest());
@@ -766,6 +806,26 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         assertEq(0, webhooks);
     }
 
+    #! A shortened login is known only to the trigger: the client hides the login as it sent it
+    loginPartTest(string service) {
+        login = "zq7x4711";
+        api.refuse = api.repeat_login = api.shorten_login = True;
+        on_exit {
+            login = "invented";
+            api.refuse = api.repeat_login = api.shorten_login = False;
+        }
+        DelayedObservable trigger = makeTrigger(service);
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("left out", ex.desc);
+            string text = sprintf("%s %s %y", ex.err, ex.desc, ex.arg);
+            assertEq(-1, text.find("zq7x"), text);
+        }
+        assertEq(0, webhooks);
+    }
+
     credentialsTest() {
         code get = list<string> sub (hash<auto> client_options) {
             return sort(WebhookDelivery::getClientCredentials(new RestClientIo::RestClientIo(client_options)));
@@ -840,16 +900,21 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         assertEq(sort(("Bearer  a-token", "a-token")), get(options));
     }
 
-    #! A webhook that the service does not have any more is no error; another refusal is one
+    #! A webhook that the service does not have, or does not show, is a warning; another refusal is an error
     deletionStatusTest(string service) {
         # Linear answers a mutation, and GitHub does not say if the token may not see the hooks
         if (service == "Linear") {
             testSkip("the service gives no status");
         }
         foreach int status in (404, 410, 400, 403) {
+            bool gone = service != "GitHub" && (status == 404 || status == 410);
             LogAppender appender();
+            # an appender of its own shows what is at least a warning
+            LogAppender warnings();
             Logger logger("test", LoggerLevel::getLevelInfo());
             logger.addAppender(appender);
+            logger.addAppender(warnings);
+            warnings.addFilter(new LoggerFilterLevel(LoggerLevel::getLevelWarn()));
             api.id = 63;
             DelayedObservable trigger = makeTrigger(service);
             cast<AbstractDataProvider>(trigger).setLogger(logger);
@@ -859,12 +924,39 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             on_exit remove api.delete_status;
             trigger.stopEvents();
             assertEq(0, webhooks);
-            bool gone = service != "GitHub" && (status == 404 || status == 410);
-            assertEq(gone, appender.text =~ /BaseEventDataProvider: the service does not have the webhook 63 any more/,
+            assertEq(gone, appender.text =~ /EventDataProvider: the service does not have the webhook 63 any more, or /,
                 appender.text);
             assertEq(!gone, appender.text =~ /error deleting the webhook 63: |could not delete GitHub webhook 63 /,
                 appender.text);
+            if (gone) {
+                assertRegex("this login may not see it \\(status " + status + "\\)", appender.text);
+                assertRegex("does not have the webhook 63 any more", warnings.text);
+            }
             assertEq(-1, appender.text.find("deleted " + service), appender.text);
+        }
+    }
+
+    #! An ID that can be an address with a secret is not in the lines of the deletion, whether it works or not
+    shownIdTest(string service) {
+        foreach *int status in ((NOTHING, 403)) {
+            LogAppender appender();
+            Logger logger("test", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            api.id = "x?key=a-secret-4711";
+            DelayedObservable trigger = makeTrigger(service);
+            cast<AbstractDataProvider>(trigger).setLogger(logger);
+            trigger.observersReady();
+            api.deleted = ();
+            appender.text = "";
+            api.delete_status = status;
+            on_exit remove api.delete_status;
+            trigger.stopEvents();
+            assertEq(0, webhooks);
+            # Linear gets the ID as a value, GitHub in the path
+            assertEq(service == "GitHub" && status ? 0 : 1, api.deleted.size());
+            assertEq(-1, appender.text.find("a-secret"), appender.text);
+            assertEq(service == "Linear" || exists status, appender.text.find("<masked: text of 19 bytes>") != -1,
+                appender.text);
         }
     }
 
@@ -1284,6 +1376,36 @@ sub run(string limit, code call) { use_up(limit); call(); }
         assertEq(0, webhooks);
         delete trigger;
         assertEq(("79",), api.deleted);
+    }
+
+    #! The ID in the answer, or the whole error, is there also after a limit of a sandbox was reached
+    limitedIdTest(string limit) {
+        *string id;
+        assertNothing(runLimited(limit, sub () {
+            id = WebhookDelivery::getRegistrationId({"_id": 5}, ("id", "_id"));
+        }));
+        assertEq("5", id);
+
+        hash<ExceptionInfo> refused;
+        try {
+            throw "TEST-ERROR", "no " + Address, {"status_code": 503, "body": Address};
+        } catch (hash<ExceptionInfo> ex) {
+            refused = ex;
+        }
+        # the webhook of the infrastructure cannot be deleted then
+        on_delete = sub () { usleep(1); };
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+        }
+        WebhookTriggerState state();
+        *hash<ExceptionInfo> ex = runLimited(limit, sub () {
+            WebhookDelivery::rethrowRegistrationError(refused, (Address,), {"url": Address}, True, state);
+        });
+        assertEq("TEST-ERROR", ex.err);
+        assertRegex("^no <masked>; in addition, the webhook could not be deleted: " + limit + ": .*; a webhook may be "
+            "left at the service", ex.desc);
+        assertEq(-1, ex.desc.find("7f3a9c"), ex.desc);
     }
 
     #! The ID in the answer is there also in a cancelled thread
@@ -1719,6 +1841,43 @@ sub run(string limit, code call) { use_up(limit); call(); }
         }
     }
 
+    #! A webhook that is given up is kept if the log cannot tell of it, and the first error stays the first
+    givenUpWithoutLineTest() {
+        WebhookTriggerState state();
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+            numbers = ();
+        }
+        on_delete = sub () { throw "TEST-ERROR", "invented"; };
+        assertThrows("TEST-ERROR", "^invented$", \state.deleteWebhook(), makeWebhook());
+        on_delete = sub () { throw "SERVICE-WEBHOOK-ERROR", "known: webhook-7f3a9c"; };
+        assertThrows("TEST-LOG-ERROR", "the line cannot be written", \state.deleteWebhook(),
+            (NOTHING, new RefusingLogger(), "trigger"));
+        assertEq(1, webhooks);
+        # it is still there for the next call
+        state.deleteWebhook();
+        assertEq(0, webhooks);
+
+        # the same at the end of a trigger, after an ordinary error
+        code start = sub () {
+            state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+                return "id-1";
+            }, sub (string id) {});
+        };
+        start();
+        on_delete = sub () { throw "TEST-ERROR", "invented"; };
+        assertThrows("TEST-ERROR", \state.stopWebhook(), sub (string id) {});
+        start();
+        on_delete = sub () {
+            on_delete = sub () { throw "SERVICE-WEBHOOK-ERROR", "known: webhook-7f3a9c"; };
+            throw "TEST-ERROR", "invented";
+        };
+        assertThrows("TEST-ERROR", "^invented; trigger: the trigger has ended, and 2 of its webhooks are left in the "
+            "infrastructure$", \state.stopWebhook(), (sub (string id) {}, True, new RefusingLogger(), "trigger"));
+        assertEq(2, webhooks);
+    }
+
     #! The registration succeeds after the trigger was stopped, and then the thread is cancelled
     cancelledLateTest() {
         foreach bool last in ((False, True)) {
@@ -1879,6 +2038,181 @@ sub run(string limit, code call) { use_up(limit); call(); }
                 assertEq(0, webhooks);
             }
         }
+    }
+
+    #! Refuses this deletion of a webhook of the infrastructure and the next one
+    private refuseDeletion(string err) {
+        on_delete = sub () { refuseDeletion(err); };
+        throw err, "stopped at " + Address;
+    }
+
+    #! Nothing tries the webhooks of the infrastructure again after the last stop: its error has their number
+    lastWebhookTest(string limit) {
+        # an earlier stop also tries the webhooks of the stops before it, and none of them is deleted
+        code refuse = sub () { refuseDeletion(limit); };
+        code run = *hash<ExceptionInfo> sub (code call) {
+            return limit == "THREAD-CANCELLED" ? runCancelled(call) : runLimited(limit, call);
+        };
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+        }
+        # the number of earlier stops that left a webhook, and whether the last stop has one of its own
+        foreach hash<auto> row in (
+            {"earlier": 0, "own": True, "text": "1 of its webhooks is left"},
+            {"earlier": 2, "own": True, "text": "3 of its webhooks are left"},
+            {"earlier": 2, "own": False, "text": "2 of its webhooks are left"},
+        ) {
+            WebhookTriggerState state();
+            code start = sub () {
+                state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+                    return "id-1";
+                }, sub (string id) {});
+            };
+            for (int i = 0; i < row.earlier; ++i) {
+                start();
+                on_delete = refuse;
+                try {
+                    state.stopWebhook(sub (string id) {});
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(limit, ex.err);
+                    # another stop can follow
+                    assertEq(-1, ex.desc.find("has ended"), ex.desc);
+                }
+            }
+            if (row.own) {
+                start();
+                # refused by the infrastructure as well as by the limit
+                on_delete = refuse;
+            }
+            *hash<ExceptionInfo> ex = run(sub () { state.stopWebhook(sub (string id) {}, True, NOTHING, "trigger"); });
+            assertEq(limit, ex.err);
+            # the error of the webhook at the service, if there is one, comes together with this one
+            list<string> texts = ();
+            while (ex) {
+                texts += ex.desc;
+                ex = ex.next;
+            }
+            string all = foldl $1 + "\n" + $2, texts;
+            assertRegex("trigger: the trigger has ended, and " + row.text + " in the infrastructure", all);
+            assertEq(-1, all.find("7f3a9c"), all);
+            assertEq(row.earlier + (row.own ? 1 : 0), webhooks);
+            remove on_delete;
+            webhooks = 0;
+        }
+    }
+
+    #! A stop goes before an ordinary error that came first, and its argument is kept
+    lastMixedTest(string limit, bool stop_first) {
+        WebhookTriggerState state();
+        code start = sub () {
+            state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+                return "id-1";
+            }, sub (string id) {});
+        };
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+        }
+        start();
+        on_delete = sub () { throw "TEST-ERROR", "invented " + Address; };
+        try {
+            state.stopWebhook(sub (string id) {});
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ERROR", ex.err);
+        }
+        start();
+        int calls = 0;
+        code again = sub () {
+            ++calls;
+            if (stop_first) {
+                throw "TEST-ERROR", "invented " + Address;
+            }
+            throw limit, "stopped at " + Address, {"reason": 77};
+        };
+        on_delete = sub () {
+            on_delete = again;
+            if (stop_first) {
+                throw limit, "stopped at " + Address, {"reason": 77};
+            }
+            throw "TEST-ERROR", "invented " + Address;
+        };
+        try {
+            state.stopWebhook(sub (string id) {}, True, NOTHING, "trigger");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(limit, ex.err);
+            assertEq("the calling code was stopped before all webhooks were deleted; trigger: the trigger has ended, "
+                "and 2 of its webhooks are left in the infrastructure", ex.desc);
+            assertEq({"reason": 77}, ex.arg);
+        }
+        assertEq(1, calls);
+        assertEq(2, webhooks);
+    }
+
+    #! A thread that is cancelled after the last webhook was deleted: the error names none that is left
+    lastNoneLeftTest() {
+        WebhookTriggerState state();
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+        }
+        state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+            return "id-1";
+        }, sub (string id) {});
+        on_delete = sub () { throw "TEST-ERROR", "invented"; };
+        try {
+            state.stopWebhook(sub (string id) {});
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ERROR", ex.err);
+        }
+        # the next loop raises the cancellation
+        on_delete = sub () {
+            int tid = gettid();
+            defer_thread_cancel(sub () {
+                Queue done();
+                background sub () {
+                    cancel_thread(tid, "test");
+                    done.push(True);
+                }();
+                assertTrue(done.get(60s));
+            });
+        };
+        *hash<ExceptionInfo> ex;
+        try {
+            state.stopWebhook(sub (string id) {}, True, NOTHING, "trigger");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        clear_thread_cancel();
+        assertEq(0, webhooks);
+        assertEq("THREAD-CANCELLED", ex.err);
+        assertEq("the calling code was stopped", ex.desc);
+    }
+
+    #! The same for an error of the infrastructure that is not a limit
+    lastRefusedTest() {
+        WebhookTriggerState state();
+        state.startWebhook({"method": "POST"}, sub (auto request) {}, (), string sub (string url) {
+            return "id-1";
+        }, sub (string id) {});
+        on_exit {
+            remove on_delete;
+            webhooks = 0;
+        }
+        on_delete = sub () { throw "TEST-ERROR", "invented " + Address; };
+        try {
+            state.stopWebhook(sub (string id) {}, True, NOTHING, "trigger");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ERROR", ex.err);
+            assertRegex("^invented <masked>; trigger: the trigger has ended, and 1 of its webhooks is left in the "
+                "infrastructure$", ex.desc);
+        }
+        assertEq(1, webhooks);
     }
 
     namesTest() {

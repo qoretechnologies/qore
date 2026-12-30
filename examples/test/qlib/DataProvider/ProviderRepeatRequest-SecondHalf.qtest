@@ -1,0 +1,771 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+
+%requires QUnit
+%requires RestClientIo
+%requires DataProvider
+%requires ProviderRepeatRequestHarness
+
+%requires KeapRestClient
+%requires KitRestClient
+%requires LinkedInRestClient
+%requires PdfCoRestClient
+%requires SalesforceRestClient
+%requires SquareRestClient
+%requires TableauRestClient
+%requires WooCommerceRestClient
+%requires ZohoBooksRestClient
+%requires ZohoInventoryRestClient
+%requires ZohoInvoiceRestClient
+
+%requires GrokDataProvider
+%requires KeapDataProvider
+%requires KitDataProvider
+%requires LinkedInDataProvider
+%requires LinkedInOrganizationsDataProvider
+%requires OneDriveDataProvider
+%requires OpenAiDataProvider
+%requires PdfCoDataProvider
+%requires PerplexityDataProvider
+%requires SGLangDataProvider
+%requires SalesforceRestDataProvider
+%requires SegmentDataProvider
+%requires SmartSheetDataProvider
+%requires SquareDataProvider
+%requires SystemeIoDataProvider
+%requires TableauDataProvider
+%requires TallyDataProvider
+%requires TavilyDataProvider
+%requires UnbounceDataProvider
+%requires WooCommerceDataProvider
+%requires ZohoBooksDataProvider
+%requires ZohoInventoryDataProvider
+%requires ZohoInvoiceDataProvider
+
+%exec-class ProviderRepeatRequestSecondHalfTest
+
+# Thin concrete subclasses exposing request helpers for loopback verification across all 23 providers
+class TestGrokProvider inherits GrokDataProvider::GrokDataProviderCommon {
+    constructor(RestClientIo::RestClientIo rest) : GrokDataProviderCommon(rest) {}
+    string getName() { return "test-grok"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-grok"}; }
+    hash<auto> callRest(string method, string path, auto body) { return doRestCommand(method, path, body); }
+}
+
+class TestKeapProvider inherits KeapDataProvider::KeapDataProviderBase {
+    constructor(KeapRestClient::KeapRestClientIo rest) : KeapDataProviderBase(rest) {}
+    string getName() { return "test-keap"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-keap"}; }
+}
+
+class TestKitProvider inherits KitDataProvider::KitDataProviderBase {
+    constructor(KitRestClient::KitRestClientIo rest) : KitDataProviderBase(rest) {}
+    string getName() { return "test-kit"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-kit"}; }
+}
+
+class TestLinkedInProvider inherits LinkedInDataProvider::LinkedInDataProviderBase {
+    constructor(LinkedInRestClient::LinkedInRestClientIo rest) : LinkedInDataProviderBase(rest) {}
+    string getName() { return "test-linkedin"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-linkedin"}; }
+    hash<auto> callRest(string method, string path, auto body) { return doLinkedInRequest(method, path, body); }
+}
+
+class TestLinkedInOrgProvider inherits LinkedInOrganizationsDataProvider::LinkedInOrganizationsDataProviderBase {
+    constructor(LinkedInRestClient::LinkedInRestClientIo rest) : LinkedInOrganizationsDataProviderBase(rest) {}
+    string getName() { return "test-linkedin-org"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-linkedin-org"}; }
+    hash<auto> callRest(string method, string path, auto body) { return doDmaRequest(method, path, NOTHING, body); }
+}
+
+class TestOneDriveProvider inherits OneDriveDataProvider::OneDriveDataProviderBase {
+    constructor(RestClientIo::RestClientIo rest) : OneDriveDataProviderBase(rest) {}
+    string getName() { return "test-onedrive"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-onedrive"}; }
+    hash<auto> callRest(string method, string path, auto body) { return doRestCommand(method, path, body); }
+}
+
+class TestOpenAiProvider inherits OpenAiDataProvider::OpenAiDataProviderCommon {
+    constructor(RestClientIo::RestClientIo rest) : OpenAiDataProviderCommon(rest) {}
+    string getName() { return "test-openai"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-openai"}; }
+    hash<auto> callRest(string method, string path, auto body) { return doRestCommand(method, path, body); }
+}
+
+class TestPdfCoProvider inherits PdfCoDataProvider::PdfCoDataProviderBase {
+    constructor(PdfCoRestClient::PdfCoRestClientIo rest) : PdfCoDataProviderBase(rest) {}
+    string getName() { return "test-pdfco"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-pdfco"}; }
+}
+
+class TestPerplexityProvider inherits PerplexityDataProvider::PerplexityDataProviderCommon {
+    constructor(RestClientIo::RestClientIo rest) : PerplexityDataProviderCommon(rest) {}
+    string getName() { return "test-perplexity"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-perplexity"}; }
+    hash<auto> callRest(string method, string path, auto body) { return doRestCommand(method, path, body); }
+}
+
+class TestSGLangProvider inherits SGLangDataProvider::SGLangDataProviderCommon {
+    constructor(RestClientIo::RestClientIo rest) : SGLangDataProviderCommon(rest) {}
+    string getName() { return "test-sglang"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-sglang"}; }
+    hash<auto> callRest(string method, string path, auto body) { return doRestCommand(method, path, body); }
+}
+
+class TestSalesforceProvider inherits SalesforceRestDataProvider::SalesforceRestDataProviderBase {
+    constructor(SalesforceRestClient::SalesforceRestClientIo rest) : SalesforceRestDataProviderBase(rest) {}
+    string getName() { return "test-sf"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-sf"}; }
+    hash<auto> callRest(string method, string path, auto body) { return doRestCommand(method, path, body); }
+}
+
+class TestSegmentProvider inherits SegmentDataProvider::SegmentDataProviderBase {
+    constructor(RestClientIo::RestClientIo rest) : SegmentDataProviderBase(rest) {}
+    string getName() { return "test-segment"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-segment"}; }
+}
+
+class TestSmartSheetProvider inherits SmartSheetDataProvider::SmartSheetDataProviderBase {
+    constructor(RestClientIo::RestClientIo rest) : SmartSheetDataProviderBase(rest) {}
+    string getName() { return "test-smartsheet"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-smartsheet"}; }
+}
+
+class TestSquareProvider inherits SquareDataProvider::SquareDataProviderBase {
+    constructor(SquareRestClient::SquareRestClientIo rest) : SquareDataProviderBase(rest) {}
+    string getName() { return "test-square"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-square"}; }
+}
+
+class TestSystemeIoProvider inherits SystemeIoDataProvider::SystemeIoDataProviderBase {
+    constructor(RestClientIo::RestClientIo rest) : SystemeIoDataProviderBase(rest) {}
+    string getName() { return "test-systemeio"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-systemeio"}; }
+}
+
+class TestTableauProvider inherits TableauDataProvider::TableauDataProviderBase {
+    constructor(TableauRestClient::TableauRestClientIo rest) : TableauDataProviderBase(rest) {}
+    string getName() { return "test-tableau"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-tableau"}; }
+}
+
+class TestTallyProvider inherits TallyDataProvider::TallyDataProviderBase {
+    constructor(RestClientIo::RestClientIo rest) : TallyDataProviderBase(rest) {}
+    string getName() { return "test-tally"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-tally"}; }
+    hash<auto> callRest(string method, string path, auto body) { return doRestCommand(method, path, body); }
+}
+
+class TestTavilyProvider inherits TavilyDataProvider::TavilyDataProviderCommon {
+    constructor(RestClientIo::RestClientIo rest) : TavilyDataProviderCommon(rest) {}
+    string getName() { return "test-tavily"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-tavily"}; }
+    hash<auto> callRest(string method, string path, auto body, bool replay_safe = False) {
+        return doRestCommand(method, path, body, NOTHING, replay_safe);
+    }
+}
+
+class TestUnbounceProvider inherits UnbounceDataProvider::UnbounceDataProviderBase {
+    constructor(RestClientIo::RestClientIo rest) : UnbounceDataProviderBase(rest) {}
+    string getName() { return "test-unbounce"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-unbounce"}; }
+}
+
+class TestWooCommerceProvider inherits WooCommerceDataProvider::WooCommerceDataProviderBase {
+    constructor(WooCommerceRestClient::WooCommerceRestClientIo rest) : WooCommerceDataProviderBase(rest) {}
+    string getName() { return "test-woocommerce"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-woocommerce"}; }
+}
+
+class TestZohoBooksProvider inherits ZohoBooksDataProvider::ZohoBooksDataProviderBase {
+    constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
+    string getName() { return "test-zohobooks"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-zohobooks"}; }
+}
+
+class TestZohoInventoryProvider inherits ZohoInventoryDataProvider::ZohoInventoryDataProviderBase {
+    constructor(ZohoInventoryRestClient::ZohoInventoryRestClientIo rest) : ZohoInventoryDataProviderBase(rest) {}
+    string getName() { return "test-zohoinventory"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-zohoinventory"}; }
+}
+
+class TestZohoInvoiceProvider inherits ZohoInvoiceDataProvider::ZohoInvoiceDataProviderBase {
+    constructor(ZohoInvoiceRestClient::ZohoInvoiceRestClientIo rest) : ZohoInvoiceDataProviderBase(rest) {}
+    string getName() { return "test-zohoinvoice"; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{"name": "test-zohoinvoice"}; }
+}
+
+class ProviderRepeatRequestSecondHalfTest inherits QUnit::Test {
+    constructor() : Test("ProviderRepeatRequestSecondHalfTest", "1.0") {
+        # Group 1: Grok .. PdfCo
+        addTestCase("GrokDataProvider", \testGrok());
+        addTestCase("KeapDataProvider", \testKeap());
+        addTestCase("KitDataProvider", \testKit());
+        addTestCase("LinkedInDataProvider", \testLinkedIn());
+        addTestCase("LinkedInOrganizationsDataProvider", \testLinkedInOrganizations());
+        addTestCase("OneDriveDataProvider", \testOneDrive());
+        addTestCase("OpenAiDataProvider", \testOpenAi());
+        addTestCase("PdfCoDataProvider", \testPdfCo());
+
+        # Group 2: Perplexity .. Tableau
+        addTestCase("PerplexityDataProvider", \testPerplexity());
+        addTestCase("SGLangDataProvider", \testSGLang());
+        addTestCase("SalesforceRestDataProvider", \testSalesforce());
+        addTestCase("SegmentDataProvider", \testSegment());
+        addTestCase("SmartSheetDataProvider", \testSmartSheet());
+        addTestCase("SquareDataProvider", \testSquare());
+        addTestCase("SystemeIoDataProvider", \testSystemeIo());
+        addTestCase("TableauDataProvider", \testTableau());
+
+        # Group 3: Tally .. ZohoInvoice
+        addTestCase("TallyDataProvider", \testTally());
+        addTestCase("TavilyDataProvider", \testTavily());
+        addTestCase("UnbounceDataProvider", \testUnbounce());
+        addTestCase("WooCommerceDataProvider", \testWooCommerce());
+        addTestCase("ZohoBooksDataProvider", \testZohoBooks());
+        addTestCase("ZohoInventoryDataProvider", \testZohoInventory());
+        addTestCase("ZohoInvoiceDataProvider", \testZohoInvoice());
+
+        set_return_value(main());
+    }
+
+    private RestClientIo::RestClientIo makeClient(string url) {
+        return new RestClientIo::RestClientIo({"url": url, "data": "json", "timeout": 10000});
+    }
+
+    # --- Group 1 ---
+
+    testGrok() {
+        verify_provider_repeat_rules(self, "Grok",
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestGrokProvider(c).callRest("POST", "/chat/completions", {"model": "grok"});
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestGrokProvider(c).callRest("GET", "/models", NOTHING);
+            },
+            sub (RestClientIo::RestClientIo c) {
+                new TestGrokProvider(c).callRest("POST", "/chat/completions", {"model": "grok"});
+            },
+            NOTHING, True, "SOCKET-CLOSED");
+    }
+
+    testKeap() {
+        verify_provider_repeat_rules(self, "Keap",
+            sub (string url) {
+                KeapRestClient::KeapRestClientIo c({"url": url, "token": "tok"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestKeapProvider(c).doPost("/contacts", {"name": "a"});
+            },
+            sub (string url) {
+                KeapRestClient::KeapRestClientIo c({"url": url, "token": "tok"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestKeapProvider(c).doGet("/contacts");
+            },
+            NOTHING, NOTHING, True);
+        verify_post_303_get_429_no_repeat(self, "Keap", sub (string url) {
+            KeapRestClient::KeapRestClientIo c({"url": url, "token": "tok"});
+            on_exit c.getConnectionManager().closeAll();
+            new TestKeapProvider(c).doPost("/contacts", {"name": "a"});
+        });
+    }
+
+    testKit() {
+        verify_provider_repeat_rules(self, "Kit",
+            sub (string url) {
+                KitRestClient::KitRestClientIo c({"url": url, "apikey": "k"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestKitProvider(c).doPost("/subscribers", {"email_address": "a@b.c"});
+            },
+            sub (string url) {
+                KitRestClient::KitRestClientIo c({"url": url, "apikey": "k"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestKitProvider(c).doGet("/subscribers");
+            },
+            NOTHING, NOTHING, True);
+    }
+
+    testLinkedIn() {
+        verify_provider_repeat_rules(self, "LinkedIn",
+            sub (string url) {
+                LinkedInRestClient::LinkedInRestClientIo c({"url": url, "token": "tok"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestLinkedInProvider(c).callRest("POST", "/posts", {"commentary": "hi"});
+            },
+            sub (string url) {
+                LinkedInRestClient::LinkedInRestClientIo c({"url": url, "token": "tok"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestLinkedInProvider(c).callRest("GET", "/me", NOTHING);
+            },
+            NOTHING, NOTHING, True);
+        verify_post_303_get_429_no_repeat(self, "LinkedIn", sub (string url) {
+            LinkedInRestClient::LinkedInRestClientIo c({"url": url, "token": "tok"});
+            on_exit c.getConnectionManager().closeAll();
+            new TestLinkedInProvider(c).callRest("POST", "/posts", {"commentary": "hi"});
+        });
+    }
+
+    testLinkedInOrganizations() {
+        verify_provider_repeat_rules(self, "LinkedInOrganizations",
+            sub (string url) {
+                LinkedInRestClient::LinkedInRestClientIo c({"url": url, "token": "tok"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestLinkedInOrgProvider(c).callRest("POST", "/posts", {"commentary": "hi"});
+            },
+            sub (string url) {
+                LinkedInRestClient::LinkedInRestClientIo c({"url": url, "token": "tok"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestLinkedInOrgProvider(c).callRest("GET", "/organizations", NOTHING);
+            },
+            NOTHING, NOTHING, True);
+    }
+
+    testOneDrive() {
+        verify_provider_repeat_rules(self, "OneDrive",
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestOneDriveProvider(c).callRest("POST", "/me/drive/items", {"name": "f"});
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestOneDriveProvider(c).callRest("GET", "/me/drive", NOTHING);
+            },
+            sub (RestClientIo::RestClientIo c) {
+                new TestOneDriveProvider(c).callRest("POST", "/me/drive/items", {"name": "f"});
+            },
+            NOTHING, True, "SOCKET-CLOSED");
+        verify_post_303_get_429_no_repeat(self, "OneDrive", sub (string url) {
+            RestClientIo::RestClientIo c = makeClient(url);
+            on_exit c.getConnectionManager().closeAll();
+            new TestOneDriveProvider(c).callRest("POST", "/me/drive/items", {"name": "f"});
+        });
+    }
+
+    testOpenAi() {
+        verify_provider_repeat_rules(self, "OpenAi",
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestOpenAiProvider(c).callRest("POST", "/responses", {"input": "hi"});
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestOpenAiProvider(c).callRest("GET", "/models", NOTHING);
+            },
+            sub (RestClientIo::RestClientIo c) {
+                new TestOpenAiProvider(c).callRest("POST", "/responses", {"input": "hi"});
+            },
+            NOTHING, True, "SOCKET-CLOSED");
+    }
+
+    testPdfCo() {
+        verify_provider_repeat_rules(self, "PdfCo",
+            sub (string url) {
+                PdfCoRestClient::PdfCoRestClientIo c({"url": url, "apikey": "test-key"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestPdfCoProvider(c).doPost("/pdf/merge", {"url": "https://example.com"});
+            },
+            sub (string url) {
+                PdfCoRestClient::PdfCoRestClientIo c({"url": url, "apikey": "test-key"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestPdfCoProvider(c).doGet("/account/credit/balance");
+            },
+            NOTHING,
+            sub (string url) {
+                PdfCoRestClient::PdfCoRestClientIo c({"url": url, "apikey": "test-key"});
+                on_exit c.getConnectionManager().closeAll();
+                new PdfCoDataProvider::PdfCoJobCheckDataProvider(c).doRequest({"jobId": "j1"});
+            }, True);
+        verify_post_303_get_429_no_repeat(self, "PdfCo", sub (string url) {
+            PdfCoRestClient::PdfCoRestClientIo c({"url": url, "apikey": "test-key"});
+            on_exit c.getConnectionManager().closeAll();
+            new TestPdfCoProvider(c).doPost("/pdf/merge", {"url": "https://example.com"});
+        });
+    }
+
+    # --- Group 2 ---
+
+    testPerplexity() {
+        verify_provider_repeat_rules(self, "Perplexity",
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestPerplexityProvider(c).callRest("POST", "/chat/completions", {"model": "sonar"});
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestPerplexityProvider(c).callRest("GET", "/models", NOTHING);
+            },
+            sub (RestClientIo::RestClientIo c) {
+                new TestPerplexityProvider(c).callRest("POST", "/chat/completions", {"model": "sonar"});
+            },
+            NOTHING, True, "SOCKET-CLOSED");
+    }
+
+    testSGLang() {
+        verify_provider_repeat_rules(self, "SGLang",
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestSGLangProvider(c).callRest("POST", "/v1/chat/completions", {"model": "m"});
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestSGLangProvider(c).callRest("GET", "/v1/models", NOTHING);
+            },
+            sub (RestClientIo::RestClientIo c) {
+                new TestSGLangProvider(c).callRest("POST", "/v1/chat/completions", {"model": "m"});
+            },
+            NOTHING, True, "SOCKET-CLOSED");
+    }
+
+    testSalesforce() {
+        verify_provider_repeat_rules(self, "SalesforceRest",
+            sub (string url) {
+                SalesforceRestClient::SalesforceRestClientIo c({"url": url + "/services/data/v60.0", "token": "tok"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestSalesforceProvider(c).callRest("POST", "sobjects/Account", {"Name": "Acme"});
+            },
+            sub (string url) {
+                SalesforceRestClient::SalesforceRestClientIo c({"url": url + "/services/data/v60.0", "token": "tok"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestSalesforceProvider(c).callRest("GET", "sobjects/Account", NOTHING);
+            },
+            NOTHING, NOTHING, True);
+    }
+
+    testSegment() {
+        verify_provider_repeat_rules(self, "Segment",
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestSegmentProvider(c).doPost("/sources", {"name": "s"});
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestSegmentProvider(c).doGet("/sources");
+            },
+            sub (RestClientIo::RestClientIo c) {
+                new TestSegmentProvider(c).doPost("/sources", {"name": "s"});
+            },
+            NOTHING, True, "SOCKET-CLOSED");
+    }
+
+    testSmartSheet() {
+        verify_provider_repeat_rules(self, "SmartSheet",
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestSmartSheetProvider(c).doPost("/sheets", {"name": "s"});
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestSmartSheetProvider(c).doGet("/sheets");
+            },
+            sub (RestClientIo::RestClientIo c) {
+                new TestSmartSheetProvider(c).doPost("/sheets", {"name": "s"});
+            },
+            NOTHING, True);
+    }
+
+    testSquare() {
+        verify_provider_repeat_rules(self, "Square",
+            sub (string url) {
+                SquareRestClient::SquareRestClientIo c({"url": url, "token": "tok"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestSquareProvider(c).doPost("/customers", {"given_name": "A"});
+            },
+            sub (string url) {
+                SquareRestClient::SquareRestClientIo c({"url": url, "token": "tok"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestSquareProvider(c).doGet("/customers");
+            },
+            NOTHING,
+            sub (string url) {
+                SquareRestClient::SquareRestClientIo c({"url": url, "token": "tok"});
+                on_exit c.getConnectionManager().closeAll();
+                new TestSquareProvider(c).doPost("/customers", {
+                    "idempotency_key": "idem-123",
+                    "given_name": "A",
+                });
+            }, True);
+
+        # Also verify Square's read-only paginated POST (fetchAllPagesPost) and read POSTs repeat,
+        # while non-string / whitespace idempotency_key does NOT repeat
+        DataProvider::DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
+        on_exit DataProvider::DataProviderRetryUtil::setTransportRetryDelayUnit(1s);
+        {
+            ScriptedLoopbackServer srv(("close", "ok"));
+            on_exit srv.stop();
+            SquareRestClient::SquareRestClientIo c({"url": srv.getUrl(), "token": "tok"});
+            on_exit c.getConnectionManager().closeAll();
+            new TestSquareProvider(c).fetchAllPagesPost("/customers/search", "customers", {});
+            assertEq(2, srv.getRequestCount(), "Square fetchAllPagesPost (replay_safe=True) must repeat");
+        }
+        {
+            ScriptedLoopbackServer srv(("close", "ok"));
+            on_exit srv.stop();
+            SquareRestClient::SquareRestClientIo c({"url": srv.getUrl(), "token": "tok"});
+            on_exit c.getConnectionManager().closeAll();
+            new SquareDataProvider::SquareGetOrdersDataProvider(c).doRequest({"order_ids": ("o1",)});
+            assertEq(2, srv.getRequestCount(), "Square orders/batch-retrieve (replay_safe=True) must repeat");
+        }
+        foreach auto bad_key in ((123, "   ")) {
+            ScriptedLoopbackServer srv(("close", "ok"));
+            on_exit srv.stop();
+            SquareRestClient::SquareRestClientIo c({"url": srv.getUrl(), "token": "tok"});
+            on_exit c.getConnectionManager().closeAll();
+            bool threw = False;
+            try {
+                new TestSquareProvider(c).doPost("/customers", {"idempotency_key": bad_key, "given_name": "A"});
+            } catch () {
+                threw = True;
+            }
+            assertTrue(threw, sprintf("Square bad idempotency_key %y must throw", bad_key));
+            assertEq(1, srv.getRequestCount(), sprintf("Square bad idempotency_key %y must NOT repeat", bad_key));
+        }
+        verify_post_303_get_429_no_repeat(self, "Square", sub (string url) {
+            SquareRestClient::SquareRestClientIo c({"url": url, "token": "tok"});
+            on_exit c.getConnectionManager().closeAll();
+            new TestSquareProvider(c).doPost("/customers", {"given_name": "A"});
+        });
+    }
+
+    testSystemeIo() {
+        verify_provider_repeat_rules(self, "SystemeIo",
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestSystemeIoProvider(c).doPost("/contacts", {"email": "a@b.c"});
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestSystemeIoProvider(c).doGet("/contacts");
+            },
+            sub (RestClientIo::RestClientIo c) {
+                new TestSystemeIoProvider(c).doPost("/contacts", {"email": "a@b.c"});
+            },
+            NOTHING, True);
+    }
+
+    testTableau() {
+        verify_provider_repeat_rules(self, "Tableau",
+            sub (string url) {
+                TableauRestClient::TableauRestClientIo c({
+                    "url": url + "/api/3.27",
+                    "token_name": "tn",
+                    "token_secret": "ts",
+                });
+                on_exit c.getConnectionManager().closeAll();
+                new TestTableauProvider(c).doPost("projects", {"project": {"name": "p"}});
+            },
+            sub (string url) {
+                TableauRestClient::TableauRestClientIo c({
+                    "url": url + "/api/3.27",
+                    "token_name": "tn",
+                    "token_secret": "ts",
+                });
+                on_exit c.getConnectionManager().closeAll();
+                new TestTableauProvider(c).doGet("projects");
+            },
+            NOTHING, NOTHING, True);
+    }
+
+    # --- Group 3 ---
+
+    testTally() {
+        verify_provider_repeat_rules(self, "Tally",
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestTallyProvider(c).callRest("POST", "/forms", {"name": "f"});
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestTallyProvider(c).callRest("GET", "/forms", NOTHING);
+            },
+            sub (RestClientIo::RestClientIo c) {
+                new TestTallyProvider(c).callRest("POST", "/forms", {"name": "f"});
+            },
+            NOTHING, True, "SOCKET-CLOSED");
+    }
+
+    testTavily() {
+        verify_provider_repeat_rules(self, "Tavily",
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TavilyDataProvider::TavilySearchDataProvider(c).doRequest({"query": "qore"});
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestTavilyProvider(c).callRest("GET", "/usage", NOTHING, False);
+            },
+            sub (RestClientIo::RestClientIo c) {
+                new TestTavilyProvider(c).callRest("POST", "/crawl", {"url": "https://example.com"}, False);
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestTavilyProvider(c).callRest("POST", "/logs", {}, True);
+            }, True, "SOCKET-CLOSED");
+    }
+
+    testUnbounce() {
+        verify_provider_repeat_rules(self, "Unbounce",
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestUnbounceProvider(c).doPost("/pages/1/leads", {"a": 1});
+            },
+            sub (string url) {
+                RestClientIo::RestClientIo c = makeClient(url);
+                on_exit c.getConnectionManager().closeAll();
+                new TestUnbounceProvider(c).doGet("/pages");
+            },
+            sub (RestClientIo::RestClientIo c) {
+                new TestUnbounceProvider(c).doPost("/pages/1/leads", {"a": 1});
+            },
+            NOTHING, True);
+    }
+
+    testWooCommerce() {
+        verify_provider_repeat_rules(self, "WooCommerce",
+            sub (string url) {
+                WooCommerceRestClient::WooCommerceRestClientIo c({
+                    "store_url": url,
+                    "consumer_key": "ck",
+                    "consumer_secret": "cs",
+                });
+                on_exit c.getConnectionManager().closeAll();
+                new TestWooCommerceProvider(c).doPost("/orders", {"status": "pending"});
+            },
+            sub (string url) {
+                WooCommerceRestClient::WooCommerceRestClientIo c({
+                    "store_url": url,
+                    "consumer_key": "ck",
+                    "consumer_secret": "cs",
+                });
+                on_exit c.getConnectionManager().closeAll();
+                new TestWooCommerceProvider(c).doGet("/orders");
+            },
+            NOTHING, NOTHING, True);
+    }
+
+    testZohoBooks() {
+        verify_provider_repeat_rules(self, "ZohoBooks",
+            sub (string url) {
+                ZohoBooksRestClient::ZohoBooksRestClientIo c({
+                    "url": url,
+                    "token": "tok",
+                    "organization_id": "123",
+                });
+                on_exit c.getConnectionManager().closeAll();
+                new TestZohoBooksProvider(c).doPost("/invoices", {"customer_id": "1"}, "123");
+            },
+            sub (string url) {
+                ZohoBooksRestClient::ZohoBooksRestClientIo c({
+                    "url": url,
+                    "token": "tok",
+                    "organization_id": "123",
+                });
+                on_exit c.getConnectionManager().closeAll();
+                new TestZohoBooksProvider(c).doGet("/invoices", NOTHING, "123");
+            },
+            NOTHING, NOTHING, True);
+        verify_post_303_get_429_no_repeat(self, "ZohoBooks", sub (string url) {
+            ZohoBooksRestClient::ZohoBooksRestClientIo c({
+                "url": url,
+                "token": "tok",
+                "organization_id": "123",
+            });
+            on_exit c.getConnectionManager().closeAll();
+            new TestZohoBooksProvider(c).doPost("/invoices", {"customer_id": "1"}, "123");
+        });
+    }
+
+    testZohoInventory() {
+        verify_provider_repeat_rules(self, "ZohoInventory",
+            sub (string url) {
+                ZohoInventoryRestClient::ZohoInventoryRestClientIo c({
+                    "url": url,
+                    "token": "tok",
+                    "organization_id": "123",
+                });
+                on_exit c.getConnectionManager().closeAll();
+                new TestZohoInventoryProvider(c).doPost("/items", {"name": "x"}, "123");
+            },
+            sub (string url) {
+                ZohoInventoryRestClient::ZohoInventoryRestClientIo c({
+                    "url": url,
+                    "token": "tok",
+                    "organization_id": "123",
+                });
+                on_exit c.getConnectionManager().closeAll();
+                new TestZohoInventoryProvider(c).doGet("/items", NOTHING, "123");
+            },
+            NOTHING, NOTHING, True);
+    }
+
+    testZohoInvoice() {
+        verify_provider_repeat_rules(self, "ZohoInvoice",
+            sub (string url) {
+                ZohoInvoiceRestClient::ZohoInvoiceRestClientIo c({
+                    "url": url,
+                    "token": "tok",
+                    "organization_id": "123",
+                });
+                on_exit c.getConnectionManager().closeAll();
+                new TestZohoInvoiceProvider(c).doPost("/invoices", {"customer_id": "1"}, "123");
+            },
+            sub (string url) {
+                ZohoInvoiceRestClient::ZohoInvoiceRestClientIo c({
+                    "url": url,
+                    "token": "tok",
+                    "organization_id": "123",
+                });
+                on_exit c.getConnectionManager().closeAll();
+                new TestZohoInvoiceProvider(c).doGet("/invoices", NOTHING, "123");
+            },
+            NOTHING, NOTHING, True);
+    }
+}

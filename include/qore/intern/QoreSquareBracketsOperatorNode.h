@@ -56,6 +56,26 @@ public:
     DLLLOCAL static QoreValue doSquareBracketsListRange(const QoreValue l, const QoreParseListNode* pln,
             bool string_index_char, bool negative_offsets, bool broken_list_range, ExceptionSink* xsink);
 
+    //! Checks the limits of the sandbox before the next of many characters is selected from a string
+    /** Each character is found by a walk from the start of the string, so many of them, or a few far from the start,
+        take as long as many containers.
+
+        @param offset the index of the character
+        @param count the number of characters selected before this one
+        @param size the size of the string in bytes
+        @param xsink an exception is raised here if a limit is reached
+
+        @return true if an exception was raised
+    */
+    DLLLOCAL static bool checkStringIndexLimits(int64 offset, size_t count, size_t size, ExceptionSink* xsink) {
+        // an offset from the end is negative, and the whole string is walked for it
+        return (static_cast<uint64_t>(offset) >= 4096 || count % 1000 == 999)
+            && checkStringIndexLimitsIntern(offset, size, xsink);
+    }
+
+    //! the check of checkStringIndexLimits(), out of line
+    DLLLOCAL static bool checkStringIndexLimitsIntern(int64 offset, size_t size, ExceptionSink* xsink);
+
     DLLLOCAL static QoreValue doSquareBrackets(const QoreValue l, const QoreValue r, bool list_ok,
             bool string_index_char, bool negative_offsets, ExceptionSink* xsink);
 

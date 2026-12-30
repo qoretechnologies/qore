@@ -43,7 +43,9 @@ DLLLOCAL QoreObject* qore_new_list_iterator_object(QoreProgram* pgm, const QoreL
 class QoreListIterator : public QoreIteratorBase, public ConstListIterator {
 private:
     DLLLOCAL static const QoreListNode* getListRef(const QoreListNode* l) {
-        return l ? l->listRefSelf() : new QoreListNode(autoTypeInfo);
+        // an iterator walks the contents that the list has when it is created (see qore_weak_loop_list())
+        return l ? qore_weak_loop_list(l->listRefSelf(), nullptr)
+            : new QoreListNode(autoTypeInfo);
     }
 
 public:

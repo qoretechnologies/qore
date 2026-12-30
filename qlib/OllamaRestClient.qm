@@ -34,7 +34,7 @@
 %requires QoreRagTypes
 
 module OllamaRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling Ollama local-first LLM REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -93,6 +93,9 @@ module OllamaRestClient {
     variables.
 
     @section OllamaRestClientRelnotes Release Notes
+
+    @subsection OllamaRestClientv1_3 OllamaRestClient v1.3
+    - a tool choice, which Ollama ignores, is not sent any more; with the choice \c none the tools are left out
 
     @subsection OllamaRestClientv1_2 OllamaRestClient v1.2
     - what \c OllamaEmbedder makes for the first request belongs to the code that created the object, so that an object
@@ -287,8 +290,21 @@ public class OllamaRestConnection inherits RestClient::RestConnection {
     @ref QoreRagUtils::OllamaEmbedder which calls Ollama's native
     \c /api/embed endpoint (richer response shape than the
     OpenAI-compat variant).
+
+    Ollama chooses tools automatically. The OpenAI-compatible endpoint ignores forced choices, so the
+    provider sends the tools without a tool choice.
 */
 public class OllamaLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider {
+    #! Omit choices that Ollama ignores and honor a prohibition by omitting the tools
+    hash<auto> mergeRequestBodyOptions(hash<auto> body, *hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        hash<auto> merged = OpenAiLlmProvider::mergeRequestBodyOptions(body, opts);
+        if (merged.tool_choice == "none") {
+            remove merged.tools;
+        }
+        remove merged.tool_choice;
+        return merged;
+    }
+
     public {
         const DefaultUrl = "http://localhost:11434";
     }

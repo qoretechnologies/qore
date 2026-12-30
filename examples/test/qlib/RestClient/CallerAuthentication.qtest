@@ -1,0 +1,619 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - refused loopback HTTP requests of blocking and non-blocking clients
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServer
+%requires AsyncSocketIo
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires BigCommerceRestClient
+%requires DataStreamClientIo
+%requires HttpClientStreamingIo
+%requires FsUtil
+%requires json
+
+%exec-class CallerAuthenticationTest
+
+#! Answers token requests, accepts one token, and records the requests
+class RecordingServer inherits AbstractHttpRequestHandler {
+    public {
+        #! The token that the API accepts
+        string valid = "none";
+        #! The challenge of a refused request
+        *string challenge;
+        #! If a request is refused with the status 200 and an error in the body
+        bool body_error = False;
+        #! The values of the authentication headers of the API requests; @ref nothing for a request without one
+        list<auto> requests = ();
+        #! The number of token requests
+        int tokens = 0;
+    }
+
+    private {
+        #! The name of the header with the token, in lower case
+        string header;
+        Mutex m();
+    }
+
+    constructor(string header = "authorization") {
+        self.header = header;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> json = {"Content-Type": MimeTypeJson};
+        AutoLock al(m);
+        if (cx.url.path =~ /token$/) {
+            valid = "token-" + ++tokens;
+            return makeResponse(200, make_json({"access_token": valid, "token_type": "Bearer", "expires_in": 3600}),
+                json);
+        }
+        requests += (hdr{header},);
+        if (hdr{header} != (header == "authorization" ? "Bearer " + valid : valid)) {
+            if (challenge) {
+                json."WWW-Authenticate" = challenge;
+            }
+            return makeResponse(body_error ? 200 : 401, make_json({"error": "invalid_token"}), json);
+        }
+        if (hdr.accept =~ /event-stream/) {
+            return makeResponse(200, "data: ok\n\n", {"Content-Type": "text/event-stream"});
+        }
+        return makeResponse(200, make_json({"ok": True}), json);
+    }
+}
+
+#! Answers a Negotiate challenge with a fixed token, so that no Kerberos server is needed
+class NegotiateRestClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private *hash<auto> findNegotiateChallenge(hash<auto> response_headers) {
+        return NegotiateAnswer::getChallenge(response_headers);
+    }
+
+    private hash<auto> buildNegotiateClientAuthorization(*string www_authenticate_header, *auto gss_context) {
+        return NegotiateAnswer::Step;
+    }
+}
+
+#! The asynchronous client; see @ref NegotiateRestClient
+class NegotiateRestClientIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private *hash<auto> findNegotiateChallenge(hash<auto> response_headers) {
+        return NegotiateAnswer::getChallenge(response_headers);
+    }
+
+    private hash<auto> buildNegotiateClientAuthorization(*string www_authenticate_header, *auto gss_context) {
+        return NegotiateAnswer::Step;
+    }
+}
+
+#! A connection with the clients that answer a Negotiate challenge
+class NegotiateRestConnection inherits RestConnection {
+    constructor(string url, hash<auto> opts) : RestConnection("test", "test connection", url, {}, opts) {
+    }
+
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new NegotiateRestClient(getConnectionOptions(rtopts));
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new NegotiateRestClientIo(getConnectionOptions(rtopts));
+    }
+}
+
+#! Queues the events of an event stream
+class EventRecorder inherits Observer {
+    private {
+        Queue events;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events.push({"id": event_id, "data": data_});
+    }
+}
+
+class NegotiateAnswer {
+    public {
+        const Token = "Negotiate Y2xpZW50";
+        const Step = {"authorization_header": Token, "context": "context"};
+    }
+
+    static *hash<auto> getChallenge(hash<auto> response_headers) {
+        if (response_headers."www-authenticate" == "Negotiate") {
+            return {"header": "Negotiate", "has_token": False};
+        }
+    }
+}
+
+public class CallerAuthenticationTest inherits QUnit::Test {
+    private {
+        #! The ways to send a request with each client
+        const Kinds = {
+            "RestClient": ("request", "signed", "poll", "poll target"),
+            "RestClientIo": ("request", "raw", "signed", "async", "poll", "poll target", "sse", "stream", "observe"),
+            "DataStreamClientIo": ("request",),
+        };
+
+        #! Headers that a caller gives: the headers, and the value that the server gets
+        const Given = (
+            ({"Authorization": "Bearer caller"}, "Bearer caller"),
+            ({"authorization": "Bearer caller"}, "Bearer caller"),
+            ({"AUTHORIZATION": "Bearer caller"}, "Bearer caller"),
+            ({"Authorization": NOTHING}, NOTHING),
+            ({"aUTHORIZATION": NOTHING}, NOTHING),
+        );
+        #! The pings: the option used for a schema, if any, and the remaining time of the client's token
+        const PingOptions = {
+            "none": 1D,
+            "expired": -1m,
+            "openapi3": -1m,
+            "swagger": -1m,
+        };
+        const PingPath = {"get": {"responses": {"200": {"description": "ok"}}}};
+
+        #! Credentials that a caller gives
+        const CallerBasic = "Basic Y2FsbGVyOngK";
+        #! The credentials of the client in the tests of challenges, given by a caller
+        const ClientBasic = "Basic dXNlcjpwYXNz";
+    }
+
+    constructor() : Test("CallerAuthenticationTest", "1.0") {
+        foreach string cls in (keys Kinds) {
+            foreach string kind in (Kinds{cls}) {
+                addTestCase(sprintf("%s %s: headers of the caller", cls, kind), \givenTest(), (cls, kind));
+                addTestCase(sprintf("%s %s: the login of the client", cls, kind), \clientLoginTest(), (cls, kind));
+                addTestCase(sprintf("%s %s: a token that is about to expire", cls, kind), \windowTest(), (cls, kind));
+            }
+            addTestCase(cls + ": the header for the token", \tokenHeaderTest(), cls);
+            addTestCase(cls + ": the first login", \firstLoginTest(), cls);
+            foreach string challenge in ("Basic realm=\"x\"", "Digest realm=\"x\", nonce=\"abc\", qop=\"auth\"")  {
+                addTestCase(sprintf("%s: %s", cls, challenge.regexExtract("^([A-Za-z]+)")[0]), \challengeTest(),
+                    (cls, challenge));
+            }
+        }
+        foreach string cls in ("BigCommerceRestClient", "BigCommerceRestClientIo") {
+            addTestCase(cls, \bigCommerceTest(), cls);
+        }
+        foreach string cls in (("RestClient", "RestClientIo")) {
+            foreach string kind in (Kinds{cls}) {
+                foreach bool preemptive in ((False, True)) {
+                    addTestCase(sprintf("%s %s: Negotiate, preemptive: %y", cls, kind, preemptive), \negotiateTest(),
+                        (cls, kind, preemptive));
+                }
+            }
+        }
+        foreach string kind in ("request", "signed") {
+            map addTestCase(sprintf("%s %s: an error in the body", $1, kind), \bodyErrorTest(), ($1, kind)),
+                ("RestClient", "RestClientIo");
+        }
+        foreach string ping in ("blocking", "poll", "poll with RestClient") {
+            map addTestCase(sprintf("%s ping: %s", ping, $1), \pingTest(), (ping, $1)), keys PingOptions;
+            addTestCase(ping + " ping: Negotiate", \negotiatePingTest(), ping);
+        }
+        addTestCase("the check of the headers", \checkTest());
+        set_return_value(main());
+    }
+
+    givenTest(string cls, string kind) {
+        foreach list<auto> given in (Given) {
+            RecordingServer server();
+            run(server, sub (string url) {
+                object client = getClient(cls, url, {"token": "client"});
+                assertRefused(client, kind, given[0]);
+                assertEq((given[1],), server.requests, "sent once, as the caller wrote it");
+                assertEq(0, server.tokens, "no token request");
+                assertEq("client", client.getToken(), "the client keeps its token");
+                # a header that the server accepts
+                server.valid = "caller";
+                if (given[1]) {
+                    send(client, kind, given[0]);
+                    assertEq((given[1], given[1]), server.requests);
+                }
+                assertEq(0, server.tokens);
+            });
+        }
+    }
+
+    clientLoginTest(string cls, string kind) {
+        # another header of the caller changes nothing
+        foreach auto hdr in (({}, {"X-Other": "Authorization"})) {
+            RecordingServer server();
+            run(server, sub (string url) {
+                object client = getClient(cls, url, {"token": "client"});
+                if (kind == "sse" || kind == "observe") {
+                    # an event stream that is refused is not requested again
+                    assertRefused(client, kind, hdr);
+                    assertEq(("Bearer client",), server.requests);
+                    return;
+                }
+                send(client, kind, hdr);
+                assertEq(("Bearer client", "Bearer token-1"), server.requests, "repeated with a new token");
+                assertEq(1, server.tokens);
+            });
+        }
+    }
+
+    windowTest(string cls, string kind) {
+        if (cls == "DataStreamClientIo") {
+            # this client gets a token only when a request has been refused
+            return;
+        }
+        RecordingServer server();
+        server.valid = "caller";
+        run(server, sub (string url) {
+            object client = getClient(cls, url, {"token": "client", "oauth2_token_expiry": now_us() - 1m});
+            send(client, kind, {"authorization": "Bearer caller"});
+            assertEq(0, server.tokens, "a request that does not use the token does not renew it");
+            assertEq(("Bearer caller",), server.requests);
+            send(client, kind, NOTHING);
+            assertEq(1, server.tokens, "the client's own request renews it");
+            assertEq(("Bearer caller", "Bearer token-1"), server.requests);
+        });
+    }
+
+    tokenHeaderTest(string cls) {
+        foreach string name in ("X-Api-Key", "x-api-key")  {
+            RecordingServer server("x-api-key");
+            run(server, sub (string url) {
+                if (cls == "RestClient") {
+                    # this client sends only a given token in such a header, which it cannot renew
+                    RestClient::RestClient rest({"url": url, "data": "json", "token": "client",
+                        "token_api_key_header": "X-Api-Key"}, True);
+                    assertRefused(rest, "request", {name: "caller"});
+                    assertRefused(rest, "request", NOTHING);
+                    assertEq(("caller", "client"), server.requests);
+                    return;
+                }
+                object client = getClient(cls, url, {"token": "client", "token_api_key_header": "X-Api-Key"});
+                hash<auto> hdr = {};
+                hdr{name} = "caller";
+                assertRefused(client, "request", hdr);
+                assertEq(("caller",), server.requests);
+                assertEq(0, server.tokens);
+                # with the client's own token
+                send(client, "request", NOTHING);
+                assertEq(("caller", "client", "token-1"), server.requests);
+                assertEq(1, server.tokens);
+            });
+        }
+    }
+
+    #! These clients always send their token in the X-Auth-Token header
+    bigCommerceTest(string cls) {
+        foreach string kind in ("request", "poll", "poll target") {
+            foreach list<auto> given in (({"X-Auth-Token": "caller"}, "caller"), ({"x-auth-token": NOTHING}, NOTHING)) {
+                RecordingServer server("x-auth-token");
+                run(server, sub (string url) {
+                    object client = getClient(cls, url, {"token": "client"});
+                    assertRefused(client, kind, given[0]);
+                    assertEq((given[1],), server.requests, kind);
+                    assertEq(0, server.tokens, kind);
+                    if (cls == "BigCommerceRestClientIo" && kind != "request") {
+                        # poll operations of this client do not repeat a request that is refused with 401
+                        return;
+                    }
+                    send(client, kind, {"X-Other": "x"});
+                    assertEq((given[1], "client", "token-1"), server.requests, kind + ": repeated with a new token");
+                    assertEq(1, server.tokens, kind);
+                });
+            }
+        }
+    }
+
+    firstLoginTest(string cls) {
+        RecordingServer server();
+        run(server, sub (string url) {
+            object client = getClient(cls, url, {"skip_login": True});
+            assertRefused(client, "request", {"Authorization": "Bearer caller"});
+            # DataStreamClientIo gets a token only when a request has been refused
+            assertEq(cls == "DataStreamClientIo" ? 0 : 1, server.tokens,
+                "the client logs in, as its URL can come with the login");
+            assertEq(("Bearer caller",), server.requests);
+            # which is the login of its next request
+            send(client, "request", NOTHING);
+            assertEq(1, server.tokens);
+        });
+    }
+
+    challengeTest(string cls, string challenge) {
+        # with credentials of the same kind, too: other ones and those of the client
+        foreach list<auto> given in (Given + map ({"Authorization": $1}, $1), (CallerBasic, ClientBasic)) {
+            foreach string kind in (Kinds{cls}) {
+                RecordingServer server();
+                server.challenge = challenge;
+                run(server, sub (string url) {
+                    hash<auto> opts = {"url": url, "data": "json", "username": "user", "password": "pass"};
+                    object client = makeClient(cls, opts);
+                    assertRefused(client, kind, given[0]);
+                    assertEq((given[1],), server.requests, kind + ": the challenge is not answered");
+                    # a request without a header of the caller gets the credentials of the client
+                    server.requests = ();
+                    assertRefused(client, "request", NOTHING);
+                    assertGe(1, server.requests.size());
+                    map assertRegex("^(Basic|Digest) ", $1), server.requests;
+                    # the challenge is known now
+                    server.requests = ();
+                    assertRefused(client, kind, given[0]);
+                    assertEq((given[1],), server.requests, kind + ": the known challenge is not answered");
+                });
+            }
+        }
+    }
+
+    #! The server refuses a request with an error in the body of a successful response
+    bodyErrorTest(string cls, string kind) {
+        foreach list<auto> given in (Given) {
+            RecordingServer server();
+            server.body_error = True;
+            run(server, sub (string url) {
+                object client = getClient(cls, url, {
+                    "token": "client",
+                    "rest_body_auth_error_check": {"error": "invalid_token"},
+                });
+                try {
+                    send(client, kind, given[0]);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client can report the error or return the response
+                    assertRegex("invalid_token|401", sprintf("%s: %s %y", ex.err, ex.desc, ex.arg));
+                }
+                assertEq((given[1],), server.requests, "sent once, as the caller wrote it");
+                assertEq(0, server.tokens, "no token request");
+                # a request with the login of the client gets a new token
+                send(client, kind, NOTHING);
+                assertEq((given[1], "Bearer client", "Bearer token-1"), server.requests);
+            });
+        }
+    }
+
+    negotiateTest(string cls, string kind, bool preemptive) {
+        foreach list<auto> given in (Given + (({"Authorization": CallerBasic}, CallerBasic),)) {
+            RecordingServer server();
+            server.challenge = "Negotiate";
+            run(server, sub (string url) {
+                object client = getNegotiateClient(cls, url, preemptive);
+                assertRefused(client, kind, given[0]);
+                assertEq((given[1],), server.requests, "the challenge is not answered");
+            });
+        }
+        # the client answers the challenge for a request without a header of the caller
+        RecordingServer server();
+        server.challenge = "Negotiate";
+        run(server, sub (string url) {
+            object client = getNegotiateClient(cls, url, preemptive);
+            assertRefused(client, kind, NOTHING);
+            assertEq(NegotiateAnswer::Token, server.requests.last());
+        });
+    }
+
+    private object getNegotiateClient(string cls, string url, bool preemptive) {
+        hash<auto> opts = {
+            "url": url,
+            "data": "json",
+            "negotiate_auth": True,
+            "negotiate_preemptive": preemptive,
+        };
+        return cls == "RestClient" ? new NegotiateRestClient(opts) : new NegotiateRestClientIo(opts);
+    }
+
+    pingTest(string ping, string option) {
+        TmpFile schema(NOTHING, ".json");
+        if (option != "none" && option != "expired") {
+            schema.file.write(make_json(option == "openapi3"
+                ? {"openapi": "3.0.3", "info": {"title": "t", "version": "1"}, "paths": {"/ping": PingPath}}
+                : {"swagger": "2.0", "info": {"title": "t", "version": "1"}, "paths": {"/ping": PingPath}}));
+            schema.file.sync();
+        }
+        foreach auto header in ((NOTHING, "Bearer caller")) {
+            foreach string name in ("Authorization", "authorization") {
+                RecordingServer server();
+                run(server, sub (string url) {
+                    hash<auto> opts = getPingOptions({name: header}) + getOptions(url, {
+                        "token": "client",
+                        "oauth2_refresh_token": "refresh",
+                        "oauth2_token_expiry": now_us() + PingOptions{option},
+                    }) - "url";
+                    if (option == "openapi3" || option == "swagger") {
+                        opts{option} = "file://" + schema.path;
+                    }
+                    RestConnection conn("test", "test connection", regex_subst(url, "^http", "rest"), {}, opts);
+                    assertPingRefused(conn, ping);
+                    assertEq((header,), server.requests, "sent once, as the option has it");
+                    assertEq(0, server.tokens, "no token request");
+                });
+            }
+        }
+    }
+
+    negotiatePingTest(string ping) {
+        foreach list<auto> given in (Given + (({"Authorization": CallerBasic}, CallerBasic),)) {
+            RecordingServer server();
+            server.challenge = "Negotiate";
+            run(server, sub (string url) {
+                NegotiateRestConnection conn(regex_subst(url, "^http", "rest"),
+                    getPingOptions(given[0]) + {"data": "json", "negotiate_auth": True});
+                assertPingRefused(conn, ping);
+                assertEq((given[1],), server.requests, "the challenge is not answered");
+            });
+        }
+    }
+
+    private static hash<auto> getPingOptions(hash<auto> hdr) {
+        return {
+            "ping_method": "GET",
+            "ping_path": "/ping",
+            "ping_headers": hdr,
+        };
+    }
+
+    private assertPingRefused(RestConnection conn, string ping) {
+        if (ping == "blocking") {
+            assertFalse(conn.ping().ok);
+            return;
+        }
+        *RestClient rc;
+        on_exit if (rc) {
+            rc.disconnect();
+        }
+        *hash<ExceptionInfo> ex;
+        try {
+            Qore::AbstractPollOperation op;
+            if (ping == "poll") {
+                op = conn.startPollConnect();
+                assertTrue(op instanceof RestClientIo::RestClientIoPingPollOperation, "the asynchronous client");
+            } else {
+                rc = conn.getPollImpl();
+                # the operation used without the RestClientIo module
+                op = new RestPingPollOperation(conn, rc, conn.getRealOptions());
+            }
+            wait(op);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertRegex("401|invalid_token", ex ? sprintf("%s: %s %y", ex.err, ex.desc, ex.arg) : "no error",
+            "with the answer of the server");
+    }
+
+    checkTest() {
+        assertFalse(AbstractRestClient::hasAuthenticationHeader(NOTHING));
+        assertFalse(AbstractRestClient::hasAuthenticationHeader({}));
+        assertFalse(AbstractRestClient::hasAuthenticationHeader({"X-Authorization": "a", "Proxy-Authorization": "b"}));
+        assertFalse(AbstractRestClient::hasAuthenticationHeader({"X-Key": "a"}));
+        assertFalse(AbstractRestClient::hasAuthenticationHeader({"X-Key": "a"}, "X-Token"));
+        assertTrue(AbstractRestClient::hasAuthenticationHeader({"X-KEY": "a"}, "X-Key"));
+        assertTrue(AbstractRestClient::hasAuthenticationHeader({"x-key": NOTHING}, "X-Key"));
+        assertTrue(AbstractRestClient::hasAuthenticationHeader({"a": "b", "authoRIZATION": NOTHING}));
+        # the header Authorization counts also when the client sends its token in another one
+        assertTrue(AbstractRestClient::hasAuthenticationHeader({"Authorization": "a"}, "X-Key"));
+    }
+
+    #! Sends a request that the server refuses; the caller gets this answer
+    private assertRefused(object client, string kind, *hash<auto> hdr) {
+        *hash<ExceptionInfo> ex;
+        try {
+            send(client, kind, hdr);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertTrue(exists ex, "the request is refused");
+        assertRegex("401|invalid_token", sprintf("%s: %s %y", ex.err, ex.desc, ex.arg),
+            "with the answer of the server");
+    }
+
+    #! Sends a request in the way given
+    private send(object client, string kind, *hash<auto> hdr) {
+        if (client instanceof RestClient::RestClient) {
+            RestClient::RestClient rest = cast<RestClient::RestClient>(client);
+            hash<auto> info;
+            switch (kind) {
+                case "request": rest.get("api", NOTHING, \info, hdr); break;
+                case "signed":
+                    rest.doSignedRequest("X-Signature", string sub (hash<auto> i) { return "s"; }, "GET", "api",
+                        NOTHING, \info, True, hdr);
+                    break;
+                case "poll": wait(rest.startPollDoRequest("GET", "api", NOTHING, True, hdr)); break;
+                case "poll target":
+                    wait(rest.startPollRequestTarget("GET", <RestRequestTarget>{"path": "/api"}, NOTHING, hdr));
+                    break;
+                default: throw "TEST-ERROR", kind;
+            }
+            return;
+        }
+        RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(client);
+        switch (kind) {
+            case "request": rest.restDoRequest("GET", "/api", NOTHING, hdr); break;
+            case "raw": rest.restDoRawRequest("GET", "/api", NOTHING, hdr); break;
+            case "signed":
+                rest.doSignedRequest("X-Signature", string sub (hash<auto> i) { return "s"; }, "GET", "/api", NOTHING,
+                    hdr);
+                break;
+            case "async": rest.restDoRequestAsync("GET", "/api", NOTHING, hdr).get(30s); break;
+            case "poll": wait(rest.startPollRequest("GET", "/api", NOTHING, hdr)); break;
+            case "poll target":
+                wait(rest.startPollRequestTarget("GET", <RestRequestTarget>{"path": "/api"}, NOTHING, hdr));
+                break;
+            case "sse": {
+                auto reader = rest.restSseReaderWithTimeout("GET", "/api", hdr, NOTHING, 30000);
+                assertEq("ok", reader.readEvent(30s).data);
+                break;
+            }
+            case "stream": rest.restDoRawRequestInputStream("GET", "/api", NOTHING, hdr); break;
+            case "observe": {
+                HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("GET", "/api", NOTHING, hdr);
+                on_exit obs.stopEvents();
+                Queue events();
+                EventRecorder recorder(events);
+                obs.registerObserver(recorder);
+                obs.observersReady();
+                while (True) {
+                    hash<auto> event = events.get(30s);
+                    if (event.id == HttpClientStreamingIo::EVENT_SSE_DATA) {
+                        break;
+                    }
+                    if (event.id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+                        throw "OBSERVE-ERROR", sprintf("%y", event.data);
+                    }
+                }
+                break;
+            }
+            default: throw "TEST-ERROR", kind;
+        }
+    }
+
+    #! Drives a poll operation to its end
+    private wait(Qore::AbstractPollOperation op) {
+        date end = now_us() + 30s;
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            if (now_us() > end) {
+                throw "TEST-TIMEOUT", "the poll operation did not end";
+            }
+            Socket::poll((info,), 30s);
+        }
+    }
+
+    private object getClient(string cls, string url, hash<auto> opts) {
+        return makeClient(cls, getOptions(url, opts));
+    }
+
+    private static object makeClient(string cls, hash<auto> opts) {
+        switch (cls) {
+            case "RestClient": return new RestClient::RestClient(opts, True);
+            case "RestClientIo": return new RestClientIo::RestClientIo(opts + {"skip_login": True});
+            case "BigCommerceRestClient": return new BigCommerceRestClient(opts, True);
+            case "BigCommerceRestClientIo": return new BigCommerceRestClientIo(opts + {"skip_login": True});
+            case "DataStreamClientIo": return new DataStreamClientIo(opts + {"skip_login": True});
+        }
+        throw "TEST-ERROR", cls;
+    }
+
+    private static hash<auto> getOptions(string url, hash<auto> opts) {
+        return {
+            "url": url,
+            "data": "json",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/token",
+        } + opts;
+    }
+
+    private run(RecordingServer handler, code c) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("api", handler);
+        c(sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{"service": 0,
+            "node": "127.0.0.1"}).port));
+    }
+}

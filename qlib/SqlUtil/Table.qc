@@ -180,7 +180,8 @@ Table table("pgsql:user/pass@db%host", "table");
             @ref sqlutil_sandbox_connection_sql_text).  Under Option C (qore#9562), table-owned statement/iterator
             methods (\c getStatement*(), \c getRowIterator*()) and description getters (\c describe(),
             \c getPrimaryKey(), \c findUniqueConstraint(), \c matchAnyUnique(), \c getIndexes(),
-            \c getForeignConstraints(), \c getConstraints(), \c getTriggers(), \c getUniqueConstraintIterator()) are
+            \c getForeignConstraints(), \c describeForeignConstraints(), \c getConstraints(), \c getTriggers(),
+            \c getUniqueConstraintIterator()) are
             forwarded for borrowers of a
             lent Table.  methodGate() forwards any other method (such as
             @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()", the \c tryExec*() methods,
@@ -201,7 +202,8 @@ Table table("pgsql:user/pass@db%host", "table");
             "checkExistence": True, "clear": True, "commit": True, "create": True, "createAsSelect": True,
             "createAsSelectCommit": True, "createAsSelectWithInfo": True, "createCommit": True, "createNoCommit": True,
             "del": True, "delCommit": True, "delDpql": True, "delDpqlCommit": True, "delDpqlWithInfo": True,
-            "delNoCommit": True, "delWithInfo": True, "describe": True, "detachPartition": True, "detachPartitionCommit": True,
+            "delNoCommit": True, "delWithInfo": True, "describe": True, "describeForeignConstraints": True,
+            "detachPartition": True, "detachPartitionCommit": True,
             "detachPartitionConcurrently": True, "drop": True, "dropCommit": True, "dropEmptyPartition": True,
             "dropEmptyPartitionCommit": True, "dropNoCommit": True, "dropPartition": True, "dropPartitionCommit": True,
             "empty": True, "emptyData": True, "exchangePartition": True, "exchangePartitionCommit": True,

@@ -583,6 +583,12 @@ test-tsan-ubuntu-amd64:
     # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
     # fails when a datasource string it is given cannot be connected to (qore#6934)
     QORE_DB_CONNSTR_MYSQL: ""
+    # six tests at a time, not the eight of the other jobs: a test of a ThreadSanitizer build can use 2 GB and more, and
+    # eight at a time used all of the job's 16Gi (peaks of 16.7 to 17.2 GB, in which the file cache counts), until the
+    # container was OOM-killed.  The two tests of the group whose qcc needed the most then are marked "serial", so that
+    # they never meet.  The job prints this peak after the tests ("cgroup.memory.peak"), and after each test the memory
+    # without the file cache ("anon")
+    QORE_CI_MAX_TEST_JOBS: "6"
     TEST_TIMEOUT: "600"
   script:
     - . test/docker_test/tree-tested-skip.sh

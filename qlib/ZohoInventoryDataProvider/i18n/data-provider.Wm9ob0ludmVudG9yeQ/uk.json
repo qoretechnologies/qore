@@ -4827,13 +4827,33 @@
           "source": "Zoho Inventory organization",
           "message": "Організація Zoho Inventory"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Ідентифікатор організації для відстеження. Якщо його не вказано, використовується організація клієнта REST, якщо її задано."
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new contacts (seconds)",
-          "message": "Як часто перевіряти наявність нових контактів (у секундах)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.display_name": {
           "source": "New invoice",
@@ -4855,13 +4875,33 @@
           "source": "Zoho Inventory organization",
           "message": "Організація Zoho Inventory"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Ідентифікатор організації для відстеження. Якщо його не вказано, використовується організація клієнта REST, якщо її задано."
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new invoices (seconds)",
-          "message": "Як часто перевіряти наявність нових рахунків-фактур (у секундах)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.display_name": {
           "source": "New item adjustment",
@@ -4883,13 +4923,33 @@
           "source": "Zoho Inventory organization",
           "message": "Організація Zoho Inventory"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Ідентифікатор організації для відстеження. Якщо його не вказано, використовується організація клієнта REST, якщо її задано."
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new item adjustments (seconds)",
-          "message": "Як часто перевіряти наявність нових коригувань товарів (у секундах)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tYWRqdXN0bWVudA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.display_name": {
           "source": "New item group",
@@ -4911,13 +4971,33 @@
           "source": "Zoho Inventory organization",
           "message": "Організація Zoho Inventory"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Ідентифікатор організації для відстеження. Якщо його не вказано, використовується організація клієнта REST, якщо її задано."
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new item groups (seconds)",
-          "message": "Як часто перевіряти наявність нових груп товарів (у секундах)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0tZ3JvdXA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.display_name": {
           "source": "New item",
@@ -4939,13 +5019,33 @@
           "source": "Zoho Inventory organization",
           "message": "Організація Zoho Inventory"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Ідентифікатор організації для відстеження. Якщо його не вказано, використовується організація клієнта REST, якщо її задано."
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new items (seconds)",
-          "message": "Як часто перевіряти наявність нових товарів/послуг (у секундах)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LWl0ZW0.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.display_name": {
           "source": "New package",
@@ -4967,13 +5067,33 @@
           "source": "Zoho Inventory organization",
           "message": "Організація Zoho Inventory"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Ідентифікатор організації для відстеження. Якщо його не вказано, використовується організація клієнта REST, якщо її задано."
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new packages (seconds)",
-          "message": "Як часто перевіряти наявність нових пакувань (у секундах)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXBhY2thZ2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.display_name": {
           "source": "New purchase order",
@@ -4995,13 +5115,33 @@
           "source": "Zoho Inventory organization",
           "message": "Організація Zoho Inventory"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Ідентифікатор організації для відстеження. Якщо його не вказано, використовується організація клієнта REST, якщо її задано."
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new purchase orders (seconds)",
-          "message": "Як часто перевіряти наявність нових замовлень на купівлю (у секундах)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXB1cmNoYXNlLW9yZGVy.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.display_name": {
           "source": "New sales order",
@@ -5023,13 +5163,33 @@
           "source": "Zoho Inventory organization",
           "message": "Організація Zoho Inventory"
         },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.b3JnYW5pemF0aW9uX2lk.desc": {
+          "source": "The ID of the organization to watch; without it, the requests have the organization of the REST client, if it has one",
+          "message": "Ідентифікатор організації для відстеження. Якщо його не вказано, використовується організація клієнта REST, якщо її задано."
+        },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "How often to check for new sales orders (seconds)",
-          "message": "Як часто перевіряти наявність нових замовлень на продаж (у секундах)"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.Wm9ob0ludmVudG9yeQ.action.bmV3LXNhbGVzLW9yZGVy.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         }
       }
     }

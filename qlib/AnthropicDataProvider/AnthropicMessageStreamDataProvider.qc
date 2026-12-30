@@ -41,7 +41,7 @@ stream.doRequest({
     @endcode
 */
 public class AnthropicMessageStreamDataProvider inherits AnthropicDataProviderCommon,
-        DataProvider::DelayedObservable {
+        DataProvider::AbstractRequestStreamObservable {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -64,29 +64,6 @@ public class AnthropicMessageStreamDataProvider inherits AnthropicDataProviderCo
         const ResponseType = AnthropicStreamEventDataType;
     }
 
-    private {
-        #! Stream request
-        *hash<auto> stream_req;
-
-        #! Stream connection
-        *object stream;
-
-        #! Stop flag
-        bool stop_flag;
-
-        #! Start flag
-        bool started;
-
-        #! Observers ready flag
-        bool ready;
-
-        #! Thread WaitGroup
-        WaitGroup cnt();
-
-        #! Thread lock
-        Mutex m();
-    }
-
     #! Creates the object from a RestClientIo client
     constructor(RestClientIo::RestClientIo rest) : AnthropicDataProviderCommon(rest) {
     }
@@ -95,27 +72,9 @@ public class AnthropicMessageStreamDataProvider inherits AnthropicDataProviderCo
     constructor(*hash<auto> options) : AnthropicDataProviderCommon(options) {
     }
 
-    #! Destroys the object
-    destructor() {
-        stop();
-    }
-
     #! Returns the data provider name
     string getName() {
         return ProviderInfo.name;
-    }
-
-    #! Called when all observers have been added to the object
-    observersReady() {
-        ready = True;
-        if (stream_req && !started) {
-            start();
-        }
-    }
-
-    #! Called to stop generating events
-    stopEvents() {
-        stop();
     }
 
     #! Returns the description of a successful request message, if any
@@ -181,95 +140,63 @@ public class AnthropicMessageStreamDataProvider inherits AnthropicDataProviderCo
 
     #! Starts streaming with the given request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        stream_req = req;
-        if (ready && !started) {
-            start();
-        }
+        setStreamRequest(req);
         return {
             "status": "streaming",
         };
     }
 
-    #! Starts the SSE thread
-    private start() {
-        if (started) {
-            return;
-        }
-        started = True;
-        cnt.add();
-        on_error cnt.done();
-        background eventLoop();
+    #! Returns the event ID for errors
+    private string getStreamEventId() {
+        return EVENT_ANTHROPIC_MESSAGE_STREAM;
     }
 
-    #! Stops the SSE thread
-    private stop() {
-        m.lock();
-        on_exit m.unlock();
-        if (!started) {
+    #! Raises the events of the stream
+    private streamEvents() {
+        hash<auto> ctx_info = {};
+        *AnthropicConversationContextStore ctx_store = getConversationContextStore();
+        *hash<auto> req = AnthropicMessageCreateDataProvider::prepareRequest(stream_req, ctx_store, \ctx_info);
+        req.stream = True;
+
+        # remove conversation_key if still present (not part of API)
+        delete req.conversation_key;
+
+        *RestClientIo::RestClientIo rest_client = getRestClient();
+        if (!rest_client) {
+            throw "SSE-ERROR", "no REST client available for streaming";
+        }
+        object sse = rest_client.openMessagesStream(req, ctx_info.extra_headers);
+        # a stream opened while stopping is not read
+        if (!setStream(sse)) {
             return;
         }
-        stop_flag = True;
-        if (stream) {
-            stream.close();
-        }
-        cnt.wait();
-    }
 
-    #! SSE event loop
-    private eventLoop() {
-        on_exit {
-            cnt.done();
-        }
-        try {
-            hash<auto> ctx_info = {};
-            *AnthropicConversationContextStore ctx_store = getConversationContextStore();
-            *hash<auto> req = AnthropicMessageCreateDataProvider::prepareRequest(stream_req, ctx_store, \ctx_info);
-            req.stream = True;
+        # the content of the answer for the conversation context
+        list<auto> content = ();
+        hash<string, hash<auto>> open_blocks = {};
+        *string stop_reason;
 
-            # remove conversation_key if still present (not part of API)
-            delete req.conversation_key;
-
-            *RestClientIo::RestClientIo rest_client = getRestClient();
-            if (!rest_client) {
-                throw "SSE-ERROR", "no REST client available for streaming";
-            }
-            stream = rest_client.openMessagesStream(req, ctx_info.extra_headers);
-
-            # the content of the answer for the conversation context
-            list<auto> content = ();
-            hash<string, hash<auto>> open_blocks = {};
-            *string stop_reason;
-
-            while (!stop_flag) {
-                *hash<SseMessageInfo> evt = stream.readEvent(1s);
-                if (!evt) {
-                    if (stream.isDone()) {
-                        break;
-                    }
-                    continue;
+        while (!stop_flag) {
+            *hash<SseMessageInfo> evt = sse.readEvent(1s);
+            if (!evt) {
+                if (sse.isDone()) {
+                    break;
                 }
-                hash<auto> payload = parseEventData(evt);
-                if (payload) {
-                    notifyObservers(EVENT_ANTHROPIC_MESSAGE_STREAM, payload);
-                    if (payload.type == "message_delta") {
-                        stop_reason = payload.delta.stop_reason;
-                    }
-                    if (payload.type == "message_stop") {
-                        handleContextSave({"content": content, "stop_reason": stop_reason}, ctx_info, ctx_store, req);
-                        break;
-                    }
-                    if (ctx_store && ctx_info.ctx_key) {
-                        addContent(\content, \open_blocks, payload);
-                    }
-                }
+                continue;
             }
-        } catch (hash<ExceptionInfo> ex) {
-            try {
-                notifyObservers(EVENT_ANTHROPIC_MESSAGE_STREAM, {
-                    "type": "error",
-                    "error": ex,
-                });
-            } catch (hash<ExceptionInfo> ex2) {
+            hash<auto> payload = parseEventData(evt);
+            if (payload) {
+                notifyObservers(EVENT_ANTHROPIC_MESSAGE_STREAM, payload);
+                if (payload.type == "message_delta") {
+                    stop_reason = payload.delta.stop_reason;
+                }
+                if (payload.type == "message_stop") {
+                    handleContextSave({"content": content, "stop_reason": stop_reason}, ctx_info, ctx_store, req);
+                    break;
+                }
+                if (ctx_store && ctx_info.ctx_key) {
+                    addContent(\content, \open_blocks, payload);
+                }
             }
         }
     }

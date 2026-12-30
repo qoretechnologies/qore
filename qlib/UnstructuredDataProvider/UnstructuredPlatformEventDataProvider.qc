@@ -97,6 +97,7 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
             },
             "workflow_id": <DataProviderOptionInfo>{
                 "display_name": "Workflow",
+                "ref_data": UnstructuredPlatformManifest::RefWorkflow,
                 "short_desc": "Watch only this workflow's runs",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Watch only the runs of this workflow.  Leave unset to watch every workflow in "
@@ -139,6 +140,20 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
             : AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
         rest = options.platformclient;
         workflow_id = DataProviderDataContextHelper::getOptions(ConstructorOptions, options).workflow_id;
+    }
+
+    #! Returns the choices declared by this event's constructor options
+    *hash<string, bool> getSupportedReferenceData() {
+        return map {$1.value.ref_data: True}, getInfo().constructor_options.pairIterator(),
+            $1.value.ref_data.val();
+    }
+
+    #! Use the manifest's listing action with the event's client and the current form values
+    private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
+        if (rest && getSupportedReferenceData(){type}) {
+            string action = UnstructuredPlatformManifest::ReferenceData{type}.action;
+            return new UnstructuredPlatformDataProvider(rest).getChildProviderEx(action).getReferenceData(type, action_opts);
+        }
     }
 
     #! Stops the polling thread

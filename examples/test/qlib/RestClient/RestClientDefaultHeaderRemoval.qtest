@@ -112,9 +112,10 @@ class RestClientDefaultHeaderRemovalTest inherits Test {
         addTestCase("request headers remove defaults regardless of case (qore#10209)", \removalTest());
         addTestCase("request headers replace defaults regardless of case (qore#10217)", \replaceTest());
         foreach string kind in ("exception", "passthrough", "body") {
-            addTestCase("refresh replaces a request header after refusal: " + kind, \retryTest(), kind);
+            addTestCase("refresh replaces a default header after refusal: " + kind, \retryTest(), kind);
+            addTestCase("a refused request with its own header is not repeated: " + kind, \ownHeaderTest(), kind);
         }
-        addTestCase("poll refresh replaces the request header", \pollRefreshTest());
+        addTestCase("poll refresh sends one header", \pollRefreshTest());
         set_return_value(main());
     }
 
@@ -139,32 +140,67 @@ class RestClientDefaultHeaderRemovalTest inherits Test {
 
     pollRefreshTest() {
         string url = sprintf("http://127.0.0.1:%d", port);
-        PollHeaderClient rest({
-            "url": url, "oauth2_token_url": url + "/renew", "oauth2_grant_type": "client_credentials",
-            "oauth2_client_id": get_random_bytes(8).toHex(), "oauth2_client_secret": get_random_bytes(8).toHex(),
-            "token": get_random_bytes(8).toHex(), "oauth2_token_expiry": now_us() - 1m,
-        });
-        assertTrue(rest.requiresRefresh());
-        poll(rest.startPollGet("/", NOTHING, {"authorization": get_random_bytes(8).toHex()}));
-        assertFalse(rest.requiresRefresh());
-        assertEq(1, rest.fields);
+        # a request that brings its own header does not renew the login
+        foreach bool own in ((False, True)) {
+            PollHeaderClient rest({
+                "url": url, "oauth2_token_url": url + "/renew", "oauth2_grant_type": "client_credentials",
+                "oauth2_client_id": get_random_bytes(8).toHex(), "oauth2_client_secret": get_random_bytes(8).toHex(),
+                "token": get_random_bytes(8).toHex(), "oauth2_token_expiry": now_us() - 1m,
+            });
+            assertTrue(rest.requiresRefresh());
+            *hash<auto> hdr = own ? {"authorization": get_random_bytes(8).toHex()} : NOTHING;
+            poll(rest.startPollGet("/", NOTHING, hdr));
+            assertEq(own, rest.requiresRefresh());
+            assertEq(1, rest.fields);
+        }
     }
 
-    retryTest(string kind) {
-        RetryHeaderClient rest({
+    private RetryHeaderClient getRetryClient(string kind, *hash<auto> headers) {
+        return new RetryHeaderClient({
             "url": sprintf("http://127.0.0.1:%d", port),
             "error_passthru": kind == "passthrough",
             "rest_body_auth_error_check": {"expired": True},
+            "headers": headers ?? {},
         });
+    }
+
+    retryTest(string kind) {
+        RetryHeaderClient rest = getRetryClient(kind, {"aUtHoRiZaTiOn": get_random_bytes(8).toHex()});
         list<int> counts = ();
         code signer = string sub (hash<auto> info) {
             push counts, (select keys info.hdr, $1.lwr() == "authorization").size();
             return sprintf("%d", counts.size());
         };
-        rest.doSignedRequest("X-Attempt", signer, "GET", kind == "body" ? "/body" : "/retry",
-            NOTHING, NOTHING, True, {"aUtHoRiZaTiOn": get_random_bytes(8).toHex()});
+        rest.doSignedRequest("X-Attempt", signer, "GET", kind == "body" ? "/body" : "/retry");
         assertEq(kind, rest.refusal);
         assertEq((1, 1), counts);
+    }
+
+    ownHeaderTest(string kind) {
+        RetryHeaderClient rest = getRetryClient(kind);
+        string value = get_random_bytes(8).toHex();
+        list<auto> sent = ();
+        code signer = string sub (hash<auto> info) {
+            push sent, map info.hdr{$1}, (keys info.hdr), $1.lwr() == "authorization";
+            return sprintf("%d", sent.size());
+        };
+        *string err;
+        *hash<auto> res;
+        try {
+            res = rest.doSignedRequest("X-Attempt", signer, "GET", kind == "body" ? "/body" : "/retry",
+                NOTHING, NOTHING, True, {"aUtHoRiZaTiOn": value});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        # the caller gets the refusal
+        assertEq(kind == "exception" ? "HTTP-CLIENT-RECEIVE-ERROR" : NOTHING, err);
+        if (kind == "body") {
+            assertEq(True, res.body.expired);
+        }
+        # one attempt, with the header as the caller wrote it
+        assertEq(1, sent.size());
+        assertEq(value, sent[0].typeCode() == NT_LIST ? sent[0][0] : sent[0]);
+        assertNothing(rest.refusal);
     }
 
     replaceTest() {

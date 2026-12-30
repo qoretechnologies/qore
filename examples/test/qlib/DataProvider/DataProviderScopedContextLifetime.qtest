@@ -725,9 +725,12 @@ sub leave_and_spin() {
 sub drop_kept() { remove kept; }
 ", "way-cancel");
             on_exit p.callFunction("drop_kept");
-            CancellationScope cs(30ms, "test-cancel");
-            assertThrows("THREAD-CANCELLED", sub () { p.callFunction("leave_and_spin"); });
-            cs.release();
+            assertThrows("THREAD-CANCELLED", sub () {
+                CancellationScope cs(30ms, "test-cancel");
+                # released before the assertion is reported: its report has cancellation points with "-vv"
+                on_exit cs.release();
+                p.callFunction("leave_and_spin");
+            });
             assertEq(NOTHING, DataProviderDataContextHelper::get(), "cancelled sandboxed call");
         }
 

@@ -6015,6 +6015,42 @@
           "source": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart.",
           "message": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart."
         },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Owner"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "The user or organization that owns the repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "The account the repository belongs to - a user or an organization"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "The name of the repository to watch"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "The repository name on its own, **not** `owner/name`"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "All actions"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Deliver every change the underlying GitHub event covers"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did."
+        },
         "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
           "source": "New pull request",
           "message": "New pull request"
@@ -6026,6 +6062,42 @@
         "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
           "source": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set.",
           "message": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Owner"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "The user or organization that owns the repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "The account the repository belongs to - a user or an organization"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "The name of the repository to watch"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "The repository name on its own, **not** `owner/name`"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "All actions"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Deliver every change the underlying GitHub event covers"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did."
         },
         "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.display_name": {
           "source": "New pull request review",
@@ -6039,6 +6111,42 @@
           "source": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`.",
           "message": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`."
         },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Owner"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "The user or organization that owns the repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "The account the repository belongs to - a user or an organization"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "The name of the repository to watch"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "The repository name on its own, **not** `owner/name`"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "All actions"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Deliver every change the underlying GitHub event covers"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did."
+        },
         "app.R2l0aHVi.action.bmV3X2NvbW1pdA.display_name": {
           "source": "New commit",
           "message": "New commit"
@@ -6050,6 +6158,42 @@
         "app.R2l0aHVi.action.bmV3X2NvbW1pdA.desc": {
           "source": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes.",
           "message": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Owner"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "The user or organization that owns the repository"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "The account the repository belongs to - a user or an organization"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "The name of the repository to watch"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "The repository name on its own, **not** `owner/name`"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "All actions"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Deliver every change the underlying GitHub event covers"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did."
         },
         "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.display_name": {
           "source": "New branch",
@@ -6063,6 +6207,42 @@
           "source": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch.",
           "message": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch."
         },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Owner"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "The user or organization that owns the repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "The account the repository belongs to - a user or an organization"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "The name of the repository to watch"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "The repository name on its own, **not** `owner/name`"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "All actions"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Deliver every change the underlying GitHub event covers"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did."
+        },
         "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.display_name": {
           "source": "New release",
           "message": "New release"
@@ -6075,6 +6255,42 @@
           "source": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well.",
           "message": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well."
         },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Owner"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "The user or organization that owns the repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "The account the repository belongs to - a user or an organization"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "The name of the repository to watch"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "The repository name on its own, **not** `owner/name`"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "All actions"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Deliver every change the underlying GitHub event covers"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did."
+        },
         "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
           "source": "New commit comment",
           "message": "New commit comment"
@@ -6086,6 +6302,42 @@
         "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
           "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
           "message": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Owner"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "The user or organization that owns the repository"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "The account the repository belongs to - a user or an organization"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "The name of the repository to watch"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "The repository name on its own, **not** `owner/name`"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "All actions"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Deliver every change the underlying GitHub event covers"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did."
         },
         "app.R2l0aHVi.action.c2VhcmNo.display_name": {
           "source": "Search records",

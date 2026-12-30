@@ -233,7 +233,7 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
                 }
                 return response.body;
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -279,7 +279,10 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
     }
 
     #! Checks if a request should be retried
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries) {
+        if (!RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
+            return False;
+        }
         if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
             return False;
         }

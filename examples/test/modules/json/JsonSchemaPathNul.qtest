@@ -49,6 +49,15 @@ class JsonSchemaPathNulTest inherits QUnit::Test {
         assertTrue(c.validate("a"));
         JsonSchema nul("{\"const\":\"a\\u0000b\"}");
         assertTrue(nul.validate("a\x00b"), "a string with a NUL character matches its schema");
+        # a pattern is compared with the whole string
+        JsonSchema pattern("{\"pattern\":\"^a+$\"}");
+        assertTrue(pattern.validate("aa"));
+        assertFalse(pattern.validate("a\x00!"), "the characters after a NUL character are compared with the pattern");
+        hash<JsonSchemaValidationResult> result = pattern.validateWithErrors("a\x00!");
+        assertFalse(result.valid);
+        assertEq("String 'a\x00!' does not match pattern '^a+$'.", result.errors[0].message);
+        assertTrue((new JsonSchema("{\"pattern\":\"b$\"}")).validate("a\x00b"), "a match after a NUL character");
+        assertTrue((new JsonSchema("{\"pattern\":\"^a\\\\x00b$\"}")).validate("a\x00b"), "a pattern that names it");
         # json_pointer_escape() keeps the characters after a NUL character
         assertEq("a\x00~1b~0", json_pointer_escape("a\x00/b~"));
     }

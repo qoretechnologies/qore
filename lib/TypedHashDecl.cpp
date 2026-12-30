@@ -45,8 +45,11 @@
 #include "qore/intern/QorePseudoMethods.h"
 
 #include <algorithm>
+#include <optional>
 #include <set>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 static thread_local const typed_hash_decl_private* parse_hashdecl_type_param_context = nullptr;
@@ -1128,12 +1131,13 @@ const std::vector<QoreTypeOwner*>& typed_hash_decl_private::getBuiltinModuleName
     assert(type_owner.isTypeOwnerSystem());
     // the members of a builtin hashdecl are complete when it is first copied; an exception leaves the list to the next
     // call
-    std::call_once(builtin_module_names_once, [this] () {
+    builtin_module_names_once.call([this] () {
         std::vector<QoreTypeOwner*> names;
         addMemberModuleNames(names);
         addBuiltinParentModuleNames(names);
         qore_type_owner_add_module_class_names(names);
         builtin_module_names.swap(names);
+        return true;
     });
     return builtin_module_names;
 }
@@ -1476,6 +1480,9 @@ QoreHashNode* typed_hash_decl_private::newHash(const QoreParseListNode* args, bo
 
 QoreHashNode* typed_hash_decl_private::newHash(const QoreHashNode* init, bool runtime_check, ExceptionSink* xsink,
         QoreHashNode* rv) const {
+    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
+    init = *init_copy;
     if (runtime_check) {
         ConstHashIterator i(init);
         while (i.next()) {
@@ -1511,6 +1518,11 @@ QoreHashNode* typed_hash_decl_private::newHash(const QoreHashNode* init, const Q
 template <bool Lexical>
 QoreHashNode* typed_hash_decl_private::newHashWithOverridesImpl(const QoreHashNode* init,
         const QoreHashNode* overrides, bool runtime_check, ExceptionSink* xsink, LexicalSemanticPolicy policy) const {
+    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
+    init = *init_copy;
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> overrides_copy(overrides, xsink);
+    overrides = *overrides_copy;
     if (runtime_check) {
         for (const QoreHashNode* source : {init, overrides}) {
             ConstHashIterator i(source);
@@ -1550,7 +1562,9 @@ QoreHashNode* typed_hash_decl_private::newHashWithOverridesImpl(const QoreHashNo
 
 QoreHashNode* typed_hash_decl_private::newHashFromTemporary(QoreHashNode* init, bool runtime_check,
         ExceptionSink* xsink, bool values_prechecked, bool layout_prechecked) const {
-    if (!init || !init->is_unique()) {
+    // a hash that weak references designate is not given a type in place: they can change it meanwhile (qore#9670);
+    // they are tested before the count (see q_apply_no_narrow_hash_type())
+    if (!init || qore_hash_private::weakShared(*init) || !init->is_unique()) {
         return newHash(init, runtime_check, xsink);
     }
 
@@ -1621,6 +1635,9 @@ int typed_hash_decl_private::getDirectMemberOffset(const char* key) const {
 }
 
 QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init, ExceptionSink* xsink) const {
+    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
+    init = *init_copy;
     QoreDeclaringProgramHelper src_pgm_helper;
     if (enterSourceProgramsForApi(src_pgm_helper, init, nullptr, xsink)) {
         if (xsink && *xsink) {
@@ -1633,6 +1650,9 @@ QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init,
 
 QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) const {
+    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
+    init = *init_copy;
     // Like the canonical API entry, keep every declaring Program before evaluating any default initializer.
     QoreDeclaringProgramHelper src_pgm_helper;
     if (enterSourceProgramsForApi(src_pgm_helper, init, nullptr, xsink)) {
@@ -1646,6 +1666,9 @@ QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init,
 
 QoreHashNode* typed_hash_decl_private::newHash(const QoreHashNode* init, bool runtime_check, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) const {
+    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
+    init = *init_copy;
     ConstHashIterator i(init);
     size_t count = 0;
     while (runtime_check && i.next()) {
@@ -1759,6 +1782,10 @@ int typed_hash_decl_private::enterSourceProgramForInitSlow(QoreDeclaringProgramH
     if (!needed) {
         return 0;
     }
+    // tested before the Program is entered: entering it can wait (qore#9670)
+    if (qore_conversion_code_refused()) [[unlikely]] {
+        return qore_refuse_conversion_code(xsink);
+    }
     if (enterSourceProgram(h, xsink)) {
         // the caller describes an exception raised in its sink (see initHash())
         if (!xsink) {
@@ -1790,11 +1817,10 @@ int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode*
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHashNode* h, const QoreHashNode* init,
         const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy) const {
-#ifdef QORE_MANAGE_STACK
-    if (xsink && check_stack(xsink)) {
+    // also counts the hash for the limits of the sandbox (see q_check_stack())
+    if (xsink && q_check_stack(xsink)) {
         return -1;
     }
-#endif
 
     // Initialize parent members first
     if (parentHashDecl) {
@@ -1843,6 +1869,10 @@ QORE_INTERN_ALWAYS_INLINE bool typed_hash_decl_private::codeInitNeeded(HasMember
 
 template <typename Init>
 QORE_INTERN_NOINLINE int typed_hash_decl_private::runInSourceProgram(ExceptionSink* xsink, Init init) const {
+    // tested before the Program is entered: entering it can wait (qore#9670)
+    if (qore_conversion_code_refused()) [[unlikely]] {
+        return qore_refuse_conversion_code(xsink);
+    }
     // the hash is created with no sink when Qore fills it itself (see initHashIntern()): an exception is then reported
     // as unhandled when the local sink is destroyed, after the Program has been left
     ExceptionSink local_xsink;
@@ -1916,6 +1946,17 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
         }
 
         if (i.second->exp) {
+            // no code runs with the lock of the changes through weak references held: a store converts its operand
+            // without it (qore#9670)
+            if (qore_conversion_code_refused() && i.second->initIsCode()) [[unlikely]] {
+                return qore_refuse_conversion_code(xsink);
+            }
+            // the probes of the store are suspended for the code of an initializer only: the value of a constant one is
+            // converted for the member's type as any other value of the store
+            std::optional<QoreConversionCodeScope> code_scope;
+            if (qore_conversion_probe && i.second->initIsCode()) [[unlikely]] {
+                code_scope.emplace();
+            }
             qore_hash_private* h_priv = qore_hash_private::get(*h);
             QoreValue& v = h_priv->getValueRef(i.first);
             assert(v.isNothing());
@@ -1978,11 +2019,10 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
 
 int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
         bool values_prechecked) const {
-#ifdef QORE_MANAGE_STACK
-    if (xsink && check_stack(xsink)) {
+    // also counts the hash for the limits of the sandbox (see q_check_stack())
+    if (xsink && q_check_stack(xsink)) {
         return -1;
     }
-#endif
 
     if (parentHashDecl
             && get(*parentHashDecl)->initHashInternInPlace(
@@ -2002,6 +2042,17 @@ int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSin
 }
 
 int typed_hash_decl_private::initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const {
+    // tested once for the hash: the initializers leave both as they are.  A hash that is made outside of a store runs
+    // code without the scopes of one (qore#9670)
+    if (qore_weak_lock_depth || qore_conversion_probe) [[unlikely]] {
+        return initMembersInPlaceIntern<true>(h, xsink, values_prechecked);
+    }
+    return initMembersInPlaceIntern<false>(h, xsink, values_prechecked);
+}
+
+template <bool InStore>
+int typed_hash_decl_private::initMembersInPlaceIntern(QoreHashNode* h, ExceptionSink* xsink,
+        bool values_prechecked) const {
     qore_hash_private* hp = qore_hash_private::get(*h);
     // Match newHash()'s declaration-order iteration without reallocating members.
     auto move_member_to_back = [&](const char* key) {
@@ -2038,6 +2089,17 @@ int typed_hash_decl_private::initMembersInPlace(QoreHashNode* h, ExceptionSink* 
             continue;
         }
 
+        // as in initMembersImpl() (qore#9670)
+        [[maybe_unused]] std::conditional_t<InStore, std::optional<QoreConversionCodeScope>, std::monostate>
+            code_scope;
+        if constexpr (InStore) {
+            if (i.second->initIsCode()) {
+                if (qore_conversion_code_refused()) {
+                    return qore_refuse_conversion_code(xsink);
+                }
+                code_scope.emplace();
+            }
+        }
         // the initializer is evaluated as a statement of its own (see design/temporary-lifetime.md); in an
         // instantiation of a generic hashdecl, with its type as the receiver (qore#6240)
         HashDeclDefaultReceiverHelper receiver_helper(*i.second);
@@ -2245,7 +2307,7 @@ void typed_hash_decl_private::setLocationPath(const std::string& ns_path) {
 
 void typed_hash_decl_private::refreshParameterizedPath() const {
     assert(parameterized_base);
-    std::lock_guard<std::mutex> lck(path_lock);
+    std::lock_guard<QoreForkSafeMutex> lck(path_lock);
     if (dynamic_path_frozen.load(std::memory_order_acquire)) {
         return;
     }
@@ -2258,25 +2320,21 @@ void typed_hash_decl_private::refreshParameterizedPath() const {
     const std::string* cur_loc = location_path.load(std::memory_order_relaxed);
     const std::string& cur_str = cur_loc ? *cur_loc : path;
     if (new_path != cur_str) {
-        auto p_decl = std::make_unique<std::string>(new_path);
-        auto p_ti = std::make_unique<std::string>("hash<" + new_path + ">");
-        auto p_opt = std::make_unique<std::string>("*hash<" + new_path + ">");
-        const std::string* decl_ptr = p_decl.get();
-        const std::string* ti_ptr = p_ti.get();
-        const std::string* opt_ptr = p_opt.get();
-        retired_paths.reserve(retired_paths.size() + 3);
-        retired_paths.push_back(std::move(p_decl));
-        retired_paths.push_back(std::move(p_ti));
-        retired_paths.push_back(std::move(p_opt));
-        location_path.store(decl_ptr, std::memory_order_release);
-        type_info_path.store(ti_ptr, std::memory_order_release);
-        or_nothing_type_info_path.store(opt_ptr, std::memory_order_release);
+        std::unique_ptr<DynamicPath> p(new DynamicPath{new_path, "hash<" + new_path + ">", "*hash<" + new_path + ">",
+            dynamic_paths});
+        const DynamicPath* published = p.get();
+        dynamic_paths = p.release();
+        // the path that is compared above last: if a thread does not get there because it does not exist in this child
+        // process of fork(), the next one publishes all three
+        type_info_path.store(&published->type, std::memory_order_release);
+        or_nothing_type_info_path.store(&published->or_nothing_type, std::memory_order_release);
+        location_path.store(&published->decl, std::memory_order_release);
     }
     path_generation.store(cur_gen, std::memory_order_release);
 }
 
 void typed_hash_decl_private::freezeDynamicPath() const {
-    std::lock_guard<std::mutex> lck(path_lock);
+    std::lock_guard<QoreForkSafeMutex> lck(path_lock);
     dynamic_path_frozen.store(true, std::memory_order_release);
 }
 

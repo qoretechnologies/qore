@@ -43,16 +43,25 @@ class PendingClassConcurrentTest inherits QUnit::Test {
         Queue results();
         # counted down if this thread leaves before the readers are done (ex: the binding failed), so that they stop
         Counter stop(1);
+        # counted down before the binding starts, and when it has returned
+        Counter binding(1);
+        Counter bound(1);
         on_exit {
             stop.dec();
+            if (bound.getCount()) {
+                bound.dec();
+            }
             done.waitForZero();
         }
         for (int i = 0; i < Readers; ++i) {
-            background reader(t, started, done, results, stop);
+            background reader(t, started, done, results, stop, binding, bound);
         }
         # every reader has started checking before the binding
         started.waitForZero();
-        assertEq(0, PendingProbe::bindConc());
+        binding.dec();
+        int rc = PendingProbe::bindConc();
+        bound.dec();
+        assertEq(0, rc);
         assertTrue(PendingProbe::concBound());
         done.waitForZero();
         for (int i = 0; i < Readers; ++i) {
@@ -60,7 +69,8 @@ class PendingClassConcurrentTest inherits QUnit::Test {
         }
     }
 
-    private static reader(PendingProbe::ConcTarget t, Counter started, Counter done, Queue results, Counter stop) {
+    private static reader(PendingProbe::ConcTarget t, Counter started, Counter done, Queue results, Counter stop,
+            Counter binding, Counter bound) {
         on_exit done.dec();
         string rv = "ok";
         bool accepted = False;
@@ -97,13 +107,23 @@ class PendingClassConcurrentTest inherits QUnit::Test {
                     rv = sprintf("refused after the binding: %s: %s", ex.err, ex.desc);
                     break;
                 }
-                # the description has the note of the unbound pending class, unless the binding completed between
-                # the check that refused the object and the description of the error
-                if ((ex.err != "RUNTIME-TYPE-ERROR" && ex.err != "RUNTIME-OVERLOAD-ERROR")
-                        || (ex.desc !~ /class '::PendingProbe::ConcTarget' is not available yet/
-                            && !PendingProbe::concBound())) {
+                if (ex.err != "RUNTIME-TYPE-ERROR" && ex.err != "RUNTIME-OVERLOAD-ERROR") {
                     rv = sprintf("unexpected error: %s: %s", ex.err, ex.desc);
                     break;
+                }
+                # the description has the note of the unbound pending class, unless the binding changed the types
+                # between the check that refused the object and the description of the error; the types change before
+                # the class is reported as bound, so this is known only when the binding has returned
+                if (ex.desc !~ /class '::PendingProbe::ConcTarget' is not available yet/) {
+                    if (binding.getCount()) {
+                        rv = sprintf("no note before the binding: %s: %s", ex.err, ex.desc);
+                        break;
+                    }
+                    bound.waitForZero();
+                    if (!PendingProbe::concBound()) {
+                        rv = sprintf("no note without a binding: %s: %s", ex.err, ex.desc);
+                        break;
+                    }
                 }
             }
             if (first) {

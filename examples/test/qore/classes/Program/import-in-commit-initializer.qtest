@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Code can import a class, a hashdecl, a global variable or a function of its Program into another one when it has been
+# committed.  The initializer of a constant runs then, also if the value of a switch case needs the constant.  While
+# code is pending, as between parsePending() and parseCommit(), the import is refused, and so is a child Program, which
+# would inherit the code.  One process, a few seconds; run it with limits of 600 seconds and 8 GB.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ImportInCommitInitializerTest
+
+#! the Program that the code of the tests imports into; set by the test
+class ImportTarget {
+    public {
+        static *Program target;
+        #! the Program with the code of the test
+        static *Program source;
+    }
+}
+
+#! imported into the Programs and called by the initializers of constants
+Program sub get_target() {
+    return ImportTarget::target;
+}
+
+#! keeps a child Program that an initializer creates as the target; imported and called as get_target()
+int sub keep_child(Program child) {
+    ImportTarget::target = child;
+    return 1;
+}
+
+#! adds code to the Program of the test and leaves it pending; imported and called as get_target()
+sub add_pending() {
+    ImportTarget::source.parsePending("hashdecl P1 { int i = 3; }", "pending");
+}
+
+public class ImportInCommitInitializerTest inherits QUnit::Test {
+    private {
+        #! what the code declares
+        const Declarations = "class C1 { public { int i = 1; } }
+hashdecl H1 { int i = 2; }
+our int g1;
+int sub f1() { return 4; }
+";
+        #! the value of the case needs the constant
+        const Switch = "int sub sw(int i) { switch (i) { case Init: return 10; } return 0; }\n";
+    }
+
+    constructor() : QUnit::Test("ImportInCommitInitializer", "1.0", \ARGV) {
+        addTestCase("class", \importTest(), ("importClass(\"C1\")", "C1 c(); return c.i;", 1));
+        addTestCase("hashdecl", \importTest(), ("importHashDecl(\"H1\")", "hash<H1> h(); return h.i;", 2));
+        addTestCase("global variable", \importTest(), ("importGlobalVariable(\"g1\")", "g1 = 3; return g1;", 3));
+        addTestCase("function", \importTest(), ("importFunction(\"f1\")", "return f1();", 4));
+        addTestCase("import between parsePending() and parseCommit()", \pendingTest(),
+            ("get_target().importHashDecl(\"P1\")", "HASHDECL-IMPORT-ERROR"));
+        addTestCase("child Program", \childTest());
+        addTestCase("independent Program", \independentTest());
+        addTestCase("child Program between parsePending() and parseCommit()", \pendingTest(),
+            ("new Program(PO_NEW_STYLE)", "PROGRAM-ERROR"));
+        set_return_value(main());
+    }
+
+    #! returns a new Program that has get_target(), and sets the target
+    private static Program getProgram() {
+        ImportTarget::target = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        p.importFunction("get_target");
+        return p;
+    }
+
+    #! the initializer imports the declaration, which the target can use
+    importTest(string call, string use, int value) {
+        Program p = getProgram();
+        on_exit remove ImportTarget::target;
+        p.parse(sprintf("%sconst Init = get_target().%s ?? 1;\n%s", Declarations, call, Switch), "code");
+        assertEq((10, 0), (p.callFunction("sw", 1), p.callFunction("sw", 2)));
+        ImportTarget::target.parse(sprintf("int sub use() { %s }", use), "use");
+        assertEq(value, ImportTarget::target.callFunction("use"));
+    }
+
+    #! code that runs when its own code has been committed adds more code: this is pending until the next commit
+    pendingTest(string expr, string err) {
+        Program p = getProgram();
+        on_exit {
+            remove ImportTarget::target;
+            remove ImportTarget::source;
+        }
+        ImportTarget::source = p;
+        p.importFunction("add_pending");
+        p.parse(sprintf("string sub act() {
+    add_pending();
+    try {
+        %s;
+        return \"no error\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+const Init = act();
+string sub get() { return Init; }
+sub act_again() { %s; }
+", expr, expr), "code");
+        # no code of the Program can be called while code is pending
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", \p.callFunction(), "get");
+        p.parseCommit();
+        # the initializer ran in the first commit, when the added code was pending
+        assertEq(err, p.callFunction("get"));
+        # the same is possible when the added code has been committed
+        p.callFunction("act_again");
+    }
+
+    #! the initializer creates a child Program, which inherits the code
+    childTest() {
+        Program p = getProgram();
+        on_exit remove ImportTarget::target;
+        p.importFunction("keep_child");
+        p.parse("const Init = keep_child(new Program(PO_NEW_STYLE));
+public int sub f1() { return 4; }
+" + Switch, "code");
+        assertEq((10, 0), (p.callFunction("sw", 1), p.callFunction("sw", 2)));
+        Program child = get_target();
+        child.parse("int sub f2() { return f1(); }", "child");
+        assertEq(4, child.callFunction("f2"));
+    }
+
+    #! an independent Program inherits no code
+    independentTest() {
+        Program p = getProgram();
+        on_exit remove ImportTarget::target;
+        p.parse("const Init = (new Program(PO_NEW_STYLE, True)).existsFunction(\"f1\") ? 2 : 1;
+public int sub f1() { return 4; }
+" + Switch, "code");
+        assertEq((10, 0), (p.callFunction("sw", 1), p.callFunction("sw", 2)));
+    }
+}

@@ -1210,9 +1210,17 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
 int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
         const qore_http_header_pairs_t& headers, ExceptionSink* xsink) {
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1;
-    // allow_pseudo = true so callers can provide :authority (and :scheme) explicitly (RFC 9113 section 8.3.1)
+    // allow_pseudo = true so callers can provide :authority (and :scheme) explicitly (RFC 9113 section 8.3.1), while
+    // rejecting other pseudo-headers such as :method, :path, and :protocol
     if (q_check_http_fields(headers, true, xsink)) {
         return -1;
+    }
+    for (const auto& h : headers) {
+        if (!h.first.empty() && h.first[0] == ':' && h.first != ":authority" && h.first != ":scheme") {
+            xsink->raiseException("HTTP-HEADER-ERROR",
+                "pseudo-header '%s' is not allowed in push promise headers", h.first.c_str());
+            return -1;
+        }
     }
     std::lock_guard<std::recursive_mutex> lg(m);
     if (!is_server) {

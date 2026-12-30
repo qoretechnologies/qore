@@ -367,20 +367,21 @@ nothing sub run_seq_cpu_limit(bool is_map, Counter release, Counter done) {
         }
     }();
     ready.waitForZero();
+    # work of minutes that native code cannot replace with its result: only the limit ends it, in every mode
     list<int> xs = range(1, 2000);
     if (is_map) {
         parallel_map(int sub (int x) {
             int s = 0;
-            for (int i = 0; i < 50000; ++i) {
-                s += i;
+            for (int i = 0; i < 50000000; ++i) {
+                s = (s * 31 + i) ^ x;
             }
             return s;
         }, xs);
     } else {
         parallel_foreach(sub (int x) {
             int s = 0;
-            for (int i = 0; i < 50000; ++i) {
-                s += i;
+            for (int i = 0; i < 50000000; ++i) {
+                s = (s * 31 + i) ^ x;
             }
         }, xs);
     }

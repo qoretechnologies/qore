@@ -1,0 +1,337 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+
+%exec-class BackgroundCallTest
+
+#! A provider that tells if the result of a call was there before the provider had ended
+class EndingProvider inherits AbstractDataProvider {
+    private {
+        #! Released when only the thread holds the provider
+        Counter go;
+        Counter returned;
+        Queue ends;
+        bool fail;
+    }
+
+    constructor(Counter go, Counter returned, Queue ends, bool fail) {
+        self.go = go;
+        self.returned = returned;
+        self.ends = ends;
+        self.fail = fail;
+    }
+
+    destructor() {
+        # the thread that waits for the result must not get it before the provider has ended
+        ends.push({"tid": gettid(), "early": !returned.waitForZero(200ms)});
+    }
+
+    string getName() {
+        return "ending";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "EndingProvider",
+            "supports_create": True,
+            "supports_read": True,
+            "supports_update": True,
+            "supports_delete": True,
+            "supports_upsert": True,
+            "supports_request": True,
+        };
+    }
+
+    private check() {
+        go.waitForZero(30s);
+        if (fail) {
+            throw "TEST-ERROR", "failed";
+        }
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        check();
+        return rec;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        check();
+        return new EndingIterator();
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        check();
+        return 1;
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        check();
+        return 2;
+    }
+
+    private string upsertRecordImpl(hash<auto> rec, *hash<auto> upsert_options) {
+        check();
+        return UpsertResultInserted;
+    }
+
+    private *AbstractDataProviderType getRequestTypeImpl() {
+    }
+
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        check();
+        return req;
+    }
+}
+
+class EndingIterator inherits AbstractDataProviderRecordIterator {
+    private {
+        int pos = 0;
+    }
+
+    bool valid() {
+        return pos == 1;
+    }
+
+    private bool nextImpl() {
+        return ++pos == 1;
+    }
+
+    hash<auto> getValue() {
+        return {"a": 1};
+    }
+}
+
+#! An object that waits for the threads of a group when it ends
+class WaitingObject {
+    private {
+        WaitGroup wg;
+        Queue ends;
+    }
+
+    constructor(WaitGroup wg, Queue ends) {
+        self.wg = wg;
+        self.ends = ends;
+    }
+
+    destructor() {
+        BackgroundCall::wait(wg);
+        ends.push(gettid());
+    }
+
+    run(Queue result) {
+        result.push(gettid());
+    }
+}
+
+#! Records the thread that it ends in
+class EndingObject {
+    private {
+        Queue ends;
+    }
+
+    constructor(Queue ends) {
+        self.ends = ends;
+    }
+
+    destructor() {
+        ends.push(gettid());
+    }
+}
+
+#! Holds the thread that gives a result
+class HoldingPromise inherits Promise {
+    public {
+        #! Released when the result was given
+        Counter given(1);
+        #! Released when the thread may go on
+        Counter go(1);
+    }
+
+    private {
+        Queue results();
+    }
+
+    set(auto val) {
+        results.push(remove val);
+        given.dec();
+        go.waitForZero(30s);
+    }
+
+    release() {
+        results.clear();
+    }
+}
+
+public class BackgroundCallTest inherits QUnit::Test {
+    private {
+        const Calls = {
+            "createRecord": {"a": 1},
+            "searchRecords": ({"a": 1},),
+            "updateRecords": 1,
+            "deleteRecords": 2,
+            "upsertRecord": UpsertResultInserted,
+            "doRequest": {"b": 2},
+        };
+    }
+
+    constructor() : Test("BackgroundCall", "1.0", \ARGV) {
+        foreach string call in (keys Calls) {
+            addTestCase(call + "Async(): the provider ends before the result is there", \testAsync(), (call, False));
+            addTestCase(call + "Async(): the provider ends before the error is there", \testAsync(), (call, True));
+        }
+        addTestCase("an object that waits for its own thread", \testWait());
+        addTestCase("a nested call", \testNested());
+        addTestCase("a thread waits for a group again after its call", \testWaitAfterCall());
+        addTestCase("a call that raises an exception", \testError());
+        addTestCase("the thread does not hold the result that it has given", \testResult());
+        set_return_value(main());
+    }
+
+    #! Only the thread holds the provider while the call runs
+    testAsync(string call, bool fail) {
+        Counter returned(1);
+        Queue ends();
+        Counter go(1);
+        # the thread ends also if an exception is raised
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        Future f = start(new EndingProvider(go, returned, ends, fail), call);
+        go.dec();
+        auto result;
+        string err = "none";
+        try {
+            result = f.get(30s);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        returned.dec();
+        if (fail) {
+            assertNeq("none", err);
+            assertNeq("OBJECT-ALREADY-DELETED", err);
+        } else {
+            assertEq("none", err);
+            assertEq(Calls{call}, result);
+        }
+        hash<auto> end = ends.get(30s);
+        assertNeq(gettid(), end.tid);
+        assertFalse(end.early);
+    }
+
+    private static Future start(EndingProvider prov, string call) {
+        switch (call) {
+            case "createRecord": return prov.createRecordAsync({"a": 1});
+            case "searchRecords": return prov.searchRecordsAsync();
+            case "updateRecords": return prov.updateRecordsAsync({"a": 2});
+            case "deleteRecords": return prov.deleteRecordsAsync();
+            case "upsertRecord": return prov.upsertRecordAsync({"a": 1});
+            case "doRequest": return prov.doRequestAsync({"b": 2});
+        }
+        throw "CALL-ERROR", call;
+    }
+
+    testWait() {
+        WaitGroup wg();
+        Queue ends();
+        Queue result();
+        wg.add();
+        background BackgroundCall::run(BackgroundCallTest::getJob(new WaitingObject(wg, ends), result), wg);
+        # only the thread holds the object
+        assertEq(0, wg.wait(30s));
+        assertEq(1, ends.size());
+        assertEq(result.get(30s), ends.get(30s));
+    }
+
+    private static Queue getJob(WaitingObject obj, Queue result) {
+        Queue rv();
+        rv.push(sub () { obj.run(result); });
+        return rv;
+    }
+
+    #! A call in the thread of another call: the thread is counted in the outer group again afterwards
+    testNested() {
+        WaitGroup outer();
+        WaitGroup inner();
+        outer.add();
+        inner.add();
+        Queue job();
+        Queue result();
+        job.push(sub () {
+            Queue other();
+            other.push(sub () {
+                BackgroundCall::wait(inner);
+                BackgroundCall::wait(outer);
+                result.push("inner");
+            });
+            BackgroundCall::run(other, inner);
+            BackgroundCall::wait(outer);
+            result.push("outer");
+        });
+        background BackgroundCall::run(job, outer);
+        int rc = outer.wait(30s);
+        if (rc) {
+            # ends the wait of the thread for itself
+            outer.done();
+        }
+        assertEq(0, rc);
+        assertEq(0, inner.wait(30s));
+        assertEq("inner", result.get(30s));
+        assertEq("outer", result.get(30s));
+    }
+
+    #! After a call, the thread waits for the threads of the group again
+    testWaitAfterCall() {
+        WaitGroup wg();
+        wg.add();
+        Queue job();
+        job.push(sub () {});
+        BackgroundCall::run(job, wg);
+        Queue result();
+        wg.add();
+        background sub () {
+            on_exit wg.done();
+            usleep(100ms);
+            result.push(True);
+        }();
+        BackgroundCall::wait(wg);
+        assertEq(1, result.size());
+    }
+
+    #! The object that the call returns ends in the thread that got it
+    testResult() {
+        Queue ends();
+        HoldingPromise p();
+        # the thread ends also if an assertion fails
+        on_exit p.go.dec();
+        Queue job();
+        job.push(auto sub () { return new EndingObject(ends); });
+        background BackgroundCall::set(job, p);
+        assertEq(0, p.given.waitForZero(30s));
+        assertEq(0, ends.size());
+        p.release();
+        assertEq(1, ends.size());
+        assertEq(gettid(), ends.get(30s));
+    }
+
+    testError() {
+        WaitGroup wg();
+        wg.add();
+        Queue job();
+        job.push(sub () { throw "TEST-ERROR", "failed"; });
+        assertThrows("TEST-ERROR", \BackgroundCall::run(), (job, wg));
+        assertEq(0, wg.wait(1ms));
+        assertEq(0, job.size());
+    }
+}

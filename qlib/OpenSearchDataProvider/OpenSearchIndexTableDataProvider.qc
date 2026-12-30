@@ -84,10 +84,11 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
                     "display_name": "Create operation type",
                     "short_desc": "Create or index the document",
                     "type": AbstractDataProviderTypeMap."string",
-                    "desc": "Set to create or only index the document if it does not already exist (put if absent). If a "
-                        "document with the specified `_id` already exists, the indexing operation will fail. Same as "
-                        "using the `<index>/_create` endpoint. Valid values: `index`, `create`. If document id is "
-                        "specified, it defaults to `index`. Otherwise, it defaults to `create`",
+                    "desc": "Controls whether creating a document with an explicit `_id` fails if it already exists "
+                        "(`create`) or overwrites it (`index`). Valid values: `create`, `index`. When `_id` is "
+                        "specified, it defaults to `create` (using `<index>/_create/<id>` and raising "
+                        "`DUPLICATE-RECORD` on HTTP 409); set to `index` to overwrite an existing document with the "
+                        "same `_id`",
                     "allowed_values": (
                         <AllowedValueInfo>{
                             "value": "index",
@@ -368,6 +369,8 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
             "_id": new QoreDataField("_id", "the document ID", AbstractDataProviderTypeMap."softstring"),
             "_score": new QoreDataField("_score", "the score for the match (read-only)",
                 AbstractDataProviderTypeMap."float"),
+            "_doc_count": new QoreDataField("_doc_count", "the pre-aggregated document count",
+                IntOrNothingType),
         };
     }
 
@@ -411,9 +414,14 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
         this call
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        hash<auto> prep = SearchIndexBulkUtil::prepareDocumentRecord(set);
+        if (exists prep.id) {
+            throw "INVALID-DOCUMENT-FIELD", "field \"_id\" is a metadata field and cannot be updated inside a "
+                "document body";
+        }
         # NOTE: this call will throw an exception if the update operation fails
         rest.restPost(getDocUriPath("_update", where_cond, "update", search_options,
-            OpenSearchDocumentUpdateDataProvider::QueryArgs), {"doc": set});
+            OpenSearchDocumentUpdateDataProvider::QueryArgs), {"doc": prep.doc});
         return 1;
     }
 
@@ -443,18 +451,49 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
         this call
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        hash<auto> prep = SearchIndexBulkUtil::prepareDocumentRecord(rec);
+        *string doc_id = prep.id;
+        hash<auto> doc = prep.doc;
+
+        if (exists doc_id) {
+            bool allow_overwrite = create_options.op_type == "index";
+            string endpoint = allow_overwrite ? "_doc" : "_create";
+            string uri = sprintf("%s/%s/%s", getIndexPath(name), endpoint, getPathSegment(doc_id));
+            if (create_options) {
+                uri = getQueryOptions(uri, create_options - "op_type",
+                    OpenSearchDocumentCreateDataProvider::QueryArgs);
+            }
+            try {
+                string id = rest.restPut(uri, doc).body._id ?? doc_id;
+                return {"_id": id} + doc;
+            } catch (hash<ExceptionInfo> ex) {
+                if (!allow_overwrite && ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 409) {
+                    *string reason;
+                    if (ex.arg.body.typeCode() == NT_HASH) {
+                        reason = ex.arg.body.error.typeCode() == NT_HASH
+                            ? ex.arg.body.error.reason
+                            : (exists ex.arg.body.error ? string(ex.arg.body.error) : NOTHING);
+                    }
+                    throw "DUPLICATE-RECORD", sprintf("document with ID %y already exists in index %y%s",
+                        doc_id, name, reason.val() ? ": " + reason : ""), ex.arg;
+                }
+                rethrow;
+            }
+        }
+
         string uri = sprintf("%s/_doc", getIndexPath(name));
         if (create_options) {
             uri = getQueryOptions(uri, create_options, OpenSearchDocumentCreateDataProvider::QueryArgs);
         }
 
         # NOTE: this call will throw an exception if the create operation fails
-        string id = rest.restPost(uri, rec).body._id;
-        return {"_id": id} + rec;
+        string id = rest.restPost(uri, doc).body._id;
+        return {"_id": id} + doc;
     }
 
     private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
-        OpenSearchBulkOperation op(self, rest, name, create_options.op_type ?? "index", NOTHING, create_options);
+        string action = create_options.op_type ?? (recs.hasKey("_id") ? "create" : "index");
+        OpenSearchBulkOperation op(self, rest, name, action, NOTHING, create_options);
         return op.createBlock(recs);
     }
 

@@ -39,14 +39,53 @@
 class SelfFunctionCallNode;
 
 //! Check if a hash member is a call reference or closure
-/** Used by both AST (evalWithBase) and JIT (qore_rt_dot_eval_method_direct)
-    to dispatch hash-member call references.
-*/
 static inline const AbstractQoreNode* check_call_ref(const AbstractQoreNode* op, const char* name) {
     const QoreHashNode* h = reinterpret_cast<const QoreHashNode*>(op);
     const QoreValue ref = h->getKeyValue(name);
     return (ref.getType() == NT_FUNCREF || ref.getType() == NT_RUNTIME_CLOSURE) ? ref.getInternalNode() : nullptr;
 }
+
+//! Finds the member of a hash that is a call reference or closure, for a call of the member with the name of a method
+/** Used by both AST (evalWithBase) and JIT (qore_rt_dot_eval_method_direct) to dispatch hash-member call references.
+
+    The member belongs to the hash, which the caller holds. If weak references designate the hash, code (also the code
+    that is called) can remove the member from it in place, so it is found with the lock of these changes held and has
+    a reference of its own while this object exists (qore#9670).
+*/
+class QoreHashCallRefHelper {
+public:
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreHashCallRefHelper(const AbstractQoreNode* op, const char* name,
+            ExceptionSink* xsink) : xsink(xsink) {
+        if (qore_weak_ever_pinned.load(std::memory_order_seq_cst)) [[unlikely]] {
+            findDesignated(op, name);
+        } else {
+            ref = check_call_ref(op, name);
+        }
+    }
+
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreHashCallRefHelper() {
+        if (owned) [[unlikely]] {
+            const_cast<AbstractQoreNode*>(ref)->deref(xsink);
+        }
+    }
+
+    QoreHashCallRefHelper(const QoreHashCallRefHelper&) = delete;
+    QoreHashCallRefHelper& operator=(const QoreHashCallRefHelper&) = delete;
+
+    //! returns the member, or nullptr if the hash has no such member or it is not code
+    DLLLOCAL const AbstractQoreNode* operator*() const {
+        return ref;
+    }
+
+private:
+    const AbstractQoreNode* ref = nullptr;
+    ExceptionSink* xsink;
+    bool owned = false;
+
+    //! finds the member while weak references designate containers, which can include this hash
+    DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void findDesignated(const AbstractQoreNode* op,
+            const char* name);
+};
 
 //! Raises the error of a method call on an object before the arguments are evaluated, as the AST interpreter does
 /** The object has been deleted, or the method is looked up by name (the object's class is neither the parse-time

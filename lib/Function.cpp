@@ -4784,7 +4784,10 @@ static bool qore_arg_has_object(const QoreValue& v) {
         return true;
     }
     if (t == NT_LIST) {
-        ConstListIterator i(v.get<const QoreListNode>());
+        const QoreListNode* l = v.get<const QoreListNode>();
+        // another thread can change the list through a weak reference (qore#9670)
+        QoreWeakReadGuard guard(qore_list_private::get(*l)->weak_holders);
+        ConstListIterator i(l);
         while (i.next()) {
             qore_type_t et = i.getValue().getType();
             if (et == NT_OBJECT || et == NT_WEAKREF) {
@@ -10471,6 +10474,12 @@ static std::unordered_map<BuiltinLocKey, std::unique_ptr<QoreProgramLocation>, B
 static QoreNeverDestroyed<QoreForkStdMutex> builtin_loc_fork_handler(g_builtin_loc_mutex, QFLR_LEAF,
     "builtin_locations");
 
+// the calls that wait for another thread's lowering use one lock and condition: a child of fork() gets them free, with
+// no waiting threads (see QoreRetryableOnce)
+static QoreNeverDestroyed<QoreForkStdMutex> retryable_once_fork_handler(QoreRetryableOnceSync::get().m, QFLR_LEAF,
+    "retryable_once", QFLM_ACQUIRE,
+    std::initializer_list<std::condition_variable*>{&QoreRetryableOnceSync::get().cond});
+
 static const QoreProgramLocation* intern_builtin_src_loc(const char* file, int line) {
     if (!file) {
         return nullptr;
@@ -10708,7 +10717,7 @@ void UserVariantBase::registerPrecompiledAOTFunction(
     cached_aot_fn = fn;
     aot_body_loc = body_loc;
     {
-        std::lock_guard<std::mutex> lock(aot_lazy_function_ir_mutex);
+        std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_function_ir_mutex);
         aot_lazy_function_ir.reset();
         aot_lazy_function_ir_index = 0;
         has_aot_lazy_function_ir.store(false, std::memory_order_release);
@@ -10734,7 +10743,7 @@ void UserVariantBase::registerLazyPrecompiledAOTFunction(AotFunctionPtr fn, cons
     cached_aot_fn = fn;
     aot_body_loc = body_loc;
     {
-        std::lock_guard<std::mutex> lock(aot_lazy_function_ir_mutex);
+        std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_function_ir_mutex);
         aot_lazy_function_ir = std::move(lazy_ir);
         aot_lazy_function_ir_index = entry_index;
         has_aot_lazy_function_ir.store(true, std::memory_order_release);
@@ -10785,7 +10794,7 @@ QoreAOTContext* UserVariantBase::materializeAOTContextForCall(ExceptionSink* xsi
 }
 
 bool UserVariantBase::materializeAOTContext(const char* name, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lock(aot_lazy_function_ir_mutex);
+    std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_function_ir_mutex);
     if (cached_aot_ctx.load(std::memory_order_relaxed)) {
         return true;
     }
@@ -10861,6 +10870,18 @@ void UserVariantBase::publishIRContextFlags(const IRContextFlags& flags) const {
     all_body_locals_ir_only.store(flags.all_body_locals_ir_only, std::memory_order_release);
     uses_argv.store(flags.uses_argv, std::memory_order_release);
     uses_self.store(flags.uses_self, std::memory_order_release);
+}
+
+void UserVariantBase::completeIRPublication(const QoreIRFunction* ir, bool promote_to_ir) const {
+    if (!qore_fork_get_generation()) {
+        return;
+    }
+    publishIRContextFlags(getIRContextFlags(ir));
+    if (promote_to_ir) {
+        // a variant that is on the JIT tier already stays there
+        ExecutionTier expected = TIER_AST;
+        current_tier.compare_exchange_strong(expected, TIER_IR, std::memory_order_release, std::memory_order_relaxed);
+    }
 }
 
 void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const {
@@ -10950,9 +10971,14 @@ void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const 
         if (cached_ir.compare_exchange_strong(expected, ir_holder.get(),
                 std::memory_order_release, std::memory_order_acquire)) {
             ir_holder.release();
+#ifdef DEBUG
+            qore_dbg_prepare_point("ir_published");
+#endif
             publishIRContextFlags(derived_flags);
+        } else {
+            // another thread published first; ir_holder deletes our unpublished body
+            completeIRPublication(expected, promote_to_ir);
         }
-        // else: another thread published first; ir_holder deletes our unpublished body
     }
     // the lowering is final: the variant has its IR
     ir_lower_once.call([]() { return true; });
@@ -10965,8 +10991,9 @@ bool UserVariantBase::materializeAOTDebugIR(const char* name, ExceptionSink* xsi
     if (cached_aot_fn && !ensureAOTContext(name, xsink)) {
         return false;
     }
-    std::lock_guard<std::mutex> lock(aot_debug_ir_mutex);
-    if (getCachedIR()) {
+    std::lock_guard<QoreForkSafeMutex> lock(aot_debug_ir_mutex);
+    if (const QoreIRFunction* published = getCachedIR()) {
+        completeIRPublication(published, false);
         return true;
     }
     QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire);
@@ -10991,8 +11018,12 @@ bool UserVariantBase::materializeAOTDebugIR(const char* name, ExceptionSink* xsi
 }
 
 bool UserVariantBase::materializeLazyAOTClosureIR(const char* name, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lock(aot_lazy_closure_ir_mutex);
-    if (getCachedIR() || hasCachedAOT()) {
+    std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_closure_ir_mutex);
+    const QoreIRFunction* published = getCachedIR();
+    if (published || hasCachedAOT()) {
+        if (published) {
+            completeIRPublication(published, true);
+        }
         aot_lazy_closure_ir.reset();
         has_aot_lazy_closure_ir.store(false, std::memory_order_release);
         return true;
@@ -11020,8 +11051,9 @@ bool UserVariantBase::materializeLazyAOTClosureIR(const char* name, ExceptionSin
 }
 
 bool UserVariantBase::materializeAOTClosureDebugIR(const char* name, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lock(aot_lazy_closure_ir_mutex);
-    if (getCachedIR()) {
+    std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_closure_ir_mutex);
+    if (const QoreIRFunction* published = getCachedIR()) {
+        completeIRPublication(published, false);
         return true;
     }
     if (!aot_closure_debug_ir) {
@@ -11048,8 +11080,12 @@ bool UserVariantBase::materializeLazyAOTFunctionIR(const char* name, ExceptionSi
     if (cached_aot_fn) {
         return ensureAOTContext(name, xsink);
     }
-    std::lock_guard<std::mutex> lock(aot_lazy_function_ir_mutex);
-    if (getCachedIR() || hasCachedAOT()) {
+    std::lock_guard<QoreForkSafeMutex> lock(aot_lazy_function_ir_mutex);
+    const QoreIRFunction* published = getCachedIR();
+    if (published || hasCachedAOT()) {
+        if (published) {
+            completeIRPublication(published, true);
+        }
         aot_lazy_function_ir.reset();
         aot_lazy_function_ir_index = 0;
         has_aot_lazy_function_ir.store(false, std::memory_order_release);
@@ -11198,10 +11234,9 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
                     QoreTypeInfo::acceptInputParam(paramTypeInfo, i, signature.getName(i), val, xsink);
                 } catch (const std::bad_alloc&) {
                     qore_raise_allocation_failure(xsink, "the binding of a parameter");
-                    val.discard(xsink);
-                    return -1;
                 }
                 if (*xsink) {
+                    val.discard(xsink);
                     return -1;
                 }
                 // the filter can convert the value (ex: a hash for a softlist parameter)
@@ -12067,7 +12102,12 @@ bool UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     if (cached_ir.compare_exchange_strong(expected, func.get(),
             std::memory_order_release, std::memory_order_acquire)) {
         func.release();
+#ifdef DEBUG
+        qore_dbg_prepare_point("ir_published");
+#endif
         publishIRContextFlags(flags);
+    } else {
+        completeIRPublication(expected, promote_to_ir);
     }
     if (promote_to_ir) {
         current_tier.store(TIER_IR, std::memory_order_release);

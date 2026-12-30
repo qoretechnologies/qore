@@ -1,0 +1,2502 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads that wait for a token request over loopback HTTP
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires reflection
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires FreshsalesRestClient
+%requires json
+%requires ../../TestCertificates.qm
+
+%exec-class SharedLoginTest
+
+#! A token server that accepts each refresh token once, and an API that accepts the last token
+class OneTimeServer inherits AbstractHttpRequestHandler {
+    public {
+        #! called with the number of the token request before it is answered
+        *code<nothing(int)> on_token;
+        #! the refresh token that is accepted next
+        string refresh = "refresh-0";
+        #! the token that the API accepts
+        string valid = "token-0";
+        #! the bodies of the token requests
+        list<string> tokens = ();
+        #! the refused token requests
+        int refused = 0;
+        #! the token type of the next answer
+        auto token_type = "bearer";
+        #! the lifetime of the tokens in seconds; negative: not given
+        int lifetime = 3600;
+        #! the tokens of the API requests
+        list<string> requests = ();
+    }
+
+    private {
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> json = {"Content-Type": MimeTypeJson};
+        if (cx.url.path =~ /token$/) {
+            int n;
+            {
+                AutoLock al(m);
+                tokens += body.toString();
+                n = tokens.size();
+            }
+            if (on_token) {
+                on_token(n);
+            }
+            AutoLock al(m);
+            if (body.toString() =~ /grant_type=refresh_token/
+                    && (body.toString() + "&").find("refresh_token=" + refresh + "&") < 0) {
+                ++refused;
+                return makeResponse(400, make_json({"error": "invalid_grant"}), json);
+            }
+            valid = "token-" + n;
+            refresh = "refresh-" + n;
+            return makeResponse(200, make_json({"access_token": valid, "token_type": token_type,
+                "refresh_token": refresh} + (lifetime >= 0 ? {"expires_in": lifetime} : NOTHING)), json);
+        }
+        AutoLock al(m);
+        string auth = (hdr.authorization ?? "       ").substr(7);
+        requests += auth;
+        return auth == valid
+            ? makeResponse(200, make_json({"ok": True}), json)
+            : makeResponse(401, make_json({"error": "invalid_token"}), json);
+    }
+}
+
+#! A client that another thread asks for a new token when a borrower's change is about to remove the callback
+class WindowClient inherits RestClient::RestClient {
+    public {
+        #! the result of the other thread
+        *string result;
+    }
+
+    constructor(hash<auto> opts, bool do_not_connect) : RestClient(opts, do_not_connect) {
+    }
+
+    private removeLentUpdateOptions() {
+        int timeout_ms = getTimeout();
+        setTimeout(100);
+        Queue q();
+        background sub () {
+            try {
+                getNewToken();
+                q.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        result = q.get(30s);
+        setTimeout(timeout_ms);
+        RestClient::removeLentUpdateOptions();
+    }
+}
+
+#! A token server that closes the connection of the first request without an answer when it is told to
+class ClosingServer {
+    public {
+        int port;
+        #! the bodies of the requests
+        list<string> tokens = ();
+        #! ends when the first request is there
+        Counter asked(1);
+        #! the first request ends when this ends
+        Counter close(1);
+    }
+
+    private {
+        Socket sock();
+        Counter ended(1);
+        bool stopping = False;
+    }
+
+    constructor() {
+        sock.bindINET("127.0.0.1", "0");
+        sock.listen();
+        port = sock.getPort();
+        background run();
+    }
+
+    stop() {
+        stopping = True;
+        # ends the wait for a connection
+        Socket s();
+        s.connectINET("127.0.0.1", port, 30s);
+        s.close();
+        ended.waitForZero(60s);
+    }
+
+    private run() {
+        on_exit ended.dec();
+        while (True) {
+            Socket s = sock.accept();
+            if (stopping) {
+                return;
+            }
+            hash<auto> hdr = s.readHTTPHeader(30s);
+            tokens += s.recv(hdr."content-length".toInt(), 30s);
+            int n = tokens.size();
+            if (n == 1) {
+                asked.dec();
+                close.waitForZero(60s);
+            } else {
+                s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": MimeTypeJson, "Connection": "close"},
+                    make_json({"access_token": "token-" + n, "token_type": "bearer", "refresh_token": "refresh-" + n,
+                        "expires_in": 3600}));
+            }
+            s.close();
+        }
+    }
+}
+
+#! A client whose token can be made old enough for a renewal
+class AgingClientIo inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
+    }
+
+    ageToken() {
+        token_timestamp = now_us() - 2m;
+    }
+}
+
+#! As AgingClientIo, of a class that sets the token in a form of its own
+class AgingFreshsalesClientIo inherits FreshsalesRestClient::FreshsalesRestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : FreshsalesRestClientIo(opts, mgr) {
+    }
+
+    ageToken() {
+        token_timestamp = now_us() - 2m;
+    }
+}
+
+#! A class that sets the token of the client without a method of the client class
+class MemberClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts, bool do_not_connect = True) : RestClient(opts, do_not_connect) {
+    }
+
+    setMember(string token) {
+        self.token = token;
+    }
+
+    setRefreshMember(string token) {
+        refresh_token = token;
+    }
+}
+
+#! As MemberClient
+class MemberClientIo inherits AgingClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : AgingClientIo(opts, mgr) {
+    }
+
+    setMember(string token) {
+        token_val = token;
+    }
+
+    setRefreshMember(string token) {
+        refresh_token = token;
+    }
+}
+
+#! A connection that gives its clients the options of the caller
+class OptionsConnection inherits RestConnection {
+    constructor(string name, string desc, string url, hash<auto> attributes, hash<auto> options)
+            : RestConnection(name, desc, url, attributes, options) {
+    }
+
+    *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
+        return RestConnection::getConnectionOptions(rtopts) + rtopts;
+    }
+}
+
+#! Code outside of the client modules that asks other clients for their login
+class AskingClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    auto ask(AbstractRestClient other, object access, string method) {
+        switch (method) {
+            case "getSharedLoginState":
+                return other.getSharedLoginState(access);
+            case "getSharedLoginSettings":
+                return other.getSharedLoginSettings(access);
+            case "takeSharedLogin":
+                return other.takeSharedLogin(access, {"token": "x", "token_type": "Bearer"}, "x");
+            case "shareLogin":
+                return other.shareLogin(access, self);
+            case "startSharedLoginRequest":
+                return other.startSharedLoginRequest(access);
+        }
+        throw "TEST-ERROR", method;
+    }
+
+    static *object getAccess() {
+        return AbstractRestClient::getSharedLoginAccess(Class::forName("RestClientIo::RestClientIo"));
+    }
+}
+
+public class SharedLoginTest inherits QUnit::Test {
+    private {
+        HttpServer srv;
+        OneTimeServer h;
+        int port;
+        list<hash<auto>> reports = ();
+        Mutex rm();
+        Condition reported();
+    }
+
+    private {
+        #! What a borrower does with the client that it got
+        const BorrowerActions = ("disconnect", "setToken", "setOAuth2Options", "setURL");
+
+        #! The ways to stop a thread, and the exceptions that they raise
+        const Stops = {
+            "cancel": "THREAD-CANCELLED",
+            "interrupt": "PROGRAM-INTERRUPTED",
+            "limit": "SANDBOX-TIMEOUT",
+        };
+
+        #! The wall time limit in milliseconds: it must not expire before the server has the token request
+        const WallLimitMs = 6000;
+
+        #! Methods for logins that make and change none
+        const AnsweringMethods = ("canPingOAuth2Refresh", "getOAuth2Options", "isAuthTokenError",
+            "isTokenErrorResponse", "replaceRequestLogin", "requiresOAuth2Token", "usingOAuth2");
+
+        #! gives a client a token
+        const GiveCode = "%modern
+%requires RestClientIo
+sub act(object client) {
+    client.setToken('Bearer', 'given', 'given-refresh');
+}";
+
+        const BorrowerCode = "%modern
+%requires RestClientIo
+object sub get(object conn, bool io) {
+    return io ? conn.getAsync(False) : conn.get(False);
+}
+auto sub request(object client) {
+    return client.hasCallableMethod('restGet') ? client.restGet('/api').body : client.get('api').body;
+}
+auto sub act(object client, string action, string url) {
+    switch (action) {
+        case 'disconnect':
+            if (client.hasCallableMethod('disconnect')) {
+                client.disconnect();
+            }
+            break;
+        case 'setToken': client.setToken('Bearer', 'borrower'); break;
+        case 'setOAuth2Options': client.setOAuth2Options({'token': 'borrower', 'oauth2_refresh_token': 'own'}); break;
+        case 'setURL': client.setURL(url); break;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("SharedLogin", "1.0", \ARGV) {
+        foreach bool io in (False, True) {
+            string name = io ? "RestClientIo: " : "RestClient: ";
+            addTestCase(name + "the original renews first", \originalFirstTest(), io);
+            addTestCase(name + "the copy renews first", \copyFirstTest(), io);
+            addTestCase(name + "several copies renew one after the other", \severalCopiesTest(), io);
+            addTestCase(name + "a login that was just renewed is taken over but not renewed again", \minuteTest(), io);
+            addTestCase(name + "many clients renew at the same time", \manyTest(), io);
+            addTestCase(name + "an answer that the client cannot use", \unusableAnswerTest(), io);
+            addTestCase(name + "the login of a client of restricted code", \restrictedOwnerTest(), io);
+            addTestCase(name + "a refusal is the answer for all that waited", \refusalTest(), io);
+            addTestCase(name + "the first login is shared", \firstLoginTest(), io);
+            addTestCase(name + "a client that gets a login of its own leaves", \ownLoginTest(), io);
+            addTestCase(name + "a copy for another origin gets no refresh token", \otherOriginTest(), io);
+            addTestCase(name + "a client that gets another token without a method leaves", \memberTokenTest(), io);
+            foreach string action in ((select ("setOAuth2Options", "setURL"), !io || $1 != "setURL")) {
+                addTestCase(name + "the client gets other settings while it waits: " + action,
+                    \settingsWhileWaitingTest(), (io, action));
+            }
+            addTestCase(name + "a client leaves while the token server has its request", \leaveInRequestTest(), io);
+            foreach bool refresh in (False, True) {
+                addTestCase(name + "a client leaves while its renewal waits for the callback, with "
+                    + (refresh ? "a" : "no") + " refresh token", \leaveBeforeReportTest(), (io, refresh));
+            }
+            addTestCase(name + "options that are refused change nothing", \refusedOptionsTest(), io);
+            addTestCase(name + "restricted code gives a token before the callback was called",
+                \borrowerBeforeReportTest(), io);
+            addTestCase(name + "restricted code gives a token to its copy for another origin during the token request",
+                \borrowerCopyDuringRequestTest(), io);
+            addTestCase(name + "the owner sets its callback again", \callbackSetAgainTest(), io);
+            foreach bool refresh in ((False, True)) {
+                addTestCase(name + "the owner and then restricted code give a token during the token request, with "
+                    + (refresh ? "a" : "no") + " refresh token", \ownerDuringRequestTest(), (io, refresh));
+            }
+            addTestCase(name + "restricted code gives a token during a renewal for several clients",
+                \borrowerDuringSharedRequestTest(), io);
+            addTestCase(name + "a copy for another origin made by the owner", \otherOriginReportTest(), io);
+            foreach bool refresh in ((False, True)) {
+                addTestCase(name + "restricted code gives a token during the token request, with "
+                    + (refresh ? "a" : "no") + " refresh token", \borrowerDuringRequestTest(), (io, refresh));
+            }
+            addTestCase("made with the options of a client, from " + name
+                + "the current token and an old refresh token",
+                \derivedOldRefreshTest(), io);
+            addTestCase(name + "a client with another refresh token and the same token", \memberRefreshTest(), io);
+            addTestCase(name + "the wait has the time limit of the client", \waitLimitTest(), io);
+        }
+
+        foreach bool io in (False, True) {
+            string name = io ? "getAsync() and get(): " : "get() and getAsync(): ";
+            addTestCase("connection, " + name + "a renewed login is shared", \connectionTest(), io);
+            addTestCase("connection, " + name + "a client certificate", \connectionCertificateTest(), io);
+            addTestCase("connection, " + name + "CA certificates read for restricted code", \connectionCaTest(), io);
+            addTestCase("connection, " + name + "a login that cannot be renewed", \connectionNoRenewalTest(), io);
+            addTestCase("connection, " + name + "options for one client", \connectionOptionsTest(), io);
+            addTestCase("connection, " + name + "a new stored login", \connectionNewLoginTest(), io);
+            addTestCase("connection, " + name + "another callback", \connectionCallbackTest(), io);
+            addTestCase("connection, " + name + "a login that restricted code gives its client",
+                \borrowerLoginTest(), io);
+            addTestCase(name + "the owner changed the client that restricted code uses",
+                \borrowerRequestTest(), io);
+            addTestCase(name + "a login that restricted code gives a client that shares none",
+                \borrowerUnsharedTest(), io);
+        }
+        foreach string action in (("setURL", "setUserPassword")) {
+            addTestCase("no login between the two steps of a borrower's " + action, \borrowerWindowTest(), action);
+        }
+        foreach bool io in (False, True) {
+            string name = "borrowed " + (io ? "RestClientIo: " : "RestClient: ");
+            # RestClientIo has no method to change its URL
+            foreach string action in ((select BorrowerActions, !io || $1 != "setURL")) {
+                addTestCase(name + action, \borrowerTest(), (io, action));
+            }
+            foreach string stop in (keys Stops) {
+                addTestCase(name + stop + " while the token server has the request", \stopTest(), (io, stop));
+            }
+        }
+        addTestCase("connection: both kinds of clients renew at the same time", \bothKindsTest());
+        addTestCase("a class of restricted code with the name of a client class", \samePathTest());
+        addTestCase("a class of restricted code that overrides the methods", \overridingClassTest());
+        foreach bool io in ((False, True)) {
+            string name = io ? "RestClientIo" : "RestClient";
+            addTestCase(name + ": a class of a sandboxed Program that overrides nothing",
+                \sandboxedClassTest(), io);
+        }
+        addTestCase("other classes cannot ask a client for its login", \accessTest());
+        foreach bool io in (False, True) {
+            string name = io ? "from RestClientIo: " : "from RestClient: ";
+            addTestCase("made with the options of a client, " + name + "shared", \derivedTest(), io);
+            addTestCase("made with the options of a client, " + name + "other settings or an own login",
+                \derivedOwnTest(), io);
+            addTestCase("made with the options of a client, " + name + "an object as a setting",
+                \derivedObjectTest(), io);
+            addTestCase("made with the options of a client, " + name + "by restricted code", \derivedLentTest(), io);
+        }
+        foreach bool io in (False, True) {
+            string name = io ? "poll operation, RestClientIo: " : "poll operation, RestClient: ";
+            addTestCase(name + "the renewal is for all", \pollTest(), io);
+            addTestCase(name + "aborted after the request was sent", \pollAbortTest(), io);
+            addTestCase(name + "not continued", \pollNotContinuedTest(), io);
+            addTestCase(name + "waits for the renewal of another client", \pollWaitTest(), io);
+            addTestCase(name + "refused", \pollRefusedTest(), io);
+            addTestCase(name + "an answer that the client cannot use", \pollUnusableTest(), io);
+            addTestCase(name + "started by restricted code", \pollLentTest(), io);
+            addTestCase(name + "the client gets other settings while it waits", \pollSettingsTest(), io);
+            addTestCase(name + "the expiry of the options", \pollExpiryTest(), io);
+            addTestCase(name + "ping of a connection", \pollPingTest(), io);
+        }
+        addTestCase("every option is in one of the lists", \optionListsTest());
+        addTestCase("the two client classes compare every option in the same way", \sameOptionsTest());
+        addTestCase("the methods for logins are known", \methodListsTest());
+
+        srv = new HttpServer(<HttpServerOptionInfo>{});
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        delete srv;
+    }
+
+    private start(int lifetime = 3600) {
+        h = new OneTimeServer();
+        h.lifetime = lifetime;
+        srv.setDefaultHandler("h", h);
+        if (!port) {
+            port = srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        }
+        reports = ();
+    }
+
+    private hash<auto> getOptions() {
+        return {
+            "url": "http://127.0.0.1:" + port,
+            "data": "json",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": "/token",
+            "oauth2_auth_url": "/auth",
+            "token": "token-old",
+            "token_type": "Bearer",
+            "oauth2_refresh_token": "refresh-0",
+            "update_options": sub (hash<auto> opts) {
+                AutoLock al(rm);
+                reports += opts;
+                reported.broadcast();
+            },
+        };
+    }
+
+    private AbstractRestClient getClient(bool io, *hash<auto> opts) {
+        return newClient(io, getOptions() + opts);
+    }
+
+    private AbstractRestClient newClient(bool io, hash<auto> opts) {
+        return io
+            ? new AgingClientIo(opts + {"skip_login": True})
+            : new RestClient::RestClient(opts, True);
+    }
+
+    private AbstractRestClient copyClient(AbstractRestClient client, *string url) {
+        return client.copyWithUrl(url ?? getUrl());
+    }
+
+    private string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    private static hash<auto> getLogin(AbstractRestClient client) {
+        return client instanceof RestClientIo::RestClientIo
+            ? cast<RestClientIo::RestClientIo>(client).getOAuth2Options()
+            : cast<RestClient::RestClient>(client).getOAuth2Options();
+    }
+
+    private static auto request(AbstractRestClient client) {
+        return client instanceof RestClientIo::RestClientIo
+            ? cast<RestClientIo::RestClientIo>(client).restGet("/api").body
+            : cast<RestClient::RestClient>(client).get("api").body;
+    }
+
+    private static setOptions(AbstractRestClient client, hash<auto> opts) {
+        if (client instanceof RestClientIo::RestClientIo) {
+            cast<RestClientIo::RestClientIo>(client).setOAuth2Options(opts);
+        } else {
+            cast<RestClient::RestClient>(client).setOAuth2Options(opts);
+        }
+    }
+
+    private static setToken(AbstractRestClient client, string token) {
+        if (client instanceof RestClientIo::RestClientIo) {
+            cast<RestClientIo::RestClientIo>(client).setToken("Bearer", token);
+        } else {
+            cast<RestClient::RestClient>(client).setToken("Bearer", token);
+        }
+    }
+
+    private static renew(AbstractRestClient client) {
+        if (client instanceof RestClientIo::RestClientIo) {
+            # this client asks for a new token once in a minute at most
+            if (client instanceof AgingClientIo) {
+                cast<AgingClientIo>(client).ageToken();
+            }
+            cast<RestClientIo::RestClientIo>(client).getNewToken();
+        } else {
+            cast<RestClient::RestClient>(client).getNewToken();
+        }
+    }
+
+    private check(int token_requests) {
+        assertEq(token_requests, h.tokens.size(), "token requests");
+        assertEq(0, h.refused, "refused token requests");
+        assertEq(token_requests, reports.size(), "reports");
+        assertEq(h.refresh, reports.last().oauth2_refresh_token);
+        assertEq(h.valid, reports.last().token);
+    }
+
+    #! the original still has the old token; a copy of it takes over the new one, which is refused as well
+    minuteTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        assertEq({"ok": True}, request(copyClient(a)));
+        check(1);
+        string valid = h.valid;
+        h.valid = "none";
+        AbstractRestClient b = copyClient(a);
+        assertThrows(io ? "REST-RESPONSE-ERROR" : "HTTP-CLIENT-RECEIVE-ERROR", "401", \request(), b);
+        assertEq(1, h.tokens.size(), "token requests");
+        # the client has the login of the others: it goes on when the server accepts the token
+        h.valid = valid;
+        assertEq({"ok": True}, request(b));
+        check(1);
+    }
+
+    originalFirstTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        check(1);
+        assertEq(h.refresh, getLogin(b).oauth2_refresh_token);
+        assertEq(h.valid, getLogin(b).token);
+        # the copy sent no request with the old token
+        assertEq(("token-old", "token-1", "token-1"), h.requests);
+    }
+
+    copyFirstTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        check(1);
+        assertEq(h.refresh, getLogin(a).oauth2_refresh_token);
+    }
+
+    severalCopiesTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        # a copy of a copy, and one with the settings of the client
+        AbstractRestClient c = io ? copyClient(b) : cast<RestClient::RestClient>(b).copyWithSettings();
+        assertEq({"ok": True}, request(b));
+        # the server does not accept the token any more, and the refresh token of the first renewal is the valid one
+        h.valid = "none";
+        renew(b);
+        renew(c);
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(c));
+        check(3);
+        # a client that was not used since then does not keep an old login for its copies
+        AbstractRestClient d = copyClient(a);
+        renew(d);
+        assertEq({"ok": True}, request(a));
+        check(4);
+    }
+
+    manyTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        list<AbstractRestClient> clients = (a,);
+        for (int i = 0; i < 9; ++i) {
+            clients += copyClient(a);
+        }
+        Counter started();
+        Counter done();
+        list<auto> errors = ();
+        Mutex m();
+        # the token server answers when every client has been refused
+        h.on_token = sub (int n) {
+            started.waitForZero(30s);
+        };
+        foreach AbstractRestClient client in (clients) {
+            started.inc();
+            done.inc();
+            # as an argument: a closure would share the variable of the loop with the other threads
+            background sub (AbstractRestClient thread_client) {
+                on_exit done.dec();
+                try {
+                    started.dec();
+                    request(thread_client);
+                } catch (hash<ExceptionInfo> ex) {
+                    AutoLock al(m);
+                    errors += ex.err + ": " + ex.desc;
+                }
+            }(client);
+        }
+        done.waitForZero();
+        assertEq((), errors);
+        check(1);
+    }
+
+    #! An answer that ends with an error in the client that asked for it
+    unusableAnswerTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        h.token_type = {"type": "bearer"};
+        assertThrows(io ? "REST-RESPONSE-ERROR" : "REST-LOGIN-ERROR", \request(), a);
+        assertEq(1, h.tokens.size());
+        # the new refresh token is not lost if the program ends now
+        assertEq(({"oauth2_refresh_token": "refresh-1"},), reports);
+        h.token_type = "bearer";
+        # the refresh token of that answer is the only one that the server accepts
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        assertEq(0, h.refused);
+        assertEq(h.refresh, getLogin(a).oauth2_refresh_token);
+        assertEq(h.refresh, getLogin(b).oauth2_refresh_token);
+        assertEq(h.refresh, reports.last().oauth2_refresh_token);
+    }
+
+    #! The callback of restricted code runs under its own limits, also on a thread of the host
+    restrictedOwnerTest(bool io) {
+        start();
+        SandboxManager sm();
+        sm.setWallTimeLimit(2000);
+        Program p = getBorrower(sm, "%modern
+%requires RestClientIo
+class Seen {
+    public {
+        static list<string> tokens = ();
+    }
+}
+object sub make(hash<auto> opts, bool io) {
+    opts.update_options = sub (hash<auto> new_opts) {
+        Seen::tokens += new_opts.oauth2_refresh_token;
+        (new Counter(1)).waitForZero();
+    };
+    return io ? new RestClientIo::RestClientIo(opts + {'skip_login': True}) : new RestClient::RestClient(opts, True);
+}
+list<string> sub tokens() {
+    return Seen::tokens;
+}");
+        AbstractRestClient a = p.callFunction("make", getOptions() - "update_options", io);
+        AbstractRestClient b = copyClient(a);
+        # the callback does not return.  A client of restricted code works under the limits of that code, as without a
+        # shared login; the login is not lost with the request that they end
+        assertThrows("SANDBOX-TIMEOUT", \request(), b);
+        assertEq(("refresh-1",), p.callFunction("tokens"));
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        assertEq(1, h.tokens.size());
+        assertEq(0, h.refused);
+        assertEq("refresh-1", getLogin(b).oauth2_refresh_token);
+    }
+
+    #! One renewal for the synchronous and the asynchronous clients, while the I/O thread goes on
+    bothKindsTest() {
+        start();
+        RestConnection conn = getConnection();
+        list<AbstractRestClient> clients = map getFrom(conn, $1 % 2 == 1), xrange(0, 9);
+        # a client with a login of its own
+        AbstractRestClient other = newClient(True, getOptions() + {"token": "token-1"});
+        Queue asked();
+        Queue results();
+        Counter release(1);
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        h.on_token = sub (int n) {
+            asked.push(n);
+            release.waitForZero();
+        };
+        foreach AbstractRestClient client in (clients) {
+            # as an argument: a closure would share the variable of the loop with the other threads
+            background sub (AbstractRestClient thread_client) {
+                try {
+                    results.push(request(thread_client));
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err + ": " + ex.desc);
+                }
+            }(client);
+        }
+        assertEq(1, asked.get(60s));
+        waitForThread("OAuth2SharedLogin::start");
+        # the renewal does not hold the thread that makes the requests of all asynchronous clients
+        h.valid = "token-1";
+        assertEq({"ok": True}, request(other));
+        release.dec();
+        foreach AbstractRestClient client in (clients) {
+            assertEq({"ok": True}, results.get(60s));
+        }
+        check(1);
+    }
+
+    refusalTest(bool io) {
+        start();
+        h.refresh = "other";
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        Counter waiting(1);
+        Counter asked(1);
+        h.on_token = sub (int n) {
+            asked.dec();
+            waiting.waitForZero(30s);
+        };
+        Queue q();
+        background sub () {
+            try {
+                request(a);
+                q.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        asked.waitForZero(30s);
+        background sub () {
+            try {
+                request(b);
+                q.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "arg": ex.arg});
+            }
+        }();
+        waitForThread("OAuth2SharedLogin::start");
+        waiting.dec();
+        list<auto> results = (q.get(30s), q.get(30s));
+        hash<auto> error = (select results, $1.typeCode() == NT_HASH)[0];
+        if (io) {
+            # the request ends with the answer of the server that refused it
+            assertEq(401, error.arg.status_code);
+        } else {
+            assertEq({"err": "REST-LOGIN-ERROR", "arg": {"status_code": 400, "error": "invalid_grant"}}, error);
+        }
+        assertEq(1, h.tokens.size());
+        assertEq((), reports);
+    }
+
+    private RestConnection getConnection(*hash<auto> opts) {
+        RestConnection conn("shared", "test", "rest://127.0.0.1:" + port, {},
+            (getOptions() - ("url", "update_options")) + opts);
+        conn.setUpdateOptionsCode(getOptions().update_options);
+        return conn;
+    }
+
+    private static AbstractRestClient getFrom(RestConnection conn, bool io, *hash<auto> rtopts) {
+        return io ? conn.getAsync(False, rtopts) : conn.get(False, rtopts);
+    }
+
+    connectionTest(bool io) {
+        start();
+        RestConnection conn = getConnection();
+        AbstractRestClient a = getFrom(conn, io);
+        AbstractRestClient b = getFrom(conn, !io);
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        # the stored options of the connection have the old login
+        AbstractRestClient c = getFrom(conn, io);
+        assertEq({"ok": True}, request(c));
+        assertEq({"ok": True}, request(getFrom(conn, !io)));
+        # a copy of one of them too
+        assertEq({"ok": True}, request(copyClient(b)));
+        check(1);
+        assertEq(h.refresh, getLogin(b).oauth2_refresh_token);
+        assertEq(h.refresh, getLogin(c).oauth2_refresh_token);
+    }
+
+    connectionCertificateTest(bool io) {
+        start();
+        # each client has objects of its own for the certificate and the key
+        RestConnection conn = getConnection({
+            "ssl_cert_data": TestCertificates::CertPem,
+            "ssl_key_data": TestCertificates::KeyPem,
+        });
+        AbstractRestClient a = getFrom(conn, io);
+        AbstractRestClient b = getFrom(conn, !io);
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        check(1);
+    }
+
+    connectionOptionsTest(bool io) {
+        start();
+        hash<auto> opts = (getOptions() - ("url", "update_options"));
+        OptionsConnection conn("shared", "test", "rest://127.0.0.1:" + port, {}, opts);
+        conn.setUpdateOptionsCode(getOptions().update_options);
+        # an option that does not decide the login
+        AbstractRestClient a = getFrom(conn, io, {"timeout": 20s});
+        AbstractRestClient b = getFrom(conn, !io, {"validator": new NullRestSchemaValidator()});
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        check(1);
+        # an option that does: the refresh token stays with the login of the connection
+        AbstractRestClient c = getFrom(conn, !io, {"oauth2_client_id": "other"});
+        assertEq("token-old", getLogin(c).token);
+        assertNothing(getLogin(c).oauth2_refresh_token);
+        assertThrows(io ? "REST-TOKEN-ERROR" : "REST-RESPONSE-ERROR", \request(), c);
+        assertEq(1, h.tokens.size());
+        # a login that the caller gives stays with its client
+        AbstractRestClient d = getFrom(conn, !io, {"token": "own", "oauth2_refresh_token": h.refresh});
+        assertEq(h.refresh, getLogin(d).oauth2_refresh_token);
+        assertEq({"ok": True}, request(d));
+        assertEq("token-1", getLogin(a).token);
+        assertEq("token-1", getLogin(b).token);
+
+        # a REST connection does not use this option of the caller, so the client is like the others
+        start();
+        RestConnection rest = getConnection();
+        assertEq({"ok": True}, request(getFrom(rest, io)));
+        assertEq({"ok": True}, request(getFrom(rest, !io, {"oauth2_client_id": "other"})));
+        check(1);
+    }
+
+    connectionNewLoginTest(bool io) {
+        start();
+        RestConnection conn = getConnection();
+        AbstractRestClient a = getFrom(conn, io);
+        assertEq({"ok": True}, request(a));
+        # the user logs in again: new clients have the new login, those with the old one keep it
+        h.valid = "new";
+        h.refresh = "refresh-new";
+        conn.real_opts += conn.processOAuth2TokenResponse({"access_token": "new", "token_type": "Bearer",
+            "refresh_token": "refresh-new"});
+        AbstractRestClient b = getFrom(conn, !io);
+        assertEq({"ok": True}, request(b));
+        assertEq("new", getLogin(b).token);
+        assertEq("refresh-new", getLogin(b).oauth2_refresh_token);
+        assertEq("token-1", getLogin(a).token);
+        assertEq(1, h.tokens.size());
+    }
+
+    private static Program getBorrower(SandboxManager sm = new SandboxManager(), *string source) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        sm.setIsolationDomain("tenant-a");
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(source ?? BorrowerCode, "borrower");
+        return p;
+    }
+
+    #! The renewals are reported to the callback that the connection has, not to the one that it had at first
+    connectionCallbackTest(bool io) {
+        start();
+        RestConnection conn("shared", "test", "rest://127.0.0.1:" + port, {},
+            getOptions() - ("url", "update_options"));
+        AbstractRestClient a = getFrom(conn, io);
+        conn.setUpdateOptionsCode(getOptions().update_options);
+        AbstractRestClient b = getFrom(conn, io);
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        check(1);
+        h.valid = "none";
+        assertEq(200, finishPoll(startPoll(a))."code");
+        waitForReports(2);
+        check(2);
+        conn.setUpdateOptionsCode();
+        assertEq({"ok": True}, request(b));
+        h.valid = "none";
+        assertEq(200, finishPoll(startPoll(b))."code");
+        assertEq({"ok": True}, request(a));
+        assertEq(3, h.tokens.size());
+        assertEq(2, reports.size());
+    }
+
+    #! The connection does not store the login that a borrower gives its client
+    borrowerLoginTest(bool io) {
+        start();
+        RestConnection conn = getConnection();
+        AbstractRestClient lent = getFrom(conn, io);
+        AbstractRestClient other = getFrom(conn, io);
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClientIo
+string sub login(object client, bool copy, string url) {
+    if (copy) {
+        client = client.copyWithUrl(url);
+    }
+    client.setOAuth2Options({'oauth2_grant_type': 'client_credentials', 'oauth2_token_url': '/own/token',
+        'oauth2_client_id': 'borrower', 'oauth2_client_secret': 'own'});
+    client.getNewToken();
+    if (client.copyWithUrl(url).getConstructorOptions().update_options) {
+        throw 'TEST-ERROR', 'the copy has the callback';
+    }
+    return client.getToken();
+}");
+        foreach bool copy in (True, False) {
+            string token = p.callFunction("login", lent, copy, getUrl());
+            assertRegex("^token-", token);
+            assertEq((), reports);
+            assertEq("token-old", getLogin(other).token);
+        }
+        # the refresh token of the owner was not used
+        assertEq((), (select h.tokens, $1 =~ /refresh-/));
+        assertEq(0, h.refused);
+        # the owner's own client reports it
+        setOptions(other, {"oauth2_grant_type": "client_credentials", "oauth2_client_id": "other",
+            "oauth2_client_secret": "other", "oauth2_token_url": "/other/token"});
+        if (io) {
+            cast<RestClientIo::RestClientIo>(other).getNewToken();
+        } else {
+            cast<RestClient::RestClient>(other).getNewToken();
+        }
+        assertEq(1, reports.size());
+        assertEq(h.valid, reports[0].token);
+    }
+
+    #! A borrower's request does not take the callback from a client whose settings its owner changed
+    borrowerRequestTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io, {"oauth2_grant_type": "client_credentials"});
+        AbstractRestClient lent = copyClient(a);
+        lent.addDefaultHeaders({"X-Host": "1"});
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClientIo
+sub renew(object client) {
+    client.getNewToken();
+}");
+        p.callFunction("renew", lent);
+        assertEq(1, reports.size());
+        assertEq(h.valid, reports[0].token);
+        renew(lent);
+        assertEq(2, reports.size());
+        assertEq(h.valid, reports[1].token);
+    }
+
+    #! The callback of a client gets no login that a borrower gives it, also if the client shares its login with none
+    borrowerUnsharedTest(bool io) {
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires FreshsalesRestClient
+const Own = {'oauth2_grant_type': 'client_credentials', 'oauth2_token_url': '/own/token',
+    'oauth2_client_id': 'borrower', 'oauth2_client_secret': 'own'};
+object sub act(object client, string action, string url) {
+    switch (action) {
+        case 'copy':
+            client = client.copyWithUrl(url);
+            client.setOAuth2Options(Own);
+            break;
+        case 'setOAuth2Options': client.setOAuth2Options(Own); break;
+        case 'setToken': client.setToken('Bearer', 'x', 'borrower-refresh'); break;
+        case 'copyOnly': client = client.copyWithUrl(url); break;
+        case 'setUserPassword': client.setUserPassword('borrower', 'own'); break;
+        case 'setURL': client.setURL(url); break;
+        case 'userURL': client.setURL(replace(client.getURL(), '//owner:p@', '//borrower:own@')); break;
+        case 'get': client = client.get(False); client.setOAuth2Options(Own); break;
+        case 'getAsync': client = client.getAsync(False); client.setOAuth2Options(Own); break;
+        # a copy of a client has the callback of the same owner
+        case 'getCopy':
+            client = client.get(False);
+            client = client.copyWithUrl(client.getURL());
+            client.setOAuth2Options(Own);
+            break;
+        case 'getAsyncCopy':
+            client = client.getAsync(False);
+            client = client.copyWithUrl(client.getUrl());
+            client.setOAuth2Options(Own);
+            break;
+    }
+    return client;
+}
+sub renew(object client) {
+    client.getNewToken();
+}");
+        HttpServer srv2(<HttpServerOptionInfo>{});
+        on_exit delete srv2;
+        OneTimeServer h2();
+        srv2.setDefaultHandler("h", h2);
+        string url2 = "http://127.0.0.1:"
+            + srv2.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        # restricted code gets no asynchronous copy for another origin, which has no URL to set either
+        list<string> actions = ("setOAuth2Options", "setToken") + (io
+            ? ("getAsync", "getAsyncCopy")
+            : ("copy", "copyOnly", "setURL", "userURL", "setUserPassword", "get", "getCopy"));
+        # how the client logs in, if not with its refresh token
+        hash<auto> user = {"oauth2_grant_type": "password", "username": "owner", "password": "p"};
+        hash<string, hash<auto>> logins = {
+            "copyOnly": {"oauth2_grant_type": "client_credentials"},
+            "userURL": user,
+            "setUserPassword": user,
+        };
+        foreach string action in (actions) {
+            foreach bool own_class in ((False, True)) {
+                # the class sets the token in a form of its own
+                start();
+                h.refresh = action == "setToken" ? "borrower-refresh" : "refresh-0";
+                h2.refresh = "refresh-0";
+                h2.tokens = ();
+                hash<auto> opts = getOptions();
+                if (*hash<auto> login = logins{action}) {
+                    opts = opts - "oauth2_refresh_token" + login;
+                }
+                object client;
+                if (own_class && action != "setToken") {
+                    continue;
+                }
+                if (action =~ /^get/) {
+                    client = getConnection();
+                } else if (!own_class) {
+                    client = newClient(io, opts);
+                } else if (io) {
+                    client = new AgingFreshsalesClientIo(opts + {"skip_login": True});
+                } else {
+                    client = new FreshsalesRestClient::FreshsalesRestClient(opts, True);
+                }
+                client = p.callFunction("act", client, action, url2);
+                if (client instanceof AgingFreshsalesClientIo) {
+                    cast<AgingFreshsalesClientIo>(client).ageToken();
+                } else if (client instanceof AgingClientIo) {
+                    cast<AgingClientIo>(client).ageToken();
+                }
+                p.callFunction("renew", client);
+                assertEq(1, h.tokens.size() + h2.tokens.size(), action);
+                assertEq((), reports, action);
+            }
+        }
+    }
+
+    #! No login is requested between the change that a borrower makes and the removal of the owner's callback
+    borrowerWindowTest(string action) {
+        start();
+        HttpServer srv2(<HttpServerOptionInfo>{});
+        on_exit delete srv2;
+        OneTimeServer h2();
+        srv2.setDefaultHandler("h", h2);
+        string url2 = "http://borrower:own@127.0.0.1:"
+            + srv2.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        WindowClient client(getOptions() - "oauth2_refresh_token"
+            + {"oauth2_grant_type": "password", "username": "owner", "password": "p"}, True);
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClient
+sub act(object client, string action, string url) {
+    if (action == 'setURL') {
+        client.setURL(url);
+    } else {
+        client.setUserPassword('borrower', 'own');
+    }
+}
+sub renew(object client) {
+    client.getNewToken();
+}");
+        p.callFunction("act", client, action, url2);
+        # the token request of the other thread has to wait until the callback is gone
+        assertEq("REST-LOGIN-TIMEOUT", client.result);
+        assertEq(0, h.tokens.size() + h2.tokens.size());
+        p.callFunction("renew", client);
+        assertEq(1, (action == "setURL" ? h2 : h).tokens.size());
+        assertEq((), reports);
+        # while the token request of another thread runs, the borrower does not change the client
+        WindowClient busy(getOptions() - "oauth2_refresh_token"
+            + {"oauth2_grant_type": "password", "username": "owner", "password": "p"}, True);
+        busy.setTimeout(100ms);
+        Queue changed();
+        h.on_token = sub (int n) {
+            try {
+                p.callFunction("act", busy, action, url2);
+                changed.push("changed");
+            } catch (hash<ExceptionInfo> ex) {
+                changed.push(ex.err);
+            }
+        };
+        try {
+            renew(busy);
+        } catch () {
+            # the server answers after the time limit of the client
+        }
+        assertEq("REST-LOGIN-TIMEOUT", changed.get(30s));
+        assertFalse(busy.getURL() =~ /borrower/);
+    }
+
+    #! The clients of the owner keep their login whatever a borrower does with its client
+    borrowerTest(bool io, string action) {
+        start();
+        RestConnection conn = getConnection();
+        AbstractRestClient a = getFrom(conn, io);
+        AbstractRestClient other = getFrom(conn, !io);
+        Program p = getBorrower();
+        AbstractRestClient b = p.callFunction("get", conn, io);
+        assertEq("refresh-0", getLogin(b).oauth2_refresh_token);
+        # another server, which refuses all requests
+        OneTimeServer other_h();
+        other_h.refresh = other_h.valid = "none";
+        HttpServer other_srv(<HttpServerOptionInfo>{});
+        on_exit delete other_srv;
+        other_srv.setDefaultHandler("h", other_h);
+        int other_port = other_srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        p.callFunction("act", b, action, "http://127.0.0.1:" + other_port);
+        if (action == "disconnect") {
+            assertEq({"ok": True}, p.callFunction("request", b));
+        } else {
+            if (action == "setURL") {
+                assertThrows("REST-TOKEN-ERROR", \p.callFunction(), ("request", b));
+                assertEq(("token-old",), other_h.requests);
+                assertEq((), other_h.tokens, "the other server gets no refresh token");
+            }
+            # the client has left, without the refresh token of the others
+            assertNothing(getLogin(b).oauth2_refresh_token);
+        }
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(other));
+        assertEq({"ok": True}, request(getFrom(conn, io)));
+        check(1);
+        assertEq("refresh-1", getLogin(a).oauth2_refresh_token);
+        assertEq("refresh-1", getLogin(other).oauth2_refresh_token);
+        if (action != "disconnect") {
+            # it does not get the login of the others later
+            assertEq(action == "setToken" ? "borrower" : "token-old", getLogin(b).token);
+        }
+    }
+
+    #! A borrower is stopped while its request renews the login: the owner gets the login
+    stopTest(bool io, string stop) {
+        start();
+        RestConnection conn = getConnection();
+        AbstractRestClient a = getFrom(conn, !io);
+        SandboxManager sm();
+        if (stop == "limit") {
+            sm.setWallTimeLimit(WallLimitMs);
+        }
+        Program p = getBorrower(sm);
+        AbstractRestClient b = p.callFunction("get", conn, io);
+        Counter held(1);
+        Counter release(1);
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+        }
+        h.on_token = sub (int n) {
+            if (n == 1) {
+                held.dec();
+                release.waitForZero();
+            }
+        };
+        Queue results();
+        date begin = now_us();
+        int tid = background sub () {
+            try {
+                results.push(p.callFunction("request", b));
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+            clear_thread_cancel();
+        }();
+        assertEq(0, held.waitForZero(60s), "the server has the token request");
+        # a client of the owner waits for the renewal of the borrower
+        Queue others();
+        background sub () {
+            try {
+                others.push(request(a));
+            } catch (hash<ExceptionInfo> ex) {
+                others.push(ex.err);
+            }
+        }();
+        waitForThread("OAuth2SharedLogin::start");
+        switch (stop) {
+            case "cancel": cancel_thread(tid); break;
+            case "interrupt": sm.requestInterrupt(); break;
+            case "limit":
+                # the limit is a time
+                assertLt(milliseconds(WallLimitMs), now_us() - begin, "the limit was not reached before");
+                usleep(milliseconds(WallLimitMs + 500) - (now_us() - begin));
+                break;
+        }
+        release.dec();
+        assertEq(Stops{stop}, results.get(60s), "the thread ends");
+        assertEq({"ok": True}, others.get(60s), "the client that waited has the login");
+        check(1);
+        if (stop == "interrupt") {
+            sm.clearInterrupt();
+        }
+        # the client that was stopped goes on with the same login
+        assertEq({"ok": True}, request(b));
+        assertEq("refresh-1", getLogin(b).oauth2_refresh_token);
+        check(1);
+        assertEq({"ok": True}, request(getFrom(conn, io)));
+        check(1);
+    }
+
+    #! Classes are compared, not their names
+    samePathTest() {
+        start();
+        AbstractRestClient a = getClient(True);
+        # the path of a class of a module cannot be used again
+        assertThrows("PARSE-EXCEPTION", \getBorrower(), (new SandboxManager(), "%modern
+%requires RestClientIo
+public namespace RestClientIo {
+    public class RestClientIo {
+    }
+}"));
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClientIo
+public namespace Other {
+    public class RestClientIo inherits RestClientIo::RestClientIo {
+        constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+        }
+    }
+}
+object sub derive(object lent) {
+    hash<auto> opts = {};
+    opts += lent.getConstructorOptions();
+    opts += {'skip_login': True, 'url_path_mask_source': lent};
+    return new Other::RestClientIo(opts);
+}");
+        AbstractRestClient b = p.callFunction("derive", a);
+        assertEq("Other::RestClientIo", b.className() =~ /::/ ? b.className() : "Other::" + b.className());
+        assertEq({"ok": True}, request(a));
+        assertEq("token-old", getLogin(b).token);
+        assertNothing(getLogin(b).oauth2_refresh_token);
+    }
+
+    #! The object that opens the methods for shared logins is never given to a class of restricted code
+    overridingClassTest() {
+        # the methods that get the object, with their other parameters
+        hash<string, string> methods = {
+            "callSharedLoginCallback": "*code callback, hash<auto> opts",
+            "dropSharedRefreshToken": "string old_refresh_token",
+            "getSharedLoginCallback": "",
+            "getSharedLoginOptions": "",
+            "getSharedLoginSettings": "",
+            "getSharedLoginState": "",
+            "startSharedLoginRequest": "*string refresh_token",
+            "takeNewSharedLogin": "",
+            "takeSharedLogin": "hash<auto> login, *string token",
+        };
+        int found = 0;
+        foreach string cls in ("RestClient::AbstractRestClient", "RestClient::RestClient",
+                "RestClientIo::RestClientIo") {
+            foreach NormalMethodVariant v in (Class::forName(cls).getNormalVariants()) {
+                string name = v.getMethod().getName();
+                if (v.getParamTypes() && v.getParamTypes()[0].getName() == "object" && name =~ /Shared/ && !v.isFinal()
+                        && v.getAccessModifierString() != "private:internal") {
+                    assertTrue(methods.hasKey(name), cls + "::" + name);
+                    ++found;
+                }
+            }
+        }
+        assertEq(3 * methods.size(), found);
+        string overrides = foldl $1 + $2, (map sprintf(
+            "    private auto %s(object access%s) { Seen::names += '%s'; }\n", $1.key,
+            $1.value ? ", " + $1.value : "", $1.key), methods.pairIterator());
+        # a class that has only a method that is asked before the others
+        string first = "    private *list<string> getSharedLoginMethods() { Seen::names += 'list'; return ('x',); }\n"
+            "    private *list<string> getSharedLoginMethods(object access) {\n"
+            "        Seen::names += 'list'; return ('x',); }\n";
+        foreach hash<auto> i in (({"io": False, "code": overrides}, {"io": True, "code": overrides},
+                {"io": False, "code": overrides + first}, {"io": True, "code": overrides + first},
+                # restricted with options only: without a sandbox manager
+                {"io": False, "code": overrides, "po": PO_NO_PROCESS_CONTROL},
+                {"io": True, "code": overrides, "po": PO_NO_PROCESS_CONTROL},
+                {"io": False, "code": overrides + first, "po": PO_NO_REFLECTION},
+                {"io": True, "code": overrides + first, "po": PO_NO_REFLECTION})) {
+            bool io = i.io;
+            start();
+            # with another login: otherwise the new client would have no refresh token
+            RestClientIo::RestClientIo a(getOptions() + {
+                "token": "other", "oauth2_refresh_token": "other-refresh", "skip_login": True,
+            });
+            string source = "%modern
+%requires RestClientIo
+class Seen {
+    public {
+        static list<string> names = ();
+    }
+}
+class Own inherits " + (io ? "RestClientIo" : "RestClient") + " {
+    # copies of a client are made with a second argument
+    constructor(hash<auto> opts, " + (io ? "*HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr)"
+        : "bool do_not_connect = True) : RestClient(opts, do_not_connect)") + " {
+    }
+" + i.code + "}
+auto sub request(object client) {
+    return client.hasCallableMethod('restGet') ? client.restGet('/api').body : client.get('api').body;
+}
+list<string> sub test(hash<auto> opts, code callback) {
+    Own client(opts + {'update_options': callback});
+    # a request that renews the login
+    request(client);
+    client.copyWithUrl(opts.url);
+    client.setToken('Bearer', 'given');
+    client.setOAuth2Options({'oauth2_scopes': ('a',)});
+    return Seen::names;
+}";
+            Program p;
+            if (i.po) {
+                p = new Program(i.po | PO_NO_CHILD_PO_RESTRICTIONS);
+                p.parse(source, "restricted");
+            } else {
+                p = getBorrower(new SandboxManager(), source);
+            }
+            # its own login
+            hash<auto> own = getOptions() + (io ? {"skip_login": True, "url_path_mask_source": a} : NOTHING);
+            Queue q();
+            assertEq((), p.callFunction("test", own + {"oauth2_client_id": "own"}, sub (hash<auto> opts) {
+                q.push(opts);
+            }));
+            assertEq(1, h.tokens.size());
+            assertEq("refresh-1", q.get(30s).oauth2_refresh_token);
+        }
+    }
+
+    sandboxedClassTest(bool io) {
+        start();
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClientIo
+class Own inherits " + (io ? "RestClientIo" : "RestClient") + " {
+    constructor(hash<auto> opts, " + (io ? "*HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr)"
+        : "bool do_not_connect = True) : RestClient(opts, do_not_connect)") + " {
+    }
+}
+auto sub request(object client) {
+    try {
+        return " + (io ? "client.restGet('/api').body" : "client.get('api').body") + ";
+    } catch (hash<ExceptionInfo> ex) {
+        return 'refused';
+    }
+}
+list<auto> sub test(hash<auto> opts) {
+    Own client(opts);
+    object copied = client.copyWithUrl(opts.url);
+    return (request(client), request(copied));
+}");
+        # the class overrides nothing, but its code is not that of the host: each client has a login of its own
+        assertEq(({"ok": True}, "refused"),
+            p.callFunction("test", getOptions() + (io ? {"skip_login": True} : NOTHING)));
+        assertEq(2, h.tokens.size());
+    }
+
+    accessTest() {
+        start();
+        AbstractRestClient a = getClient(False);
+        AbstractRestClient b = copyClient(a);
+        AskingClient c(getOptions() - "oauth2_refresh_token" + {"token": "own"});
+        assertThrows("PERMISSION-DENIED", *object sub () { return AskingClient::getAccess(); });
+        foreach string method in (("getSharedLoginState", "getSharedLoginSettings", "takeSharedLogin", "shareLogin",
+                "startSharedLoginRequest")) {
+            foreach AbstractRestClient client in ((a, getClient(True))) {
+                # a method that the other client class overrides cannot be called at all
+                assertThrows(client === a ? "PERMISSION-DENIED" : "METHOD-IS-PRIVATE",
+                    \c.ask(), (client, c, method), method);
+            }
+        }
+        assertEq(0, h.tokens.size());
+        assertEq("token-old", getLogin(a).token);
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        check(1);
+    }
+
+    #! What the data providers do for their asynchronous clients
+    private static AbstractRestClient derive(AbstractRestClient source, *hash<auto> opts) {
+        hash<auto> source_opts = source instanceof RestClientIo::RestClientIo
+            ? cast<RestClientIo::RestClientIo>(source).getConstructorOptions()
+            : cast<RestClient::RestClient>(source).getConstructorOptions();
+        return new RestClientIo::RestClientIo(source_opts + {"skip_login": True, "url_path_mask_source": source}
+            + opts);
+    }
+
+    derivedTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = derive(a);
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        check(1);
+        # the options still have the first login, which the server does not accept any more
+        AbstractRestClient c = derive(a);
+        assertEq({"ok": True}, request(c));
+        # as a data provider can do it that takes the current token
+        AbstractRestClient d = derive(a, {"token": h.valid});
+        assertEq({"ok": True}, request(d));
+        assertEq({"ok": True}, request(copyClient(d)));
+        check(1);
+
+        # the client renewed its login before the other one was made
+        start();
+        a = getClient(io);
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(derive(a)));
+        check(1);
+    }
+
+    derivedOwnTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        # another client for the token server
+        AbstractRestClient b = derive(a, {"oauth2_client_id": "other"});
+        assertEq("token-old", getLogin(b).token);
+        assertNothing(getLogin(b).oauth2_refresh_token);
+        # a login of its own
+        AbstractRestClient c = derive(a, {"token": "own", "oauth2_refresh_token": "refresh-own"});
+        assertEq({"ok": True}, request(a));
+        assertEq("own", getLogin(c).token);
+        assertEq("refresh-own", getLogin(c).oauth2_refresh_token);
+        assertThrows("REST-RESPONSE-ERROR", \request(), c);
+        assertEq("token-1", getLogin(a).token);
+        # the client got another login; its options are those of the first one
+        setToken(a, "given");
+        AbstractRestClient d = derive(a);
+        assertEq("token-old", getLogin(d).token);
+        assertEq("refresh-0", getLogin(d).oauth2_refresh_token);
+        h.valid = "given";
+        assertEq({"ok": True}, request(a));
+        assertEq("token-old", getLogin(d).token);
+    }
+
+    #! Clients share their login only if they have the same object, whether it has members or not
+    derivedObjectTest(bool io) {
+        code get_creds = SealedOAuth2Credentials sub (string secret) {
+            return new SealedOAuth2Credentials({
+                "client_id": "id",
+                "client_secret": secret,
+                "token_url": "https://127.0.0.1:1/token",
+                "grant_types": ("authorization_code", "refresh_token"),
+            });
+        };
+        hash<auto> opts = {} + {"oauth2_sealed_credentials": get_creds("secret")};
+        opts += map {$1: NOTHING}, ("oauth2_client_id", "oauth2_client_secret", "oauth2_token_url");
+        start();
+        AbstractRestClient a = getClient(io, opts);
+        assertEq("refresh-0", getLogin(derive(a)).oauth2_refresh_token, "the same credentials");
+        assertNothing(getLogin(derive(a, {"oauth2_sealed_credentials": get_creds("other")})).oauth2_refresh_token,
+            "other credentials");
+        assertNothing(getLogin(derive(getClient(io), opts)).oauth2_refresh_token,
+            "credentials instead of a client ID and secret");
+
+        # the certificates that the server of the token URL is checked with
+        SSLTrustStore store((new SSLCertificate(TestCertificates::CertPem),));
+        a = getClient(io);
+        assertNothing(getLogin(derive(a, {"ssl_trust_store": store})).oauth2_refresh_token, "a trust store");
+        a = getClient(io, {"ssl_trust_store": store});
+        assertEq("refresh-0", getLogin(derive(a)).oauth2_refresh_token, "the same trust store");
+        if (io) {
+            return;
+        }
+        # the synchronous client can get another pinned certificate later
+        a = getClient(io, {"ssl_pinned_cert": TestCertificates::CertPem});
+        AbstractRestClient b = copyClient(a);
+        AbstractRestClient c = copyClient(a);
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        check(1);
+        assertEq("refresh-1", getLogin(a).oauth2_refresh_token);
+        cast<RestClient::RestClient>(c).setSslPinnedCertificate(NOTHING);
+        assertThrows("REST-TOKEN-ERROR", \request(), c);
+        check(1);
+    }
+
+    derivedLentTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        Program p(PO_NEW_STYLE);
+        p.parse("%requires RestClientIo
+object sub derive(object lent) {
+    return new RestClientIo::RestClientIo(lent.getConstructorOptions()
+        + {'skip_login': True, 'url_path_mask_source': lent});
+}", "borrower");
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-a");
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        AbstractRestClient b = p.callFunction("derive", a);
+        assertEq({"ok": True}, request(a));
+        assertEq("token-old", getLogin(b).token);
+        assertNothing(getLogin(b).oauth2_refresh_token);
+        assertEq("token-1", getLogin(a).token);
+        assertEq(1, h.tokens.size());
+    }
+
+    private static hash<auto> getCreationOptions(AbstractRestClient client) {
+        return client instanceof RestClientIo::RestClientIo
+            ? cast<RestClientIo::RestClientIo>(client).getConstructorOptions()
+            : cast<RestClient::RestClient>(client).getConstructorOptions();
+    }
+
+    #! The connection reads the certificates for restricted code, which gets a client with a trust store
+    connectionCaTest(bool io) {
+        start();
+        TmpDir dir();
+        File f();
+        f.open2(dir.path + "/ca.pem", O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(TestCertificates::CertPem);
+        f.close();
+        # the connection reads only paths with an environment variable for the borrower: from the directory in one that
+        # each environment of a test has, up to the root directory, and down again
+        *string tmp = ENV.TMPDIR;
+        string ca_file = (tmp && tmp.startsWith("/") && is_dir(tmp) ? "$TMPDIR" : "$HOME")
+            + strmul("/..", 64) + dir.path + "/ca.pem";
+        foreach bool host_first in (True, False) {
+            start();
+            RestConnection conn = getConnection({"ssl_ca_file": ca_file});
+            Program p(PO_NEW_STYLE);
+            p.parse("%requires RestClientIo
+object sub get(object conn, bool io) {
+    return io ? conn.getAsync(False) : conn.get(False);
+}", "borrower");
+            SandboxManager sm();
+            sm.setIsolationDomain("tenant-a");
+            sm.setNetworkDefaultPolicy(True);
+            # the connection reads the file under the policy of the borrower
+            sm.setFilesystemDefaultPolicy(True);
+            p.setSandboxManager(sm);
+            AbstractRestClient a;
+            if (host_first) {
+                a = getFrom(conn, io);
+            }
+            AbstractRestClient b = p.callFunction("get", conn, !io);
+            AbstractRestClient c = p.callFunction("get", conn, io);
+            if (!host_first) {
+                a = getFrom(conn, io);
+            }
+            assertNothing(getCreationOptions(a).ssl_trust_store);
+            foreach AbstractRestClient client in ((b, c)) {
+                assertTrue(getCreationOptions(client).ssl_trust_store instanceof SSLTrustStore);
+                assertEq("refresh-0", getLogin(client).oauth2_refresh_token);
+            }
+            assertEq({"ok": True}, request(b));
+            assertEq({"ok": True}, request(a));
+            assertEq({"ok": True}, request(c));
+            assertEq({"ok": True}, request(copyClient(b)));
+            check(1);
+        }
+    }
+
+    #! Clients without a token URL keep what they were given
+    connectionNoRenewalTest(bool io) {
+        start();
+        RestConnection conn("shared", "test", "rest://127.0.0.1:" + port, {}, {
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_refresh_token": "refresh-0",
+        });
+        foreach AbstractRestClient client in ((getFrom(conn, io), getFrom(conn, !io), getFrom(conn, io))) {
+            assertEq("refresh-0", getLogin(client).oauth2_refresh_token);
+        }
+    }
+
+    private static AbstractPollOperation startPoll(AbstractRestClient client) {
+        if (client instanceof RestClientIo::RestClientIo) {
+            hash<auto> h = cast<RestClientIo::RestClientIo>(client).startOAuth2PollRefreshToken();
+            # the caller gets no part of the request
+            if ((keys h) != ("poll",)) {
+                throw "TEST-ERROR", sprintf("keys: %y", keys h);
+            }
+            return h.poll;
+        }
+        return cast<RestClient::RestClient>(client).startOAuth2PollRefreshToken();
+    }
+
+    private static auto finishPoll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+        return op.getOutput();
+    }
+
+    #! What the callers of the poll operations do with their output
+    private static storeAnswer(AbstractRestClient client, hash<auto> output) {
+        hash<auto> answer = parse_json(output."response-body");
+        if (client instanceof RestClientIo::RestClientIo) {
+            cast<RestClientIo::RestClientIo>(client).updateOAuth2Token(answer);
+        } else {
+            cast<RestClient::RestClient>(client).gotOAuth2LoginInfo(answer, True);
+        }
+    }
+
+    pollTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        AbstractPollOperation op = startPoll(b);
+        hash<auto> output = finishPoll(op);
+        assertTrue(op.goalReached());
+        assertEq(200, output."code");
+        hash<auto> answer = parse_json(output."response-body");
+        assertEq("token-1", answer.access_token);
+        assertNothing(answer.refresh_token);
+        storeAnswer(b, output);
+        assertEq("token-1", getLogin(b).token);
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        check(1);
+        # the clients still share the login
+        h.valid = "none";
+        renew(a);
+        assertEq({"ok": True}, request(b));
+        check(2);
+        # a client that is behind the others needs no request
+        AbstractRestClient c = copyClient(a);
+        h.valid = "none";
+        renew(b);
+        output = finishPoll(startPoll(c));
+        assertEq(h.valid, parse_json(output."response-body").access_token);
+        assertEq({"ok": True}, request(c));
+        check(3);
+    }
+
+    pollAbortTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        Counter asked(1);
+        Counter aborted(1);
+        h.on_token = sub (int n) {
+            asked.dec();
+            aborted.waitForZero(30s);
+        };
+        AbstractPollOperation op = startPoll(b);
+        assertEq(0, asked.waitForZero(30s));
+        op.abort();
+        assertNothing(op.continuePoll());
+        assertFalse(op.goalReached());
+        delete op;
+        aborted.dec();
+        # waits for the answer
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        waitForReports(1);
+        check(1);
+    }
+
+    pollNotContinuedTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        AbstractPollOperation op = startPoll(b);
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        waitForReports(1);
+        check(1);
+        assertEq(200, finishPoll(op)."code");
+        check(1);
+    }
+
+    #! The callback is called when the clients have the login already
+    private waitForReports(int n) {
+        while (True) {
+            {
+                AutoLock al(rm);
+                if (reports.size() >= n) {
+                    return;
+                }
+                reported.wait(rm, 30s);
+                if (reports.size() < n) {
+                    throw "TEST-ERROR", "no report";
+                }
+            }
+        }
+    }
+
+    pollWaitTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        AbstractRestClient c = copyClient(a);
+        Counter asked(1);
+        Counter waiting(1);
+        h.on_token = sub (int n) {
+            asked.dec();
+            waiting.waitForZero(30s);
+        };
+        Queue q();
+        background sub () {
+            try {
+                q.push(request(a));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        assertEq(0, asked.waitForZero(30s));
+        AbstractPollOperation op = startPoll(b);
+        AbstractPollOperation aborted = startPoll(c);
+        assertEq("waiting", op.getState());
+        assertTrue(exists op.continuePoll());
+        aborted.abort();
+        waiting.dec();
+        assertEq(200, finishPoll(op)."code");
+        assertEq({"ok": True}, q.get(30s));
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(c));
+        check(1);
+    }
+
+    #! The refresh token of an answer without a usable token is for all, and no caller gets it
+    pollUnusableTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        h.token_type = {"type": "bearer"};
+        auto output = finishPoll(startPoll(a));
+        assertEq(200, output."code");
+        assertNRegex("refresh-1", sprintf("%y", output));
+        assertEq(({"oauth2_refresh_token": "refresh-1"},), reports);
+        h.token_type = "bearer";
+        assertEq(200, finishPoll(startPoll(b))."code");
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        assertEq(2, h.tokens.size());
+        assertEq(0, h.refused);
+        assertEq(h.refresh, reports.last().oauth2_refresh_token);
+    }
+
+    pollRefusedTest(bool io) {
+        start();
+        h.refresh = "other";
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        Counter waiting(1);
+        h.on_token = sub (int n) {
+            waiting.waitForZero(30s);
+        };
+        AbstractPollOperation op = startPoll(a);
+        AbstractPollOperation op2 = startPoll(b);
+        waiting.dec();
+        assertEq(400, finishPoll(op)."code");
+        assertThrows("REST-LOGIN-ERROR", \finishPoll(), op2);
+        assertEq(1, h.tokens.size());
+        assertEq((), reports);
+        # not a result for later requests
+        h.refresh = "refresh-0";
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        assertEq(2, h.tokens.size());
+    }
+
+    pollLentTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        Program p(PO_NEW_STYLE);
+        p.parse("%requires RestClientIo
+hash sub renew(object lent) {
+    auto op = lent.startOAuth2PollRefreshToken();
+    if (op instanceof hash) {
+        op = op.poll;
+    }
+    while (*hash info = op.continuePoll()) {
+        Socket::poll((info,), 30000);
+    }
+    return op.getOutput();
+}", "borrower");
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-a");
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        hash<auto> output = p.callFunction("renew", b);
+        assertEq(200, output."code");
+        assertNRegex(sprintf("%y", output), "refresh-");
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        check(1);
+    }
+
+    #! An operation that waits for another client does not renew the login with settings that the others do not have
+    pollSettingsTest(bool io) {
+        start();
+        ClosingServer s();
+        on_exit s.stop();
+        AbstractRestClient a = getClient(io, {"url": "http://127.0.0.1:" + s.port});
+        AbstractRestClient b = copyClient(a, "http://127.0.0.1:" + s.port);
+        AbstractRestClient c = copyClient(a, "http://127.0.0.1:" + s.port);
+        AbstractPollOperation op1 = startPoll(b);
+        AbstractPollOperation op2 = startPoll(c);
+        assertEq("waiting", op2.getState());
+        setOptions(c, {"oauth2_token_url": "/other/token", "oauth2_grant_type": "client_credentials"});
+        assertEq(0, s.asked.waitForZero(30s));
+        s.close.dec();
+        # there is no answer, so the next client that waits makes the request
+        assertRegex("CLOSED|RECEIVE", getPollError(op1));
+        assertThrows("REST-LOGIN-ERROR", "were changed", \finishPoll(), op2);
+        assertEq(1, s.tokens.size());
+        assertEq((), reports);
+        # the others go on
+        assertEq(200, finishPoll(startPoll(a))."code");
+        assertEq(2, s.tokens.size());
+        assertRegex("refresh_token=refresh-0", s.tokens[1]);
+        waitForReports(1);
+        assertEq("token-2", reports.last().token);
+    }
+
+    private static string getPollError(AbstractPollOperation op) {
+        try {
+            finishPoll(op);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    pollExpiryTest(bool io) {
+        # the answers have no lifetime
+        start(-1);
+        AbstractRestClient a = getClient(io, {"oauth2_token_expiry_hint": 30});
+        AbstractRestClient b = copyClient(a);
+        date before = now_us();
+        assertEq(200, finishPoll(startPoll(b))."code");
+        waitForReports(1);
+        assertGe(before + 30m, reports[0].oauth2_token_expiry);
+        assertLe(now_us() + 30m, reports[0].oauth2_token_expiry);
+    }
+
+    pollPingTest(bool io) {
+        start();
+        hash<auto> ping_opts = {"ping_method": "GET", "ping_path": "/api"};
+        # the stored token has expired
+        RestConnection conn = getConnection(ping_opts + {"oauth2_token_expiry": now_us() - 1h});
+        AbstractRestClient a = getFrom(conn, io);
+        AbstractPollOperation op = io
+            ? new RestClientIo::RestClientIoPingPollOperation(conn, ping_opts)
+            : new RestPingPollOperation(conn, getFrom(conn, False), ping_opts);
+        finishPoll(op);
+        assertTrue(op.goalReached());
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(getFrom(conn, !io)));
+        check(1);
+        # the report of the ping does not come after that of a later renewal
+        h.valid = "none";
+        renew(getFrom(conn, False));
+        delete op;
+        check(2);
+    }
+
+    #! A new option must be placed: does it decide which login a client gets, or who sees its token requests?
+    #! A new method that makes or changes a login must be looked at before the two classes share logins
+    methodListsTest() {
+        foreach string path in ("RestClient::RestClient", "RestClientIo::RestClientIo") {
+            Class cls = Class::forName(path);
+            list<string> listed = cls.getConstant("SharedLoginMethods").getValue();
+            hash<string, bool> all = map {$1.getName(): True}, cls.getAllNormalMethods();
+            assertEq((), (select listed, !all{$1}), path + ": listed but unknown");
+            # a subclass can override the others, so the clients of a class that does so share no login, unless they
+            # only answer a question about the client
+            hash<string, bool> names = map {$1.getMethod().getName(): True}, cls.getNormalVariants(),
+                $1.getMethod().getName() =~ /login|token|oauth2|renew/i && !$1.isFinal()
+                && $1.getAccessModifierString() != "private:internal";
+            assertEq((), (select keys (names - listed), !inlist($1, AnsweringMethods)), path + ": to be looked at");
+        }
+    }
+
+    optionListsTest() {
+        hash<string, int> lists = {};
+        foreach string opt in (RestClient::SharedLoginOptions + RestClient::LoginValueOptions
+            + RestClient::UnsharedLoginOptions) {
+            lists{opt} = (lists{opt} ?? 0) + 1;
+        }
+        assertEq((), keys (map {$1.key: $1.value}, lists.pairIterator(), $1.value > 1) ?? (), "in two lists");
+        assertEq((), (select (keys RestClientIo::RestClientIo::KnownOptions), !lists{$1}), "RestClientIo");
+        assertEq((), (select (keys RestConnection::ConnectionScheme.options), !lists{$1}), "RestConnection");
+    }
+
+    #! A client of one class keeps the refresh token of one of the other class, whichever option they have
+    /** The classes hold the options in different ways (a default value or none, for example); a difference would take
+        the refresh token from the client that is made from the other one, which could then not renew its login
+    */
+    sameOptionsTest() {
+        start();
+        TmpDir tmp();
+        string cert = tmp.path + DirSep + "cert.pem";
+        string key = tmp.path + DirSep + "key.pem";
+        foreach hash<auto> i in (({"path": cert, "data": TestCertificates::CertPem},
+                {"path": key, "data": TestCertificates::KeyPem})) {
+            File f();
+            f.open2(i.path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+            f.write(i.data);
+        }
+        string url = "http://127.0.0.1:" + port;
+        # the values of each option
+        hash<auto> plain = {};
+        plain += {
+            "default_port": (80, 8080),
+            "headers": ({"X-Test": "a"}, {"x-test": "a", "Accept": "text/plain"}),
+            "enable_cookies": (True, False),
+            # it cannot be used with a token
+            "negotiate_auth": (False,),
+            "negotiate_preemptive": (True, False),
+            "negotiate_credential_cache": ("FILE:/none",),
+            "negotiate_delegation_mode": ("none", "direct"),
+            "negotiate_keytab": ("FILE:/none",),
+            "negotiate_service_principal": ("HTTP@127.0.0.1",),
+            "oauth2_grant_type": ("authorization_code", "client_credentials", "password"),
+            "oauth2_client_id": ("other",),
+            "oauth2_client_secret": ("other",),
+            "oauth2_token_url": ("/token", "token", url + "/token", "http://127.0.0.1:1/token"),
+            "oauth2_alt_token_url": (url + "/alt",),
+            "oauth2_scopes": (("a",), ("a", "b"), ()),
+            "oauth2_token_args": ({"a": "b"}, {}),
+            "oauth2_token_use_basic_auth": (True, False),
+            "oauth2_token_expiry_hint": (3600,),
+            "username": ("user",),
+            "password": ("password",),
+            "proxy": ("http://127.0.0.1:1", "http://user:password@127.0.0.1:1"),
+            "ssl_trust_store": (new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)),),
+            "ssl_ca_file": (cert,),
+            "ssl_ca_path": (tmp.path,),
+            "ssl_ca_cert_data": (TestCertificates::CertPem,),
+            "ssl_verify_cert": (True, False),
+            "ssl_verify_mode": (SSL_VERIFY_NONE, SSL_VERIFY_PEER),
+            "accept_all_certs": (True, False),
+            "ssl_pinned_cert": (TestCertificates::CertPem,),
+        };
+        # the options that need others
+        list<hash<auto>> sets = (
+            {"oauth2_scopes": ("a", "b"), "oauth2_scope_separator_char": ","},
+            {"oauth2_scopes": ("a", "b"), "oauth2_scope_separator_char": " "},
+            {"oauth2_scope_separator_char": ","},
+            {"username": "user", "password": "password"},
+            {"username": "user", "password": "password", "oauth2_grant_type": "password"},
+            {"url": "http://us%40er:pass%2fword@127.0.0.1:" + port, "oauth2_grant_type": "password"},
+            {"username": "user", "password": "password", "custom_token_auth": "body-user-pass",
+                "custom_token_location": "body-direct", "custom_token_method": "POST", "custom_token_path": "/token"},
+            {"ssl_cert_path": cert, "ssl_key_path": key},
+            {"ssl_cert_data": TestCertificates::CertPem, "ssl_key_data": TestCertificates::KeyPem},
+            {"ssl_cert_data": TestCertificates::CertPem, "ssl_key_data": TestCertificates::KeyPem,
+                "ssl_key_password": "none"},
+        );
+        foreach hash<auto> i in (plain.pairIterator()) {
+            foreach auto value in (i.value) {
+                sets += {} + {i.key: value};
+            }
+        }
+        # those that only one of the classes has, or that they use in different ways
+        list<string> own = ("url", "cookie", "ssl_cert_der", "ssl_key_der", "oauth2_alt_url_subst",
+            "oauth2_token_auth_secret_only", "oauth2_sealed_credentials", "oauth2_client_assertion",
+            "oauth2_client_assertion_provider", "oauth2_client_assertion_type", "custom_token_auth",
+            "custom_token_location", "custom_token_method", "custom_token_path");
+        hash<string, bool> done = map {$1: True}, own;
+        list<string> lost = ();
+        foreach hash<auto> opts in (sets) {
+            map done{$1} = True, keys opts;
+            string label = sprintf("%y", map {$1.key: $1.value.typeCode() == NT_OBJECT ? "object" : $1.value},
+                opts.pairIterator()).substr(0, 60);
+            try {
+                AbstractRestClient a = newClient(False, getOptions() + opts);
+                if (getLogin(derive(a)).oauth2_refresh_token !== "refresh-0") {
+                    lost += "derived: " + label;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                lost += sprintf("derived: %s: %s: %s", label, ex.err, ex.desc.substr(0, 200));
+            }
+            if ((select keys opts, !RestConnection::ConnectionScheme.options{$1}) || opts.url) {
+                # a connection has other options, and a URL of its own
+                continue;
+            }
+            try {
+                RestConnection conn = getConnection(opts);
+                foreach bool io in (False, True) {
+                    if (getLogin(getFrom(conn, io)).oauth2_refresh_token !== "refresh-0") {
+                        lost += sprintf("connection, io %y: %s", io, label);
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                lost += sprintf("connection: %s: %s: %s", label, ex.err, ex.desc.substr(0, 200));
+            }
+        }
+        assertEq((), (select RestClient::SharedLoginOptions, !done{$1}), "options without a row");
+        assertEq((), lost);
+
+        # another user has another login
+        hash<auto> opts = getOptions() + {"username": "user", "password": "password",
+            "oauth2_grant_type": "password"};
+        foreach hash<auto> other in (({"username": "other"}, {"password": "other"})) {
+            assertNothing(getLogin(derive(newClient(False, opts), other)).oauth2_refresh_token);
+        }
+    }
+
+    #! waits until a thread is in the given method
+    private static waitForThread(string name) {
+        date end = now_us() + 60s;
+        while (True) {
+            hash<string, list<hash<CallStackInfo>>> stacks = get_all_thread_call_stacks();
+            foreach hash<auto> i in (stacks.pairIterator()) {
+                if ((select i.value, $1.function =~ /\w/ && regex($1.function, name + "$")).size()) {
+                    return;
+                }
+            }
+            if (now_us() > end) {
+                throw "TEST-TIMEOUT", sprintf("no thread is in %s(): %y", name,
+                    map (map $1.function, $1.value), stacks.pairIterator());
+            }
+            usleep(2ms);
+        }
+    }
+
+    private static setTimeout(AbstractRestClient client, int ms) {
+        if (client instanceof RestClientIo::RestClientIo) {
+            cast<RestClientIo::RestClientIo>(client).setTimeout(ms);
+        } else {
+            cast<RestClient::RestClient>(client).setTimeout(ms);
+        }
+    }
+
+    private static tryRenew(AbstractRestClient client, Queue q) {
+        try {
+            renew(client);
+            q.push("ok");
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }
+
+    memberTokenTest(bool io) {
+        start();
+        object a = io ? new MemberClientIo(getOptions() + {"skip_login": True}) : new MemberClient(getOptions());
+        object b = a.copyWithUrl(getUrl());
+        # a class that adds methods only shares the login
+        assertEq({"ok": True}, request(a));
+        assertEq({"ok": True}, request(b));
+        check(1);
+        b.setMember("own");
+        assertThrows(io ? "OAUTH2-ERROR" : "REST-TOKEN-ERROR", \renew(), b);
+        assertEq(1, h.tokens.size());
+        assertNothing(getLogin(b).oauth2_refresh_token);
+        assertEq({"ok": True}, request(a));
+        assertEq("refresh-1", getLogin(a).oauth2_refresh_token);
+    }
+
+    #! A thread that waits for another client does not renew the login with settings that the others do not have
+    settingsWhileWaitingTest(bool io, string action) {
+        start();
+        ClosingServer s();
+        on_exit s.stop();
+        AbstractRestClient a = getClient(io, {"url": "http://127.0.0.1:" + s.port});
+        AbstractRestClient b = copyClient(a, "http://127.0.0.1:" + s.port);
+        AbstractRestClient c = copyClient(a, "http://127.0.0.1:" + s.port);
+        HttpServer srv2(<HttpServerOptionInfo>{});
+        on_exit delete srv2;
+        OneTimeServer h2();
+        srv2.setDefaultHandler("h", h2);
+        string url2 = "http://127.0.0.1:"
+            + srv2.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        Queue q1();
+        Queue q2();
+        background tryRenew(b, q1);
+        assertEq(0, s.asked.waitForZero(30s));
+        background tryRenew(c, q2);
+        waitForThread("OAuth2SharedLogin::start");
+        if (action == "setURL") {
+            cast<RestClient::RestClient>(c).setURL(url2);
+        } else {
+            setOptions(c, {"oauth2_token_url": url2 + "/token"});
+        }
+        s.close.dec();
+        assertRegex("CLOSED|RECEIVE", q1.get(30s));
+        assertEq(io ? "OAUTH2-ERROR" : "REST-TOKEN-ERROR", q2.get(30s));
+        assertEq((), h2.tokens);
+        assertEq(1, s.tokens.size());
+        assertEq((), reports);
+    }
+
+    #! The owner's callback gets the last refresh token, whatever the client that renewed the login does afterwards
+    leaveBeforeReportTest(bool io, bool refresh) {
+        start();
+        Counter called(1);
+        Counter hold(1);
+        bool first = True;
+        list<hash<auto>> got = ();
+        AbstractRestClient a = getClient(io, {"update_options": sub (hash<auto> opts) {
+            got += opts;
+            if (first) {
+                first = False;
+                called.dec();
+                hold.waitForZero(30s);
+            }
+        }});
+        AbstractRestClient b = copyClient(a);
+        Queue q();
+        background tryRenew(a, q);
+        assertEq(0, called.waitForZero(30s));
+        h.valid = "none";
+        # its report waits for the callback
+        renew(a);
+        if (io) {
+            cast<RestClientIo::RestClientIo>(a).setToken("Bearer", "given", refresh ? "given-refresh" : NOTHING);
+        } else {
+            cast<RestClient::RestClient>(a).setToken("Bearer", "given", refresh ? "given-refresh" : NOTHING);
+        }
+        hold.dec();
+        assertEq("ok", q.get(30s));
+        assertEq(("refresh-1", "refresh-2"), (map $1.oauth2_refresh_token, got));
+        assertEq("token-2", got[1].token);
+        assertEq({"ok": True}, request(b));
+        assertEq(0, h.refused);
+        assertEq("given", getLogin(a).token);
+    }
+
+    #! The report of the owner's login is not lost when restricted code gives the client another one
+    borrowerBeforeReportTest(bool io) {
+        start();
+        Counter called(1);
+        Counter hold(1);
+        bool first = True;
+        list<hash<auto>> got = ();
+        # a client that shares its login with no other one
+        AbstractRestClient a = getClient(io, {"update_options": sub (hash<auto> opts) {
+            got += opts;
+            if (first) {
+                first = False;
+                called.dec();
+                hold.waitForZero(30s);
+            }
+        }});
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClientIo
+sub act(object client) {
+    client.setToken('Bearer', 'given', 'given-refresh');
+}");
+        Queue q();
+        background tryRenew(a, q);
+        assertEq(0, called.waitForZero(30s));
+        h.valid = "none";
+        # its report waits for the callback
+        renew(a);
+        p.callFunction("act", a);
+        hold.dec();
+        assertEq("ok", q.get(30s));
+        assertEq(("refresh-1", "refresh-2"), (map $1.oauth2_refresh_token, got));
+        assertEq("token-2", got[1].token);
+        # the login that the restricted code gave the client is not reported
+        h.refresh = "given-refresh";
+        renew(a);
+        assertEq(3, h.tokens.size());
+        assertEq(2, got.size());
+    }
+
+    #! The owner gets the refresh token of a request that was sent before restricted code gave the client a token
+    borrowerDuringRequestTest(bool io, bool refresh) {
+        start();
+        # a client that shares its login with no other one
+        AbstractRestClient a = getClient(io);
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClientIo
+sub act(object client, *string refresh_token) {
+    client.setToken('Bearer', 'given', refresh_token);
+}");
+        Counter asked(1);
+        Counter hold(1);
+        h.on_token = sub (int n) {
+            if (n == 1) {
+                asked.dec();
+                hold.waitForZero(30s);
+            }
+        };
+        Queue q();
+        background tryRenew(a, q);
+        assertEq(0, asked.waitForZero(30s));
+        p.callFunction("act", a, refresh ? "given-refresh" : NOTHING);
+        hold.dec();
+        assertEq("ok", q.get(30s));
+        assertEq(1, reports.size());
+        assertEq("token-1", reports[0].token);
+        assertEq("refresh-1", reports[0].oauth2_refresh_token);
+        assertEq("given", getLogin(a).token);
+        assertEq(refresh ? "given-refresh" : "refresh-1", getLogin(a).oauth2_refresh_token);
+        # a later login is not one of the owner
+        h.refresh = getLogin(a).oauth2_refresh_token;
+        renew(a);
+        assertEq(2, h.tokens.size());
+        assertEq(1, reports.size());
+    }
+
+    #! What the owner gave the client during the request is not reported to it from an older answer
+    ownerDuringRequestTest(bool io, bool refresh) {
+        start();
+        AbstractRestClient a = getClient(io);
+        Program p = getBorrower(new SandboxManager(), GiveCode);
+        Counter asked(1);
+        Counter hold(1);
+        h.on_token = sub (int n) {
+            asked.dec();
+            hold.waitForZero(30s);
+        };
+        Queue q();
+        background tryRenew(a, q);
+        assertEq(0, asked.waitForZero(30s));
+        if (io) {
+            cast<RestClientIo::RestClientIo>(a).setToken("Bearer", "own", refresh ? "own-refresh" : NOTHING);
+        } else {
+            cast<RestClient::RestClient>(a).setToken("Bearer", "own", refresh ? "own-refresh" : NOTHING);
+        }
+        p.callFunction("act", a);
+        hold.dec();
+        assertEq("ok", q.get(30s));
+        assertEq(1, h.tokens.size());
+        assertEq(refresh ? () : ("refresh-1",), (map $1.oauth2_refresh_token, reports));
+        assertEq((), (select reports, exists $1.token));
+    }
+
+    #! A renewal for clients that share a login is reported once, also if one of them is given a token meanwhile
+    borrowerDuringSharedRequestTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        Program p = getBorrower(new SandboxManager(), GiveCode);
+        Counter asked(1);
+        Counter hold(1);
+        h.on_token = sub (int n) {
+            asked.dec();
+            hold.waitForZero(30s);
+        };
+        Queue q();
+        background tryRenew(a, q);
+        assertEq(0, asked.waitForZero(30s));
+        p.callFunction("act", a);
+        hold.dec();
+        q.get(30s);
+        assertEq({"ok": True}, request(b));
+        check(1);
+        assertEq("given", getLogin(a).token);
+    }
+
+    #! A copy for another origin that is not made by restricted code reports its logins
+    otherOriginReportTest(bool io) {
+        start();
+        hash<auto> opts = getOptions() - "oauth2_refresh_token" + {"oauth2_grant_type": "client_credentials"};
+        AbstractRestClient a = io
+            ? new RestClientIo::RestClientIo(opts + {"skip_login": True})
+            : newClient(False, opts);
+        HttpServer srv2(<HttpServerOptionInfo>{});
+        on_exit delete srv2;
+        OneTimeServer h2();
+        srv2.setDefaultHandler("h", h2);
+        string url2 = "http://127.0.0.1:"
+            + srv2.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        AbstractRestClient b = a.copyWithUrl(url2);
+        renew(b);
+        assertEq(1, h2.tokens.size());
+        assertEq(1, reports.size());
+        assertEq(h2.valid, reports[0].token);
+    }
+
+    private static *code getCallback(AbstractRestClient client) {
+        return client instanceof RestClient::RestClient
+            ? cast<RestClient::RestClient>(client).getConstructorOptions().update_options
+            : cast<RestClientIo::RestClientIo>(client).getConstructorOptions().update_options;
+    }
+
+    #! The login of a server that restricted code chose is not reported to the owner, whenever its token comes
+    borrowerCopyDuringRequestTest(bool io) {
+        start();
+        # restricted code can copy only an asynchronous client whose class is one of the module
+        hash<auto> opts = getOptions() - "oauth2_refresh_token" + {"oauth2_grant_type": "client_credentials"};
+        AbstractRestClient a = io
+            ? new RestClientIo::RestClientIo(opts + {"skip_login": True})
+            : newClient(False, opts);
+        HttpServer srv2(<HttpServerOptionInfo>{});
+        on_exit delete srv2;
+        OneTimeServer h2();
+        srv2.setDefaultHandler("h", h2);
+        string url2 = "http://127.0.0.1:"
+            + srv2.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClientIo
+object sub copy_client(object client, string url) {
+    return client.copyWithUrl(url);
+}
+sub act(object client) {
+    client.setToken('Bearer', 'given');
+}");
+        AbstractRestClient b = p.callFunction("copy_client", a, url2);
+        # the copy has the callback, which the code may call
+        assertTrue(exists getCallback(b));
+        Counter asked(1);
+        Counter hold(1);
+        h2.on_token = sub (int n) {
+            asked.dec();
+            hold.waitForZero(30s);
+        };
+        Queue q();
+        background tryRenew(b, q);
+        assertEq(0, asked.waitForZero(30s));
+        p.callFunction("act", b);
+        hold.dec();
+        assertEq("ok", q.get(30s));
+        assertEq(1, h2.tokens.size());
+        assertEq((), reports);
+    }
+
+    #! A renewal is reported once, also after restricted code gave the client a token
+    callbackSetAgainTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClientIo
+sub act(object client) {
+    client.setToken('Bearer', 'given');
+}");
+        code callback = getCallback(a);
+        p.callFunction("act", a);
+        assertEq(NOTHING, getCallback(a));
+        if (io) {
+            cast<AgingClientIo>(a).setUpdateOptionsCode(callback);
+        } else {
+            cast<RestClient::RestClient>(a).setUpdateOptionsCode(callback);
+        }
+        renew(a);
+        assertEq(1, h.tokens.size());
+        assertEq(1, reports.size());
+        assertEq("refresh-1", reports[0].oauth2_refresh_token);
+    }
+
+    #! As a data provider can make a client that takes the current token, but not the refresh token
+    derivedOldRefreshTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        assertEq({"ok": True}, request(a));
+        hash<auto> opts = io
+            ? cast<RestClientIo::RestClientIo>(a).getConstructorOptions()
+            : cast<RestClient::RestClient>(a).getConstructorOptions();
+        opts += {"token": h.valid, "oauth2_refresh_token": "refresh-0", "url_path_mask_source": a};
+        AbstractRestClient b = newClient(True, opts);
+        assertEq({"ok": True}, request(b));
+        check(1);
+        h.valid = "none";
+        renew(b);
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        assertEq(2, h.tokens.size());
+        assertEq(0, h.refused);
+    }
+
+    #! A call that raises an error leaves the client with the login that it shares
+    refusedOptionsTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        assertThrows("OAUTH2-ERROR", \setOptions(), (b, {"oauth2_grant_type": "unknown"}));
+        assertThrows("OAUTH2-SEALED-ERROR", \setOptions(), (b, {"oauth2_sealed_credentials": "x"}));
+        # the sealed credentials are good, but not the grant type
+        SealedOAuth2Credentials creds({
+            "client_id": "other",
+            "client_secret": "other",
+            "token_url": "https://127.0.0.1:1/token",
+            "grant_types": ("authorization_code", "refresh_token"),
+        });
+        assertThrows("OAUTH2-ERROR", \setOptions(),
+            (b, {"oauth2_sealed_credentials": creds, "oauth2_grant_type": "unknown"}));
+        assertEq("refresh-0", getLogin(b).oauth2_refresh_token);
+        Program p = getBorrower(new SandboxManager(), "%modern
+%requires RestClientIo
+string sub set(object client) {
+    try {
+        client.setOAuth2Options({'oauth2_grant_type': 'unknown'});
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 'ok';
+}");
+        assertEq("OAUTH2-ERROR", p.callFunction("set", b));
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        check(1);
+    }
+
+    #! The refresh token that another thread is about to give the client is not used for the others
+    memberRefreshTest(bool io) {
+        start();
+        AbstractRestClient b = io
+            ? new MemberClientIo(getOptions() + {"skip_login": True})
+            : new MemberClient(getOptions());
+        AbstractRestClient a = copyClient(b);
+        if (io) {
+            cast<MemberClientIo>(b).setRefreshMember("own");
+        } else {
+            cast<MemberClient>(b).setRefreshMember("own");
+        }
+        h.refresh = "own";
+        renew(b);
+        assertEq(1, h.tokens.size());
+        assertEq("token-1", getLogin(b).token);
+        # the login of the others does not change
+        h.refresh = "refresh-0";
+        renew(a);
+        assertEq(0, h.refused);
+        assertRegex("refresh_token=refresh-0", h.tokens[1]);
+        assertEq("token-1", getLogin(b).token);
+        assertEq("token-2", getLogin(a).token);
+    }
+
+    #! The others get the answer, as the server does not accept the old refresh token again
+    leaveInRequestTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        Counter asked(1);
+        Counter left(1);
+        h.on_token = sub (int n) {
+            asked.dec();
+            left.waitForZero(30s);
+        };
+        Queue q();
+        background tryRenew(b, q);
+        assertEq(0, asked.waitForZero(30s));
+        setOptions(b, {"oauth2_scopes": ("a",)});
+        left.dec();
+        assertEq("ok", q.get(30s));
+        assertNothing(getLogin(b).oauth2_refresh_token);
+        remove h.on_token;
+        assertEq({"ok": True}, request(a));
+        assertEq(1, h.tokens.size());
+        assertEq(0, h.refused);
+        assertEq("refresh-1", getLogin(a).oauth2_refresh_token);
+        assertEq(("refresh-1",), (map $1.oauth2_refresh_token, reports, $1.oauth2_refresh_token));
+        h.valid = "none";
+        renew(a);
+        assertEq(0, h.refused);
+        assertEq("refresh-2", reports.last().oauth2_refresh_token);
+    }
+
+    waitLimitTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        Counter asked(1);
+        Counter hold(1);
+        h.on_token = sub (int n) {
+            asked.dec();
+            hold.waitForZero(30s);
+        };
+        Queue q();
+        background tryRenew(a, q);
+        assertEq(0, asked.waitForZero(30s));
+        setTimeout(b, 100);
+        assertThrows("REST-LOGIN-TIMEOUT", \renew(), b);
+        # the renewal goes on
+        hold.dec();
+        assertEq("ok", q.get(30s));
+        # the limit was meant for the wait: the answer to a request can take longer on a slow machine
+        setTimeout(b, 30000);
+        assertEq({"ok": True}, request(b));
+        check(1);
+    }
+
+    firstLoginTest(bool io) {
+        start();
+        hash<auto> opts = getOptions() - ("token", "token_type", "oauth2_refresh_token", "oauth2_auth_url")
+            + {"oauth2_grant_type": "client_credentials"};
+        AbstractRestClient a = newClient(io, opts);
+        AbstractRestClient b = copyClient(a);
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        check(1);
+    }
+
+    ownLoginTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a);
+        setToken(b, "own");
+        assertNothing(getLogin(b).oauth2_refresh_token);
+        # the login of the others does not change
+        assertEq("token-old", getLogin(a).token);
+        assertEq("refresh-0", getLogin(a).oauth2_refresh_token);
+        assertEq({"ok": True}, request(a));
+        assertThrows(io ? "OAUTH2-ERROR" : "REST-TOKEN-ERROR", \renew(), b);
+        assertEq("own", getLogin(b).token);
+        check(1);
+
+        # nor does a new login of the client that the others were copied from reach them
+        start();
+        a = getClient(io);
+        b = copyClient(a);
+        setOptions(a, getOptions(){"oauth2_client_id", "oauth2_token_url"} + {"oauth2_client_id": "id2",
+            "token": "mine"});
+        assertNothing(getLogin(a).oauth2_refresh_token);
+        assertEq({"ok": True}, request(b));
+        check(1);
+    }
+
+    otherOriginTest(bool io) {
+        start();
+        HttpServer srv2(<HttpServerOptionInfo>{});
+        on_exit delete srv2;
+        OneTimeServer h2();
+        srv2.setDefaultHandler("h", h2);
+        int port2 = srv2.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = copyClient(a, "http://127.0.0.1:" + port2);
+        assertEq("token-old", getLogin(b).token);
+        assertNothing(getLogin(b).oauth2_refresh_token);
+        assertNothing(getLogin(copyClient(b, "http://127.0.0.1:" + port2)).oauth2_refresh_token);
+        assertEq("refresh-0", getLogin(a).oauth2_refresh_token);
+        assertThrows(io ? "OAUTH2-ERROR" : "REST-TOKEN-ERROR", \renew(), b);
+        assertEq((), h2.tokens);
+        assertEq({"ok": True}, request(a));
+        check(1);
+    }
+}

@@ -1174,13 +1174,14 @@ public class TallyDataProviderTest inherits QUnit::Test {
         SubmissionWatch watch(rest);
         date before = now_us();
         watch.poll();
+        date after = now_us();
         assertEq(1, rest.paths.size());
         assertRegex("^forms/form1/submissions\\?filter=all&limit=500&startDate=[^&]+&page=1$", rest.paths[0]);
         string start_date = parse_uri_query("/" + rest.paths[0]).params.startDate;
         # in UTC with "Z": not every service takes an offset
         assertRegex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$", start_date);
         date start = date(start_date);
-        assertTrue(start > before - 7D - 1s && start < before - 7D + 1m, sprintf("start %y", start));
+        assertTrue(start > before - 7D - 1s && start <= after - 7D, sprintf("start %y", start));
 
         # one page has all submissions: the second poll does not read those of the seven days again
         FakeTallySubmissions one_page();
@@ -1235,7 +1236,8 @@ public class TallyDataProviderTest inherits QUnit::Test {
             SubmissionWatch watch(rest);
             map assertEq("", watch.poll(), sprintf("poll %d, %s", $1, order)), xrange(1, 4);
             assertEq("form1", watch.getWatchStreamIdentity().form_id);
-            rest.add("a", now + 1s);
+            # after the first poll, however long the polls took
+            rest.add("a", now_us() + 1s);
             assertEq("a", watch.poll(), "a new one, " + order);
             assertEq("", watch.poll(), "nothing new, " + order);
         }
@@ -1246,7 +1248,7 @@ public class TallyDataProviderTest inherits QUnit::Test {
         map rest.add("old-" + $1, now - 620m + minutes($1)), xrange(1, 620);
         rest.before_request = sub (int page) {
             if (page == 2) {
-                rest.add("between", now + 1s);
+                rest.add("between", now_us() + 1s);
                 remove rest.before_request;
             }
         };
@@ -1501,8 +1503,9 @@ public class TallyDataProviderTest inherits QUnit::Test {
         {
             FakeTallySubmissions rest();
             map rest.add("old-" + $1, now - 500m + minutes($1)), xrange(1, 501);
-            map rest.add($1, now_us() + seconds($# + 1)), ("a", "b");
-            rest.before_request = deleteOne(rest);
+            rest.before_request = deleteOne(rest, sub () {
+                map rest.add($1, now_us() + seconds($# + 1)), ("a", "b");
+            });
             SubmissionWatch watch(rest);
             assertEq("b", watch.poll(), "without the moved one");
             assertEq("a", watch.poll(), "the moved one");
@@ -1529,8 +1532,9 @@ public class TallyDataProviderTest inherits QUnit::Test {
             string text = sprintf("restart: %y", restart);
             FakeTallySubmissions rest();
             map rest.add("old-" + $1, now - 620m + minutes($1)), xrange(1, 620);
-            map rest.add($1, now_us() + seconds($# + 1)), ("a", "b");
-            rest.before_request = deleteOne(rest);
+            rest.before_request = deleteOne(rest, sub () {
+                map rest.add($1, now_us() + seconds($# + 1)), ("a", "b");
+            });
             SubmissionWatch watch(rest);
             watch.observer.fail_id = "b";
             assertThrows("OBSERVER-NOTIFICATION-ERROR", \watch.poll());
@@ -1553,8 +1557,14 @@ public class TallyDataProviderTest inherits QUnit::Test {
     }
 
     #! Returns the code that deletes the first submission in Tally's list while the second page is read
-    private static code deleteOne(FakeTallySubmissions rest) {
+    /** @param rest the submissions
+        @param on_first_page called when the first page is read, so after the start of the first poll
+    */
+    private static code deleteOne(FakeTallySubmissions rest, *code on_first_page) {
         return sub (int page) {
+            if (page == 1 && on_first_page) {
+                on_first_page();
+            }
             if (page == 2) {
                 if (rest.newest_first) {
                     pop rest.submissions;
@@ -1599,14 +1609,23 @@ public class TallyDataProviderTest inherits QUnit::Test {
         assertEq("d", watch.poll());
         assertEq("", watch.poll());
 
-        # a partial submission is not followed forever
+        # a partial submission is followed for seven days
         rest = new FakeTallySubmissions();
-        rest.add("p", now - 7D + 2s, False);
+        date time = now - 7D + 1h;
+        rest.add("p", time, False);
         watch = new SubmissionWatch(rest);
         watch.poll();
         assertEq(("p",), keys watch.stored.partial);
         rest.add("a", now);
-        sleep(2500ms);
+        assertEq("a", watch.poll());
+        assertEq(("p",), keys watch.stored.partial);
+        assertTrue(watch.stored.since < time, "the next poll finds it again");
+        # and not forever: the same one, when the seven days are over
+        rest = new FakeTallySubmissions();
+        time = now - 7D - 1m;
+        rest.add("p", time, False);
+        rest.add("a", now);
+        watch = new SubmissionWatch(rest, {"version": 2, "since": time - 1s, "completed": {}, "partial": {"p": time}});
         assertEq("a", watch.poll());
         assertEq({}, watch.stored.partial);
         assertTrue(watch.stored.since > now - 2h);

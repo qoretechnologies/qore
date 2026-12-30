@@ -1,0 +1,882 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class WeakContainerLoopsTest
+
+#! a loop over a container walks the contents that it has when the loop starts (qore#9670)
+/** The body of each loop changes the container through a weak reference.
+*/
+public class WeakContainerLoopsTest inherits QUnit::Test {
+    private {
+        #! the number of elements of each container
+        const Count = 50;
+
+        hash<auto> m;
+    }
+
+    constructor() : Test("WeakContainerLoopsTest", "1.0", \ARGV) {
+        addTestCase("loops over a list", \listTest());
+        addTestCase("loops over a list of integers", \intListTest());
+        addTestCase("loops over a list of floats", \floatListTest());
+        addTestCase("loops that add elements", \growTest());
+        addTestCase("loops over a hash", \hashTest());
+        addTestCase("iterator objects", \iteratorTest());
+        addTestCase("serialization", \serializeTest());
+        addTestCase("a break and an exception in the loop", \exitTest());
+        addTestCase("objects of the elements", \objectTest());
+        addTestCase("an exception of a destructor that the end of the loop runs", \destructorExceptionTest());
+        addTestCase("a loop whose code makes the weak reference", \designateTest());
+        addTestCase("loops with an index", \indexTest());
+        addTestCase("a container that had a weak reference before the loop", \designatedAgainTest());
+
+        set_return_value(main());
+    }
+
+    #! returns the loops over a list, which run the code given for each element
+    private static hash<string, code> listLoops() {
+        return {
+            "map": list<auto> sub (list<auto> l, code change) {
+                return map (change() ?? $1), l;
+            },
+            "map element": list<auto> sub (list<auto> l, code change) {
+                return map ($1, change())[0], l;
+            },
+            "foreach": list<auto> sub (list<auto> l, code change) {
+                list<auto> rv;
+                foreach auto e in (l) {
+                    change();
+                    rv += e;
+                }
+                return rv;
+            },
+            "select": list<auto> sub (list<auto> l, code change) {
+                return select l, !exists change();
+            },
+            "map select": list<auto> sub (list<auto> l, code change) {
+                return map $1, l, !exists change();
+            },
+            "foldl": list<auto> sub (list<auto> l, code change) {
+                string s = foldl $1 + "," + $2 + (change() ?? ""), l;
+                return s.split(",");
+            },
+            "foldr": list<auto> sub (list<auto> l, code change) {
+                string s = foldr $1 + "," + $2 + (change() ?? ""), l;
+                return reverse(s.split(","));
+            },
+            "hash map": list<auto> sub (list<auto> l, code change) {
+                hash<auto> h = map {$1 + (change() ?? ""): $1}, l;
+                return h.values();
+            },
+            "hash map select": list<auto> sub (list<auto> l, code change) {
+                hash<auto> h = map {$1: $1}, l, !exists change();
+                return h.values();
+            },
+            "map of a select": list<auto> sub (list<auto> l, code change) {
+                return map $1, (select l, !exists change());
+            },
+        };
+    }
+
+    listTest() {
+        list<auto> all = map "e" + $1, xrange(1, Count + 1);
+
+        hash<string, code> loops = listLoops();
+        foreach hash<auto> i in (loops.pairIterator()) {
+            code loop = i.value;
+            # a fold runs its expression once less than there are elements
+            list<auto> rest = i.key =~ /^fold/ ? (all.last(),) : ();
+            {
+                list<auto> l = all;
+                auto w := l;
+                assertEq(all, loop(l, sub () { splice w, 0, 1; }), i.key + ": strong name");
+                assertEq(rest, l, i.key + ": every element is removed");
+            }
+            {
+                list<auto> l = all;
+                auto w := l;
+                assertEq(all, loop(w, sub () { splice w, 0, 1; }), i.key + ": weak name");
+                assertEq(rest, l, i.key + ": every element is removed by the weak name");
+            }
+        }
+        # the loops name the variables themselves
+        {
+            list<auto> l = all;
+            auto w := l;
+            list<auto> seen;
+            foreach auto e in (l) {
+                splice w, 0, 1;
+                seen += e;
+            }
+            assertEq(all, seen, "foreach over the variable");
+            assertEq((), l);
+        }
+        {
+            list<auto> l = all;
+            auto w := l;
+            list<auto> seen;
+            foreach auto e in (w) {
+                splice w, 0, 1;
+                seen += e;
+            }
+            assertEq(all, seen, "foreach over the weak reference");
+            assertEq((), l);
+        }
+        {
+            list<auto> l = all;
+            auto w := l;
+            list<auto> seen;
+            map (splice w, 0, 1, seen += $1), l;
+            assertEq(Count, seen.size(), "map over the variable");
+        }
+    }
+
+    # a loop with an index reads the list as it is in each round
+    indexTest() {
+        {
+            list<int> l = map $1, xrange(0, 40);
+            auto w := l;
+            list<auto> seen;
+            for (int i = 0; i < l.size(); ++i) {
+                if (!(i % 2)) {
+                    splice w, 0, 10;
+                }
+                push seen, l[i];
+            }
+            assertEq((10, 11, 22, 23, 34, 35, NOTHING), seen, "for: elements removed");
+            assertEq(0, l.size());
+        }
+        {
+            list<int> l = map $1, xrange(0, 40);
+            auto w := l;
+            int i = 0;
+            int sum = 0;
+            while (i < l.size()) {
+                splice w, 0, 3;
+                sum += l[i] ?? 0;
+                ++i;
+            }
+            assertEq(10, i, "while: elements removed");
+            assertEq(210, sum, "while: elements removed");
+        }
+        {
+            list<int> l = (1, 2);
+            auto w := l;
+            int rounds = 0;
+            for (int i = 0; i < l.size(); ++i) {
+                if (rounds < 10) {
+                    push w, i;
+                }
+                ++rounds;
+            }
+            assertEq(12, rounds, "for: elements added");
+            assertEq(12, l.size());
+        }
+        {
+            list<int> l = map $1, xrange(0, 40);
+            auto w := l;
+            int none = 0;
+            int size = l.size();
+            for (int i = 0; i < size; ++i) {
+                if (i == 3) {
+                    splice w, 5;
+                }
+                if (!exists l[i]) {
+                    ++none;
+                }
+            }
+            assertEq(35, none, "for: the size read before the loop");
+        }
+        {
+            list<int> l = map $1, xrange(0, 40);
+            auto w := l;
+            int none = 0;
+            for (int i = l.size() - 1; i >= 0; --i) {
+                if (i == 30) {
+                    splice w, 5;
+                }
+                if (!exists l[i]) {
+                    ++none;
+                }
+            }
+            assertEq(26, none, "for: from the last element");
+        }
+    }
+
+    #! the list has no weak reference when the loop starts
+    designateTest() {
+        list<int> all = map $1, xrange(1, Count + 1);
+        int sum = foldl $1 + $2, all;
+
+        # a local variable, through a reference to it
+        {
+            list<int> l = all;
+            assertEq(all, (map $1 + removeFirst(\l), l), "map: a reference to the variable");
+            assertEq(0, l.size());
+        }
+        {
+            list<int> l = all;
+            assertEq(all, (select l, $1 + removeFirst(\l) > 0), "select: a reference to the variable");
+            assertEq(0, l.size());
+        }
+        {
+            list<int> l = all;
+            assertEq(sum, (foldl $1 + $2 + removeFirst(\l), l), "foldl: a reference to the variable");
+            assertEq(1, l.size());
+        }
+        {
+            list<int> l = all;
+            list<int> seen;
+            foreach int e in (l) {
+                removeFirst(\l);
+                seen += e;
+            }
+            assertEq(all, seen, "foreach: a reference to the variable");
+            assertEq(0, l.size());
+        }
+        # a local variable that the loop's code names
+        {
+            list<int> l = all;
+            list<int> seen;
+            foreach int e in (l) {
+                auto w := l;
+                splice w, 0, 1;
+                seen += e;
+            }
+            assertEq(all, seen, "foreach: the variable");
+            assertEq(0, l.size());
+        }
+        # a member and an element of the member
+        m = {"l": all};
+        assertEq(all, (map $1 + removeMember(), m.l), "map: an element of a member");
+        assertEq(0, m.l.size());
+        m = {"l": all};
+        assertEq(all, (select m.l, $1 + removeMember() > 0), "select: an element of a member");
+        assertEq(0, m.l.size());
+        m = {"l": all};
+        assertEq(all, (map $1 + removeMember(), getMember()), "map: the result of a method");
+        assertEq(0, m.l.size());
+        # a loop that runs again in a frame that copied its list
+        {
+            list<int> l = all;
+            auto w := l;
+            for (int i = 0; i < 3; ++i) {
+                list<int> now = l;
+                assertEq(now, (map $1 + removeOnce(\w, $#), w), "map again: " + i);
+                assertEq(Count - i - 1, l.size());
+            }
+        }
+    }
+
+    #! no weak reference exists when the loop starts, and its code makes one from the value of a method
+    /** A container that had a weak reference before is designated again as it is, also if the loop holds it
+    */
+    designatedAgainTest() {
+        list<auto> all = map "e" + $1, xrange(1, Count + 1);
+        foreach hash<auto> i in (listLoops().pairIterator()) {
+            code loop = i.value;
+            m = {"l": all};
+            hadWeakReference("l");
+            assertEq(all, loop(m.l, sub () { removeFirstOfValue(); }), i.key);
+            assertEq(i.key =~ /^fold/ ? 1 : 0, m.l.size(), i.key + ": the elements are removed from the member");
+        }
+
+        hash<auto> pairs = map {"k" + $1: "v" + $1}, xrange(1, Count + 1);
+        foreach hash<auto> i in (hashLoops().pairIterator()) {
+            code loop = i.value;
+            m = {"h": pairs};
+            hadWeakReference("h");
+            assertEq(keys pairs, loop(m.h, \removeKeyOfValue()), i.key);
+            assertEq({}, m.h, i.key + ": the keys are removed from the member");
+        }
+
+        # integers and floats, which the loops of compiled code read inline
+        list<int> ints = map $1, xrange(1, Count + 1);
+        int sum = foldl $1 + $2, ints;
+        {
+            m = {"l": ints};
+            hadWeakReference("l");
+            list<int> l = m.l;
+            assertEq(ints, (map $1 + removeFirstOfValue(), l), "map of integers");
+            assertEq(0, m.l.size());
+        }
+        {
+            m = {"l": ints};
+            hadWeakReference("l");
+            list<int> l = m.l;
+            assertEq(sum, (foldl $1 + $2 + removeFirstOfValue(), l), "foldl of integers");
+            assertEq(1, m.l.size());
+        }
+        {
+            m = {"l": ints};
+            hadWeakReference("l");
+            list<int> l = m.l;
+            list<int> seen;
+            foreach int e in (l) {
+                removeFirstOfValue();
+                seen += e;
+            }
+            assertEq(ints, seen, "foreach of integers");
+            assertEq(0, m.l.size());
+        }
+        {
+            list<float> floats = map $1.toFloat(), ints;
+            m = {"l": floats};
+            hadWeakReference("l");
+            list<float> l = m.l;
+            assertEq(floats, (map $1 + removeFirstOfValue(), l), "map of floats");
+            assertEq(0, m.l.size());
+        }
+        {
+            m = {"l": map $1.toFloat(), ints};
+            hadWeakReference("l");
+            list<float> l = m.l;
+            list<float> seen;
+            foreach float e in (l) {
+                removeFirstOfValue();
+                seen += e;
+            }
+            assertEq((map $1.toFloat(), ints), seen, "foreach of floats");
+            assertEq(0, m.l.size());
+        }
+        # the loop's code gives the variable another list, so the loop holds the list itself
+        {
+            m = {"l": ints};
+            hadWeakReference("l");
+            list<int> l = m.l;
+            list<int> seen;
+            foreach int e in (l) {
+                removeFirstOfValue();
+                l = (e,);
+                seen += e;
+            }
+            assertEq(ints, seen, "foreach of integers: the variable is assigned in the loop");
+            assertEq((Count,), l);
+            assertEq(0, m.l.size());
+        }
+        # the list of the member itself
+        {
+            m = {"l": ints};
+            hadWeakReference("l");
+            assertEq(ints, (map $1 + removeFirstOfValue(), m.l), "map of integers of a member");
+            assertEq(0, m.l.size());
+        }
+        {
+            m = {"l": ints};
+            hadWeakReference("l");
+            list<int> seen;
+            foreach int e in (cast<list<int>>(m.l)) {
+                removeFirstOfValue();
+                seen += e;
+            }
+            assertEq(ints, seen, "foreach of integers of a member");
+            assertEq(0, m.l.size());
+        }
+    }
+
+    #! makes a weak reference to the container of the member, which no longer exists when the call returns
+    private hadWeakReference(string key) {
+        auto w := m{key};
+        assertTrue(exists w);
+    }
+
+    private int removeFirstOfValue() {
+        auto w := getValue("l");
+        splice w, 0, 1;
+        return 0;
+    }
+
+    private removeKeyOfValue(string k) {
+        auto w := getValue("h");
+        remove w{k};
+    }
+
+    private auto getValue(string k) {
+        return m{k};
+    }
+
+    private int removeFirst(reference<list<int>> r) {
+        auto w := r;
+        splice w, 0, 1;
+        return 0;
+    }
+
+    private int removeOnce(reference<auto> r, int i) {
+        if (!i) {
+            splice r, 0, 1;
+        }
+        return 0;
+    }
+
+    private list<int> getMember() {
+        return m.l;
+    }
+
+    private int removeMember() {
+        auto w := m.l;
+        splice w, 0, 1;
+        return 0;
+    }
+
+    intListTest() {
+        list<int> all = map $1, xrange(1, Count + 1);
+        int sum = foldl $1 + $2, all;
+
+        {
+            list<int> l = all;
+            auto w := l;
+            list<int> seen;
+            foreach int e in (l) {
+                splice w, 0, 1;
+                seen += e;
+            }
+            assertEq(all, seen, "foreach");
+            assertEq(0, l.size());
+        }
+        {
+            list<int> l = all;
+            auto w := l;
+            code change = int sub () { splice w, 0, 1; return 0; };
+            assertEq(all, (map $1 + change(), l), "map");
+            assertEq(0, l.size());
+        }
+        {
+            list<int> l = all;
+            auto w := l;
+            code change = int sub () { splice w, 0, 1; return 0; };
+            assertEq(all, (select l, $1 + change() > 0), "select");
+            assertEq(0, l.size());
+        }
+        {
+            list<int> l = all;
+            auto w := l;
+            code change = int sub () { splice w, 0, 1; return 0; };
+            assertEq(all, (map $1 + change(), l, $1 > 0), "map select");
+            assertEq(0, l.size());
+        }
+        {
+            list<int> l = all;
+            auto w := l;
+            code change = int sub () { splice w, 0, 1; return 0; };
+            assertEq(sum, (foldl $1 + $2 + change(), l), "foldl");
+            assertEq(1, l.size());
+        }
+        {
+            list<int> l = all;
+            auto w := l;
+            code change = int sub () { splice w, 0, 1; return 0; };
+            assertEq(sum, (foldr $1 + $2 + change(), l), "foldr");
+            assertEq(1, l.size());
+        }
+        {
+            list<int> l = all;
+            auto w := l;
+            code change = int sub () { splice w, 0, 1; return 0; };
+            hash<auto> h = map {$1.toString(): $1 + change()}, l;
+            assertEq(all, h.values(), "hash map");
+            assertEq(0, l.size());
+        }
+        {
+            list<int> l = all;
+            auto w := l;
+            code change = int sub () { splice w, 0, 1; return 0; };
+            hash<auto> h = map {$1.toString(): $1}, l, $1 + change() > 0;
+            assertEq(all, h.values(), "hash map select");
+            assertEq(0, l.size());
+        }
+    }
+
+    floatListTest() {
+        list<float> all = map $1 * 0.5, xrange(1, Count + 1);
+        {
+            list<float> l = all;
+            auto w := l;
+            list<float> seen;
+            foreach float e in (l) {
+                splice w, 0, 1;
+                seen += e;
+            }
+            assertEq(all, seen, "foreach");
+        }
+        {
+            list<float> l = all;
+            auto w := l;
+            code change = float sub () { splice w, 0, 1; return 0.0; };
+            assertEq(all, (map $1 + change(), l), "map");
+        }
+        {
+            list<float> l = all;
+            float sum = foldl $1 + $2, all;
+            auto w := l;
+            code change = float sub () { splice w, 0, 1; return 0.0; };
+            assertEq(sum, (foldl $1 + $2 + change(), l), "foldl");
+        }
+    }
+
+    #! a loop that adds an element for each element that it reads ends
+    growTest() {
+        {
+            list<auto> l = map $1, xrange(1, Count + 1);
+            auto w := l;
+            int n;
+            foreach auto e in (l) {
+                push w, e;
+                ++n;
+            }
+            assertEq(Count, n, "foreach");
+            assertEq(2 * Count, l.size());
+        }
+        {
+            list<auto> l = map $1, xrange(1, Count + 1);
+            auto w := l;
+            int n;
+            code add = sub (auto e) { push w, e; ++n; };
+            map add($1), l;
+            assertEq(Count, n, "map");
+            assertEq(2 * Count, l.size());
+        }
+        {
+            hash<auto> h = map {"k" + $1: $1}, xrange(1, Count + 1);
+            auto w := h;
+            int n;
+            map (w{"n" + $1} = 1, ++n), keys h;
+            assertEq(Count, n, "keys");
+            assertEq(2 * Count, h.size());
+        }
+    }
+
+    #! returns the loops over a hash, which run the code given with each key
+    private static hash<string, code> hashLoops() {
+        return {
+            "map over the keys": list<auto> sub (hash<auto> h, code change) {
+                return map ($1, change($1))[0], keys h;
+            },
+            "foreach over the keys": list<auto> sub (hash<auto> h, code change) {
+                list<auto> rv;
+                foreach string k in (keys h) {
+                    change(k);
+                    rv += k;
+                }
+                return rv;
+            },
+            "pairIterator()": list<auto> sub (hash<auto> h, code change) {
+                return map ($1.key, change($1.key))[0], h.pairIterator();
+            },
+            "keyIterator()": list<auto> sub (hash<auto> h, code change) {
+                return map ($1, change($1))[0], h.keyIterator();
+            },
+            "iterator()": list<auto> sub (hash<auto> h, code change) {
+                return map ("k" + $1.substr(1), change("k" + $1.substr(1)))[0], h.iterator();
+            },
+        };
+    }
+
+    hashTest() {
+        hash<auto> all = map {"k" + $1: "v" + $1}, xrange(1, Count + 1);
+        list<string> names = keys all;
+
+        hash<string, code> loops = hashLoops();
+        foreach hash<auto> i in (loops.pairIterator()) {
+            code loop = i.value;
+            {
+                hash<auto> h = all;
+                auto w := h;
+                assertEq(names, loop(h, sub (string k) { remove w{k}; }), i.key + ": strong name");
+                assertEq({}, h, i.key + ": every key is removed");
+            }
+            {
+                hash<auto> h = all;
+                auto w := h;
+                assertEq(names, loop(w, sub (string k) { remove w{k}; }), i.key + ": weak name");
+                assertEq({}, h, i.key + ": every key is removed by the weak name");
+            }
+        }
+        {
+            hash<auto> h = all;
+            auto w := h;
+            list<auto> seen;
+            foreach string k in (keys h) {
+                remove w{k};
+                seen += k;
+            }
+            assertEq(names, seen, "foreach over the keys of the variable");
+            assertEq({}, h);
+        }
+        {
+            hash<auto> h = all;
+            auto w := h;
+            list<auto> seen;
+            foreach hash<auto> i in (h.pairIterator()) {
+                remove w{i.key};
+                seen += i.value;
+            }
+            assertEq(all.values(), seen, "foreach over the pairs of the variable");
+            assertEq({}, h);
+        }
+    }
+
+    #! an iterator object walks the contents that the container has when the iterator is created
+    iteratorTest() {
+        {
+            list<auto> l = map $1, xrange(1, 4);
+            auto w := l;
+            ListIterator i(l);
+            assertTrue(i.next());
+            splice w, 0, 4;
+            assertEq(1, i.getValue());
+            assertTrue(i.next());
+            assertEq(2, i.getValue());
+        }
+        {
+            hash<auto> h = {"a": 1, "b": 2};
+            auto w := h;
+            HashPairIterator i(h);
+            assertTrue(i.next());
+            remove w.a;
+            remove w.b;
+            assertEq(("a", 1), (i.getValue().key, i.getValue().value));
+            assertTrue(i.next());
+            assertEq("b", i.getKey());
+            assertFalse(i.next());
+        }
+        {
+            hash<auto> h = {"a": (1, 2), "b": (3, 4)};
+            auto w := h;
+            AbstractIterator i = h.contextIterator();
+            assertTrue(i.next());
+            remove w.b;
+            assertEq({"a": 1, "b": 3}, i.getValue());
+            assertTrue(i.next());
+            remove w.a;
+            assertEq({"a": 2, "b": 4}, i.getValue());
+            assertFalse(i.next());
+            assertEq({}, h);
+        }
+        {
+            list<auto> l = ({"a": 1}, {"a": 2});
+            auto w := l;
+            ListHashIterator i(l);
+            assertTrue(i.next());
+            splice w, 0, 2;
+            assertEq({"a": 1}, i.getValue());
+            assertTrue(i.next());
+            assertEq(2, i.getKeyValue("a"));
+            assertFalse(i.next());
+        }
+    }
+
+    #! the serialization of an element runs its serializeMembers() method, which changes the container
+    serializeTest() {
+        {
+            WeakContainerSerializeHolder o(map new WeakContainerSerializeObject($1), xrange(1, 4));
+            auto w := o.l;
+            WeakContainerSerializeObject::change = sub () { splice w, 0, 1; };
+            WeakContainerSerializeHolder copy = Serializable::deserialize(o.serialize());
+            assertEq((1, 2, 3), (map $1.id, copy.l), "list");
+            assertEq((), o.l);
+        }
+        {
+            WeakContainerSerializeHolder o(NOTHING, map {"k" + $1: new WeakContainerSerializeObject($1)}, xrange(1, 4));
+            auto w := o.h;
+            WeakContainerSerializeObject::change = sub () { remove w{w.firstKey()}; };
+            WeakContainerSerializeHolder copy = Serializable::deserialize(o.serialize());
+            assertEq({"k1": 1, "k2": 2, "k3": 3}, (map {$1.key: $1.value.id}, copy.h.pairIterator()), "hash");
+            assertEq({}, o.h);
+        }
+        remove WeakContainerSerializeObject::change;
+    }
+
+    exitTest() {
+        list<auto> l = map "e" + $1, xrange(1, Count + 1);
+        auto w := l;
+        int n;
+        foreach auto e in (l) {
+            splice w, 0, 1;
+            if (++n == 3) {
+                break;
+            }
+        }
+        assertEq(Count - 3, l.size(), "break");
+        assertThrows("LOOP-TEST", "third", sub () {
+            int c;
+            code change = sub () {
+                splice w, 0, 1;
+                if (++c == 3) {
+                    throw "LOOP-TEST", "third";
+                }
+            };
+            code run = sub (auto e) { change(); };
+            map run($1), l;
+        });
+        assertEq(Count - 6, l.size(), "exception");
+        assertEq("e7", l[0]);
+    }
+
+    #! an object whose element is removed lives as long as the loop, which then destroys it
+    objectTest() {
+        list<auto> log;
+        code destroyed = sub (int id) { log += id; };
+        {
+            list<auto> l = map new WeakContainerLoopObject($1, destroyed), xrange(1, 4);
+            auto w := l;
+            list<int> ids;
+            foreach WeakContainerLoopObject o in (l) {
+                splice w, 0, 1;
+                ids += o.id;
+            }
+            assertEq((1, 2, 3), ids);
+            assertEq((), l);
+        }
+        assertEq((1, 2, 3), sort(log));
+    }
+
+    #! the loop holds the last reference to an element that was removed meanwhile, whose destructor raises an exception
+    destructorExceptionTest() {
+        hash<string, code> loops = {
+            "map key": \WeakContainerLoopsTest::mapKey(),
+            "map key and offset": \WeakContainerLoopsTest::mapKeyOffset(),
+            "hash map": \WeakContainerLoopsTest::hashMap(),
+            "select key": \WeakContainerLoopsTest::selectKey(),
+            "map": \WeakContainerLoopsTest::mapAny(),
+        };
+        foreach hash<auto> i in (loops.pairIterator()) {
+            # more than one call: the later ones run in compiled code
+            for (int n = 0; n < 5; ++n) {
+                WeakContainerLoopGate gate();
+                *string err;
+                try {
+                    call_function(i.value, gate);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                remove gate.action;
+                assertEq("LOOP-DESTRUCTOR", err, sprintf("%s %d", i.key, n));
+            }
+        }
+    }
+
+    private static list<auto> mapKey(WeakContainerLoopGate gate) {
+        list<auto> l = (gate, {"key": 2, "other": new WeakContainerLoopRaise()}, {"key": 2});
+        auto w := l;
+        gate.action = sub () { w[1] = 0; };
+        list<auto> r = map $1.key, l;
+        return r;
+    }
+
+    private static list<auto> mapKeyOffset(WeakContainerLoopGate gate) {
+        list<auto> l = (gate, {"key": 2, "other": new WeakContainerLoopRaise()}, {"key": 2});
+        auto w := l;
+        gate.action = sub () { w[1] = 0; };
+        list<auto> r = map $1.key + 1, l;
+        return r;
+    }
+
+    private static hash<auto> hashMap(WeakContainerLoopGate gate) {
+        list<auto> l = (gate, {"key": 2, "other": new WeakContainerLoopRaise()}, {"key": 2});
+        auto w := l;
+        gate.action = sub () { w[1] = 0; };
+        hash<auto> r = map {$1.key: $1.key}, l;
+        return r;
+    }
+
+    private static list<auto> selectKey(WeakContainerLoopGate gate) {
+        list<auto> l = (gate, {"key": 2, "other": new WeakContainerLoopRaise()}, {"key": 2});
+        auto w := l;
+        gate.action = sub () { w[1] = 0; };
+        list<auto> r = select l, $1.key > 5;
+        return r;
+    }
+
+    private static list<auto> mapAny(WeakContainerLoopGate gate) {
+        list<auto> l = (gate, {"key": 2, "other": new WeakContainerLoopRaise()}, {"key": 2});
+        auto w := l;
+        gate.action = sub () { w[1] = 0; };
+        list<auto> r = map $1.key ?? 1, l;
+        return r;
+    }
+}
+
+#! runs code when a member that it does not have is read
+class WeakContainerLoopGate {
+    public {
+        *code action;
+    }
+
+    auto memberGate(string name) {
+        if (action) {
+            action();
+        }
+        return 1;
+    }
+}
+
+#! raises an exception when it is destroyed
+class WeakContainerLoopRaise {
+    destructor() {
+        throw "LOOP-DESTRUCTOR", "raised by the destructor";
+    }
+}
+
+#! tells when it is destroyed
+class WeakContainerLoopObject {
+    public {
+        int id;
+    }
+
+    private {
+        code destroyed;
+    }
+
+    constructor(int id, code destroyed) {
+        self.id = id;
+        self.destroyed = destroyed;
+    }
+
+    destructor() {
+        destroyed(id);
+    }
+}
+
+#! has the containers that are serialized
+class WeakContainerSerializeHolder inherits Serializable {
+    public {
+        *list<auto> l;
+        *hash<auto> h;
+    }
+
+    constructor(*list<auto> l, *hash<auto> h) {
+        self.l = l;
+        self.h = h;
+    }
+}
+
+#! calls code when it is serialized
+class WeakContainerSerializeObject inherits Serializable {
+    public {
+        int id;
+        static *code change;
+    }
+
+    constructor(int id) {
+        self.id = id;
+    }
+
+    private:internal *hash<auto> serializeMembers(hash<auto> members) {
+        if (change) {
+            change();
+        }
+        return {"id": id};
+    }
+
+    private:internal deserializeMembers(hash<auto> members) {
+        id = members.id;
+    }
+}

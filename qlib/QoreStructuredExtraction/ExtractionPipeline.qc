@@ -42,15 +42,11 @@ public hashdecl ExtractionPipelineOptions {
         otherwise Qore's @ref background operator
     */
     *code<int(code<nothing()>)> start_thread;
-    #! Force the LLM to call the extraction tool; default @ref True
-    /** When @ref True (the default), every chat request carries an OpenAI
-        \c tool_choice forcing the single extraction tool.  Extraction is
-        meaningless without the tool call, and the forced choice also arms
-        provider-side malformed-function-call recovery (providers such as
-        Gemini can otherwise return neither content nor a tool call, e.g.
-        finish reason \c MALFORMED_FUNCTION_CALL, which surfaces here only
-        as an empty response).  Set to @ref False only for backends that
-        reject the \c tool_choice request field.
+    #! Ask the provider to require the extraction tool, default @ref True
+    /** The provider encodes the choice in its native format. A forced choice also enables recovery from
+        malformed function calls on providers such as Gemini. A model known to reject forced choices uses
+        automatic selection. Providers without a tool choice, such as Ollama, receive only the tool definition.
+        Set this option to @ref False to omit the choice on every provider.
     */
     bool force_tool_choice = True;
 }
@@ -215,17 +211,15 @@ public class ExtractionPipeline {
         );
 
         if (options.force_tool_choice ?? True) {
-            # force the extraction tool call: extraction has exactly one
-            # tool that must be called, and the explicit tool_choice arms
-            # provider-side malformed-function-call / no-output recovery
-            request_options = <QoreLlmUtils::LlmRequestOptions>{
-                "body_options": {
-                    "tool_choice": {
-                        "type": "function",
-                        "function": {"name": tools[0].name},
-                    },
-                },
-            };
+            # Let the provider encode the only extraction tool in its own request format.
+            hash<auto!> body_options = {};
+            llm.getProvider().applyOpenAiToolChoice(\body_options, {
+                "type": "function",
+                "function": {"name": tools[0].name},
+            });
+            if (body_options) {
+                request_options = <QoreLlmUtils::LlmRequestOptions>{"body_options": body_options};
+            }
         }
     }
 

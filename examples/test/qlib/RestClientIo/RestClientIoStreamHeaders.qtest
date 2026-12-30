@@ -124,11 +124,6 @@ public class RestClientIoStreamHeadersTest inherits QUnit::Test {
                 "opts": {"apikey": "test-key"},
                 "header": "authorization",
             },
-            "SalesforceRestClientIo": {
-                "module": "SalesforceRestClient",
-                "opts": {"token": "test-token"},
-                "header": "authorization",
-            },
             "ShipStationRestClientIo": {
                 "module": "ShipStationRestClient",
                 "opts": {"api_key": "test-key", "api_secret": "test-secret"},

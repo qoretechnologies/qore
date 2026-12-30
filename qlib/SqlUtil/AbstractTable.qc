@@ -14753,6 +14753,42 @@ Indexes ix = table.getIndexes();
         return getDescriptionForCaller(getForeignConstraintsIntern(opt));
     }
 
+    #! Returns read-only catalog descriptions of the foreign constraints on this table
+    /** Reads foreign constraint metadata from the database catalog without mutating or caching the table's
+        schema-alignment descriptions (see @ref getForeignConstraints()).  The returned value is a plain data hash
+        keyed by constraint name (or the synthetic key \c "sqlite_fk_<id>" on SQLite, where
+        @ref SqlUtil::ForeignConstraintInfo::name is @ref nothing).
+
+        See @ref SqlUtil::ForeignConstraintInfo for field semantics and driver-specific identifier case conventions.
+
+        @par Example:
+        @code{.py}
+Table child(ds, "orders");
+hash<string, hash<ForeignConstraintInfo>> fks = child.describeForeignConstraints();
+foreach hash<auto> entry in (fks.pairIterator()) {
+    hash<ForeignConstraintInfo> fk = entry.value;
+    printf("%s -> %s.%s (key: %s, enforced: %y, validated: %y)\n",
+        fk.name ?? entry.key, fk.target_owner ?? "-", fk.target_table ?? "-",
+        fk.referenced_key ?? "-", fk.enforced, fk.validated);
+    foreach hash<ForeignConstraintColumnPairInfo> pair in (fk.columns) {
+        printf("  %s -> %s\n", pair.source_column, pair.target_column ?? "-");
+    }
+}
+        @endcode
+
+        @return a hash keyed by constraint key mapping to @ref SqlUtil::ForeignConstraintInfo
+
+        @throw UNSUPPORTED-OPERATION the driver does not support foreign constraint catalog descriptions (for example,
+        Sybase)
+
+        @since SqlUtil 3.42
+    */
+    hash<string, hash<ForeignConstraintInfo>> describeForeignConstraints() {
+        l.lock();
+        on_exit l.unlock();
+        return describeForeignConstraintsImpl();
+    }
+
     #! getForeignConstraints() without the check of the caller, for the library's own use of the description (qore#8977)
     private:internal ForeignConstraints getForeignConstraintsIntern(*hash<auto> opt) {
         if (!foreignConstraints) {
@@ -19517,6 +19553,40 @@ on_exit printf("SQL> %s\n", sql);
     #! Always called with the lock held
     private abstract Indexes getIndexesImpl();
     private abstract ForeignConstraints getForeignConstraintsImpl(*hash<auto> opt);
+
+    #! Driver implementation of describeForeignConstraints(); always called with the lock held
+    /** Not abstract so external @ref AbstractTable subclasses continue to compile unchanged.  The default
+        implementation derives plain descriptions from @ref getForeignConstraintsUnlocked() with owner, referenced key,
+        enforcement, and validation fields set to @ref nothing.
+    */
+    private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
+        getForeignConstraintsUnlocked();
+        hash<string, hash<ForeignConstraintInfo>> rv();
+        foreach AbstractForeignConstraint fk in (foreignConstraints.iterator()) {
+            list<string> scols = fk.keys();
+            list<string> tcols = fk.target.columns.keys();
+            list<hash<ForeignConstraintColumnPairInfo>> pairs = ();
+            for (int i = 0; i < scols.size(); ++i) {
+                pairs += <ForeignConstraintColumnPairInfo>{
+                    "source_column": scols[i],
+                    "target_column": i < tcols.size() ? tcols[i] : NOTHING,
+                };
+            }
+            string fk_name = fk.getName();
+            rv{fk_name} = <ForeignConstraintInfo>{
+                "name": fk_name,
+                "source_table": name,
+                "target_table": fk.target.table,
+                "columns": pairs,
+                "deferrable": fk.deferrable,
+                "initially_deferred": fk.initially_deferred,
+                "on_delete": fk.on_delete,
+                "on_update": fk.on_update,
+            };
+        }
+        return rv;
+    }
+
     private abstract Constraints getConstraintsImpl();
     private abstract Triggers getTriggersImpl();
     #! returns @ref True if a trigger inherited/cloned from a partitioned parent satisfies the template trigger \a trig

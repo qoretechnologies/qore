@@ -168,7 +168,8 @@ QoreValue QoreMinusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsin
             // a new value, which can be changed also when the hash was freed (qore#7199)
             ReferenceHolder<QoreHashNode> nh(qore_hash_private::get(*lh->get<const QoreHashNode>())->copyValue(),
                 xsink);
-            ConstListIterator li(rh->get<const QoreListNode>());
+            QoreWeakReadSnapshot<QoreListNode, qore_list_private> keys(rh->get<const QoreListNode>(), xsink);
+            ConstListIterator li(*keys);
             while (li.next()) {
                 QoreStringValueHelper val(li.getValue());
 

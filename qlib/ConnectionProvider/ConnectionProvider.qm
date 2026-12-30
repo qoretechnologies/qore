@@ -49,7 +49,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.38";
+    version = "3.39";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -435,6 +435,11 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_39 ConnectionProvider 3.39
+    - connection classes can tell that a trust store of a client was read from the paths of CA certificates in the
+      options of the connection, with \c AbstractConnection::getReadCaPaths()
+      (<a href="https://github.com/qoretechnologies/qore/issues/9811">issue 9811</a>)
 
     @section connectionprovider_3_38 ConnectionProvider 3.38
     - the information of a connection (@ref ConnectionProvider::AbstractConnection::getInfo()

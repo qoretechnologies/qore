@@ -164,7 +164,7 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
                 rethrow ex.err, getApiErrorDesc(method, ex), ex.arg;
             }
-        });
+        }, method);
     }
 
     #! Returns an enriched error description for non-BASELINKER-API-ERROR failures
@@ -246,7 +246,15 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
         Nothing is retried while
         @ref DataProvider::DataProviderRetryUtil::retriesSuppressed() "retries are suppressed".
     */
-    auto retryRequest(code func) {
+    auto retryRequest(code func, *string method = NOTHING) {
+        # The HTTP method is POST for every call, including reads. Unknown actions are writes.
+        bool read_only = inlist(method, (
+            "getCourierAccounts", "getCourierFields", "getCourierServices", "getCouriersList",
+            "getInventories", "getInventoryCategories", "getInventoryManufacturers",
+            "getInventoryProductsData", "getInventoryProductsList", "getInventoryProductsPrices",
+            "getInventoryProductsStock", "getJournalList", "getLabel", "getOrderPackages",
+            "getOrderReturnStatusList", "getOrderReturns", "getOrderSources", "getOrderStatusList",
+            "getOrders"));
         int retries = 0;
         while (True) {
             try {
@@ -276,7 +284,8 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
                         do_retry = True;
                     }
                 }
-                if (!do_retry) {
+                if (!do_retry || (ex.err != "BASELINKER-API-ERROR"
+                        && !RestClientIo::RestClientIo::canRepeatRequest("POST", ex, read_only))) {
                     rethrow;
                 }
                 ++retries;

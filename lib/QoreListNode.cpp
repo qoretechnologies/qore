@@ -546,6 +546,8 @@ template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromValueImpl(const QoreTypeInfo* typeInfo, QoreValue init,
         ExceptionSink* xsink, LexicalSemanticPolicy policy, bool ctor_args) {
     ValueHolder holder(init, xsink);
+    // the list converted, if weak references designate it
+    ReferenceHolder<QoreListNode> designated(xsink);
 
     if (QoreTypeInfo::isRefused(typeInfo)) [[unlikely]] {
         qore_raise_type_limit_error(xsink, "make", "list", typeInfo);
@@ -563,16 +565,30 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
                 return holder.releaseAs<QoreListNode>();
             }
             if (QoreTypeInfo::equal(typeInfo, lti) && QoreTypeInfo::acceptsInputUnchecked(typeInfo, lti)) {
+                // the weak references are tested before the count (see q_apply_no_narrow_list_type())
+                const bool weak = qore_list_private::weakShared(*l);
                 if (!l->is_unique()) {
                     holder = init = l = l->copy();
+                } else if (weak) [[unlikely]] {
+                    // it stays the list that they designate; the old type is released after the lock
+                    QoreTypeRefSlot type(typeInfo);
+                    QoreWeakReadGuard guard(true);
+                    qore_list_private::get(*l)->complexTypeInfo.swap(type);
+                    return holder.releaseAs<QoreListNode>();
                 }
                 qore_list_private::get(*l)->complexTypeInfo = typeInfo;
                 return holder.releaseAs<QoreListNode>();
             }
         }
         // try to fold the type
+        // the weak references are tested before the count (see q_apply_no_narrow_list_type())
+        const bool weak = qore_list_private::weakShared(*l);
         if (!l->is_unique()) {
             holder = init = l = l->copy();
+        } else if (weak) [[unlikely]] {
+            // they can change it while it is converted (see takeConverted())
+            designated = holder.releaseAs<QoreListNode>();
+            holder = init = l = designated->copy();
         }
 
         const QoreTypeInfo* vti = QoreTypeInfo::getReturnComplexListOrNothing(typeInfo);
@@ -651,6 +667,10 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         l->priv->valid = true;
     }
     l->priv->complexTypeInfo = typeInfo;
+    if (designated) [[unlikely]] {
+        takeConverted(**designated, *l);
+        return designated.release();
+    }
     return holder.releaseAs<QoreListNode>();
 }
 
@@ -696,8 +716,19 @@ bool QoreListNode::is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink
 }
 
 bool QoreListNode::is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const {
-    const QoreListNode* l = v && v->getType() == NT_LIST ? reinterpret_cast<const QoreListNode*>(v) : nullptr;
-    if (!l || l->size() != size()) {
+    if (!v || v->getType() != NT_LIST) {
+        return false;
+    }
+    if (qore_weak_ever_pinned.load(std::memory_order_seq_cst) && !(xsink && *xsink)) [[unlikely]] {
+        int rc = qore_weak_compare_lists(reinterpret_cast<const QoreListNode*>(v), this);
+        if (rc >= 0) {
+            return rc;
+        }
+    }
+    // the elements can run code when they are compared, so the lists must not change meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> l(reinterpret_cast<const QoreListNode*>(v), xsink);
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> self(this, xsink);
+    if (l->size() != self->size()) {
         return false;
     }
 
@@ -709,10 +740,10 @@ bool QoreListNode::is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink
     for (size_t i = 0; i < l->size(); i++) {
         // the sink is optional in this API: without one, an exception means that the lists are not equal
         if (xsink) {
-            if (!l->retrieveEntry(i).isEqualHard(retrieveEntry(i), xsink) || *xsink) {
+            if (!l->retrieveEntry(i).isEqualHard(self->retrieveEntry(i), xsink) || *xsink) {
                 return false;
             }
-        } else if (!l->retrieveEntry(i).isEqualHard(retrieveEntry(i))) {
+        } else if (!l->retrieveEntry(i).isEqualHard(self->retrieveEntry(i))) {
             return false;
         }
     }
@@ -743,6 +774,7 @@ QoreValue QoreListNode::retrieveEntry(size_t num) {
 }
 
 QoreValue QoreListNode::getReferencedEntry(size_t num) const {
+    QoreWeakReadGuard guard(priv->weak_holders);
     if (num >= priv->length) {
         return QoreValue();
     }
@@ -1037,6 +1069,7 @@ QoreListNode* QoreListNode::copy() const {
 
 QoreListNode* QoreListNode::copyListFrom(size_t index) const {
     ReferenceHolder<QoreListNode> nl(priv->getCopy(), nullptr);
+    QoreWeakReadGuard guard(priv->weak_holders);
     // the storage is allocated before the values are referenced: a std::bad_alloc releases the new list, and leaves no
     // reference owned by nobody (qore#8468)
     if (index < priv->length) {
@@ -1614,13 +1647,16 @@ bool QoreListNode::empty() const {
 }
 
 QoreValue QoreListNode::min(ExceptionSink* xsink) const {
-    if (!priv->length) {
+    // comparisons and callbacks can run other code (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(this, xsink);
+    const qore_list_private* list = snapshot->priv;
+    if (!list->length) {
         return QoreValue();
     }
-    QoreValue rv = priv->entry[0];
+    QoreValue rv = list->entry[0];
 
-    for (size_t i = 1; i < priv->length; ++i) {
-        QoreValue v = priv->entry[i];
+    for (size_t i = 1; i < list->length; ++i) {
+        QoreValue v = list->entry[i];
         if (QoreLogicalLessThanOperatorNode::doLessThan(v, rv, xsink)) {
             rv = v;
         }
@@ -1632,13 +1668,16 @@ QoreValue QoreListNode::min(ExceptionSink* xsink) const {
 }
 
 QoreValue QoreListNode::max(ExceptionSink* xsink) const {
-    if (!priv->length) {
+    // comparisons and callbacks can run other code (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(this, xsink);
+    const qore_list_private* list = snapshot->priv;
+    if (!list->length) {
         return QoreValue();
     }
-    QoreValue rv = priv->entry[0];
+    QoreValue rv = list->entry[0];
 
-    for (size_t i = 0; i < priv->length; ++i) {
-        QoreValue v = priv->entry[i];
+    for (size_t i = 0; i < list->length; ++i) {
+        QoreValue v = list->entry[i];
 
         if (QoreLogicalGreaterThanOperatorNode::doGreaterThan(v, rv, xsink)) {
             rv = v;
@@ -1651,13 +1690,16 @@ QoreValue QoreListNode::max(ExceptionSink* xsink) const {
 }
 
 QoreValue QoreListNode::min(const ResolvedCallReferenceNode* fr, ExceptionSink* xsink) const {
-    if (!priv->length) {
+    // comparisons and callbacks can run other code (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(this, xsink);
+    const qore_list_private* list = snapshot->priv;
+    if (!list->length) {
         return QoreValue();
     }
-    QoreValue rv = priv->entry[0];
+    QoreValue rv = list->entry[0];
 
-    for (size_t i = 1; i < priv->length; ++i) {
-        QoreValue v = priv->entry[i];
+    for (size_t i = 1; i < list->length; ++i) {
+        QoreValue v = list->entry[i];
 
         safe_qorelist_t args(do_args(v, rv), xsink);
         ValueHolder result(fr->invoke(*args, xsink), xsink);
@@ -1672,13 +1714,16 @@ QoreValue QoreListNode::min(const ResolvedCallReferenceNode* fr, ExceptionSink* 
 }
 
 QoreValue QoreListNode::max(const ResolvedCallReferenceNode* fr, ExceptionSink* xsink) const {
-    if (!priv->length) {
+    // comparisons and callbacks can run other code (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(this, xsink);
+    const qore_list_private* list = snapshot->priv;
+    if (!list->length) {
         return QoreValue();
     }
-    QoreValue rv = priv->entry[0];
+    QoreValue rv = list->entry[0];
 
-    for (size_t i = 1; i < priv->length; ++i) {
-        QoreValue v = priv->entry[i];
+    for (size_t i = 1; i < list->length; ++i) {
+        QoreValue v = list->entry[i];
 
         safe_qorelist_t args(do_args(v, rv), xsink);
         ValueHolder result(fr->invoke(*args, xsink), xsink);
@@ -1694,6 +1739,8 @@ QoreValue QoreListNode::max(const ResolvedCallReferenceNode* fr, ExceptionSink* 
 
 QoreListNode* QoreListNode::reverse() const {
     ReferenceHolder<QoreListNode> l(priv->getCopy(), nullptr);
+    // a new list that an exception leaves is released after the lock of the changes through weak references (qore#9670)
+    QoreWeakReadGuard guard(priv->weak_holders);
     l->priv->resize(priv->length);
     l->priv->obj_count = priv->obj_count;
     for (size_t i = 0; i < priv->length; ++i) {
@@ -1724,12 +1771,16 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
         return 0;
     }
 
+    // see QoreHashNode::getAsString() (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(this, xsink);
+    const size_t elements = snapshot->size();
+
     if (foff == FMT_YAML_SHORT) {
         str.concat('[');
-        ConstListIterator li(this);
+        ConstListIterator li(*snapshot);
         size_t count = 0;
         while (li.next()) {
-            if (fbh.elideElements(str, count, size())) {
+            if (fbh.elideElements(str, count, elements)) {
                 break;
             }
             QoreValue n = li.getValue();
@@ -1747,16 +1798,16 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
     if (foff <= FMT_YAML_LONG) {
         // Multi-line YAML format; indent encoded as FMT_YAML_LONG - foff
         int indent = FMT_YAML_LONG - foff;
-        if (!size()) {
+        if (!elements) {
             if (indent > 0)
                 str.addch(' ', indent);
             str.concat("[]");
             return 0;
         }
-        ConstListIterator li(this);
+        ConstListIterator li(*snapshot);
         size_t count = 0;
         while (li.next()) {
-            if (fbh.elideElements(str, count, size())) {
+            if (fbh.elideElements(str, count, elements)) {
                 break;
             }
             ++count;
@@ -1774,7 +1825,8 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
             } else if (vtype == NT_HASH && !v.get<const QoreHashNode>()->empty()) {
                 // Check if this is a simple single-key hash with non-complex value; an empty hash is a simple value
                 // ("- {}"), formatted below (qore#7936)
-                const QoreHashNode* h = v.get<const QoreHashNode>();
+                QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> hash_snapshot(v.get<const QoreHashNode>(), xsink);
+                const QoreHashNode* h = *hash_snapshot;
                 if (h->size() == 1) {
                     ConstHashIterator hi(h);
                     hi.next();
@@ -1834,18 +1886,18 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
         return 0;
     }
 
-    if (!size()) {
+    if (!elements) {
         qore_string_private::get(str)->concatAsciiName(EmptyListString);
         return 0;
     }
     str.concat("list: (");
 
     if (foff != FMT_NONE) {
-        str.sprintf("%lu element%s)\n", priv->length, priv->length == 1 ? "" : "s");
+        str.sprintf("%lu element%s)\n", elements, elements == 1 ? "" : "s");
     }
 
-    for (size_t i = 0; i < priv->length; ++i) {
-        if (fbh.elideElements(str, i, priv->length)) {
+    for (size_t i = 0; i < elements; ++i) {
+        if (fbh.elideElements(str, i, elements)) {
             break;
         }
         if (foff != FMT_NONE) {
@@ -1853,12 +1905,12 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
             str.sprintf("[%lu]=", i);
         }
 
-        QoreValue n = priv->entry[i];
+        QoreValue n = snapshot->retrieveEntry(i);
         if (n.getAsString(str, foff != FMT_NONE ? foff + 2 : foff, xsink)) {
             return -1;
         }
 
-        if (i != (priv->length - 1)) {
+        if (i != (elements - 1)) {
             if (foff != FMT_NONE) {
                 str.concat('\n');
             }

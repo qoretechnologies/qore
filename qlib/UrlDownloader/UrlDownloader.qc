@@ -603,13 +603,26 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
     #! Gives an FTPS client the TLS options of the downloader; see @ref urldownloadertls (qore#10268)
     /** The verification is that of an HTTPS download; see makeOwned()
 
-        @throw DOWNLOAD-ERROR a certificate is pinned, more than one source of CA certificates is given, or the CA
-        certificates cannot be read
+        @throw DOWNLOAD-ERROR a certificate is pinned, a client certificate or key option is given, more than one
+        source of CA certificates is given, or the CA certificates cannot be read
     */
     private:internal setFtpTlsOptions(FtpClient fc) {
         # the FTP client cannot pin a certificate: the server would be verified in another way than asked for
         if (exists tls_mgr_opts.ssl_pinned_cert) {
             throw "DOWNLOAD-ERROR", "the ssl_pinned_cert option cannot be used for an FTPS download";
+        }
+        # FtpClient has no client-certificate API: refuse any client certificate or key option rather than silently
+        # omitting client authentication on FTPS
+        foreach string opt in (("client_cert", "client_key", "ssl_cert_path", "ssl_cert_data", "ssl_key_path",
+                "ssl_key_data", "ssl_key_password")) {
+            if (opts{opt}.val()) {
+                throw "DOWNLOAD-ERROR", sprintf("the %s option cannot be used for an FTPS download", opt);
+            }
+        }
+        foreach string opt in (("ssl_cert_der", "ssl_key_der")) {
+            if (exists opts{opt} && HttpClientIo::http_client_bool_option(opt, opts{opt}, "DOWNLOAD-ERROR")) {
+                throw "DOWNLOAD-ERROR", sprintf("the %s option cannot be used for an FTPS download", opt);
+            }
         }
         bool verify;
         if (tls_mgr_opts.accept_all_certs) {

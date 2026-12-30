@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreStatementTemps.h"
@@ -40,6 +41,15 @@
 #include "qore/intern/QoreHashObjectDereferenceOperatorNode.h"
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/typed_hash_decl_private.h"
+
+void QoreHashCallRefHelper::findDesignated(const AbstractQoreNode* op, const char* name) {
+    QoreWeakReadGuard guard(qore_hash_private::get(*reinterpret_cast<const QoreHashNode*>(op))->weak_holders);
+    ref = check_call_ref(op, name);
+    if (ref && guard.isLocked()) {
+        ref->ref();
+        owned = true;
+    }
+}
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> QoreDotEvalOperatorNode_name_storage("dot eval expression");
@@ -99,7 +109,8 @@ QoreValue QoreDotEvalOperatorNode::evalWithBaseCommon(QoreValue base, ExceptionS
             if (!(m->isPseudo() && m->pseudoAcceptsType(NT_HASH)) && !pseudo_classes_hash_has_method(m->getName())) {
                 // the hash is held with a reference of its own while its member is called (qore#7198)
                 ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
-                const AbstractQoreNode* ref = check_call_ref(*h, m->getName());
+                QoreHashCallRefHelper member(*h, m->getName(), xsink);
+                const AbstractQoreNode* ref = *member;
                 if (ref) {
                     if constexpr (Lexical) {
                         return qore_resolved_call_reference_node_ops(
@@ -150,7 +161,9 @@ QoreValue QoreDotEvalOperatorNode::evalHashByName(LexicalSemanticPolicy policy, 
         } else {
             return pseudo_hash_method_eval(*pm, base, m->getArgs(), xsink);
         }
-    } else if (const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), mname)) {
+    }
+    QoreHashCallRefHelper member(base.getInternalNode(), mname, xsink);
+    if (const AbstractQoreNode* ref = *member) {
         if constexpr (Lexical) {
             return qore_resolved_call_reference_node_ops(
                 reinterpret_cast<const ResolvedCallReferenceNode*>(ref)).invokeLexical(m->getArgs(), xsink, policy);
@@ -306,7 +319,8 @@ int qore_check_method_call_receiver(QoreValue base, const char* name, const Qore
             if (!(pseudo && qore_pseudo_class_accepts_type(qc, NT_HASH)) && !pseudo_classes_hash_has_method(name)) {
                 // a check that keeps nothing: the hash is held while its member is checked (qore#7198)
                 ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
-                if (const AbstractQoreNode* ref = check_call_ref(*h, name)) {
+                QoreHashCallRefHelper member(*h, name, xsink);
+                if (const AbstractQoreNode* ref = *member) {
                     return qore_check_hash_call_ref(ref, xsink);
                 }
             }
@@ -317,14 +331,16 @@ int qore_check_method_call_receiver(QoreValue base, const char* name, const Qore
             obj = const_cast<QoreObject*>(base.get<const QoreObject>());
             break;
 
-        case NT_HASH:
+        case NT_HASH: {
             // Built-in hash pseudo-methods take precedence over code stored under their name (qore#9710)
             if (!(pseudo && qore_pseudo_class_accepts_type(qc, NT_HASH)) && !pseudo_classes_hash_has_method(name)) {
-                if (const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), name)) {
+                QoreHashCallRefHelper member(base.getInternalNode(), name, xsink);
+                if (const AbstractQoreNode* ref = *member) {
                     return qore_check_hash_call_ref(ref, xsink);
                 }
             }
             break;
+        }
 
         default:
             break;

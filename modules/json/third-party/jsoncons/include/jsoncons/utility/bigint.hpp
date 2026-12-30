@@ -29,6 +29,11 @@
 
 namespace jsoncons {
 
+// Qore: a function that the application can set for the current thread while it converts a number, which is called at
+// regular intervals in the conversion of a decimal string.  The
+// function can throw an exception to stop the conversion.
+inline thread_local void (*bigint_conversion_check)() = nullptr;
+
 namespace detail {
 
 // bits per digit in the given radix times 1024
@@ -1314,19 +1319,24 @@ public:
         basic_bigint<Allocator> n(*this);
         signum = (n < 0) ? -1 : (n > 0 ? 1 : 0); 
 
-        basic_bigint<Allocator> divisor(256);
-
-        while (n >= 256)
+        // Qore: the bytes are taken from the words directly
+        if (signum == 0)
         {
-            basic_bigint<Allocator> q;
-            basic_bigint<Allocator> r;
-            n.divide(divisor, q, r, true);
-            n = q;
-            data.push_back((uint8_t)(word_type)r);
+            data.push_back(0);
         }
-        if (n >= 0)
+        else if (signum > 0)
         {
-            data.push_back((uint8_t)(word_type)n);
+            auto view = n.get_storage_view();
+            data.reserve(data.size() + view.size() * sizeof(word_type));
+            for (size_type i = 0; i < view.size(); ++i)
+            {
+                word_type word = view[i];
+                const bool last = i + 1 == view.size();
+                for (std::size_t j = 0; j < sizeof(word_type) && (word || !last); ++j, word >>= 8)
+                {
+                    data.push_back((uint8_t)word);
+                }
+            }
         }
 
         std::reverse(data.begin(),data.end());
@@ -2064,18 +2074,31 @@ to_bigint_result<CharT> to_bigint(const CharT* data, std::size_t length,
 
     basic_bigint<Allocator> v(0, alloc);
     v.reserve(num_words);
-    for (std::size_t i = 0; i < length; i++)
+    // Qore: as many digits as a word can hold are added at a time, with a check for each such group
+    for (std::size_t i = 0; i < length;)
     {
-        CharT c = data[i];
-        if (JSONCONS_LIKELY(c >= '0' && c <= '9'))
+        word_type group = 0;
+        word_type factor = 1;
+        const std::size_t end = i + (std::min)(length - i, (std::size_t)18);
+        for (; i < end; i++)
         {
-            v *= 10u;
-            v += (word_type)(c - '0');
+            CharT c = data[i];
+            if (JSONCONS_LIKELY(c >= '0' && c <= '9'))
+            {
+                group = group * 10u + (word_type)(c - '0');
+                factor *= 10u;
+            }
+            else
+            {
+                return to_bigint_result<CharT>(data + i, std::errc::invalid_argument);
+            }
         }
-        else
+        if (bigint_conversion_check)
         {
-            return to_bigint_result<CharT>(data + i, std::errc::invalid_argument);
+            bigint_conversion_check();
         }
+        v *= factor;
+        v += group;
     }
 
     if (neg)

@@ -3792,10 +3792,8 @@ public class Http2Test inherits QUnit::Test {
 
 
     testAlpnViaAcceptPollAutoSsl() {
-        # Test that HttpAcceptPollOperation correctly sets ALPN on the listener socket
-        # so that startPollAccept() auto-SSL connections negotiate h2.
-        # This verifies the fix where ALPN was only set on the manual SSL upgrade path
-        # but not on the auto-SSL path (when the listener already has SSL configured).
+        # Test that connections accepted by HttpAcceptPollOperation negotiate h2 also if the listener has a certificate
+        # and no ALPN protocols: the operation offers its default protocols then
 
         if (skip_complex_tests) {
             testSkip("Skipping complex HTTP/2 test on Alpine");
@@ -3820,7 +3818,7 @@ public class Http2Test inherits QUnit::Test {
         background sub() {
             on_exit server_done.dec();
             try {
-                # HttpAcceptPollOperation sets ALPN on the listener before startPollAccept()
+                # no HTTP version is given: the operation offers h2 and http/1.1
                 HttpServerAsyncIo::HttpAcceptPollOperation accept_op(listener, True, cert, key);
 
                 # Drive the accept poll operation
