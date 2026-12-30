@@ -1396,38 +1396,27 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             to wait. Set replay_safe only for a known read or a write for which the server
             documents a deduplication key (such as Idempotency-Key) and the caller sends the same key and payload
             on every attempt. A timeout does not prove that the server left the request unprocessed.
-            A connection failure before submission is safe for any method. A closed socket alone says nothing
-            about whether the server processed a write.
+            A refused first connection, an unsent request, a refused stream and HTTP 429 permit another
+            attempt. A later connection failure after submission and HTTP 503 even with Retry-After do not.
+            A certificate error can appear as a connect error. The caller must filter permanent failures.
+
+            @param method the original HTTP method
+            @param ex the failure of the request
+            @param replay_safe whether repeating this operation is known to be safe
+            @return @ref True if the caller may repeat the operation
+
+            @since %RestClientIo NEXT
         */
         static bool canRepeatRequest(string method, hash<ExceptionInfo> ex, bool replay_safe = False) {
             if (replay_safe || inlist(toupper(method), ("GET", "HEAD", "OPTIONS", "PUT", "DELETE", "TRACE"))) {
                 return True;
             }
             hash<auto!> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
-            if (arg.hasKey("status_code")) {
-                if (arg.status_code === 429) {
-                    return True;
-                }
-                if (arg.status_code === 503 && arg.headers.typeCode() == NT_HASH) {
-                    foreach string key in (keys arg.headers) {
-                        auto value = arg.headers{key};
-                        if (tolower(key) == "retry-after" && value.typeCode() == NT_STRING) {
-                            string delay = trim(value);
-                            if (delay =~ /^[0-9]+$/) {
-                                return True;
-                            }
-                            if (delay =~ /^[A-Za-z]{3}, .* GMT$/) {
-                                try {
-                                    date parsed = date(delay);
-                                    return exists parsed;
-                                } catch () {
-                                    return False;
-                                }
-                            }
-                        }
-                    }
-                }
+            if (arg.request_sent === True) {
                 return False;
+            }
+            if (arg.hasKey("status_code")) {
+                return arg.status_code === 429;
             }
             if (HttpClientIo::HttpClientConnectionManager::isRefusedRequestErrorStatic(ex.err)) {
                 return True;
@@ -5137,6 +5126,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw_resp.redirects);
             add_note = refused && isRefusedResponse(raw_resp);
+
+            on_error {
+                if (raw_resp.redirects && inlist(toupper(method), ("POST", "PATCH"))) {
+                    rethrow $1.err, $1.desc, HttpClientIo::HttpClientConnectionManager::afterSubmission($1.arg);
+                }
+            }
 
             # 3. If 401 and Negotiate is configured, run one SPNEGO challenge retry
             if (raw_resp.status_code == 401 && (!refused || refused.repeat)

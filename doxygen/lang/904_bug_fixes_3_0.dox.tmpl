@@ -2291,6 +2291,9 @@
 
     @section bug_fixes_3_0_data_providers Data Providers, Connections and File Locations
 
+    - REST data providers no longer repeat a POST or PATCH after a lost response when the server could
+      already have made the change. Repeating the request could create a second record or charge
+      (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
     - a data provider search with the option \c limit set to 0 returns no records with every provider; providers that
       take 0 as no limit returned all records (see @ref dataproviderintro "DataProvider" 3.65;
       <a href="https://github.com/qoretechnologies/qore/issues/10203">issue 10203</a>)

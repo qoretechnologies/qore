@@ -3,6 +3,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
 
 %modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires json
 %requires RestClientIo
@@ -12,16 +13,35 @@ class RepeatRequestTest inherits QUnit::Test {
     constructor() : Test("RepeatRequest", "1.0", \ARGV) {
         addTestCase("the peer receives the write and closes without answering", \closed());
         addTestCase("a refused connection never received the request", \refused());
+        addTestCase("the redirect target refuses the connection after a write", \redirected());
         addTestCase("submission evidence and HTTP responses", \decisions());
         set_return_value(main());
     }
 
-    private hash<ExceptionInfo> post(Socket listener) {
+    private hash<ExceptionInfo> post(Socket listener, bool synchronous = False, string method = "POST") {
+        if (synchronous) {
+            RestClient::RestClient sync_client({"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
+                "data":"json", "timeout":10000}, True);
+            try {
+                if (method == "PATCH") {
+                    sync_client.restPatch("create", {"id":42});
+                } else {
+                    sync_client.restPost("create", {"id":42});
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+            fail("expected a synchronous transport failure");
+        }
         RestClientIo client({"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
             "data":"json", "timeout":10000});
         on_exit client.getConnectionManager().closeAll();
         try {
-            client.restPost("create", {"id":42});
+            if (method == "PATCH") {
+                client.restPatch("create", {"id":42});
+            } else {
+                client.restPost("create", {"id":42});
+            }
         } catch (hash<ExceptionInfo> ex) {
             return ex;
         }
@@ -51,15 +71,40 @@ class RepeatRequestTest inherits QUnit::Test {
         listener.bind("127.0.0.1:0");
         hash<ExceptionInfo> ex = post(listener);
         assertTrue(RestClientIo::canRepeatRequest("POST", ex), ex.err);
-        try {
-            RestClient::RestClient sync_client({"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
-                "data":"json", "timeout":10000}, True);
-            sync_client.restPost("create", {"id":42});
-        } catch (hash<ExceptionInfo> sync_ex) {
-            assertTrue(RestClientIo::canRepeatRequest("POST", sync_ex), sync_ex.err);
-            return;
+        hash<ExceptionInfo> sync_ex = post(listener, True);
+        assertTrue(RestClientIo::canRepeatRequest("POST", sync_ex), sync_ex.err);
+    }
+
+    redirected() {
+        foreach bool synchronous in ((True, False)) {
+            foreach string method in (("POST", "PATCH")) {
+                checkRedirect(synchronous, method);
+            }
         }
-        fail("expected a refused synchronous connection");
+    }
+
+    private checkRedirect(bool synchronous, string method) {
+        Socket target();
+        target.bind("127.0.0.1:0");
+        foreach int status in ((301, 302, 303, 307, 308)) {
+            Socket listener();
+            listener.bind("127.0.0.1:0");
+            listener.listen();
+            Queue seen();
+            background sub () {
+                Socket peer = listener.accept(10s);
+                on_exit peer.close();
+                hash<auto> hdr = peer.readHTTPHeader(10s);
+                seen.push(parse_json(peer.recvBinary(int(hdr."content-length"), 10s).toString()));
+                peer.send(binary(sprintf("HTTP/1.1 %d Redirect\r\nLocation: http://127.0.0.1:%d/result\r\n"
+                    "Content-Length: 0\r\nConnection: close\r\n\r\n", status, target.getSocketInfo().port)));
+            }();
+            hash<ExceptionInfo> ex = post(listener, synchronous, method);
+            assertEq({"id":42}, seen.get(10s));
+            assertEq(synchronous ? "SOCKET-CONNECT-ERROR" : "HTTPCLIENT-CONNECT-ERROR", ex.err, ex.desc);
+            assertEq(True, ex.arg.request_sent);
+            assertFalse(RestClientIo::canRepeatRequest(method, ex), sprintf("redirect %d", status));
+        }
     }
 
     decisions() {
@@ -86,11 +131,11 @@ class RepeatRequestTest inherits QUnit::Test {
                 ex.arg = {"status_code":status};
                 assertEq(status == 429, RestClientIo::canRepeatRequest(method, ex));
                 ex.arg = {"status_code":status, "headers":{"Retry-After":"0"}};
-                assertEq(status == 429 || status == 503, RestClientIo::canRepeatRequest(method, ex));
+                assertEq(status == 429, RestClientIo::canRepeatRequest(method, ex));
             }
             foreach string value in (("", "later", "Wed, 21 Oct 2015 07:28:00 GMT")) {
                 ex.arg = {"status_code":503, "headers":{"retry-after":value}};
-                assertEq(value.startsWith("Wed"), RestClientIo::canRepeatRequest(method, ex));
+                assertFalse(RestClientIo::canRepeatRequest(method, ex));
             }
         }
         foreach string method in (("GET", "PUT", "DELETE")) {
