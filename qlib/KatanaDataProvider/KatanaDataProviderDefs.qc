@@ -34,7 +34,7 @@ public namespace KatanaDataProvider {
         "SOCKET-TIMEOUT": True,
     };
 
-    # --- Native webhook event names ---
+    # --- Names of the events that Katana also has as webhook events ---
     public const EVENT_SO_CREATED = "sales-order-created";
     public const EVENT_SO_UPDATED = "sales-order-updated";
     public const EVENT_SO_DELETED = "sales-order-deleted";
@@ -212,28 +212,31 @@ public namespace KatanaDataProvider {
         },
         "created_at_min": <ActionOptionInfo>{
             "display_name": "Created at (min)",
-            "short_desc": "Only return records created on/after this UTC timestamp",
+            "short_desc": "Only return records created on/after this timestamp",
             "type": AbstractDataProviderTypeMap."*date",
-            "desc": "Only return records created on or after this UTC timestamp "
-                "(ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
+            "desc": "Only return records created on or after this timestamp "
+                "(ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
         },
         "created_at_max": <ActionOptionInfo>{
             "display_name": "Created at (max)",
-            "short_desc": "Only return records created on/before this UTC timestamp",
+            "short_desc": "Only return records created on/before this timestamp",
             "type": AbstractDataProviderTypeMap."*date",
-            "desc": "Only return records created on or before this UTC timestamp",
+            "desc": "Only return records created on or before this timestamp; "
+                "a time without a time zone is in the server's time zone",
         },
         "updated_at_min": <ActionOptionInfo>{
             "display_name": "Updated at (min)",
-            "short_desc": "Only return records updated on/after this UTC timestamp",
+            "short_desc": "Only return records updated on/after this timestamp",
             "type": AbstractDataProviderTypeMap."*date",
-            "desc": "Only return records updated on or after this UTC timestamp",
+            "desc": "Only return records updated on or after this timestamp; "
+                "a time without a time zone is in the server's time zone",
         },
         "updated_at_max": <ActionOptionInfo>{
             "display_name": "Updated at (max)",
-            "short_desc": "Only return records updated on/before this UTC timestamp",
+            "short_desc": "Only return records updated on/before this timestamp",
             "type": AbstractDataProviderTypeMap."*date",
-            "desc": "Only return records updated on or before this UTC timestamp",
+            "desc": "Only return records updated on or before this timestamp; "
+                "a time without a time zone is in the server's time zone",
         },
         "include_deleted": <ActionOptionInfo>{
             "display_name": "Include deleted",

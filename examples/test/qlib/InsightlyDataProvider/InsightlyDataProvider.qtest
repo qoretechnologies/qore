@@ -210,6 +210,7 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("watch tests", \watchTests());
         addTestCase("dates are sent in UTC", \utcDateTests());
+        addTestCase("the texts of dates", \dateTextTests());
 
         # Integration tests (require Insightly credentials)
         addTestCase("connection ping test", \connectionPingTest());
@@ -952,6 +953,38 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         foreach date d in ((2026-07-01T10:30:15Z, 2026-07-01T12:30:15+02:00, 2026-06-30T23:30:15-11:00)) {
             assertEq("2026-07-01T10:30:15Z", InsightlyDataProvider::InsightlyDataProviderBase::formatUtcIso8601(d),
                 d.format("Z"));
+        }
+    }
+
+    #! The texts say what a time without a time zone is
+    dateTextTests() {
+        int checked = 0;
+        foreach hash<auto> action in (DataProviderActionCatalog::getActions("Insightly")) {
+            *hash<auto> option = action.options.updated_after_utc;
+            if (!option) {
+                continue;
+            }
+            ++checked;
+            assertEq("Updated after", option.display_name, action.action);
+            assertNRegex("UTC", option.short_desc, action.action);
+            assertNRegex("UTC", option.desc, action.action);
+            assertRegex("A time without a time zone is in the server's time zone$", option.desc, action.action);
+        }
+        assertEq(10, checked);
+        hash<auto> option = InsightlyDataProvider::InsightlyDataProviderBase::CommonSearchOptions.updated_after_utc;
+        assertEq("Updated after", option.display_name);
+        assertNRegex("UTC", option.short_desc);
+        assertRegex("A time without a time zone is in the server's time zone$", option.desc);
+        # this is what is sent to Insightly
+        foreach hash<auto> i in (({
+            "2026-07-01T10:30:15": gmtime(2026-07-01T10:30:15).format("YYYY-MM-DDTHH:mm:SS") + "Z",
+            "2026-07-01T10:30:15Z": "2026-07-01T10:30:15Z",
+            "2026-07-01T10:30:15-05:00": "2026-07-01T15:30:15Z",
+        }).pairIterator()) {
+            assertEq({"updated_after_utc": i.value},
+                InsightlyDataProvider::InsightlyDataProviderBase::buildListParams({
+                    "updated_after_utc": option.type[0].acceptsValue(i.key),
+                }), i.key);
         }
     }
 

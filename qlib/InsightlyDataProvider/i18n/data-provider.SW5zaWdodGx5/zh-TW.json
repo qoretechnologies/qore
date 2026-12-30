@@ -1700,16 +1700,16 @@
           "message": "若為 `True`，則在 `X-Total-Count` 回應標頭中傳回符合條件的記錄總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "更新時間晚於 (UTC)"
+          "source": "Updated after",
+          "message": "更新時間晚於"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "僅傳回在此 UTC 時間戳記之後更新的記錄"
+          "source": "Only return records updated after this timestamp",
+          "message": "僅傳回在此時間戳記之後更新的記錄"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "僅傳回在指定時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`。沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -2900,16 +2900,16 @@
           "message": "若為 `True`，則在 `X-Total-Count` 回應標頭中傳回符合條件的記錄總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "更新時間晚於 (UTC)"
+          "source": "Updated after",
+          "message": "更新時間晚於"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "僅傳回在此 UTC 時間戳記之後更新的記錄"
+          "source": "Only return records updated after this timestamp",
+          "message": "僅傳回在此時間戳記之後更新的記錄"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "僅傳回在指定時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`。沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -4044,16 +4044,16 @@
           "message": "若為 `True`，則在 `X-Total-Count` 回應標頭中傳回符合條件的記錄總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "更新時間晚於 (UTC)"
+          "source": "Updated after",
+          "message": "更新時間晚於"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "僅傳回在此 UTC 時間戳記之後更新的記錄"
+          "source": "Only return records updated after this timestamp",
+          "message": "僅傳回在此時間戳記之後更新的記錄"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "僅傳回在指定時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`。沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -5076,16 +5076,16 @@
           "message": "若為 `True`，則在 `X-Total-Count` 回應標頭中傳回符合條件的記錄總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "更新時間晚於 (UTC)"
+          "source": "Updated after",
+          "message": "更新時間晚於"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "僅傳回在此 UTC 時間戳記之後更新的記錄"
+          "source": "Only return records updated after this timestamp",
+          "message": "僅傳回在此時間戳記之後更新的記錄"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "僅傳回在指定時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`。沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -5988,16 +5988,16 @@
           "message": "若為 `True`，則在 `X-Total-Count` 回應標頭中傳回符合條件的記錄總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "更新時間晚於 (UTC)"
+          "source": "Updated after",
+          "message": "更新時間晚於"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "僅傳回在此 UTC 時間戳記之後更新的記錄"
+          "source": "Only return records updated after this timestamp",
+          "message": "僅傳回在此時間戳記之後更新的記錄"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "僅傳回在指定時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`。沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -6868,16 +6868,16 @@
           "message": "若為 `True`，則在 `X-Total-Count` 回應標頭中傳回符合條件的記錄總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "更新時間晚於 (UTC)"
+          "source": "Updated after",
+          "message": "更新時間晚於"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "僅傳回在此 UTC 時間戳記之後更新的記錄"
+          "source": "Only return records updated after this timestamp",
+          "message": "僅傳回在此時間戳記之後更新的記錄"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "僅傳回在指定時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`。沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -7284,16 +7284,16 @@
           "message": "若為 `True`，則在 `X-Total-Count` 回應標頭中傳回符合條件的記錄總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "更新時間晚於 (UTC)"
+          "source": "Updated after",
+          "message": "更新時間晚於"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "僅傳回在此 UTC 時間戳記之後更新的記錄"
+          "source": "Only return records updated after this timestamp",
+          "message": "僅傳回在此時間戳記之後更新的記錄"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "僅傳回在指定時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`。沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -7684,16 +7684,16 @@
           "message": "若為 `True`，則在 `X-Total-Count` 回應標頭中傳回符合條件的記錄總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "更新時間晚於 (UTC)"
+          "source": "Updated after",
+          "message": "更新時間晚於"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "僅傳回在此 UTC 時間戳記之後更新的記錄"
+          "source": "Only return records updated after this timestamp",
+          "message": "僅傳回在此時間戳記之後更新的記錄"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "僅傳回在指定時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`。沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -8252,16 +8252,16 @@
           "message": "若為 `True`，則在 `X-Total-Count` 回應標頭中傳回符合條件的記錄總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "更新時間晚於 (UTC)"
+          "source": "Updated after",
+          "message": "更新時間晚於"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "僅傳回在此 UTC 時間戳記之後更新的記錄"
+          "source": "Only return records updated after this timestamp",
+          "message": "僅傳回在此時間戳記之後更新的記錄"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "僅傳回在指定時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`。沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -8400,16 +8400,16 @@
           "message": "若為 `True`，則在 `X-Total-Count` 回應標頭中傳回符合條件的記錄總數"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "更新時間晚於 (UTC)"
+          "source": "Updated after",
+          "message": "更新時間晚於"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "僅傳回在此 UTC 時間戳記之後更新的記錄"
+          "source": "Only return records updated after this timestamp",
+          "message": "僅傳回在此時間戳記之後更新的記錄"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "僅傳回在指定 UTC 時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "僅傳回在指定時間戳記之後更新的記錄。透過 Insightly 的 `/Search` 端點路由請求。格式：ISO 8601，例如 `2026-04-09T16:58:14Z`。沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",

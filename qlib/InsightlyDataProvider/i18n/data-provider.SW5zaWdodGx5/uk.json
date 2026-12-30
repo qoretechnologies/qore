@@ -1700,16 +1700,16 @@
           "message": "Якщо `True`, повертає загальну кількість відповідних записів у заголовку відповіді `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Оновлено після (UTC)"
+          "source": "Updated after",
+          "message": "Оновлено після"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Повертати лише записи, оновлені після цієї мітки часу UTC"
+          "source": "Only return records updated after this timestamp",
+          "message": "Повертати лише записи, оновлені після цієї мітки часу"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Повертати лише записи, оновлені після вказаної мітки часу UTC. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Повертати лише записи, оновлені після вказаної мітки часу. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`. Час без часового поясу вважається часом у часовому поясі сервера"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -2900,16 +2900,16 @@
           "message": "Якщо `True`, повертає загальну кількість відповідних записів у заголовку відповіді `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Оновлено після (UTC)"
+          "source": "Updated after",
+          "message": "Оновлено після"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Повертати лише записи, оновлені після цієї мітки часу UTC"
+          "source": "Only return records updated after this timestamp",
+          "message": "Повертати лише записи, оновлені після цієї мітки часу"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Повертати лише записи, оновлені після вказаної мітки часу UTC. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Повертати лише записи, оновлені після вказаної мітки часу. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`. Час без часового поясу вважається часом у часовому поясі сервера"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -4044,16 +4044,16 @@
           "message": "Якщо `True`, повертає загальну кількість відповідних записів у заголовку відповіді `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Оновлено після (UTC)"
+          "source": "Updated after",
+          "message": "Оновлено після"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Повертати лише записи, оновлені після цієї мітки часу UTC"
+          "source": "Only return records updated after this timestamp",
+          "message": "Повертати лише записи, оновлені після цієї мітки часу"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Повертати лише записи, оновлені після вказаної мітки часу UTC. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Повертати лише записи, оновлені після вказаної мітки часу. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`. Час без часового поясу вважається часом у часовому поясі сервера"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -5076,16 +5076,16 @@
           "message": "Якщо `True`, повертає загальну кількість відповідних записів у заголовку відповіді `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Оновлено після (UTC)"
+          "source": "Updated after",
+          "message": "Оновлено після"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Повертати лише записи, оновлені після цієї мітки часу UTC"
+          "source": "Only return records updated after this timestamp",
+          "message": "Повертати лише записи, оновлені після цієї мітки часу"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Повертати лише записи, оновлені після вказаної мітки часу UTC. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Повертати лише записи, оновлені після вказаної мітки часу. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`. Час без часового поясу вважається часом у часовому поясі сервера"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -5988,16 +5988,16 @@
           "message": "Якщо `True`, повертає загальну кількість відповідних записів у заголовку відповіді `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Оновлено після (UTC)"
+          "source": "Updated after",
+          "message": "Оновлено після"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Повертати лише записи, оновлені після цієї мітки часу UTC"
+          "source": "Only return records updated after this timestamp",
+          "message": "Повертати лише записи, оновлені після цієї мітки часу"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Повертати лише записи, оновлені після вказаної мітки часу UTC. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Повертати лише записи, оновлені після вказаної мітки часу. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`. Час без часового поясу вважається часом у часовому поясі сервера"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -6868,16 +6868,16 @@
           "message": "Якщо `True`, повертає загальну кількість відповідних записів у заголовку відповіді `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Оновлено після (UTC)"
+          "source": "Updated after",
+          "message": "Оновлено після"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Повертати лише записи, оновлені після цієї мітки часу UTC"
+          "source": "Only return records updated after this timestamp",
+          "message": "Повертати лише записи, оновлені після цієї мітки часу"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Повертати лише записи, оновлені після вказаної мітки часу UTC. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Повертати лише записи, оновлені після вказаної мітки часу. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`. Час без часового поясу вважається часом у часовому поясі сервера"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -7284,16 +7284,16 @@
           "message": "Якщо `True`, повертає загальну кількість відповідних записів у заголовку відповіді `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Оновлено після (UTC)"
+          "source": "Updated after",
+          "message": "Оновлено після"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Повертати лише записи, оновлені після цієї мітки часу UTC"
+          "source": "Only return records updated after this timestamp",
+          "message": "Повертати лише записи, оновлені після цієї мітки часу"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Повертати лише записи, оновлені після вказаної мітки часу UTC. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Повертати лише записи, оновлені після вказаної мітки часу. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`. Час без часового поясу вважається часом у часовому поясі сервера"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -7684,16 +7684,16 @@
           "message": "Якщо `True`, повертає загальну кількість відповідних записів у заголовку відповіді `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Оновлено після (UTC)"
+          "source": "Updated after",
+          "message": "Оновлено після"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Повертати лише записи, оновлені після цієї мітки часу UTC"
+          "source": "Only return records updated after this timestamp",
+          "message": "Повертати лише записи, оновлені після цієї мітки часу"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Повертати лише записи, оновлені після вказаної мітки часу UTC. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Повертати лише записи, оновлені після вказаної мітки часу. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`. Час без часового поясу вважається часом у часовому поясі сервера"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -8252,16 +8252,16 @@
           "message": "Якщо `True`, повертає загальну кількість відповідних записів у заголовку відповіді `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Оновлено після (UTC)"
+          "source": "Updated after",
+          "message": "Оновлено після"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Повертати лише записи, оновлені після цієї мітки часу UTC"
+          "source": "Only return records updated after this timestamp",
+          "message": "Повертати лише записи, оновлені після цієї мітки часу"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Повертати лише записи, оновлені після вказаної мітки часу UTC. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Повертати лише записи, оновлені після вказаної мітки часу. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`. Час без часового поясу вважається часом у часовому поясі сервера"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
@@ -8400,16 +8400,16 @@
           "message": "Якщо `True`, повертає загальну кількість відповідних записів у заголовку відповіді `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated after (UTC)",
-          "message": "Оновлено після (UTC)"
+          "source": "Updated after",
+          "message": "Оновлено після"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
-          "source": "Only return records updated after this UTC timestamp",
-          "message": "Повертати лише записи, оновлені після цієї мітки часу UTC"
+          "source": "Only return records updated after this timestamp",
+          "message": "Повертати лише записи, оновлені після цієї мітки часу"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.dXBkYXRlZF9hZnRlcl91dGM.desc": {
-          "source": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
-          "message": "Повертати лише записи, оновлені після вказаної мітки часу UTC. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`"
+          "source": "Only return records that were updated after the given timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in the server's time zone",
+          "message": "Повертати лише записи, оновлені після вказаної мітки часу. Спрямовує запит через кінцеву точку Insightly `/Search`. Формат: ISO 8601, наприклад `2026-04-09T16:58:14Z`. Час без часового поясу вважається часом у часовому поясі сервера"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.ZmllbGRfbmFtZQ.display_name": {
           "source": "Field name",
