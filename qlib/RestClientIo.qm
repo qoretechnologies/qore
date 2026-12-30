@@ -290,10 +290,10 @@ resp = rc.restGet("/api/data");
     @section restclientio_relnotes Release Notes
 
     @subsection restclientio_v1_42 Version 1.42
-    - added @ref RestClientIo::RestClientIo::updateToken() "RestClientIo::updateToken()" for atomic, monotonic
-      in-place token updates serialized with OAuth2 refreshes, and updated
-      @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()" to respect \c token_api_key_header and
-      preserve explicit custom \c Authorization headers
+    - added @ref RestClientIo::RestClientIo::updateToken() "RestClientIo::updateToken()", which gives a client a renewed
+      token unless it has this token or a newer one already
+    - @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()" sends the token in the header of the option
+      \c token_api_key_header, and keeps an \c Authorization header that the caller has set
 
     @subsection restclientio_v1_41 Version 1.41
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
@@ -9843,8 +9843,14 @@ rest.addSensitiveHeaders("Qorus-Token");
             return given;
         }
 
-        #! Installs a renewed token in place unless a newer expiry is already held
-        /** @param token_type the token type (e.g., "Bearer")
+        #! Gives the client a renewed token, unless it has this token or a newer one already
+        /** Unlike @ref setToken(), this method changes nothing if the client has this token already: a client that
+            shares its login goes on sharing it (see @ref restclient_shared_login), and only a later expiry is taken
+            over.  Nothing is changed either if both tokens have an expiry and that of the client is later, so a late
+            renewal does not replace a newer token.  In all other cases the method works as @ref setToken(): a client
+            that shared its login leaves the others, and has no refresh token if none is given here.
+
+            @param token_type the token type (e.g., "Bearer")
             @param token the access token
             @param new_refresh_token an optional refresh token
             @param token_expiry an optional token expiry timestamp

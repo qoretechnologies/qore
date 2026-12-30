@@ -1,0 +1,337 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires FreshsalesRestClient
+%requires json
+
+%exec-class UpdateTokenTest
+
+#! A token server that accepts each refresh token once, and an API that accepts the last token
+class UpdateTokenServer inherits AbstractHttpRequestHandler {
+    public {
+        #! the refresh token that is accepted next
+        string refresh = "refresh-0";
+        #! the token that the API accepts
+        string valid = "token-0";
+        #! the number of answered token requests
+        int tokens = 0;
+        #! the number of refused token requests
+        int refused = 0;
+        #! the headers with a token of all requests: "<path> <Authorization header>|<X-Api-Key header>"
+        list<string> requests = ();
+    }
+
+    private {
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> json = {"Content-Type": MimeTypeJson};
+        AutoLock al(m);
+        requests += sprintf("%s %s|%s", cx.url.path, hdr.authorization ?? "", hdr."x-api-key" ?? "");
+        if (cx.url.path =~ /token$/) {
+            if ((body.toString() + "&").find("refresh_token=" + refresh + "&") < 0) {
+                ++refused;
+                return makeResponse(400, make_json({"error": "invalid_grant"}), json);
+            }
+            ++tokens;
+            valid = "token-" + tokens;
+            refresh = "refresh-" + tokens;
+            return makeResponse(200, make_json({"access_token": valid, "token_type": "bearer",
+                "refresh_token": refresh, "expires_in": 3600}), json);
+        }
+        return (hdr.authorization === ("Bearer " + valid) || hdr."x-api-key" === valid)
+            ? makeResponse(200, make_json({"ok": True}), json)
+            : makeResponse(401, make_json({"error": "invalid_token"}), json);
+    }
+}
+
+#! A client whose class fails after the client has got its new token
+class FailingLoginClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient::RestClient(opts, True) {
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        RestClient::RestClient::setOAuth2LoginInfo(h);
+        throw "TEST-LOGIN-ERROR", "the login fails after the token was set";
+    }
+}
+
+#! A client whose token can be made older: it renews a refused token only if it has had it for a minute
+class AgingUpdateClientIo inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo::RestClientIo(opts, mgr) {
+    }
+
+    ageToken() {
+        AutoWriteLock al(config_lock);
+        token_timestamp = now_us() - 2m;
+    }
+}
+
+#! As AgingUpdateClientIo, of a class of another module that has a setToken() method of its own
+class AgingUpdateFreshsalesClientIo inherits FreshsalesRestClient::FreshsalesRestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : FreshsalesRestClientIo(opts, mgr) {
+    }
+
+    ageToken() {
+        AutoWriteLock al(config_lock);
+        token_timestamp = now_us() - 2m;
+    }
+}
+
+public class UpdateTokenTest inherits QUnit::Test {
+    private {
+        HttpServer srv();
+        UpdateTokenServer h();
+        int port;
+        #! the options that the update_options callback got
+        list<hash<auto>> reports = ();
+        #! the client that the callback gives the reported login, as a host does that gives a changed connection to its
+        #! running objects
+        *object target;
+        #! the results of these calls
+        list<bool> results = ();
+    }
+
+    constructor() : Test("UpdateTokenTest", "1.0", \ARGV) {
+        port = srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        foreach bool io in ((False, True)) {
+            string name = io ? "RestClientIo, " : "RestClient, ";
+            addTestCase(name + "the token that the client has already", \sameTokenTest(), io);
+            addTestCase(name + "an older and a newer token", \monotonicTest(), io);
+            addTestCase(name + "restricted code gives a token to a client that it was lent", \lentTest(), io);
+            addTestCase(name + "restricted code gives a token to a client of a class of another module",
+                \lentSubclassTest(), io);
+            addTestCase(name + "a renewed token in the header for API keys", \apiKeyTest(), io);
+        }
+        addTestCase("RestClient, a login that fails after the token was set", \failedLoginTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        srv.stop();
+    }
+
+    private start() {
+        h = new UpdateTokenServer();
+        srv.setDefaultHandler("h", h);
+        reports = ();
+        results = ();
+        remove target;
+    }
+
+    private hash<auto> getOptions() {
+        return {
+            "url": "http://127.0.0.1:" + port,
+            "data": "json",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": "/token",
+            "oauth2_auth_url": "/auth",
+            "token": "token-old",
+            "token_type": "Bearer",
+            "oauth2_refresh_token": "refresh-0",
+            "update_options": sub (hash<auto> opts) {
+                reports += opts;
+                if (target) {
+                    results += target.updateToken("Bearer", opts.token, opts.oauth2_refresh_token,
+                        opts.oauth2_token_expiry);
+                }
+            },
+        };
+    }
+
+    private AbstractRestClient getClient(bool io, *hash<auto> opts) {
+        return io
+            ? new AgingUpdateClientIo(getOptions() + {"skip_login": True} + opts)
+            : new RestClient::RestClient(getOptions() + opts, True);
+    }
+
+    private static ageToken(AbstractRestClient client) {
+        if (client instanceof AgingUpdateClientIo) {
+            cast<AgingUpdateClientIo>(client).ageToken();
+        } else if (client instanceof AgingUpdateFreshsalesClientIo) {
+            cast<AgingUpdateFreshsalesClientIo>(client).ageToken();
+        }
+    }
+
+    private static hash<auto> getLogin(AbstractRestClient client) {
+        return client instanceof RestClientIo::RestClientIo
+            ? cast<RestClientIo::RestClientIo>(client).getOAuth2Options()
+            : cast<RestClient::RestClient>(client).getOAuth2Options();
+    }
+
+    private static auto request(AbstractRestClient client) {
+        return client instanceof RestClientIo::RestClientIo
+            ? cast<RestClientIo::RestClientIo>(client).restGet("/api").body
+            : cast<RestClient::RestClient>(client).get("api").body;
+    }
+
+    private static renew(AbstractRestClient client) {
+        ageToken(client);
+        if (client instanceof RestClientIo::RestClientIo) {
+            cast<RestClientIo::RestClientIo>(client).getNewToken();
+        } else {
+            cast<RestClient::RestClient>(client).getNewToken();
+        }
+    }
+
+    #! A client goes on sharing its login if it is given the token that it has
+    sameTokenTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = a.copyWithUrl("http://127.0.0.1:" + port);
+        target = a;
+        on_exit remove target;
+        # the refused token is renewed, and the callback gives the client its own new login
+        assertEq({"ok": True}, request(a));
+        assertEq((True,), results);
+        assertEq("token-1", getLogin(a).token);
+        assertEq("refresh-1", getLogin(a).oauth2_refresh_token);
+        # as does a host that knows only the token
+        assertTrue(a.updateToken("bearer", "token-1"));
+        # the other client has the same login: it makes no token request of its own
+        assertEq({"ok": True}, request(b));
+        assertEq("token-1", getLogin(b).token);
+        assertEq("refresh-1", getLogin(b).oauth2_refresh_token);
+        assertEq(1, h.tokens);
+        assertEq(0, h.refused);
+        # the clients still have one login: the next one that one of them gets is the other one's as well
+        h.valid = "none";
+        remove target;
+        renew(a);
+        assertEq("token-2", getLogin(a).token);
+        assertEq({"ok": True}, request(b));
+        assertEq("token-2", getLogin(b).token);
+        assertEq(2, h.tokens);
+        assertEq(0, h.refused);
+        # setToken() with the same token ends that: the client has a login of its own, without a refresh token
+        a.setToken("Bearer", "token-2");
+        assertNothing(getLogin(a).oauth2_refresh_token);
+        assertEq("refresh-2", getLogin(b).oauth2_refresh_token);
+    }
+
+    monotonicTest(bool io) {
+        start();
+        date now = now_us();
+        AbstractRestClient a = getClient(io);
+        assertTrue(a.updateToken("Bearer", "newer", "refresh-newer", now + 2h));
+        assertEq("newer", getLogin(a).token);
+        # an older one changes nothing
+        assertTrue(a.updateToken("Bearer", "older", "refresh-older", now + 1h));
+        assertEq("newer", getLogin(a).token);
+        assertEq("refresh-newer", getLogin(a).oauth2_refresh_token);
+        # setToken() has no such rule
+        a.setToken("Bearer", "older", "refresh-older", now + 1h);
+        assertEq("older", getLogin(a).token);
+        # the same token can come with a later expiry, which counts from then on
+        assertTrue(a.updateToken("Bearer", "older", NOTHING, now + 3h));
+        assertTrue(a.updateToken("Bearer", "newer", "refresh-newer", now + 2h));
+        assertEq("older", getLogin(a).token);
+        assertEq("refresh-older", getLogin(a).oauth2_refresh_token);
+        h.valid = "newest";
+        assertTrue(a.updateToken("Bearer", "newest", "refresh-newest", now + 4h));
+        assertEq({"ok": True}, request(a));
+        assertEq(("api Bearer newest|",), h.requests);
+    }
+
+    #! The owner's callback does not get a login that restricted code gave its client
+    lentTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        getBorrower().callFunction("act", a);
+        assertEq("given", getLogin(a).token);
+        # the login that the restricted code gave is renewed
+        h.refresh = "refresh-given";
+        ageToken(a);
+        assertEq({"ok": True}, request(a));
+        assertEq(1, h.tokens);
+        assertEq("token-1", getLogin(a).token);
+        assertEq((), reports);
+
+        # the host may do it: its callback is called for the next login
+        start();
+        AbstractRestClient b = getClient(io);
+        assertTrue(b.updateToken("Bearer", "given", "refresh-0"));
+        ageToken(b);
+        assertEq({"ok": True}, request(b));
+        assertEq(("token-1",), (map $1.token, reports));
+    }
+
+    #! As lentTest(), with a class whose module is the caller of the methods of the parent class
+    lentSubclassTest(bool io) {
+        foreach bool lent in ((True, False)) {
+            start();
+            hash<auto> opts = getOptions();
+            AbstractRestClient a = io
+                ? new AgingUpdateFreshsalesClientIo(opts + {"skip_login": True})
+                : new FreshsalesRestClient::FreshsalesRestClient(opts, True);
+            if (lent) {
+                getBorrower().callFunction("act", a);
+            } else {
+                assertTrue(a.updateToken("Bearer", "given", "refresh-given"));
+            }
+            assertEq("given", getLogin(a).token);
+            h.refresh = "refresh-given";
+            renew(a);
+            assertEq("token-1", getLogin(a).token);
+            # only a login that the host gave is reported to the host
+            assertEq(lent ? () : ("token-1",), (map $1.token, reports));
+        }
+    }
+
+    #! Returns restricted code that gives a client a token
+    private static Program getBorrower() {
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-a");
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+sub act(object client) {
+    client.updateToken('Bearer', 'given', 'refresh-given');
+}", "borrower");
+        return p;
+    }
+
+    #! A refused request is sent again with the new token in the header that the client sends its token in
+    apiKeyTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io, {"token_api_key_header": "X-Api-Key"});
+        assertEq({"ok": True}, request(a));
+        assertEq(("api |token-old", "api |token-1"), (map $1, h.requests, $1 =~ /^api/));
+        # the token request has no token of the client
+        assertEq(("token |",), (map $1, h.requests, $1 !~ /^api/));
+        assertEq({"ok": True}, request(a));
+        assertEq("api |token-1", h.requests.last());
+        h.valid = "given";
+        assertTrue(a.updateToken("Bearer", "given", "refresh-given", now_us() + 2h));
+        assertEq({"ok": True}, request(a));
+        assertEq("api |given", h.requests.last());
+        assertEq(1, h.tokens);
+    }
+
+    #! The client keeps its token and the header with it
+    failedLoginTest() {
+        foreach *string header in ((NOTHING, "X-Api-Key")) {
+            start();
+            FailingLoginClient a(getOptions() + (header ? {"token_api_key_header": header} : NOTHING));
+            string name = header ?? "Authorization";
+            auto value = a.getDefaultHeaders(){name};
+            assertRegex("token-old$", value);
+            assertThrows("TEST-LOGIN-ERROR", sub () { a.getNewToken(); });
+            assertEq(1, h.tokens);
+            assertEq("token-old", a.getToken());
+            assertEq(value, a.getDefaultHeaders(){name});
+        }
+    }
+}

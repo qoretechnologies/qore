@@ -345,16 +345,17 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     - a client whose URL is changed to another origin, from its next request on
     - a client that a connection makes with other login options than those that are stored in the connection
 
-    A client leaves the others when it is given a token or OAuth2 options with
-    @ref RestClient::RestClient::setToken() "setToken()" or
-    @ref RestClient::RestClient::setOAuth2Options() "setOAuth2Options()": the others keep the login that they share, and
-    do not get the new one.  If its request to the token server has been sent already, the answer is still for them, and
-    the client that has left does not get the refresh token of the answer.
+    A client leaves the others when it is given a token or OAuth2 options with @ref RestClient::RestClient::setToken()
+    "setToken()" or @ref RestClient::RestClient::setOAuth2Options() "setOAuth2Options()": the others keep the login that
+    they share, and do not get the new one.  @ref RestClient::RestClient::updateToken() "updateToken()" does this only
+    with a token that the client does not have yet.  If its request to the token server has been sent already, the
+    answer is still for them, and the client that has left does not get the refresh token of the answer.
 
     The \c update_options callback stores the login of its owner: the code that created the client, or the connection
     that made the client.  When a sandboxed %Program that was lent the client or the connection, or that made a copy of
     the client, does one of the following, the client does not report its logins to that callback any more:
-    - it gives the client another login with @ref RestClient::RestClient::setToken() "setToken()" or
+    - it gives the client another login with @ref RestClient::RestClient::setToken() "setToken()",
+      @ref RestClient::RestClient::updateToken() "updateToken()" or
       @ref RestClient::RestClient::setOAuth2Options() "setOAuth2Options()", or another user with
       @ref RestClient::RestClient::setUserPassword() "setUserPassword()" if the client logs in with it
     - it gives the client a URL of another origin with @ref RestClient::RestClient::setURL() "setURL()", or makes a copy
@@ -512,10 +513,11 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
 /** @page restclientrelnotes Release Notes
 
     @section restclientv2_56 RestClient v2.56
-    - added @ref RestClient::RestClient::updateToken() "RestClient::updateToken()" for atomic, monotonic in-place
-      token updates serialized with OAuth2 refreshes, and updated
-      @ref RestClient::RestClient::setToken() "RestClient::setToken()" to respect \c token_api_key_header and
-      preserve explicit custom \c Authorization headers
+    - added @ref RestClient::RestClient::updateToken() "RestClient::updateToken()", which gives a client a renewed token
+      unless it has this token or a newer one already
+    - @ref RestClient::RestClient::setToken() "RestClient::setToken()" sends the token in the header of the option
+      \c token_api_key_header, and keeps an \c Authorization header that the caller has set; a refused request is
+      repeated with the new token in that header too
 
     @section restclientv2_55 RestClient v2.55
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
@@ -7888,10 +7890,10 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Sets a token for authentication
     abstract setToken(string token_type, string token, *string refresh_token, *date token_expiry);
 
-    #! Installs a renewed token in place unless a newer expiry is already held
-    /** Like @ref setToken(), except that when both the client's current token and the incoming token carry an
-        expiry timestamp and the incoming expiry is earlier than the current one, nothing is changed and @ref True
-        is returned so a late renewal does not replace a newer token or refresh token.
+    #! Gives the client a renewed token, unless it has this token or a newer one already
+    /** The clients of this module and of RestClientIo leave a token that they have already, or that expires later than
+        the one that is given here, as it is; see @ref RestClient::RestClient::updateToken().  The implementation of
+        this class calls @ref setToken() in any case.
 
         @param token_type the token type (e.g. \c "Bearer")
         @param token the access token
@@ -12073,8 +12075,14 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         }
     }
 
-    #! Installs a renewed token in place unless a newer expiry is already held
-    /** @param token_type the token type (e.g. \c "Bearer")
+    #! Gives the client a renewed token, unless it has this token or a newer one already
+    /** Unlike @ref setToken(), this method changes nothing if the client has this token already: a client that shares
+        its login goes on sharing it (see @ref restclient_shared_login), and only a later expiry is taken over.  Nothing
+        is changed either if both tokens have an expiry and that of the client is later, so a late renewal does not
+        replace a newer token.  In all other cases the method works as @ref setToken(): a client that shared its login
+        leaves the others, and has no refresh token if none is given here.
+
+        @param token_type the token type (e.g. \c "Bearer")
         @param token the access token
         @param refresh_token an optional refresh token
         @param token_expiry an optional token expiry timestamp
