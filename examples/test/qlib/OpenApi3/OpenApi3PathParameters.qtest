@@ -954,12 +954,17 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             "openapi": "3.0.3", "info": {"title": "parameters", "version": "1"},
             "paths": {"/a": {"get": {
                 "parameters": (obj + {"name": "f1"}, obj + {"name": "f2"},
+                    {"name": "v", "in": "query", "schema": {"type": "array", "items": {"type": "integer"}}},
                     {"name": "x", "in": "query", "schema": {"type": "integer"}}),
                 "responses": {"200": {"description": "ok"}},
             }}},
         });
         string uri = "/a?x=1;f1=a,2;f2=b,3";
         assertEq(uri, doc.processRequest("GET", uri).uri_path);
+        foreach string sep in (";", "&") {
+            assertEq("/a?f1=a,2" + sep + "f2=b,3",
+                doc.processRequest("GET", "/a?v=" + sep + "f1=a,2" + sep + "f2=b,3").uri_path);
+        }
     }
 
     #! A server answers a refused value with 400 without a call of the REST class, and a client does not send it
