@@ -14747,7 +14747,6 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
 #endif
                 // an errno after a failed read is the error of this read then, not one of an earlier call
                 errno = 0;
-#ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
                 // When the caller opted into keeping the socket open on clean peer read-EOF (qore#10277), temporarily
                 // clear SSL_OP_IGNORE_UNEXPECTED_EOF so an abrupt TCP FIN without TLS close_notify surfaces as
                 // SSL_ERROR_SSL (closing the socket) rather than SSL_ERROR_ZERO_RETURN
@@ -14756,13 +14755,10 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
                     SSL_clear_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
                     cleared_ignore_eof = true;
                 }
-#endif
                 rc = SSL_read_ex(ssl, buf, size, &real_io);
-#ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
                 if (cleared_ignore_eof) {
                     SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
                 }
-#endif
                 break;
             }
             case WRITE:
