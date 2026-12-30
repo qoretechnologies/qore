@@ -749,12 +749,18 @@ class SecondClientProxyTest inherits QUnit::Test {
             "ssl_ca_file": pki.ca_file,
             "proxy": sprintf("http://127.0.0.1:%d", proxy.port),
         }});
-        assertThrows("REST-RESPONSE-ERROR", "HTTP 307 redirect refused", \p.sign());
+        string error = "no error";
+        try {
+            p.sign();
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex.err + ": " + ex.desc;
+        }
         assertEq((target, "iamcredentials.googleapis.com:443"), keys (map {$1.path: True}, proxy.getConnects()),
             "redirected signed URL: CONNECT");
         assertEq((NOTHING, "Bearer found"), getLogins(proxy), "redirected signed URL: login");
         assertEq((), (map $1.path, proxy.getRequests(), $1.path =~ /elsewhere/), "redirected signed URL: not followed");
         assertEq((), service.getRequests(), "redirected signed URL: nothing directly");
+        assertRegex("^REST-RESPONSE-ERROR: .*HTTP 307 redirect refused", error, "redirected signed URL: the error");
     }
 
     #! The token requests for Microsoft Entra client credentials
