@@ -9828,13 +9828,14 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     }
     const size_t big_fn_threshold = getBigFunctionThreshold();
     if (!kept && big_fn_threshold) {
-        // a block after each call with inline releases, and two for each inline release that tests its slot
+        // Only a partially inlined call keeps its continuation block. Full inlining splices it back into
+        // the last release. Count two blocks for each inline release that tests its slot
         // (emitInvokeSlotRelease(), emitCleanupSlotRelease())
         size_t added = 0;
         for (size_t i = 0; i < calls.size(); ++i) {
             const ExitCleanupCall& c = calls[i];
             const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
-            if (inline_count[i]) {
+            if (inline_count[i] && inline_count[i] < c.count) {
                 ++added;
             }
             for (unsigned j = c.first; j < c.first + inline_count[i]; ++j) {
