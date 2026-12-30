@@ -749,7 +749,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     }
 
     #! Returns @ref True if a known record that is not in the list of all records is certainly gone
-    /** The default is @ref False: a record is only taken for gone if it is missing in two looks in a row that count; a
+    /** The default is @ref False. A record is only taken for gone if it is missing in two looks in a row that count; a
         look without most of the known records does not count, see @ref MaxMissingRecords.  Override
         this method in a provider that asks the service for the known records that are missing in the list.
 
@@ -872,7 +872,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     }
 
     #! Returns what is done with records that have no usable date
-    /** The default is @ref WUR_IGNORE: a record without a date is left out and logged.
+    /** The default is @ref WUR_IGNORE. A record without a date is left out and logged.
 
         A provider that returns another value has to return the complete list from @ref fetchRecords(), or throw an
         exception: an ID that is missing in a list, although its record is there, makes the record look new later.

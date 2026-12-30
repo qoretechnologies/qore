@@ -1085,7 +1085,8 @@ public hashdecl DataProviderInitializationFailureInfo {
     string description;
 
     #! Original exception argument, as plain data, for every reader, the host included: code is replaced by
-    #! \c "<code>" and an object by \c "<object of class NAME>" (see @ref getInitializationFailures())
+    #! \c "<code>" and an object by \c "<object of class NAME>" (see
+    #! @ref DataProviderActionCatalog::getInitializationFailures() "getInitializationFailures()")
     auto argument;
 
     #! Module path associated with the failed registration, when known
@@ -1313,7 +1314,8 @@ class DataProviderBatchState {
     deferred resolution for a governed reader. A publication failure follows the same retry rules as a callback
     failure.
 
-    A failed callback is retained like a failed deferred initialization: @ref getInitializationFailures() returns it
+    A failed callback is retained like a failed deferred initialization:
+    @ref DataProviderActionCatalog::getInitializationFailures() "getInitializationFailures()" returns it
     with kind \c "action" and the callback's error, description and argument (as plain data for every reader, the
     host included: code and objects are replaced by text that names them), and a discovery generation reports it,
     until the output type is resolved or the action is registered again.  Retrying a callback that fails the same way

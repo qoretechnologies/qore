@@ -37,7 +37,7 @@ public const ANALYTICS_MODE_RECORD = 1;
 
 #! The statistics of the sliding window of a field before its current value (record-level processors)
 /** Given to AbstractAnalyticsProcessor::analyzeRecordStats() by the processors whose
-    AbstractAnalyticsProcessor::usesWindowStats() returns @ref True: the window holds the values seen before the
+    AbstractAnalyticsProcessor::usesWindowStats() returns @ref True. The window holds the values seen before the
     current one, at most the window size of them, as the \a history list of AbstractAnalyticsProcessor::analyzeRecord()
     does
 

@@ -554,7 +554,7 @@ public const string DP_FUNC_DURATION_MS = "duration_ms";
 */
 public const string DP_FUNC_PARSE_BOOL = "parse_bool";
 
-#! Formats values with a format string written in the expression, with the rules of @ref sprintf()
+#! Formats values with a format string written in the expression, with the rules of @ref Qore::sprintf() "sprintf()"
 /** @since DataProvider 3.18
 */
 public const string DP_FUNC_FORMAT = "format";

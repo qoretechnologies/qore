@@ -1085,7 +1085,8 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         - A type that refers to itself, directly or through other types, is described with its fields once on each path;
           below that, its description has \c recursive set to @ref True and the \c unique_key of the description that it
           stands for.  The types of the members of @ref hashdecl "hashdecls" are recognized by the hashdecl, so
-          \c hash<Node> and \c *hash<Node> are described once each if \c Node has a member of the type \c *hash<Node>
+          <tt>hash&lt;Node&gt;</tt> and <tt>*hash&lt;Node&gt;</tt> are described once each
+          if \c Node has a member of the type <tt>*hash&lt;Node&gt;</tt>
 
         - Types that refer to each other are described again on each path to them, so the number of type descriptions to
           be made can grow exponentially with the number of such types, as in a large REST schema whose records refer
@@ -1649,19 +1650,6 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         tags.dynamic = True;
     }
 
-    #! Raises an exception if sandboxed code changes a type that code that no sandbox governs created
-    /** A type that trusted code creates (Qore::SandboxManager::createsSharedObjects(): also code that a trusted,
-        governed, sandbox governs) may be shared by every Program of the process, so it cannot be changed by code that
-        is restricted or acts for restricted code; trusted code changes it, and a type that restricted code creates
-        can be changed by it (qore#6843, qore#7737, qore#7879)
-
-        @param what what is changed, for the error message
-
-        @throw SANDBOX-REGISTRATION-ERROR the type is shared, and code that is restricted or acts for restricted code
-        changes it
-
-        @since DataProvider 3.12
-    */
     #! Marks the type, and the types and fields that it holds, as shared by every Program of the process
     /** For a type that a module builds in a call that a sandbox governs and then keeps for every caller, such as in a
         process-wide cache: sandboxed code cannot change it afterwards, as if code that no sandbox governs had created

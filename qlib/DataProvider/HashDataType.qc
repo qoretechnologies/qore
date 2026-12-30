@@ -1351,7 +1351,8 @@ string sub get_described_identity(AbstractDataProviderType type) {
 }
 
 #! Returns a string that identifies a type as long as the identities are open; see open_type_identities()
-/** @param type an @ref AbstractDataProviderType or a @ref Qore::Reflection::Type "Type"
+/** @param type an
+    @ref DataProvider::AbstractDataProviderType "AbstractDataProviderType" or a @ref Qore::Reflection::Type "Type"
 */
 string sub get_type_identity(object type) {
     # the type of a hashdecl member is a new object each time that it is read; it is identified by the hashdecl and by

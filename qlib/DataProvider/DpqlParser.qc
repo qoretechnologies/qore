@@ -2142,7 +2142,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     }
 
     #! Unescapes DPQL delimiter-escaped forward slashes (`\/` -> `/`) in a scanned regex pattern
-    /** All other backslash escape sequences (such as `\\`, `\d`, `\.`) are kept intact so the AST stores the
+    /** All other backslash escape sequences (such as `\\`, <tt>\\d</tt>, `\.`) are kept intact so the AST stores the
         plain regex pattern expected by PCRE and SQL backends and round-trips through @ref DpqlSerializer.
     */
     private string unescapeRegexPattern(string content) {
@@ -3979,7 +3979,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has too many levels (@ref DpqlMaxExpressionLevels)
 
         @since DataProvider 3.4
-        @since %DataProvider 3.9 the type is given by the expression type rules (@ref ExpressionTypes), so for
+        @since %DataProvider 3.9 the type is given by the expression type rules
+        (@ref DataProvider::ExpressionTypes "ExpressionTypes"), so for
         example \c 1 \c + \c 2.5 gives \c float, and \c abs(\@qty) gives the type of the field \c qty
     */
     *AbstractDataProviderType inferExpressionReturnType(hash<DataProviderExpression> exp) {

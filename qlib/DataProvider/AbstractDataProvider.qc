@@ -322,7 +322,7 @@ public const OptionInteractionsKey = "interactions";
 /** Says what input text that is not valid in its @ref character_encoding "character encoding" gives; the value is
     passed to the text reader (ex: @ref Qore::StreamReader "StreamReader" or
     @ref Qore::InputStreamLineIterator "InputStreamLineIterator"), which checks it; one of the
-    @ref encoding_errors_constants:
+    @ref encoding_errors_constants "encoding error constants" below.
     - \c "raise" (the default): raises an \c INVALID-ENCODING exception
     - \c "latin1": the text that is not valid (a whole line, for data read by line) is read as \c ISO-8859-1, with
       its bytes
@@ -2936,7 +2936,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Creates the given records in the data provider
-    /** @param recs a list of hashes representing input records, where the keys are field names and values are field
+    /** @anchor dataprovider_create_records_bulk_list
+        @param recs a list of hashes representing input records, where the keys are field names and values are field
         values; the records may have different fields: they are aligned, so that a field that a record does not have
         is @ref nothing in its row; a record with no fields is created as createRecord() creates it, also by a data
         provider that supports bulk creation (see @ref dataprovider_bulk_empty_records)
@@ -3123,7 +3124,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Upserts the given records in the data provider
-    /** @param recs a list of hashes representing input records, where the keys are field names and values are field
+    /** @anchor dataprovider_upsert_records_bulk_list
+        @param recs a list of hashes representing input records, where the keys are field names and values are field
         values; records with different fields are split into neighbouring groups with the same set of fields in order,
         so that a field omitted from a record is not written as @ref nothing (which would overwrite stored data); a
         record with no fields is upserted as upsertRecord() upserts it, also by a data provider that supports bulk
@@ -7422,7 +7424,8 @@ if (provider.supportsRequestObservation()) {
 
         @throw any error that evaluating the expression raises, with its own description; a result that the
         expression's return type does not accept raises the type's error with
-        <tt>error in return value type &quot;<type>&quot; for &quot;<expression>&quot; expression: </tt> before its description
+        <tt>error in return value type &quot;&lt;type&gt;&quot; for &quot;&lt;expression&gt;&quot; expression: </tt>
+        before its description
 
         @since DataProvider 2.3
         @since DataProvider 3.11 an error that evaluating the expression raises is not described as an error in the
@@ -8284,7 +8287,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @since DataProvider 3.9 the nested expressions and field references in the arguments are verified against
         the type of their argument position, and the \a fields parameter was added; the types are those of the
-        expression type rules (@ref ExpressionTypes), so literal values and template references are verified too
+        expression type rules (@ref DataProvider::ExpressionTypes "ExpressionTypes"), so
+        literal values and template references are verified too
     */
     static verifyExpression(int role, *hash<string, hash<DataProviderExpressionInfo>> expmap, int caps,
             AbstractDataProviderType expected_type, hash<DataProviderExpression> exp,

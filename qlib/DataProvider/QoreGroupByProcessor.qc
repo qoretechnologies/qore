@@ -1166,7 +1166,8 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
     }
 
     #! Returns the value of one native aggregation of a field for a group
-    /** The result column of an aggregation of a field with more than one aggregation is <field>_<op>
+    /** The result column of an aggregation of a field with more than one aggregation is
+        <tt>&lt;field&gt;_&lt;op&gt;</tt>
     */
     private static auto getNativeAggValue(*hash<auto> aggs, string field, string op, int i) {
         string col = field + "_" + op;

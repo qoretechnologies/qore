@@ -994,7 +994,7 @@ public class DpqlCompletionProvider {
         fields, or a key that the types do not have, offers nothing.
 
         Each item inserts the field reference to the path, as the serializer writes it
-        (@ref DpqlSerializer::fieldReferenceForPath()): \c @create.items, <tt>\@&quot;create.order-id&quot;</tt>.
+        (@ref DpqlSerializer::fieldReferenceForPath()): <tt>\@create.items</tt>, <tt>\@&quot;create.order-id&quot;</tt>.
 
         @param fields the fields of the record
         @param prefix the text typed after \c @
