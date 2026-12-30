@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DbTableBulkUpserter class definition
 
-/** DbTableBulkUpserter.qc Copyright 2023 - 2025 Qore Technologies, s.r.o.
+/* DbTableBulkUpserter.qc Copyright 2023 - 2025 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

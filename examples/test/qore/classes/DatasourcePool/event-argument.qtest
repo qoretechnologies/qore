@@ -1,0 +1,79 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class DatasourceEventArgumentTest
+
+class EventArgumentProbe {
+    public {
+        static int destroyed = 0;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+class DatasourceEventArgumentTest inherits QUnit::Test {
+    constructor() : Test("DatasourceEventArgumentTest", "1.0") {
+        addTestCase("event argument lifetime", \lifetime());
+        set_return_value(main());
+    }
+
+    private AbstractDatasource make(bool pool, string form, string db, *Queue queue, auto arg) {
+        hash<auto> config = {"type": "sqlite3", "db": db};
+        switch (form) {
+            case "driver":
+                return pool
+                    ? new DatasourcePool("sqlite3", "", "", db, NOTHING, NOTHING, 1, 1, 0, queue, arg)
+                    : new Datasource("sqlite3", "", "", db, NOTHING, NOTHING, NOTHING, NOTHING, queue, arg);
+            case "text":
+                return pool ? new DatasourcePool("sqlite3:x@" + db, queue, arg)
+                    : new Datasource("sqlite3:x@" + db, queue, arg);
+            case "hash":
+                return pool ? new DatasourcePool(config, queue, arg) : new Datasource(config, queue, arg);
+            default:
+                DatasourceCreatorSnapshot snapshot(config);
+                return pool ? new DatasourcePool(snapshot, 1, 1, queue, arg) : new Datasource(snapshot, queue, arg);
+        }
+    }
+
+    lifetime() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%else
+        foreach bool pool in (True, False) {
+            foreach string form in ("driver", "text", "hash", "snapshot") {
+                string label = (pool ? "DatasourcePool " : "Datasource ") + form;
+                make(pool, form, ":memory:", NOTHING, "event");
+                int before = EventArgumentProbe::destroyed;
+                AbstractDatasource ds = make(pool, form, ":memory:", NOTHING, new EventArgumentProbe());
+                assertEq(before + 1, EventArgumentProbe::destroyed, label + " while alive without a queue");
+                delete ds;
+                assertEq(before + 1, EventArgumentProbe::destroyed, label + " after deletion");
+
+                ds = make(pool, form, ":memory:", new Queue(), new EventArgumentProbe());
+                assertEq(before + 1, EventArgumentProbe::destroyed, label + " with a queue");
+                delete ds;
+                assertEq(before + 2, EventArgumentProbe::destroyed, label + " after releasing the queue");
+
+                # Only pools open their connections during construction.
+                if (pool) {
+                    assertThrows("SQLITE3-CONNECT-ERROR", NOTHING, \make(),
+                        (True, form, "/dev/null/db", NOTHING, new EventArgumentProbe()));
+                    assertEq(before + 3, EventArgumentProbe::destroyed, label + " after a failed open");
+                }
+            }
+        }
+%endif
+    }
+}

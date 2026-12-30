@@ -1047,6 +1047,12 @@ DLLLOCAL QoreParseOptions runtime_get_module_call_caller_restrictions(const Thre
 */
 DLLLOCAL unsigned qore_get_cancel_raise_count();
 
+#ifdef DEBUG
+//! Debug-only: bumps the current thread's cancel raise count, so a test can reproduce a cancellation point
+//! having raised a non-pending condition (ex: a sandbox memory limit no longer exceeded) without one firing
+DLLLOCAL void qore_dbg_bump_cancel_raise_count();
+#endif
+
 //! Returns the number of the checks of qore_check_cancel() in the current thread that found a request pending
 /** Counted with or without an exception sink: code whose cancellation checks only stop it (an IR lowering, which
     checks without an exception sink) compares the number before and after it to know whether a check stopped it; see
@@ -5660,6 +5666,30 @@ private:
     bool marked = false;
 };
 
+//! Defers thread cancellations, cancellation scopes, and program interrupts on the current thread while
+//! process-end teardown runs (QoreProgramHelper::~QoreProgramHelper() and qore_cleanup()), without clearing any
+//! pending request and without deferring sandbox limits (qore#10197)
+/** Uses the same limits-only deferral counter as QoreDestructorCancelHelper for trusted classes
+    (ThreadData::dtor_cancel_defer_count) without counting a destructor run:
+    - pending thread cancellations, cancellation scopes, and program interrupts do not abort exit hooks,
+      module delete closures, global/static destructors, or main Program teardown;
+    - sandbox call budgets and memory limits (QCR_SANDBOX_LIMIT) are still enforced, and entering restricted
+      code or a sandboxed destructor still suspends the deferral;
+    - OS signals (SIGINT/SIGTERM/SIGKILL) and exit() are unaffected and still terminate a hanging teardown;
+    - child Program deletion does not use this helper and stays interruptible.
+*/
+class QoreProcessEndCancelDeferralHelper {
+public:
+    DLLLOCAL QoreProcessEndCancelDeferralHelper();
+    DLLLOCAL ~QoreProcessEndCancelDeferralHelper();
+
+    DLLLOCAL QoreProcessEndCancelDeferralHelper(const QoreProcessEndCancelDeferralHelper&) = delete;
+    DLLLOCAL QoreProcessEndCancelDeferralHelper& operator=(const QoreProcessEndCancelDeferralHelper&) = delete;
+
+private:
+    ThreadData* td = nullptr;
+};
+
 //! The deadline of a wait with a timeout whose condition wait can end before the timeout without its predicate
 /** A condition wait can end early: a spurious wakeup, a wakeup for a cancellation request that is not delivered (out
     of the thread's scope, or for another Program's interrupt), or another waiter that took what it waited for.  A
@@ -7666,12 +7696,27 @@ public:
     //! executing/caller Program for builtin frames, or nullptr if the code owner cannot be determined (callers fail
     //! closed on nullptr).
     DLLLOCAL virtual const QoreProgram* getCodeProgram() const = 0;
+
+    //! Returns the frame whose code has the owner that getCodeProgram() returns
+    /** This frame, or for a frame that has the owner of its caller's code the next outer one that names its own.  Every
+        frame between the two has the same owner (see QoreFrameOwnerWalk)
+    */
+    DLLLOCAL virtual const QoreStackLocation* getCodeOwnerFrame() const {
+        return this;
+    }
 };
 
 #ifdef DEBUG
 DLLLOCAL void qore_dbg_call_stack_filter_hold_arm();
 DLLLOCAL bool qore_dbg_call_stack_filter_wait_held(int64 timeout_ms = 10000);
 DLLLOCAL void qore_dbg_call_stack_filter_release();
+//! arms a one-shot hold of a scrub of an exception's host paths; see dbg_host_path_scrub_hold() (qore#9181)
+DLLLOCAL void qore_dbg_host_path_scrub_hold_arm();
+//! returns true if a thread is held within the time; false if the hold was released before, or after the time, which
+//! disarms it
+DLLLOCAL bool qore_dbg_host_path_scrub_wait_held(int64 timeout_ms);
+//! releases the thread held, if any, and disarms the hold
+DLLLOCAL void qore_dbg_host_path_scrub_release();
 #endif
 
 class QoreInternalCallStackLocationHelper : public QoreInternalStackLocation {

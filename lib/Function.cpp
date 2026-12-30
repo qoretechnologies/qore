@@ -1806,8 +1806,9 @@ int64 qore_get_flag_violations() {
     frame regardless of what the called code does, which is exactly why the flag is defined as
     "cannot raise a *domain* exception" rather than as a blanket nothrow guarantee.
 
-    Out-of-memory needs no entry here: it surfaces as a C++ std::bad_alloc and never reaches an
-    ExceptionSink, so it cannot reach this check in the first place.
+    Out-of-memory conditions surface on the ExceptionSink as MEMORY-ALLOCATION-ERROR (when a
+    C++ std::bad_alloc is caught at a builtin boundary, qore#7466) or OUT-OF-MEMORY (when a
+    builtin checks an allocation failure directly).
  */
 static bool qore_exception_is_exempt_from_flags(ExceptionSink* xsink) {
     const QoreValue err = xsink->getExceptionErr();
@@ -1816,7 +1817,8 @@ static bool qore_exception_is_exempt_from_flags(ExceptionSink* xsink) {
     }
     // note: the error code can be held in inline short string storage, which has no QoreStringNode
     QoreStringDataHelper e(err);
-    return e == "STACK-LIMIT-EXCEEDED" || e == "THREAD-CANCELLED";
+    return e == "STACK-LIMIT-EXCEEDED" || e == "THREAD-CANCELLED"
+        || e == "MEMORY-ALLOCATION-ERROR" || e == "OUT-OF-MEMORY";
 }
 
 //! reports a variant that raised an exception after declaring QCF_NO_DOMAIN_THROW

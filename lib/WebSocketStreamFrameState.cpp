@@ -375,11 +375,10 @@ void WebSocketStreamFrameState::handleFrame(WsFrame& frame, size_t max_message_s
     } else if (frame.payload) {
         // Single-frame message: copy the payload so the reassembler's
         // ownership model (caller derefs in processFrames) stays clean.
-        BinaryNode* b = new BinaryNode();
+        payload = new BinaryNode();
         if (frame.payload->size()) {
-            b->append(frame.payload->getPtr(), frame.payload->size());
+            payload->append(frame.payload->getPtr(), frame.payload->size());
         }
-        payload = b;
     } else {
         // Empty single-frame message
         payload = new BinaryNode();

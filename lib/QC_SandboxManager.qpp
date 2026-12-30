@@ -512,7 +512,7 @@ bool qore_dbg_program_cache_wait_held(int count, int64 timeout_ms) {
 // connection made here would be checked (qore#6745)
 // returns true if a sandbox that does not trust its code governs the code of the closure or call reference (see
 // SandboxManager::isCodeFromRestrictedProgram())
-static bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c) {
+bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c) {
     // the code of a method of a class whose owning Program has been deleted has unknown restrictions: it fails closed
     // (qore#8592)
     if (qore_program_is_restricted(qore_call_reference_code_program(c)) || qore_call_reference_code_owner_deleted(c)) {
@@ -3263,6 +3263,89 @@ class Pool {
 */
 static code SandboxManager::createTrustedBuildCall(code call, bool caller_policy) [dom=UNCONTROLLED_API; flags=RET_VALUE_ONLY] {
     return qore_create_trusted_build_call(call, xsink, caller_policy);
+}
+
+//! Creates a capability that gives a fixed callback the error being handled with the places in trusted code
+/** While code with a restricted view of the process is on the call stack (sandboxed code or code with an isolation
+    domain, for example), every catch block of the thread, also one of trusted code, gets errors with the places
+    (\c file, \c line, \c callstack) that this code does not see given as \c "<builtin>" and \c -1.  Trusted code that
+    must know if an error was raised by trusted code calls the capability in its catch block or @ref on_error handler:
+    the capability calls @p call with the error being handled on the thread and returns the value that @p call returns.
+
+    The error that @p call gets:
+    - the places are those that the runtime recorded, but only those in the code of %Programs that no sandbox or
+      functional restriction governs; every other place is \c "<builtin>" and \c -1, so a restricted %Program whose
+      source has the name of a trusted file does not pass for it
+    - a rethrown error has the place where it was raised first, and each @ref rethrow "rethrow" is an entry of the call
+      stack with its own place (\c typecode is @ref Qore::CT_Rethrow "CT_Rethrow"); as a rethrow can give an error a new
+      text, a text is that of trusted code only if the place of the error and of each of these entries is trusted
+    - the errors chained to it (\c next) are given by the same rules; one that was set with
+      @ref Qore::set_exception_chain() "set_exception_chain()" has no place, as its places are only values
+    - an error of a source that trusted code parses or runs for somebody else, with
+      @ref Qore::Program::parse() "Program::parse()" or @ref Qore::Program::run() "Program::run()" for example, has a
+      place only if the %Program with the source is such a %Program as well
+    - \c err, \c desc and \c arg are given as in the catch block, but every object, code value, weak reference and
+      buffer in them, and every value of a type without a rule here, is left out (@ref nothing), also one of trusted
+      code, as it can hold one of a restricted %Program: @p call cannot run code of a restricted %Program with a value
+      of the error
+    - the lists and hashes of an error and of the errors chained to it are given up to 10,000 elements in all, counted
+      in the order \c err, \c desc and \c arg of each error; a value that would exceed the number is left out as a
+      whole, so restricted code can use up the number, and a list or hash of a trusted error chained to its error can
+      be left out as well.  An element that can be reached in several ways counts each time
+    - a list or hash that a weak reference designates, or did, is given as a copy: whoever has the weak reference cannot
+      change what @p call gets
+    - where a hash is copied, for this or to leave out an object or code in it, the bytes of its keys count, and where
+      the paths of the host are left out of an error (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), those of
+      all its texts and keys, up to 1,000,000 bytes in all, in the same order and with the same rule
+    - other texts are not counted, whatever their size: a callback that writes a value as text must limit the length of
+      what it writes, as a short list can hold one long text many times
+    - a trusted place says who raised the error, not where the words of its text are from: an error of trusted code that
+      quotes an argument has a trusted place, and its text holds what the caller gave
+
+    The capability takes no arguments.  It does not change the policy, the limits or the isolation domain that apply to
+    the thread, and the callback can return the places: it returns only what the caller may have.
+
+    @param call a plain callback
+
+    @return a capability for the fixed callback; a call of it raises \c SANDBOX-CAPABILITY-ERROR, without a call of
+    @p call, if:
+    - the calling code is not that of the %Program that created the capability, or is restricted
+    - no error is being handled on the thread; another thread than the one that handles the error handles none
+    - code of another %Program handles the error
+    - it has arguments
+    .
+    An error that @p call raises is raised by the call; the error being handled stays the one that the catch block
+    handles
+
+    @throw SANDBOX-CAPABILITY-ERROR a restricting sandbox governs the creation, or @p call has the sandbox provenance of
+    restricted code, is a bound callback or a capability, or belongs to a restricted %Program
+
+    @par Example:
+    @code{.py}
+# trusted startup, before any sandboxed code runs
+our code TrustedReason = SandboxManager::createExceptionOriginCall(*string sub (hash<ExceptionInfo> ex) {
+    # trusted code raised the error, and nothing raised it again
+    if (ex.file != "<builtin>" && !(map True, ex.callstack, $1.typecode == CT_Rethrow)) {
+        return ex.desc;
+    }
+});
+
+try {
+    run_tenant_code();
+} catch (hash<ExceptionInfo> ex) {
+    printf("%s\n", TrustedReason() ?? "the call failed");
+}
+    @endcode
+
+    @note Call the capability directly in the catch block: called later, in a catch block of the same %Program further
+    out, it gives the error of that one
+
+    @see @ref Qore::Option::HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL "HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL"
+
+    @since %Qore 3.0
+*/
+static code SandboxManager::createExceptionOriginCall(code call) [dom=UNCONTROLLED_API; flags=RET_VALUE_ONLY] {
+    return qore_create_exception_origin_call(call, xsink);
 }
 
 //! Calls host code that creates objects for a sandboxed %Program, governed by that %Program's sandbox

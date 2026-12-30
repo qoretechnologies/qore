@@ -1329,7 +1329,8 @@ void qore_rt_push_native_call_frame_aot_named(void* storage, void* thread_data, 
 
 //! Pushes the call stack frame of a closure call that AOT-compiled code makes directly to the closure's native entry
 /** As qore_rt_push_native_call_frame(); the frame is named as an AST call of a closure names it and is located at the
-    caller's runtime location.  Pop it with qore_rt_pop_native_call_frame().
+    caller's runtime location.  The closure must be one that the calling code makes itself: the frame's code has the
+    owner of the caller's.  Pop it with qore_rt_pop_native_call_frame().
 */
 void qore_rt_push_native_closure_call_frame(void* storage);
 

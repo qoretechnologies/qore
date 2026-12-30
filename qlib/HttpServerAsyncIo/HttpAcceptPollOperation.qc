@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file HttpAcceptPollOperation.qc Composite poll operation for HTTP accept
 
-/** HttpAcceptPollOperation.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
+/* HttpAcceptPollOperation.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

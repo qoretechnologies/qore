@@ -8796,7 +8796,7 @@ QoreIROpcode QoreIRLowering::selectSpecializedComparisonOpcode(qore_type_t node_
 }
 
 const QoreTypeInfo* QoreIRLowering::selectAnalysisType(const QoreParseAnalysis& analysis) const {
-    return analysis.narrowed_type ? analysis.narrowed_type : analysis.known_type;
+    return analysis.known_type;
 }
 
 bool QoreIRLowering::analysisIndicatesInt(const QoreParseAnalysis& analysis) const {

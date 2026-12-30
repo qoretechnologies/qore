@@ -270,7 +270,7 @@ Server: Qorus-HTTP-Server/0.3.7
 
     <b>Connect Unary Request/Response Headers</b>
     |!Header|!Value|!Description
-    |\c Content-Type|\c application/yaml|Unary content type: <tt>application/{codec}</tt>
+    |\c Content-Type|\c application/yaml|Unary content type: <tt>application/{codec}</tt>.  The YAML types \c text/x-yaml, \c text/yaml and \c application/x-yaml are read as \c application/yaml; %Qore's data stream and REST clients send \c text/x-yaml
     |\c Connect-Protocol-Version|\c 1|Connect protocol version (required in requests)
     |[\c Connect-Timeout-Ms]|e.g. \c 5000|Optional request timeout in milliseconds
 

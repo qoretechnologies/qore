@@ -599,9 +599,9 @@ binary b1 = b0.substr(-10);
     @since %Qore 0.8.8
  */
 binary <binary>::substr(softint start) [const;flags=CONSTANT,NAMED_ARGS] {
-   BinaryNode* b1 = new BinaryNode;
-   b->substr(*b1, start);
-   return b1;
+   SimpleRefHolder<BinaryNode> b1(new BinaryNode);
+   b->substr(**b1, start);
+   return b1.release();
 }
 
 //! Returns a portion of the binary data starting from an integer offset
@@ -623,9 +623,9 @@ binary b1 = b0.substr(-10, 5);
     @since %Qore 0.8.8
  */
 binary <binary>::substr(softint start, softint length) [const;flags=CONSTANT,NAMED_ARGS] {
-   BinaryNode* b1 = new BinaryNode;
-   b->substr(*b1, start, length);
-   return b1;
+   SimpleRefHolder<BinaryNode> b1(new BinaryNode);
+   b->substr(**b1, start, length);
+   return b1.release();
 }
 
 //! Returns a string created from the binary data, taking an optional second argument giving the string encoding; if no second argument is passed then the @ref default_encoding "default character encoding" is assumed

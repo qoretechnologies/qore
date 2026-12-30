@@ -1,0 +1,85 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncApi
+%requires json
+
+%exec-class AsyncApiAlternatives
+
+class AsyncApiAlternatives inherits QUnit::Test {
+    constructor() : Test("Converted values of alternatives", "1.0", \ARGV) {
+        addTestCase("object properties", \objectTest());
+        addTestCase("single and array values", \scalarTest());
+        addTestCase("ambiguous and ordered alternatives", \orderTest());
+        set_return_value(main());
+    }
+
+    private static AsyncApi3Schema load(hash<auto> schemas, auto payload = {}) {
+        list<auto> messages = ({"$ref": "#/channels/c/messages/m"},);
+        return AsyncApi3Loader::fromString(make_json({
+            "asyncapi": "3.0.0",
+            "info": {"title": "test", "version": "1"},
+            "channels": {"c": {"address": "c", "messages": {"m": {"payload": payload}}}},
+            "operations": {
+                "in": {"action": "receive", "channel": {"$ref": "#/channels/c"}, "messages": messages},
+                "out": {"action": "send", "channel": {"$ref": "#/channels/c"}, "messages": messages},
+            },
+            "components": {"schemas": schemas},
+        }), True);
+    }
+
+    private roundTrip(hash<auto> schema, auto input, auto sent, auto received) {
+        auto doc = load({"v": schema});
+        SchemaObject obj = doc.components.schemas.v;
+        foreach bool request in (True, False) {
+            auto value = input;
+            obj.check(True, request, "/", "POST", "v", \value);
+            assertEq(sent, value);
+            value = sent;
+            obj.check(False, request, "/", "POST", "v", \value);
+            assertEq(received, value);
+        }
+    }
+
+    objectTest() {
+        hash<auto> record = {"type": "object", "required": ("p",), "properties": {
+            "p": {"type": "string", "format": "date"}, "b": {"type": "string", "format": "byte"},
+        }};
+        hash<auto> input = {"p": 2026-01-02, "b": <616263>};
+        hash<auto> sent = {"p": "2026-01-02", "b": "YWJj"};
+        foreach string key in ("oneOf", "anyOf") {
+            hash<auto> schema = {key: ({"type": "integer"}, record)};
+            roundTrip(schema, input, sent, input);
+            roundTrip({"type": "array", "items": schema}, (input,), (sent,), (input,));
+        }
+    }
+
+    scalarTest() {
+        foreach string key in ("oneOf", "anyOf") {
+            hash<auto> schema = {key: ({"type": "string", "format": "date"}, {"type": "integer"})};
+            roundTrip(schema, 2026-01-02, "2026-01-02", 2026-01-02);
+            roundTrip({"type": "array", "items": schema}, (2026-01-02,), ("2026-01-02",), (2026-01-02,));
+            roundTrip({key: ({"type": "string", "format": "byte"},)}, "abc", "YWJj", <616263>);
+        }
+    }
+
+    orderTest() {
+        hash<auto> encoded = {"type": "object", "properties": {"b": {"type": "string", "format": "byte"}}};
+        hash<auto> plain = {"type": "object", "properties": {"b": {"type": "string"}}};
+        auto doc = load({"ambiguous": {"oneOf": (encoded, plain)}, "first": {"anyOf": (encoded, plain)},
+            "second": {"anyOf": (plain, encoded)}});
+        auto value = {"b": "abc"};
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            doc.components.schemas.ambiguous.check(True, True, "/", "POST", "v", \value);
+        });
+        assertEq({"b": "abc"}, value);
+        doc.components.schemas.second.check(True, True, "/", "POST", "v", \value);
+        assertEq({"b": "abc"}, value);
+        doc.components.schemas.first.check(True, True, "/", "POST", "v", \value);
+        assertEq({"b": "YWJj"}, value);
+    }
+}

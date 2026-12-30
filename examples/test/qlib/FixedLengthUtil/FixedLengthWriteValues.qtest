@@ -138,8 +138,10 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
             assertTrue(abs(i.value - read("number", line)) <= abs(i.value) * 1e-36n, i.key);
             assertEq(i.key, trim(write("string", i.value)), i.key + " in a string field");
         }
-        number third = 1n / 3;
-        assertTrue(abs(third - read("number", write("number", third, 40))) < 1e-36n);
+        number third = 1n / 3n;
+        string row = write("number", third, 40);
+        assertEq("  0.333333333333333333333333333333333333", row);
+        assertTrue(abs(third - read("number", row)) < 1e-36n);
         # no exponent, also with 36 digits
         assertRegex("^ *0\\.0000000000333333333333333333333333333333333333[0-9]*$", write("number", 1e-10n / 3, 50));
     }

@@ -166,7 +166,7 @@ class CompoundAssignmentNarrowedTypeTest inherits QUnit::Test {
     private *hash<ExceptionInfo> parse(string code) {
         Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
         try {
-            p.parse(code, "parse-time-narrowed");
+            p.parse("sub test() { " + code + " }", "parse-time-narrowed");
         } catch (hash<ExceptionInfo> ex) {
             return ex;
         }

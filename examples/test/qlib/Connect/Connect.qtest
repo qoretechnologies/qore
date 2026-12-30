@@ -36,6 +36,7 @@ class ConnectTest inherits QUnit::Test {
         addTestCase("negative: unknown method", \testUnknownMethod());
         addTestCase("negative: wrong method", \testWrongHttpMethod());
         addTestCase("negative: wrong content-type", \testWrongContentType());
+        addTestCase("YAML content types", \testYamlContentTypes());
         addTestCase("negative: malformed frame", \testMalformedFrame());
         addTestCase("end-stream serialization", \testEndStream());
         addTestCase("json codec tests", \testJsonCodec());
@@ -419,6 +420,13 @@ class ConnectTest inherits QUnit::Test {
         ct = Connect::ConnectHelper::parseContentType("Application/YAML");
         assertEq("yaml", ct.codec_name, "case insensitive");
 
+        # the other YAML types are read as application/yaml (qore#9893)
+        foreach string type in ("text/x-yaml", "text/yaml", "application/x-yaml", "text/x-yaml;charset=utf-8",
+                "text/yaml; charset=utf-8", "Application/X-YAML ; charset=utf-8", "TEXT/X-YAML") {
+            assertEq({"codec_name": "yaml", "streaming": False}, Connect::ConnectHelper::parseContentType(type),
+                sprintf("%y is unary YAML", type));
+        }
+
         # Non-codec content types return NOTHING
         assertFalse(exists Connect::ConnectHelper::parseContentType("text/plain"),
             "text/plain returns NOTHING");
@@ -573,24 +581,96 @@ class ConnectTest inherits QUnit::Test {
     }
 
     testWrongContentType() {
-        # Request with unsupported content type
+        # Request with unsupported codec, gRPC/gRPC-Web, non-Connect, or missing Content-Type must return 415
+        # (qore#9893)
         HTTPClient client({"url": "http://localhost:" + port});
-        hash<auto> hdr = {
-            "Content-Type": "application/unsupported-codec",
-            "Connect-Protocol-Version": "1",
-        };
-        int status_code = 0;
-        try {
-            hash<auto> resp = client.send(binary("data"), "POST", "/TestService/Echo",
-                hdr, False);
-            status_code = resp.status_code;
-        } catch (hash<ExceptionInfo> ex) {
-            # Extract status code from exception
-            if (ex.arg.typeCode() == NT_HASH) {
-                status_code = ex.arg.status_code ?? 0;
+        list<hash<auto>> cases = (
+            {"label": "unsupported codec", "ct": "application/unsupported-codec", "body": binary("data")},
+            {"label": "gRPC+proto framed", "ct": "application/grpc+proto", "body": <00000000020801>},
+            {"label": "gRPC bare", "ct": "application/grpc", "body": <0000000000>},
+            {"label": "gRPC-Web+proto", "ct": "application/grpc-web+proto", "body": <00000000020801>},
+            {"label": "application/octet-stream", "ct": "application/octet-stream", "body": <000102>},
+            {"label": "text/plain", "ct": "text/plain", "body": binary("hello")},
+            {"label": "missing Content-Type", "ct": NOTHING, "body": binary("hello")},
+        );
+        foreach hash<auto> c in (cases) {
+            hash<auto> hdr = {
+                "Connect-Protocol-Version": "1",
+            };
+            if (exists c.ct) {
+                hdr."Content-Type" = c.ct;
+            }
+            int status_code = 0;
+            try {
+                hash<auto> resp = client.send(c.body, "POST", "/TestService/Echo", hdr, False);
+                status_code = resp.status_code;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.arg.typeCode() == NT_HASH) {
+                    status_code = ex.arg.status_code ?? 0;
+                }
+            }
+            assertEq(415, status_code, sprintf("%s should return 415", c.label));
+        }
+    }
+
+    #! a unary request with any YAML content type is read as YAML and answered with application/yaml (qore#9893)
+    testYamlContentTypes() {
+        HTTPClient client({"url": "http://localhost:" + port});
+        hash<auto> msg = {"text": "yaml", "date": 2026-12-30};
+        foreach string type in ("application/yaml", "text/x-yaml", "text/yaml", "application/x-yaml",
+                "text/x-yaml;charset=utf-8", "text/yaml;charset=utf-8", "application/x-yaml;charset=utf-8",
+                "TEXT/X-YAML", "Text/Yaml", "APPLICATION/X-YAML") {
+            hash<auto> resp = post(client, "/TestService/Echo", type, make_yaml(msg));
+            assertEq(200, resp.status_code, sprintf("%y is served", type));
+            assertEq("application/yaml", resp."content-type", sprintf("answer to %y", type));
+            assertEq(msg, parse_yaml(resp.body), sprintf("message sent with %y", type));
+        }
+
+        # a handler reads YAML only if it has the YAML codec, whatever its default codec is
+        foreach bool add_yaml in (False, True) {
+            Connect::ConnectHandler json_handler(NOTHING, new Connect::JsonConnectCodec());
+            if (add_yaml) {
+                json_handler.addCodec(new Connect::YamlConnectCodec());
+            }
+            json_handler.registerUnary("Demo", "Echo", auto sub (auto req, hash<auto> metadata) { return req; });
+            HttpServer::HttpServer server(<HttpServer::HttpServerOptionInfo>{
+                "logger": new Logger("test", LoggerLevel::getLevelFatal()),
+            });
+            on_exit server.stop();
+            server.setDefaultHandler("json", json_handler);
+            int json_port = server.addListener(<HttpServer::HttpListenerOptionInfo>{
+                "node": "localhost",
+                "service": 0,
+            }).port;
+            HTTPClient json_client({"url": "http://localhost:" + json_port});
+            foreach string type in ("application/yaml", "text/x-yaml") {
+                hash<auto> resp = post(json_client, "/Demo/Echo", type, make_yaml(msg));
+                if (add_yaml) {
+                    assertEq(200, resp.status_code, sprintf("JSON handler with the YAML codec: %y", type));
+                    assertEq(msg, parse_yaml(resp.body), sprintf("JSON handler with the YAML codec: %y", type));
+                } else {
+                    assertEq(415, resp.status_code, sprintf("JSON handler without the YAML codec: %y", type));
+                }
             }
         }
-        assertEq(415, status_code, "unsupported codec should return 415");
+    }
+
+    #! sends a unary request and returns the answer's status code, content type and body
+    private hash<auto> post(HTTPClient client, string path, string type, string body) {
+        hash<auto> hdr = {"Content-Type": type, "Connect-Protocol-Version": "1"};
+        try {
+            hash<auto> resp = client.send(body, "POST", path, hdr, False);
+            return {
+                "status_code": resp.status_code,
+                "content-type": resp."content-type",
+                "body": resp.body.typeCode() == NT_BINARY ? resp.body.toString("utf-8") : resp.body,
+            };
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.arg.typeCode() != NT_HASH || !ex.arg.status_code) {
+                rethrow;
+            }
+            return {"status_code": ex.arg.status_code};
+        }
     }
 
     # ---- gRPC wire compatibility tests ----

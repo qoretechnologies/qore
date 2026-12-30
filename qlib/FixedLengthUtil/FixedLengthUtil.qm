@@ -167,7 +167,9 @@ module FixedLengthUtil {
     - a value of a \c "date" field that is not a date raises \c FIELD-VALUE-ERROR with the field; it was
       \c INVALID-DATE without it.  The description of each \c FIELD-VALUE-ERROR of a record begins with the line
       (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
-    - the writers write \c float and \c number values with all their digits, also with a number format; without one,
+    - without a number format the writers use the digits needed to read the same \c number back. If the last
+      binary digits of a calculation are a rounding error, as in <tt>1n / 3n</tt>, the result is rounded to 36 or
+      37 digits. The writers also preserve precision with a number format. Previously, without a number format,
       only 9 digits of a \c float value were written (ex: \c 99999999.99 was written as \c 100000000.0).  A value that
       has no room in its field is refused with \c FIELD-INPUT-ERROR, also if 9 digits had room, and so are infinite and
       undefined numbers; see @ref fixedlengthnumericvalues
@@ -388,8 +390,9 @@ const Specs = (
     \c "int" field is written as given, in the number format, if any.
 
     Without a number format, a \c float value is written with the fewest digits that are read back as the same value
-    (ex: \c 99999999.99), and a \c number value with all its digits, or 37 of them if it is the result of a
-    calculation with an error in the last ones. A \c float value can need up to 17 digits, the last two of which are
+    (ex: \c 99999999.99). A \c number is written with the digits needed to read the same number back. If the last
+    binary digits of a calculation are a rounding error, as in <tt>1n / 3n</tt>, the result is rounded to 36 or
+    37 digits. A \c float value can need up to 17 digits, the last two of which are
     often the error of a calculation (ex: \c 0.30000000000000004 for <tt>0.1 + 0.2</tt>): if the field has no room for
     them, 15 digits are written. A value that needs more room raises \c FIELD-INPUT-ERROR (ex: <tt>1.0 / 3</tt> in a
     field of 12 bytes); use a number format such as \c "?.2" to round values to a number of decimals. Infinite and

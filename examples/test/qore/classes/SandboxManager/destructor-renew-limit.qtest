@@ -2867,7 +2867,9 @@ nothing sub diveX(int n, object yobj) {
         }
 
         # 5. Case 2 ([call b1_A] [destructor b1_B] [destructor b2_A, b2_B]): passing over cleanup frames stops at
-        #    b1_B (tightened by b1_A) and does not merge into b1_A
+        #    b1_B (tightened by b1_A) and does not merge into b1_A.  A's stack limit is in force in B's destructors
+        #    here, and they get no slice beyond it (destructor_stack_floor in qore_thread_intern.h), so the levels that
+        #    they need depend on the frames of the build: the depth is measured with the same calls without a time limit
         {
             SandboxManager smA();
             smA.setUncontrolledApiPolicy(True);
@@ -2889,46 +2891,85 @@ class InnerB {
     destructor() { inner_cleaned = (inner_cleaned ?? 0) + 1; }
 }
 class OuterB {
-    public { auto inner; }
-    constructor() { inner = new InnerB(); }
+    public { auto inner; bool spin; }
+    constructor(bool spin) { inner = new InnerB(); self.spin = spin; }
     destructor() {
         try {
-            while (True) {}
+            while (spin) {}
         } catch (hash<ExceptionInfo> ex) {
             # b1_B expired; member inner's destructor now runs under b2_B on top of [b1_A][b1_B]
         }
     }
 }
-object sub makeOuterB() { return new OuterB(); }
+object sub makeOuterB(bool spin) { return new OuterB(spin); }
 ", "stack-join-b2");
             Program pA(PO_NEW_STYLE);
             pA.setSandboxManager(smA);
-            pA.parse(Src, "stack-join-a2");
-            int d = findHostDepth(pA);
+            pA.parse(Src + "
+nothing sub diveWithOuter(int n, Queue hq, bool spin) {
+    Guard g();
+    if (n <= 0) {
+        HostBox keep(hq.get());
+        spin_started = True;
+        while (spin) {}
+        return;
+    }
+    diveWithOuter(n - 1, hq, spin);
+}
+", "stack-join-a2");
+            # the deepest level where both destructors of B run, each level above it included; the measured call is the
+            # real one without its loops, so no level is needed for a difference of their frames
+            int d = 0;
+            while (d < 4096) {
+                pB.callFunction("resetInner");
+                Queue hq5();
+                hq5.push(pB.callFunction("makeOuterB", False));
+                try {
+                    pA.callFunction("diveWithOuter", d + 1, hq5, False);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "STACK-LIMIT-EXCEEDED") {
+                        rethrow;
+                    }
+                    break;
+                }
+                if (!pB.callFunction("getInnerCleaned")) {
+                    break;
+                }
+                ++d;
+            }
             assertGt(3, d);
-            int cleaned = runWithLoadRetry("stack-join-case2", 80, hash<auto> sub (int limit_ms) {
+            hash<auto> res = runWithLoadRetry("stack-join-case2", 80, hash<auto> sub (int limit_ms) {
                 smA.setWallTimeLimit(5000);
                 smB.setWallTimeLimit(5000);
                 pA.callFunction("resetCounters");
                 pB.callFunction("resetInner");
                 Queue hq5();
-                hq5.push(pB.callFunction("makeOuterB"));
+                hq5.push(pB.callFunction("makeOuterB", True));
                 smA.setWallTimeLimit(limit_ms);
                 smB.setWallTimeLimit(limit_ms);
-                *string caught_err;
+                list<string> errs = ();
                 try {
-                    pA.callFunction("diveWithHost", d - 3, hq5);
+                    # one level less: only this call raises and catches exceptions in the destructor of OuterB
+                    pA.callFunction("diveWithOuter", d - 1, hq5, True);
                 } catch (hash<ExceptionInfo> ex) {
-                    caught_err = ex.err;
+                    *hash<ExceptionInfo> e = ex;
+                    while (e) {
+                        push errs, e.err;
+                        e = e.next;
+                    }
                 }
                 smA.setWallTimeLimit(5000);
                 smB.setWallTimeLimit(5000);
-                if (!pA.callFunction("getSpinStarted") && caught_err == "SANDBOX-TIMEOUT") {
-                    return {"retry": True, "reason": "diveWithHost timed out before reaching spin"};
+                if (!pA.callFunction("getSpinStarted") && errs[0] == "SANDBOX-TIMEOUT") {
+                    return {"retry": True, "reason": "diveWithOuter timed out before reaching spin"};
                 }
-                return {"retry": False, "result": pB.callFunction("getInnerCleaned")};
+                return {"retry": False, "result": {"errs": errs, "cleaned": pB.callFunction("getInnerCleaned")}};
             });
-            assertEq(1, cleaned, "case 2 [b1_A][b1_B][b2_B]: inner destructor still ran cleanly");
+            # an error of the inner destructor is chained to that of the call
+            assertEq(("SANDBOX-TIMEOUT",), res.errs,
+                sprintf("case 2 [b1_A][b1_B][b2_B]: no error of the inner destructor (depth=%d)", d));
+            assertEq(1, res.cleaned, sprintf("case 2 [b1_A][b1_B][b2_B]: inner destructor still ran cleanly (depth=%d)",
+                d));
         }
 
         # 6. Host call under b2 releasing sandboxed Guard objects at its deepest level: passing over cleanup frames

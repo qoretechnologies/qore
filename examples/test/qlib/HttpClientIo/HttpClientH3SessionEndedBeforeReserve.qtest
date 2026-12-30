@@ -35,13 +35,14 @@
     waits until the connection's I/O thread has found that the session ended and holds, with no lock held, before it
     records the session's error and marks the connection closed ("h3-session-ended", which only the poll operation of
     an HTTP/3 client connection reaches, so the server's own error handling in this process cannot take the hold); the
-    I/O thread is released when the manager closes the connection (HttpClientConnection::close() logs "closing
-    connection" before it waits for the I/O thread), when the request reaches its submit (a manager that did not stop
-    it in the reservation window), or when the request's attempt has failed, so that a broken manager fails the test
-    at once rather than at the 60 s bound of the hold.
+    I/O thread is released when the manager has recorded that it closes the connection, which it does before the close
+    waits for the I/O thread (a debug hook of the manager; the message of HttpClientConnection::close() comes only
+    after that wait), when the request reaches its submit (a manager that did not stop it in the reservation window),
+    or when the request's attempt has failed, so that neither a working nor a broken manager runs into the 60 s bound
+    of the hold.
 
-    The close in the reservation window is observed, not only the assertion that it avoids: the manager closes the
-    connection while its I/O thread still holds, before the I/O thread records the session's error (which the
+    The close in the reservation window is observed, not only the assertion that it avoids: the manager records
+    the close while the I/O thread still holds, before the I/O thread records the session's error (which the
     request raises, so the raise itself cannot come first), the request does not reach its submit (the handling of
     the submit window, which would raise the same error, does not run), and the manager's recent closes hold the one
     close of the reservation window.
@@ -70,6 +71,9 @@ class OkHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! The bound of a hold of dbg_http_hold_at(): the held thread goes on after it without a release
+const HoldBound = 60s;
+
 #! The latch of the creator thread: the manager logs the winner of the race in it, right before it pools the winner
 #! and reserves its first stream
 class SessionEndLatch inherits LoggerAppenderWithLayout {
@@ -87,13 +91,20 @@ class SessionEndLatch inherits LoggerAppenderWithLayout {
         bool submit_closed = False;
         #! the protocol that won the happy-eyeballs race
         *string winner;
+        #! raise an error at the message that the session ended
+        bool throwing;
+        #! when the server was told to close its connections, before the I/O thread began to hold
+        date hold_after;
+        #! the connection's own message that it is closed
+        bool close_logged = False;
     }
 
-    constructor(Counter io_reached, Counter io_release, HttpServer server)
+    constructor(Counter io_reached, Counter io_release, HttpServer server, bool throwing)
             : LoggerAppenderWithLayout("latch", new LoggerLayoutPattern("%m")) {
         self.io_reached = io_reached;
         self.io_release = io_release;
         self.server = server;
+        self.throwing = throwing;
         open();
     }
 
@@ -106,6 +117,7 @@ class SessionEndLatch inherits LoggerAppenderWithLayout {
         }
         if (!latched && params =~ /happy eyeballs: h3 won for/) {
             latched = True;
+            hold_after = now_us();
             # the server closes its connections: the QUIC session with a CONNECTION_CLOSE; the creator goes on once
             # the connection's I/O thread has found the close and holds before it records the session's error
             background server.stopImmediate();
@@ -114,19 +126,37 @@ class SessionEndLatch inherits LoggerAppenderWithLayout {
             # the manager logs that the session ended before it closes the connection; the I/O thread is still held
             closed = True;
             closed_id = (params =~ x/connection ([0-9]+) ended/)[0].toInt();
+            if (throwing) {
+                throw "TEST-LOGGER-ERROR", "the test logger refuses the message";
+            }
         } else if (exists closed_id && (params =~ x/^HttpClientConnection\[([0-9]+)\/[^]]*\]: closing connection$/)[0]
                 == closed_id.toString()) {
-            # the close of that connection by the manager (HttpClientConnection::close(), which waits for the I/O
-            # thread): it is observed while the I/O thread still holds, before the request can raise the session's
-            # error, which the I/O thread records once released (qore#9137)
-            if (io_release.getCount()) {
-                closed_while_held = True;
-            }
-            SessionEndLatch::release(io_release);
+            # HttpClientConnection::close() logs this at its end
+            close_logged = True;
         } else if (params =~ /ended before a request could be submitted/) {
             submit_closed = True;
             SessionEndLatch::release(io_release);
         }
+    }
+
+    #! Releases the I/O thread when the manager has recorded that it closes the connection
+    /** The manager records the close and then closes the connection, which waits for the I/O thread: the message at the
+        end of the close comes only after the hold, so the release cannot wait for it.  This is called between the
+        two, before the request can raise the session's error, which the I/O thread records once released (qore#9137).
+        A manager that does not close the connection records nothing, and the hold is released when the request's
+        attempt has failed.
+    */
+    closeRecorded(hash<auto> entry) {
+        if (!exists closed_id || entry.connection_id != closed_id) {
+            return;
+        }
+        # the count stays when the hold ends at its bound: only the time tells that the thread still holds
+        closed_while_held = io_release.getCount() > 0 && (now_us() - hold_after) < HoldBound;
+        SessionEndLatch::release(io_release);
+    }
+
+    bool closeLogged() {
+        return close_logged;
     }
 
     *string winner() {
@@ -158,11 +188,13 @@ class SessionEndLatch inherits LoggerAppenderWithLayout {
 
 class HttpClientH3SessionEndedBeforeReserveTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpClientH3SessionEndedBeforeReserve", "1.0") {
-        addTestCase("session ended before the first reservation", \sessionEndedBeforeReserve());
+        addTestCase("session ended before the first reservation", \sessionEndedBeforeReserve(), (False,));
+        addTestCase("a logger that raises an error at the message about it", \sessionEndedBeforeReserve(), (True,));
         set_return_value(main());
     }
 
-    sessionEndedBeforeReserve() {
+    #! @param throwing the logger raises an error at the message before the close: the connection is closed all the same
+    sessionEndedBeforeReserve(bool throwing) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hold points and the attempt-failed hook need a debug build of the library");
         }
@@ -203,7 +235,7 @@ class HttpClientH3SessionEndedBeforeReserveTest inherits QUnit::Test {
             });
         on_exit call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook");
 
-        SessionEndLatch latch(io_reached, io_release, server);
+        SessionEndLatch latch(io_reached, io_release, server, throwing);
         Logger logger(LoggerLevel::getLevelDebug());
         logger.addAppender(latch);
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
@@ -213,6 +245,12 @@ class HttpClientH3SessionEndedBeforeReserveTest inherits QUnit::Test {
             "max_request_retries": 0,
         });
         on_exit mgr.closeAll();
+        # the I/O thread is released between the record of the close and the close, which waits for it
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCloseRecordedHook",
+            sub (hash<auto> entry) {
+                latch.closeRecorded(entry);
+            });
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCloseRecordedHook");
 
         hash<ExceptionInfo> ex;
         bool reached = False;
@@ -242,12 +280,18 @@ class HttpClientH3SessionEndedBeforeReserveTest inherits QUnit::Test {
         # reserved its first stream
         assertTrue(latch.latched(), "HTTP/3 won the race");
         assertEq(0, io_reached.getCount(), "the I/O thread found the server's close before the reservation");
-        # the request raised the connection's own error, as the manager closed the connection
-        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, sprintf("%s: %s (%s:%d)", ex.err, ex.desc, ex.file, ex.line));
-        assertRegex("HTTP3-PEER-CLOSE", ex.desc);
+        if (throwing) {
+            assertEq("TEST-LOGGER-ERROR", ex.err, sprintf("%s: %s (%s:%d)", ex.err, ex.desc, ex.file, ex.line));
+        } else {
+            # the request raised the connection's own error, as the manager closed the connection
+            assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, sprintf("%s: %s (%s:%d)", ex.err, ex.desc, ex.file,
+                ex.line));
+            assertRegex("HTTP3-PEER-CLOSE", ex.desc);
+        }
         assertTrue(latch.closed(), "the manager closed the connection whose session ended");
         assertTrue(latch.closedWhileHeld(), "the manager closed the connection in the reservation window, while its "
             "I/O thread still held before it recorded the session's error");
+        assertTrue(latch.closeLogged(), "the close of the connection ran to its end");
         assertFalse(submitted, "the request did not reach its submit");
         # ... in the reservation window: the request was not submitted on the ended session, and the one close that
         # the manager recorded is that of the reservation window
