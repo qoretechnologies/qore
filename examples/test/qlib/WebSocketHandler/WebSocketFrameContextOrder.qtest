@@ -374,6 +374,31 @@ class WebSocketFrameContextOrderTest inherits QUnit::Test {
                 "messageReceived",
                 "gotMessage:text",
             ));
+            assertFalse(wsh.anyActive(), proto + " after-reject: no active frame context left");
         }
+
+        # 4. Control frames (ping, pong, close): gotRawMessage() runs inside save..restore
+        {
+            wsc.ping("ping-ctx");
+            list<hash<auto>> evs = ();
+            wsh.waitForStep("restore", \evs);
+            assertFrameStepsInContext(proto + " ping", evs, ("gotRawMessage:ping",));
+            assertFalse(wsh.anyActive(), proto + " ping: no active frame context left");
+        }
+        {
+            wsc.pong("pong-ctx");
+            list<hash<auto>> evs = ();
+            wsh.waitForStep("restore", \evs);
+            assertFrameStepsInContext(proto + " pong", evs, ("gotRawMessage:pong",));
+            assertFalse(wsh.anyActive(), proto + " pong: no active frame context left");
+        }
+        {
+            wsc.disconnect();
+            list<hash<auto>> evs = ();
+            wsh.waitForStep("restore", \evs);
+            assertFrameStepsInContext(proto + " close", evs, ("gotRawMessage:close",));
+        }
+        srv.stop();
+        assertFalse(wsh.anyActive(), proto + " close: no active frame context left after stop");
     }
 }

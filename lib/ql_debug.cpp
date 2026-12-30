@@ -51180,6 +51180,28 @@ static void ut_thread_task_callback_app(UnitTestCounters& c) {
         }
         task->del(&xsink);
     }
+    // library initialization inside an async I/O callback runs for no application, so a task it submits does not
+    // continue the callback's application
+    {
+        probe->seen_set = true;
+        ThreadTask* task = nullptr;
+        {
+            AioCallbackAppScope scope(app_a);
+            QoreModuleInitSandboxBarrierHelper lib_init(true);
+            UT_ASSERT(c, !lib_init.failed(), "library init barrier recorded");
+            task = new ThreadTask(probe->refRefSelf(), nullptr);
+        }
+        {
+            QoreReferenceProgramEntry entry;
+            task->run(&xsink, entry).discard(&xsink);
+        }
+        UT_ASSERT(c, !probe->seen_set,
+            "a task submitted during library initialization inside a callback runs for no callback application");
+        UT_ASSERT(c, !xsink, "library init task raises no exception");
+        xsink.clear();
+        task->del(&xsink);
+    }
+
     UT_ASSERT(c, UtCallbackAppState() == none_state, "the unit test leaves no application");
     UT_ASSERT(c, !xsink, "no exception is left");
 }

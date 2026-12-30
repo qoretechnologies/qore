@@ -89,6 +89,8 @@ public class PollingConnectionMonitorSandboxedStopTest inherits QUnit::Test {
         addTestCase("a task that a tenant's timer submits keeps the tenant's sandbox", \taskSandboxTest());
         addTestCase("a task that another tenant's code submits in a tenant's timer does not run for the timer's tenant",
             \otherTenantInTimerTest());
+        addTestCase("a task that elevated host code submits in a tenant's timer does not run for the timer's tenant",
+            \hostElevatedInTimerTest());
         int rv = main();
         if (Pending) {
             exit(rv);
@@ -247,6 +249,29 @@ public class PollingConnectionMonitorSandboxedStopTest inherits QUnit::Test {
             "the timer's tenant cannot cancel the timer of the task that the other tenant's code submitted");
         assertTrue(AsyncIoController::cancelTimer(r.timer_id),
             "the timer of the task that the other tenant's code submitted is pending, and the host cancels it");
+    }
+
+    hostElevatedInTimerTest() {
+        SandboxManager sma();
+        sma.setIsolationDomain("tenant-pool-elevated");
+        Program pa = makeProgram(PO_NEW_STYLE, sma, "pool-elevated");
+        ThreadPool pool = makePool();
+        on_exit pool.stopWait();
+        CallbackPoolProbe probe(pool);
+        list<hash<auto>> results = ();
+        on_exit cancelProbeTimers(results);
+
+        # trusted host code elevated with createSystemPolicyCall() inside a tenant's timer submits a task through
+        # module code: it acts for the host, not for the timer's tenant
+        code host_elevated = SandboxManager::createSystemPolicyCall(hash<auto> sub () {
+            return probe.submitDirect();
+        });
+        hash<auto> r = pa.callFunction("probeFromTimerVia", probe, host_elevated);
+        results += r;
+        assertFalse(pa.callFunction("probeCancel", probe, r.timer_id),
+            "the timer's tenant cannot cancel the timer of the task that elevated host code submitted");
+        assertTrue(AsyncIoController::cancelTimer(r.timer_id),
+            "the timer of the task that elevated host code submitted is pending, and the host cancels it");
     }
 
     #! Starts a monitor of the connection in the program, stops it there and checks that the stop was prompt

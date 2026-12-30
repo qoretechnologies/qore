@@ -1325,11 +1325,34 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         const WSC_Break = 2;
     }
 
-    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close), ignoring its return value and logging an
-    #! exception that does not end the connection; see @ref dropMessage()
+    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close) inside the handler's per-frame thread-local
+    #! context, ignoring its return value and logging an exception that does not end the connection; see
+    #! @ref dropMessage() (qore#9072)
     private callGotRawMessageControl(hash<WsMsgInfo> h) {
+        *hash<auto> target = frame_target;
+        if (isDeletedObject(target.handler)) {
+            return;
+        }
+        auto frame_wsc = exists target.wsc ? target.wsc : wsc;
+        auto frame_handler = target.handler;
+        *hash<auto> tld_save;
+        *ServerFrameMarker tld_marker;
+        bool tld_other;
+        if (frame_handler instanceof AbstractHttpRequestHandler) {
+            if (target.frame) {
+                tld_marker = ServerFrameMarker::enter(frame_handler, \tld_save, target.server);
+            }
+        } else if (exists frame_handler) {
+            tld_save = call_object_method(frame_handler, "saveThreadLocalData");
+            tld_other = True;
+        }
+        on_exit if (tld_marker) {
+            cast<AbstractHttpRequestHandler>(frame_handler).restoreThreadLocalData(tld_marker, tld_save);
+        } else if (tld_other) {
+            call_object_method(frame_handler, "restoreThreadLocalData", tld_save);
+        }
         try {
-            wsc.gotRawMessage(h);
+            frame_wsc.gotRawMessage(h);
         } catch (hash<ExceptionInfo> ex) {
             if (!dropMessage("gotRawMessage", ex)) {
                 rethrow;
@@ -1396,7 +1419,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             }
             auto frame_wsc = exists target.wsc ? target.wsc : wsc;
             auto frame_handler = target.handler;
-            # no more messages are exchanged on the connection (qore#9874); objects of other classes have no such state
+            # no more messages are exchanged on the connection (qore#9874); objects of other classes have no such state;
+            # refusesMessages() only reads connection state and runs before the per-frame thread-local context
             if (target.can_refuse && frame_wsc.refusesMessages()) {
                 return;
             }

@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.27";
+    version = "2.28";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,13 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_28 Version 2.28
+    - WebSocket frame processing on HTTP/1.1, HTTP/2, and HTTP/3 now enters the handler's per-frame thread-local
+      context (\c saveThreadLocalData() / \c restoreThreadLocalData()) before all overridable per-frame connection
+      methods (\c validateRsvBits(), \c gotRawMessage() for data and control frames, \c applyIncomingExtensions(),
+      \c validateIncomingMessage(), \c messageReceived(), and \c gotMessage()), including for frames that are
+      subsequently dropped (<a href="https://github.com/qoretechnologies/qore/issues/9072">issue 9072</a>)
 
     @section websockethandler_v2_27 Version 2.27
     - a stream is ended at once if its close timer is refused as the sandbox of the handler has too many timers
@@ -3765,7 +3772,7 @@ class WebSocketStreamProcessor {
                         "masked": True,
                         "close": code,
                         "msg": frame.reason.val() ? frame.reason : NOTHING,
-                    });
+                    }, ctx);
                     markClosedOnce();
                     return;
                 }
@@ -3781,7 +3788,7 @@ class WebSocketStreamProcessor {
                         "masked": True,
                         "close": 0,
                         "msg": frame.data,
-                    })) {
+                    }, ctx)) {
                         return;
                     }
                     continue;
@@ -3799,6 +3806,7 @@ class WebSocketStreamProcessor {
                     return;
                 }
                 if (type == "text" || type == "binary") {
+                    # refusesMessages() only reads connection state and runs before the per-frame thread-local context
                     if (wsc.refusesMessages()) {
                         continue;
                     }
@@ -4027,9 +4035,19 @@ class WebSocketStreamProcessor {
         return !handler || WebSocketConnection::isDeleted(wsc);
     }
 
-    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close), ignoring its return value and logging any
-    #! exception; returns False if the connection or its handler was deleted
-    private bool callGotRawMessageControl(hash<WsMsgInfo> raw) {
+    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close) inside the handler's per-frame thread-local
+    #! context, ignoring its return value and logging any exception; returns False if the connection or its handler
+    #! was deleted (qore#9072)
+    private bool callGotRawMessageControl(hash<WsMsgInfo> raw, AsyncSocketIo::AbstractStreamContext ctx) {
+        *hash<auto> tld_save;
+        *ServerFrameMarker tld_marker;
+        if (tld_frame) {
+            tld_marker = ServerFrameMarker::enter(handler, \tld_save,
+                server_started && ctx === stream_ctx);
+        }
+        on_exit if (tld_marker) {
+            handler.restoreThreadLocalData(tld_marker, tld_save);
+        }
         try {
             wsc.gotRawMessage(raw);
         } catch (hash<ExceptionInfo> ex) {
@@ -5138,6 +5156,12 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
 
         @param conn the connection the message arrived on
         @param msg the decoded message (a string for text frames, binary for binary frames)
+
+        @note Runs inside the handler's per-frame thread-local context (\c saveThreadLocalData() /
+        \c restoreThreadLocalData()), together with @ref WebSocketConnection::validateRsvBits(),
+        @ref WebSocketConnection::gotRawMessage() (for data and control frames),
+        @ref WebSocketConnection::applyIncomingExtensions(), @ref WebSocketConnection::validateIncomingMessage(),
+        and @ref WebSocketConnection::gotMessage() (since %WebSocketHandler 2.28).
 
         @since WebSocketHandler 2.8
     */

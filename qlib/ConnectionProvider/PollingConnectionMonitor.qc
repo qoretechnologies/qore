@@ -888,7 +888,9 @@ if (!info.complete) {
                     }
                     # at the end of the process, the module cleanup can refuse the task, whose cancel callback has
                     # taken the ping back then (qore#7116); any other refusal (the controller's pool stopped, for
-                    # example) runs no cancel callback, so take the ping back here so waiting does not retain it
+                    # example) runs no cancel callback, so remove the refused generation from Priv::PingWork::waiting
+                    # here rather than retaining it until the next cancelPingTimer() (stop() checks only running
+                    # tasks via getRunning(), not waiting)
                     if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
                         work.takeBack(gen);
                         rethrow;

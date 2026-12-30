@@ -276,7 +276,7 @@ protected:
         = QoreThreadRuntimeParseOptions::captureWithLentCall(sandbox_context);
     //! the application of the async I/O callback that submitted the task, if the submitting code acted for it
     //! (qore#9225)
-    const std::optional<qore_program_id_t> callback_app = captureCallbackApp();
+    const std::optional<qore_program_id_t> callback_app = captureCallbackApp(sandbox_context);
     //! the caller Program of the code that submitted the task (qore#6852)
     const QoreCallerProgramCapture caller;
     //! True for a task of the asynchronous I/O controller, which the module cleanup counts (qore#7027)
@@ -290,11 +290,21 @@ protected:
     /** Only an application that the submitting code acts for itself is continued (see
         AsyncIoControllerPriv::callerAppId()): not where the code runs for no application in the callback (the
         initialization of library code), nor where it acts for another application (the sandboxed code of another
-        application Program that the callback calls), nor for a callback of no application
+        application Program that the callback calls), nor for a callback of no application.
+
+        When a sandbox governs the submitting code, uses the application already computed by \a sbx
+        (QoreSandboxContext::app_id) so both captures agree by construction.
     */
-    DLLLOCAL static std::optional<qore_program_id_t> captureCallbackApp() {
+    DLLLOCAL static std::optional<qore_program_id_t> captureCallbackApp(const QoreSandboxContext& sbx) {
         const qore_program_id_t* app_id = qore_aio_callback_app_id();
-        if (!app_id || !*app_id || *app_id == QORE_NO_PROGRAM_ID || qore_aio_caller_app_id(-1) != *app_id) {
+        if (!app_id || !*app_id || *app_id == QORE_NO_PROGRAM_ID) {
+            return std::nullopt;
+        }
+        qore_program_id_t caller_app = (sbx.manager || sbx.policy_manager || sbx.provenance_manager
+                || sbx.provenance_policy_manager)
+            ? sbx.app_id
+            : qore_aio_caller_app_id(-1);
+        if (caller_app != *app_id) {
             return std::nullopt;
         }
         return *app_id;
@@ -305,7 +315,10 @@ protected:
         application is set, even where the thread runs for one (as when the cancel callbacks of the tasks of a pool
         run in the callback of an operation that stops the pool); the thread's application and whether one was set
         are restored when the object is destroyed, so that a later task of the same worker thread never runs for a
-        callback application that it did not capture (qore#9225)
+        callback application that it did not capture (qore#9225).
+
+        Destructors run in ThreadTask::del() and the release of the task's return value run outside CallbackAppScope,
+        consistent with SandboxScope.
     */
     class CallbackAppScope {
     public:

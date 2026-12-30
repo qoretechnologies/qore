@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.24";
+    version = "1.25";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -295,6 +295,13 @@ module HttpServerAsyncIo {
     So the requests that wait in their connections, and their bodies, are bounded for each connection only.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_25 Version 1.25
+    - HTTP/1.1 WebSocket frame processing now enters the handler's per-frame thread-local context
+      (\c saveThreadLocalData() / \c restoreThreadLocalData()) before all overridable per-frame connection methods
+      (\c validateRsvBits(), \c gotRawMessage() for data and control frames, \c applyIncomingExtensions(),
+      \c validateIncomingMessage(), \c messageReceived(), and \c gotMessage()), including for frames that are
+      subsequently dropped (<a href="https://github.com/qoretechnologies/qore/issues/9072">issue 9072</a>)
 
     @subsection httpserverasyncio_v1_24 Version 1.24
     - stopping a server or a listener no longer waits for unrelated callbacks of sandboxed code
