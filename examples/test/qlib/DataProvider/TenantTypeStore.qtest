@@ -641,13 +641,17 @@ string sub id_lookup(softint id) {
         # learn a hidden type's name from the error for an unknown sibling.  The throwing read getTypeEx() must throw
         # from the visible-only tree, which lists only the visible children.
         Program p = tenantProgram(DomainA);
+        # register a sibling the test controls: registered into the process-wide cache but never marked built-in,
+        # so it is hidden from this tenant regardless of what other tests mark (LatePath is marked built-in by
+        # lateBuiltinTest and is legitimately a visible sibling by the time this test runs) (qore#10127)
+        DataProvider::registerType(Prefix + "/nf-hidden", hashType("x"));
 
         # the shared intermediate node (Prefix) has visible children (builtin, replace, tenant-a) beside hidden ones
         # (hostonly, late): the error for an unknown child of it names the visible children, never the hidden ones
         string mid = p.callFunction("read_error", Prefix + "/nosuch");
         assertNeq("", mid, "getTypeEx() of an unknown intermediate child throws");
         assertEq(-1, index(mid, "hostonly"), "the not-found error never names the hidden host-only sibling");
-        assertEq(-1, index(mid, "\"late\""), "the not-found error never names the not-yet-marked sibling");
+        assertEq(-1, index(mid, "nf-hidden"), "the not-found error never names a registered but unmarked sibling");
         assertTrue(index(mid, "builtin") != -1 || index(mid, "tenant-a") != -1 || index(mid, "replace") != -1,
             "the not-found error still names a visible child");
 
