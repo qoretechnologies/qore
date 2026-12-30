@@ -2897,8 +2897,9 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     sendHTTPResponseHeader(), and by the HTTP/1.1 send methods of earlier versions (ex: sendHTTPMessage(),
     sendHTTPMessageWithCallback(), sendHTTPResponse() and sendHTTPResponseWithCallback()) (since %Qore 3.0).  A
     pseudo-header field can be given only for an HTTP/2 or HTTP/3 request (\c :authority, \c :method, \c :path,
-    \c :protocol, \c :scheme); one is refused by the HTTP/1.1 methods of this class (a request or a response), and is
-    not sent by the HTTP/1.1 client poll operation, which builds its own request line.  Over HTTP/2 and HTTP/3 a
+    \c :protocol, \c :scheme) or an HTTP/2 push promise (\c :authority, \c :scheme; see submitHttp2PushPromise()); one
+    is refused by the HTTP/1.1 methods of this class (a request or a response), and is not sent by the HTTP/1.1 client
+    poll operation, which builds its own request line.  Over HTTP/2 and HTTP/3 a
     string value is sent as UTF-8 text (a string in another encoding is converted to UTF-8, and one that cannot be
     converted is refused, as over HTTP/1.1; the bytes of a string in UTF-8 are sent as they are, also bytes that are
     not valid UTF-8, as obs-text).  Over HTTP/1.1 a string value is written in its own encoding (the bytes of the
@@ -9450,12 +9451,14 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2StreamingResponse(int stre
 
     @param stream_id the HTTP/2 stream ID of the associated request
     @param path the path of the resource being pushed
-    @param headers hash of headers for the pushed resource
+    @param headers hash of headers for the pushed resource; \c :authority and \c :scheme can be given, \c Host counts
+    as \c :authority, without them the parent request's authority is taken, and other pseudo-header fields are left out;
+    a client refuses an authority for which the connection is not authoritative (RFC 9113 section 8.4)
 
     @return the promised stream ID on success (positive integer), or -1 on error
 
     @throw SOCKET-NOT-OPEN The socket is not connected
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is an unknown pseudo-header field, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
     @throw HTTP2-ERROR HTTP/2 push promise submission failed or not in server mode, or the path contains a NUL, a NEL or another control character than horizontal tab in any encoding, or a space or a horizontal tab (since %Qore 3.0)
 
     @note Server Push can be disabled by clients; check if the push was successful by verifying
