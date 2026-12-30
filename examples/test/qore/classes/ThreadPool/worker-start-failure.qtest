@@ -69,8 +69,67 @@ switch (ARGV[0]) {
         tp.stopWait();
         break;
     }
+    case \"backoff\": {
+        # The idle timeout is much longer than the hang guard. No other task wakes the pool.
+        ThreadPool tp(0, 0, 0, 1h);
+        pool_id(tp);
+        if (!qore_test_thread_pool_fail_worker_starts(tp, 3)) {
+            print(\"SKIP\\n\");
+            break;
+        }
+        int start = clock_get_monotonic_us();
+        tp.submit(sub () { q.push(\"ran\"); });
+        printf(\"%s\\n\", q.get(HangTimeout));
+        # The three delays are 25, 50 and 100 ms. Allow for the clock resolution.
+        if (clock_get_monotonic_us() - start < 170000) {
+            throw \"TEST-ERROR\", \"retry delays did not grow\";
+        }
+        tp.stopWait();
+        break;
+    }
+    case \"submit\": {
+        ThreadPool tp(1, 0, 0, 1h);
+        pool_id(tp);
+        if (!qore_test_thread_pool_fail_worker_starts(tp, 7)) {
+            print(\"SKIP\\n\");
+            break;
+        }
+        tp.submit(sub () { q.push(\"first\"); });
+        # The seventh failure starts a 1600 ms wait. A submission wakes it early.
+        if (!qore_test_thread_pool_wait_worker_start_failures(tp, 7, HangTimeout)) {
+            throw \"TEST-ERROR\", \"worker starts did not fail\";
+        }
+        tp.submit(sub () { q.push(\"second\"); });
+        printf(\"%s\\n\", q.get(800ms));
+        printf(\"%s\\n\", q.get(HangTimeout));
+        tp.stopWait();
+        break;
+    }
+    case \"burst\": {
+        ThreadPool tp(1, 0, 0, 1h);
+        pool_id(tp);
+        if (!qore_test_thread_pool_fail_worker_starts(tp, 12)) {
+            print(\"SKIP\\n\");
+            break;
+        }
+        # Wake each wait by submitting another task. Doubling on every wake would leave a 51200 ms wait.
+        for (int i = 1; i <= 12; ++i) {
+            tp.submit(sub () { q.push(\"ran\"); });
+            if (!qore_test_thread_pool_wait_worker_start_failures(tp, i, HangTimeout)) {
+                throw \"TEST-ERROR\", \"no worker start failed\";
+            }
+        }
+        for (int i = 0; i < 12; ++i) {
+            if (q.get(HangTimeout) != \"ran\") {
+                throw \"TEST-ERROR\", \"a queued task did not run\";
+            }
+        }
+        tp.stopWait();
+        print(\"all ran\\n\");
+        break;
+    }
     case \"again\": {
-        ThreadPool tp(0, 0, 0, 10ms);
+        ThreadPool tp(0, 0, 0, 1h);
         pool_id(tp);
         if (!qore_test_thread_pool_fail_worker_starts(tp, 2)) {
             print(\"SKIP\\n\");
@@ -103,7 +162,7 @@ switch (ARGV[0]) {
         break;
     }
     case \"stop\": {
-        # no retry is made in the test's time unless the pool is woken; the stop wakes it and cancels the task
+        # the task is canceled while worker starts are refused
         ThreadPool tp(0, 0, 0, 1h);
         pool_id(tp);
         if (!qore_test_thread_pool_fail_worker_starts(tp, 1000)) {
@@ -125,6 +184,9 @@ switch (ARGV[0]) {
 
     constructor() : QUnit::Test("ThreadPoolWorkerStartFailure", "1.0", \ARGV) {
         addTestCase("a queued task runs once a worker starts; the failure is reported once", \queuedTest());
+        addTestCase("a queued task retries with increasing delays", \backoffTest());
+        addTestCase("a submission wakes a pool retrying a worker start", \submitTest());
+        addTestCase("a burst of submissions does not stretch the retry delay", \burstTest());
         addTestCase("a failure after a worker was started is reported again", \againTest());
         addTestCase("a missing idle worker is reported", \idleTest());
         addTestCase("a task that waits for a worker is canceled when the pool stops", \stopTest());
@@ -184,6 +246,30 @@ switch (ARGV[0]) {
             "within 10 ms: ", w[0]);
     }
 
+    backoffTest() {
+        *list<string> w = check("backoff", "ran\n");
+        if (exists w) {
+            assertEq(1, w.size(), sprintf("%y", w));
+            assertRegex("within 25 ms: ", w[0]);
+        }
+    }
+
+    submitTest() {
+        *list<string> w = check("submit", "first\nsecond\n");
+        if (exists w) {
+            assertEq(1, w.size(), sprintf("%y", w));
+            assertRegex("within 25 ms: ", w[0]);
+        }
+    }
+
+    burstTest() {
+        *list<string> w = check("burst", "all ran\n");
+        if (exists w) {
+            assertEq(1, w.size(), sprintf("%y", w));
+            assertRegex("within 25 ms: ", w[0]);
+        }
+    }
+
     againTest() {
         *list<string> w = check("again", "first\nsecond\n");
         if (!exists w) {
@@ -191,8 +277,10 @@ switch (ARGV[0]) {
         }
         # one report for each failure run, as a worker was started between them
         assertEq(2, w.size(), sprintf("%y", w));
-        assertRegex(": a worker thread could not be started for 1 queued task, which waits; ", w[0]);
-        assertRegex(": a worker thread could not be started for 1 queued task, which waits; ", w[1]);
+        assertRegex(": a worker thread could not be started for 1 queued task, which waits; the start is retried "
+            "within 25 ms: ", w[0]);
+        assertRegex(": a worker thread could not be started for 1 queued task, which waits; the start is retried "
+            "within 25 ms: ", w[1]);
     }
 
     idleTest() {
@@ -212,7 +300,7 @@ switch (ARGV[0]) {
         }
         assertEq(1, w.size(), sprintf("%y", w));
         assertRegex(": a worker thread could not be started for 1 queued task, which waits; the start is retried "
-            "within 3600000 ms: ", w[0]);
+            "within 25 ms: ", w[0]);
     }
 
     restrictedTest() {
