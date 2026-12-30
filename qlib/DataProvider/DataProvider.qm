@@ -2609,6 +2609,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractDataProcessor::setKeepLimit() "AbstractDataProcessor::setKeepLimit()": trusted code can
       count and limit the values that the processors without a bound of their own keep until a flush
 
+    @section dataprovider_v3_71_1 DataProvider v3.71.1
+    - fixed the \c group-by processor: records given with
+      @ref DataProvider::AbstractDataProcessor::processRecordsBulk() "processRecordsBulk()" after a single DataFrame
+      block were lost without an error
+
     @section dataprovider_v3_71 DataProvider v3.71
     - generic expressions use decimal arithmetic with a number operand, including sum, average, median and
       percentile of numbers (see @ref dpql_number_float "Numbers and Floats")
