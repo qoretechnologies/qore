@@ -3505,7 +3505,7 @@ public namespace RestHandler {
                     try {
                         res = runInValidatorView(hash<HttpResponseInfo> sub () {
                             return validator.processResponse(hdr.method, req.path, rv."code", rv.body, rv.hdr,
-                                aih."*/*" ? NOTHING : keys aih);
+                                (!aih || aih."*/*") ? NOTHING : keys aih);
                         });
                     } catch (hash<ExceptionInfo> ex) {
                         if (isLogDebugEnabled()) {
@@ -3534,7 +3534,7 @@ public namespace RestHandler {
                         try {
                             res = runInValidatorView(hash<HttpResponseInfo> sub () {
                                 return validator.processResponse(hdr.method, req.path, rv."code", rv.body, rv.hdr,
-                                    aih."*/*" ? NOTHING : keys aih);
+                                    (!aih || aih."*/*") ? NOTHING : keys aih);
                             });
                         } catch (hash<ExceptionInfo> ex2) {
                             if (isLogDebugEnabled()) {
@@ -3610,7 +3610,7 @@ public namespace RestHandler {
 
         #! Parses the HTTP Accept header value(s) into a lookup hash of media types
         private:internal static hash<auto> parseAcceptHeader(auto accept) {
-            hash<auto> aih;
+            hash<auto> aih = {};
             foreach string astr in (accept) {
                 # a value that is not valid in its encoding (request data) names no media type; it is skipped, as the
                 # substitution below cannot remove its parameters (qore#6553)
