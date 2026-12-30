@@ -992,6 +992,9 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             foreach hash<auto> i in (events.pairIterator()) {
                 lists.bounds = ();
                 int second_looks = 0;
+                # The second look starts one minute before the first page, rounded to whole seconds.
+                # Reading hundreds of shipments may take minutes before we examine the recorded requests.
+                date earliest = now_us() - 1m - 1s;
                 object event = i.value.newObject(rest, {"start_date": start_date});
                 NormalMethod fetch = cast<NormalMethod>(Class::getClass(event).findMethod("fetchWatchItems").method);
                 # nothing of a list that cannot be read to its end is reported, so the position does not move
@@ -1021,7 +1024,8 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
                     if (i.key == "shipment-created" && date(bound) > 2026-01-02T12:00:00Z) {
                         # the orders that change while the pages are read are asked for once more
                         ++second_looks;
-                        assertGt(now_us() - 5m, date(bound), i.key);
+                        assertGe(earliest, date(bound), i.key);
+                        assertLe(now_us() - 1m, date(bound), i.key);
                         continue;
                     }
                     if (bound =~ /,/) {
