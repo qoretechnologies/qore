@@ -2734,6 +2734,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       it seals, which names every failure in its scope
     - code that a sandbox governs gets the error of a failed call for an action's options only for its own call (see
       @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
+    - a call for an action's options that failed is made again for code that a sandbox governs when its retry is due,
+      after one second at first and one minute at most, as for output types: such code gets the options once the reason
+      of the failure is gone
     - only the code of the host and of modules changes the catalog's revision:
       @ref DataProvider::DataProviderActionCatalog::commitDiscoveryCatalogMutation() "commitDiscoveryCatalogMutation()"
       raises \c PERMISSION-DENIED for the code of a sandboxed %Program

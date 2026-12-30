@@ -233,6 +233,12 @@ public class NestedDeferredRegistrationTest inherits QUnit::Test {
 
     #! An error of the callback is its own; the other sandboxed readers don't call it again, and get the general error
     callbackFailureTest(string how) {
+%ifdef QoreDebug
+        # the clock of the retries stands still: the retry of the callback is not due for the next reader
+        int clock_us = clock_get_monotonic_us();
+        DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+%endif
         Program tenant = getReader(getSandbox());
         string inner = registerCallback(how, True);
         on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
