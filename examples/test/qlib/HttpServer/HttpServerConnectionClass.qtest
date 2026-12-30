@@ -165,6 +165,8 @@ class HostWsHandler inherits WebSocketHandler {
     public {
         #! gets an entry for each connection that was in the handler's list, at the latest when the server has stopped
         Queue listed();
+        #! if set, the connection object is made only when this queue has an entry
+        *Queue connected;
     }
 
     private {
@@ -176,6 +178,9 @@ class HostWsHandler inherits WebSocketHandler {
     }
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        if (connected) {
+            connected.get(HangGuard);
+        }
         return make(self);
     }
 
@@ -188,6 +193,11 @@ class HostWsHandler inherits WebSocketHandler {
 /** It adds no connection to its list
 */
 class HostNewWsHandler inherits WebSocketHandler {
+    public {
+        #! if set, the connection object is made only when this queue has an entry
+        *Queue connected;
+    }
+
     private {
         code make;
     }
@@ -197,6 +207,9 @@ class HostNewWsHandler inherits WebSocketHandler {
     }
 
     WebSocketConnection doNewConnection(hash<auto> cx, hash<auto> hdr, string cid) {
+        if (connected) {
+            connected.get(HangGuard);
+        }
         return make(self);
     }
 }
@@ -428,6 +441,12 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
     #! the connection ends, the handler has none, and the server goes on serving
     private assertRefused(string kind, string proto, object handler, bool filter = False) {
         CountAppender log();
+        # the server accepts the WebSocket before the handler makes the connection object, which waits here until the
+        # client's connect has returned: the refusal always comes after it
+        Queue connected();
+        if (kind == "ws") {
+            handler.connected = connected;
+        }
         HttpServer server = getServer(handler, log, filter);
         on_exit server.stop();
         int port = addListener(server, proto);
@@ -436,16 +455,11 @@ class HttpServerConnectionClassTest inherits QUnit::Test {
             Queue ended();
             WebSocketClient client = getWsClient(proto, port, got, ended);
             on_exit try { client.disconnect(); } catch () {}
-            bool connected = False;
-            try {
+            {
+                on_exit connected.push(True);
                 client.connect();
-                connected = True;
-            } catch (hash<ExceptionInfo> ex) {
-                # the server can end the connection before the client's connect returns
             }
-            if (connected) {
-                assertTrue(ended.get(HangGuard), "the connection ends");
-            }
+            assertTrue(ended.get(HangGuard), "the connection ends");
         } else if (proto == "h1") {
             Socket client();
             client.connect("127.0.0.1:" + port, HangGuard);
