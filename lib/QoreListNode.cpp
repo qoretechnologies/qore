@@ -558,8 +558,17 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
     if (init.getType() == NT_LIST) {
         l = init.get<QoreListNode>();
         lti = qore_list_private::get(*l)->complexTypeInfo;
-        if (lti && (QoreTypeInfo::equal(typeInfo, lti) || qore_list_keeps_typed_callables(typeInfo, lti))) {
-            return holder.releaseAs<QoreListNode>();
+        if (lti) {
+            if (typeInfo == lti || qore_list_keeps_typed_callables(typeInfo, lti)) {
+                return holder.releaseAs<QoreListNode>();
+            }
+            if (QoreTypeInfo::equal(typeInfo, lti) && QoreTypeInfo::acceptsInputUnchecked(typeInfo, lti)) {
+                if (!l->is_unique()) {
+                    holder = init = l = l->copy();
+                }
+                qore_list_private::get(*l)->complexTypeInfo = typeInfo;
+                return holder.releaseAs<QoreListNode>();
+            }
         }
         // try to fold the type
         if (!l->is_unique()) {
@@ -1775,6 +1784,9 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                         // Simple single-key hash: output inline "- key: value"; an empty container is inline too
                         // ("- key: []"), as in a hash of several keys (qore#7997)
                         str.concat(' ');
+                        if (fbh.elideKey(str, hi.getKey(), true)) {
+                            break;
+                        }
                         q_concat_yaml_key(str, hi.getKey());
                         str.concat(": ");
                         if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
@@ -1790,13 +1802,17 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                     // the iterator has reached (qore#7936)
                     str.concat(' ');
                     ConstHashIterator hhi(h);
-                    bool first = true;
+                    size_t hcount = 0;
                     while (hhi.next()) {
-                        if (!first) {
+                        if (hcount) {
                             str.concat('\n');
                             str.addch(' ', indent + 2);
                         }
-                        first = false;
+                        // the bounds apply to this hash as to one that is not in a list
+                        if (fbh.elideElements(str, hcount, h->size()) || fbh.elideKey(str, hhi.getKey(), true)) {
+                            break;
+                        }
+                        ++hcount;
                         q_concat_yaml_key(str, hhi.getKey());
                         str.concat(':');
                         // the value as in a hash that is not in a list: an empty container is inline ("a: {}"), a

@@ -890,10 +890,12 @@ printf(\"%y %s\\n\", get_module_hash(){'KeepLimitSetter'}.library, pgm.callFunct
 ");
         f.close();
         string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
-        string cmd = sprintf("env QORE_MODULE_DIR=%s %s %s 2>/dev/null < /dev/null",
+        string errors = dir.path + DirSep + "errors.txt";
+        string cmd = sprintf("env QORE_MODULE_DIR=%s %s %s 2>%s < /dev/null",
             quote(dir.path + PathSep + qlib + (ENV.QORE_MODULE_DIR ? PathSep + ENV.QORE_MODULE_DIR : "")),
-            quote(TestInterpreter::qore_interpreter()), quote(script));
-        assertEq("True PERMISSION-DENIED\n", backquote(cmd));
+            quote(TestInterpreter::qore_interpreter()), quote(script), quote(errors));
+        string output = backquote(cmd);
+        assertEq("True PERMISSION-DENIED\n", output, "errors of the child: " + ReadOnlyFile::readTextFile(errors));
     }
 
     #! returns a quoted shell argument

@@ -78,7 +78,7 @@ public class KeapGetFileDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doGet("files/" + req.file_id);
+        return KeapRecords::read("files", doGet("files/" + req.file_id));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

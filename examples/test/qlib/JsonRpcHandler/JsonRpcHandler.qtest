@@ -37,6 +37,18 @@ class MyJsonRpcHandler inherits JsonRpcHandler {
                 "help": "throws an error",
                 "logopt": 0,
             }, {
+                "name": "^system\\.largeError\$",
+                "text": "system.largeError",
+                "function": \MyJsonRpcHandler::largeError(),
+                "help": "throws an error that is too large",
+                "logopt": 0,
+            }, {
+                "name": "^system\\.codeError\$",
+                "text": "system.codeError",
+                "function": \MyJsonRpcHandler::codeError(),
+                "help": "throws an error with a code",
+                "logopt": 0,
+            }, {
                 "name": "^example\$",
                 "text": "example",
                 "function": string sub (string arg) { return arg; },
@@ -84,6 +96,21 @@ class MyJsonRpcHandler inherits JsonRpcHandler {
 
     static nothing error(auto arg) {
         throw "TEST-ERROR", arg;
+    }
+
+    static nothing largeError(auto arg) {
+        list<auto!> l = (strmul("x", 1000), 1);
+        number n = 1e100000000n;
+        switch (arg) {
+            case "arg": throw "TEST-ERROR", "text", (map l, xrange(3000));
+            case "number": throw n, n;
+            case "code": throw "JSONRPC-ERROR", n;
+            case "code-list": throw "JSONRPC-ERROR", (1, 2);
+        }
+    }
+
+    static nothing codeError(auto arg) {
+        throw "JSONRPC-ERROR", "text", arg;
     }
 
     static hash<auto> withContext(hash<auto> cx, auto arg) {
@@ -143,6 +170,8 @@ public class JsonRpcHandlerTest inherits QUnit::Test {
         addTestCase("notification test", \notificationTest());
         addTestCase("context and cmark test", \contextAndCmarkTest());
         addTestCase("debug flag test", \debugFlagTest());
+        addTestCase("the code of an error", \errorCodeTest());
+        addTestCase("the size of an error", \errorSizeTest());
         addTestCase("HTTP method test", \httpMethodTest());
         addTestCase("GET query parameter name with a NUL character", \getQueryNulTest());
         addTestCase("edge cases test", \edgeCasesTest());
@@ -369,6 +398,39 @@ public class JsonRpcHandlerTest inherits QUnit::Test {
             "debug error should be at least as detailed");
 
         mHandler.setDebug(False);
+    }
+
+    #! the code of an error is an integer; another argument is not given to the client
+    errorCodeTest() {
+        foreach auto arg in ((-32050, 0, "text", {"a": 1}, 1.5)) {
+            hash<auto> error = parse_json(mClient.post("", make_json({
+                "jsonrpc": "2.0",
+                "method": "system.codeError",
+                "params": arg,
+                "id": 1,
+            }))).error;
+            assertEq(arg.typeCode() == NT_INT ? arg : JsonRpcHandler::JRE_InvalidRequest, error.code,
+                sprintf("%y", arg));
+            assertEq("text", error.message);
+        }
+    }
+
+    #! the message of an error has a limited size, and any type of a description is given as a string
+    errorSizeTest() {
+        code message = string sub (string what, bool batch) {
+            hash<auto!> msg = {"jsonrpc": "2.0", "method": "system.largeError", "params": what, "id": 1};
+            auto rv = parse_json(mClient.post("", make_json(batch ? (msg, msg) : msg)));
+            return (batch ? rv[1] : rv).error.message;
+        };
+        string number = "<number>...<truncated>";
+        # the list in the argument is shown once
+        string str = message("arg", False);
+        assertRegex("^TEST-ERROR: text \\(with each list and hash shown once: ", str);
+        assertLt(100000, str.size());
+        assertEq(number + ": " + number, message("number", False));
+        assertEq(number, message("code", False));
+        assertEq("[1, 2]", message("code-list", False));
+        assertEq("element 2 of 2: " + number + ": " + number, message("number", True));
     }
 
     httpMethodTest() {

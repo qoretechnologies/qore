@@ -1,0 +1,102 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+# test-exec-mode: children - the dates are sent by child processes in several time zones, without an execution mode
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%requires json
+
+%exec-class InsightlyDatesTest
+
+#! The dates of calendar events and tasks on servers in several time zones
+public class InsightlyDatesTest inherits QUnit::Test {
+    constructor() : Test("InsightlyDates", "1.0", \ARGV) {
+        addTestCase("UTC dates of events and tasks", \utcDates());
+        addTestCase("UTC dates of an answer that are sent again", \thereAndBack());
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+
+    #! Returns the output of the program InsightlyDates.q in the given time zone
+    private hash<auto> runIn(string zone) {
+        hash<auto> r = ExecModeHarness::run_command(sprintf("TZ=%s %s %s", zone,
+            shellQuote(TestInterpreter::qore_interpreter()),
+            shellQuote(get_script_dir() + DirSep + "InsightlyDates.q")), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.stderr);
+        return parse_json(r.stdout);
+    }
+
+    #! The dates of an answer are the same moments when they are sent again
+    thereAndBack() {
+        foreach string zone in (("UTC", "Europe/Prague", "America/New_York")) {
+            int checked = 0;
+            foreach hash<auto> value in (runIn(zone).pairIterator()) {
+                foreach hash<auto> i in (value.value.pairIterator()) {
+                    string msg = sprintf("%s: %s: %s", zone, value.key, i.key);
+                    list<string> dates = select keys i.value.sent, $1 =~ /_UTC$/;
+                    foreach string field in (dates) {
+                        ++checked;
+                        assertRegex("^[0-9-]{10}T[0-9:]{8}Z$", i.value.answer{field}, msg);
+                        assertEq(i.value.sent{field}, i.value.back{field}, msg + ": " + field);
+                    }
+                    assertEq(dates, (select keys i.value.back, $1 =~ /_UTC$/), msg);
+                }
+            }
+            # seven dates in three fields of an event and one field of a task, created and updated
+            assertEq(56, checked, zone);
+        }
+    }
+
+    #! The dates are sent in UTC and in the form that Insightly documents
+    utcDates() {
+        # the time without a time zone in summer and in winter, a day without a time, and the task's other dates
+        hash<string, list<string>> zones = {
+            "UTC": ("2026-07-01 10:30:15", "2026-12-01 10:30:15", "2026-07-01 00:00:00", "2026-07-01T10:30:15.000000Z"),
+            "Europe/Prague": ("2026-07-01 08:30:15", "2026-12-01 09:30:15", "2026-06-30 22:00:00",
+                "2026-07-01T12:30:15.000000+02:00"),
+            "America/New_York": ("2026-07-01 14:30:15", "2026-12-01 15:30:15", "2026-07-01 04:00:00",
+                "2026-07-01T06:30:15.000000-04:00"),
+        };
+        foreach hash<auto> zone in (zones.pairIterator()) {
+            hash<auto> sent = runIn(zone.key);
+            hash<string, string> expected = {
+                "2026-07-01T10:30:15": zone.value[0],
+                "2026-07-01 10:30:15": zone.value[0],
+                "2026-12-01T10:30:15": zone.value[1],
+                "2026-07-01T10:30:15Z": "2026-07-01 10:30:15",
+                # Insightly's form has no fractions of a second
+                "2026-07-01T10:30:15.987654-05:00": "2026-07-01 15:30:15",
+                "2026-07-01": zone.value[2],
+                "date": "2026-07-01 18:00:15",
+            };
+            foreach hash<auto> i in (expected.pairIterator()) {
+                foreach string request in (("POST /Events", "PUT /Events")) {
+                    string msg = sprintf("%s: %s: %s", zone.key, request, i.key);
+                    assertEq((i.value, i.value, i.value), (sent{i.key}{request}.sent.START_DATE_UTC,
+                        sent{i.key}{request}.sent.END_DATE_UTC, sent{i.key}{request}.sent.REMINDER_DATE_UTC), msg);
+                }
+                foreach string request in (("POST /Tasks", "PUT /Tasks")) {
+                    assertEq(i.value, sent{i.key}{request}.sent.REMINDER_DATE_UTC,
+                        sprintf("%s: %s: %s", zone.key, request, i.key));
+                }
+            }
+            # the other dates of a task are sent as before
+            foreach string request in (("POST /Tasks", "PUT /Tasks")) {
+                assertEq((zone.value[3], zone.value[3]), (sent."2026-07-01T10:30:15Z"{request}.sent.START_DATE,
+                    sent."2026-07-01T10:30:15Z"{request}.sent.DUE_DATE), zone.key + ": " + request);
+            }
+            assertEq({
+                "PUT /Events": {"EVENT_ID": 1, "TITLE": "x"},
+                "PUT /Tasks": {"TASK_ID": 1, "TITLE": "x", "STATUS": "Not Started"},
+            }, (map {$1.key: $1.value.sent}, sent."no dates".pairIterator()), zone.key);
+        }
+    }
+}

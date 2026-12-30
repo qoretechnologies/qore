@@ -43,7 +43,7 @@
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.14";
+    version = "2.15";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -94,6 +94,11 @@ module RestSchemaDataProvider {
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider"
 
     @section restschemamdataprovider_relnotes Release Notes
+
+    @subsection restschemamdataprovider_v2_15 RestSchemaDataProvider v2.15
+    - added the private method \c onSend() to
+      @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider", which is called right
+      before a request is handed to the REST client
 
     @subsection restschemamdataprovider_v2_14 RestSchemaDataProvider v2.14
     - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the

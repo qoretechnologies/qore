@@ -1,0 +1,34 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP connections to loopback test servers
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreRagTypes
+%requires ../../TestConnectionCount.qm
+%requires Util
+%requires FsUtil
+%requires Mime
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+%requires ConnectionProvider
+%requires DataProvider
+%requires UnstructuredRestClient
+%requires UnstructuredDataProvider
+%requires json
+%requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
+
+%include UnstructuredExtract.qc
+
+%exec-class UnstructuredExtractPart2
+
+class UnstructuredExtractPart2 inherits UnstructuredExtractBase {
+    constructor() : UnstructuredExtractBase("UnstructuredExtractPart2", 2) {
+    }
+}

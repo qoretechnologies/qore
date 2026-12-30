@@ -102,6 +102,10 @@ enum QoreForkLockRank : int {
     //! the async I/O controller singleton lock: creating the controller takes the controller's own locks and the
     //! Program cleanup callback lock
     QFLR_ASYNC_IO_SINGLETON = 200,
+    //! the stripes of the locks of the poll operations (see AsyncIoControllerPriv::attachOp() and registerQoreOp()):
+    //! the deletion of an operation takes the lock of its controller with one held, whose holders can take the locks
+    //! below
+    QFLR_POLL_OP_STRIPES = 210,
     //! the AOT module state lock: its cancellable waits take the condition waker lock and the thread list
     QFLR_AOT_MODULE_STATE = 300,
     //! the plugin registry: checks for cancellation (thread list) while held
@@ -297,6 +301,13 @@ DLLLOCAL int qore_fork_get_tid();
     do not exist
 */
 DLLLOCAL unsigned qore_fork_get_generation();
+
+//! writes the buffers of the output streams of the C library before a process ends with _exit()
+/** In a child process created with fork(), a thread of the parent can have held the lock of a stream when the process
+    was copied.  glibc initializes these locks again in the child; musl and macOS do not, so that only stdout and
+    stderr are written there, each only if its lock is free: the function never waits for such a lock (qore#9941)
+*/
+DLLLOCAL void qore_flush_streams_at_exit();
 
 //! returns true if the process must end without running exit-time handlers because a JIT compile still runs in LLVM
 /** Called by qore_fork_child_quick_exit() at the end of the process; see QoreJIT::exitQuickly()

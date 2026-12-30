@@ -325,8 +325,9 @@ class JotformWebhooksTest inherits QUnit::Test {
         addTestCase("a stop in a cancelled thread", \cancelledStopTest());
         foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
             addTestCase("a stop after " + limit, \limitTest(), (limit,));
-            addTestCase("the end of a trigger after " + limit, \limitTest(), (limit, True));
+            addTestCase("the end of a trigger after " + limit, \limitedEndTest(), (limit,));
         }
+        addTestCase("the end of a trigger whose service does not answer after a limit", \limitedEndSlowTest());
         addTestCase("a trigger that is stopped", \stopTest());
         addTestCase("a trigger that is stopped during its start", \stopDuringStartTest());
         addTestCase("a trigger that is stopped or deleted before there is a webhook", \earlyStopTest());
@@ -1392,22 +1393,41 @@ sub run(string limit, code call) { use_up(limit); call(); }
         }
     }
 
-    #! Nothing is deleted when a limit of the sandbox was reached; the next stop does it, or the error tells of it
-    limitTest(string limit, bool end = False) {
+    #! Nothing is deleted when a limit of the sandbox was reached; the next stop does it
+    limitTest(string limit) {
         makeTrigger(EVENT_NEW_SUBMISSION);
-        string name = provider.className();
-        *hash<ExceptionInfo> ex = runLimited(limit, end ? sub () { delete provider; } : \provider.stopEvents());
+        *hash<ExceptionInfo> ex = runLimited(limit, \provider.stopEvents());
         assertEq(limit, ex.err);
         assertEq((OtherAddress, Address), api.hooks);
-        if (end) {
-            assertRegex("; " + name + ": the webhook https?://[^/]+/<masked> may be left at the service: delete it",
-                ex.desc);
-            assertEq(-1, ex.desc.find(Address), ex.desc);
-            return;
-        }
         provider.stopEvents();
         assertEq((OtherAddress,), api.hooks);
         assertNothing(webhook.config);
+    }
+
+    #! The end of a trigger is the last try: the destructor is trusted code, which has time after a limit of its caller
+    limitedEndTest(string limit) {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        assertNothing(runLimited(limit, sub () { delete provider; }));
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! The time of a destructor after a limit ends too: the error tells of a webhook that a slow service still has
+    limitedEndSlowTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        string name = provider.className();
+        Counter held(1);
+        on_exit held.dec();
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) {
+            held.waitForZero(60s);
+            return api.makeReply(500, "too late");
+        };
+        *hash<ExceptionInfo> ex = runLimited("SANDBOX-TIMEOUT", sub () { delete provider; });
+        assertEq("SANDBOX-TIMEOUT", ex.err);
+        assertRegex("; " + name + ": the webhook https?://[^/]+/<masked> may be left at the service: delete it",
+            ex.desc);
+        assertEq(-1, ex.desc.find(Address), ex.desc);
+        assertEq((OtherAddress, Address), api.hooks);
     }
 
     #! The stop does not know the webhook that is being registered; the start deletes it

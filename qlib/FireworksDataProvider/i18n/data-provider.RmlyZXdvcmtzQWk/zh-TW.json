@@ -18782,6 +18782,150 @@
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.dGFzaw.desc": {
           "source": "Optional instruction describing the relevance task.",
           "message": "描述相關性任務的可選指示。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "描述"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Human-readable description of the schedule",
+          "message": "人類可讀的排程說明"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Human-readable description of the schedule.\ne.g., \"Weekday business hours\", \"Wednesday peak load\".",
+          "message": "人類可讀的排程說明。\n例如：\"Weekday business hours\"、\"Wednesday peak load\"。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.display_name": {
+          "source": "Disabled",
+          "message": "已停用"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.short_desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted",
+          "message": "若為 true，則暫時停用此排程而不刪除"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted.\nUseful for holidays or temporary schedule changes.",
+          "message": "若為 true，則暫時停用此排程而不刪除。\n適用於假日或臨時排程變更。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.display_name": {
+          "source": "Duration",
+          "message": "持續時間"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.short_desc": {
+          "source": "Duration that the schedule remains active after the cron trigger",
+          "message": "cron 觸發後排程維持啟用的持續時間"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.desc": {
+          "source": "Duration that the schedule remains active after the cron trigger.\nMust be between 300 seconds (5 minutes) and 604,800 seconds (7 days),\nand use whole-second precision. Schedules needing longer windows should\nraise the deployment's base min_replica_count instead.\nExample: \"36000s\" = 10 hours (e.g., 8am to 6pm).",
+          "message": "cron 觸發後排程維持啟用的持續時間。\n必須介於 300 秒（5 分鐘）至 604,800 秒（7 天）之間，並使用整秒精度。\n需要更長時段的排程應改為提高部署的基礎 min_replica_count。\n範例：\"36000s\" = 10 小時（例如上午 8 點至下午 6 點）。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.display_name": {
+          "source": "Min replica count",
+          "message": "最小副本數"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.short_desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active",
+          "message": "此排程啟用時保證的最小複本數"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active.\nWhen multiple schedules overlap, the effective minimum is the highest\nmin_replica_count across all active schedules (\"max wins\").\nMust be >= 0 and <= the deployment's max_replica_count.",
+          "message": "此排程啟用時保證的最小複本數。\n當多個排程重疊時，有效最小值為所有啟用排程中最高的\nmin_replica_count（「最大值優先」）。\n必須 >= 0 且 <= 部署的 max_replica_count。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.display_name": {
+          "source": "Schedule",
+          "message": "排程"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.short_desc": {
+          "source": "Cron expression defining when this schedule's window starts",
+          "message": "定義此排程時段何時開始的 Cron 運算式"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.desc": {
+          "source": "Cron expression defining when this schedule's window starts.\nStandard 5-field cron format: minute hour day-of-month month day-of-week.\nExamples: \"0 8 * * Mon-Fri\" (8am weekdays), \"0 0 1 * *\" (midnight on 1st of month).",
+          "message": "定義此排程時段何時開始的 Cron 運算式。\n標準 5 欄位 cron 格式：分 時 日 月 星期。\n範例：\"0 8 * * Mon-Fri\"（平日上午 8 點）、\"0 0 1 * *\"（每月 1 日午夜）。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "時區"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.short_desc": {
+          "source": "IANA timezone for the cron expression",
+          "message": "cron 運算式的 IANA 時區"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.desc": {
+          "source": "IANA timezone for the cron expression. e.g., \"America/New_York\", \"Europe/London\", \"UTC\".\nRequired because cron expressions without a timezone are ambiguous.\nDST transitions are handled automatically.",
+          "message": "cron 運算式的 IANA 時區，例如 \"America/New_York\"、\"Europe/London\"、\"UTC\"。\n由於未指定時區的 cron 運算式會有歧義，因此為必填。\n日光節約時間（DST）切換會自動處理。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "描述"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Human-readable description of the schedule",
+          "message": "人類可讀的排程說明"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Human-readable description of the schedule.\ne.g., \"Weekday business hours\", \"Wednesday peak load\".",
+          "message": "人類可讀的排程說明。\n例如：\"Weekday business hours\"、\"Wednesday peak load\"。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.display_name": {
+          "source": "Disabled",
+          "message": "已停用"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.short_desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted",
+          "message": "若為 true，則暫時停用此排程而不刪除"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted.\nUseful for holidays or temporary schedule changes.",
+          "message": "若為 true，則暫時停用此排程而不刪除。\n適用於假日或臨時排程變更。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.display_name": {
+          "source": "Duration",
+          "message": "持續時間"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.short_desc": {
+          "source": "Duration that the schedule remains active after the cron trigger",
+          "message": "cron 觸發後排程維持啟用的持續時間"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.desc": {
+          "source": "Duration that the schedule remains active after the cron trigger.\nMust be between 300 seconds (5 minutes) and 604,800 seconds (7 days),\nand use whole-second precision. Schedules needing longer windows should\nraise the deployment's base min_replica_count instead.\nExample: \"36000s\" = 10 hours (e.g., 8am to 6pm).",
+          "message": "cron 觸發後排程維持啟用的持續時間。\n必須介於 300 秒（5 分鐘）至 604,800 秒（7 天）之間，並使用整秒精度。\n需要更長時段的排程應改為提高部署的基礎 min_replica_count。\n範例：\"36000s\" = 10 小時（例如上午 8 點至下午 6 點）。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.display_name": {
+          "source": "Min replica count",
+          "message": "最小副本數"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.short_desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active",
+          "message": "此排程啟用時保證的最小複本數"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active.\nWhen multiple schedules overlap, the effective minimum is the highest\nmin_replica_count across all active schedules (\"max wins\").\nMust be >= 0 and <= the deployment's max_replica_count.",
+          "message": "此排程啟用時保證的最小複本數。\n當多個排程重疊時，有效最小值為所有啟用排程中最高的\nmin_replica_count（「最大值優先」）。\n必須 >= 0 且 <= 部署的 max_replica_count。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.display_name": {
+          "source": "Schedule",
+          "message": "排程"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.short_desc": {
+          "source": "Cron expression defining when this schedule's window starts",
+          "message": "定義此排程時段何時開始的 Cron 運算式"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.desc": {
+          "source": "Cron expression defining when this schedule's window starts.\nStandard 5-field cron format: minute hour day-of-month month day-of-week.\nExamples: \"0 8 * * Mon-Fri\" (8am weekdays), \"0 0 1 * *\" (midnight on 1st of month).",
+          "message": "定義此排程時段何時開始的 Cron 運算式。\n標準 5 欄位 cron 格式：分 時 日 月 星期。\n範例：\"0 8 * * Mon-Fri\"（平日上午 8 點）、\"0 0 1 * *\"（每月 1 日午夜）。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "時區"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.short_desc": {
+          "source": "IANA timezone for the cron expression",
+          "message": "cron 運算式的 IANA 時區"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.desc": {
+          "source": "IANA timezone for the cron expression. e.g., \"America/New_York\", \"Europe/London\", \"UTC\".\nRequired because cron expressions without a timezone are ambiguous.\nDST transitions are handled automatically.",
+          "message": "cron 運算式的 IANA 時區，例如 \"America/New_York\"、\"Europe/London\"、\"UTC\"。\n由於未指定時區的 cron 運算式會有歧義，因此為必填。\n日光節約時間（DST）切換會自動處理。"
         }
       }
     }

@@ -172,7 +172,7 @@ public:
 private:
     DLLLOCAL void closeIoLocked() {
         if (sock->isOpen()) {
-            sock->shutdown_direct();
+            sock->shutdownForClose();
             sock->close();
         }
     }
@@ -1375,7 +1375,8 @@ int Http2Session::submitGoaway(uint32_t error_code, const char* opaque_data,
 int Http2Session::submitShutdownGoaway(ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lg(m);
     // before the server's connection preface (SETTINGS) no other frame may be sent (RFC 9113 section 3.4)
-    if (goaway_sent || !connection_preface_submitted) {
+    // a session inherited from the parent process is the parent's too: the peer is not told that it ends (qore#10143)
+    if (goaway_sent || !connection_preface_submitted || isInherited()) {
         return 0;
     }
     return submitGoaway(NGHTTP2_NO_ERROR, nullptr, 0, xsink) ? -1 : 0;
@@ -1512,6 +1513,10 @@ void Http2Session::logErrorFrame(const nghttp2_frame* frame, bool sent) const {
 
 int Http2Session::sendShutdownGoaway(ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lg(m);
+    // what an inherited session has still to send is sent by the parent process (qore#10143)
+    if (isInherited()) {
+        return 0;
+    }
     if (submitShutdownGoaway(xsink)) {
         return -1;
     }

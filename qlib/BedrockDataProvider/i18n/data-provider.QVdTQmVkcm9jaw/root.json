@@ -19022,6 +19022,18 @@
         "app.QVdTQmVkcm9jaw.action.ZW1iZWQ.option.bm9ybWFsaXpl.desc": {
           "source": "L2-normalize the resulting embedding (Titan v2 only)",
           "message": "L2-normalize the resulting embedding (Titan v2 only)"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.desc": {
+          "source": "The text value that the variable maps to.",
+          "message": "The text value that the variable maps to."
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "Text"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.short_desc": {
+          "source": "The text value that the variable maps to",
+          "message": "The text value that the variable maps to"
         }
       }
     }

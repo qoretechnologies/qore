@@ -15194,6 +15194,46 @@
         "app.U3RyaXBl.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `customers`, `charges`, `invoices`, `payment-intents`, `refunds`, `connected-accounts`, `external-accounts`, `account-people`, `customer-balance-transactions`, `customer-sources` or `customer-subscriptions`",
           "message": "The table to work with: `customers`, `charges`, `invoices`, `payment-intents`, `refunds`, `connected-accounts`, `external-accounts`, `account-people`, `customer-balance-transactions`, `customer-sources` or `customer-subscriptions`"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6YWRkaXRpb25hbFByb3BlcnRpZXMjOGFhZTBlYTJhMTI0MWI5YjkyNGZlMGFhOWNmYTcyOWVkYTU2N2EyOWU3OGJjYjdkMzVhMzMyMzQzZDEyNzJhMw.field.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "Amount"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6YWRkaXRpb25hbFByb3BlcnRpZXMjOGFhZTBlYTJhMTI0MWI5YjkyNGZlMGFhOWNmYTcyOWVkYTU2N2EyOWU3OGJjYjdkMzVhMzMyMzQzZDEyNzJhMw.field.dGF4X2JlaGF2aW9y.display_name": {
+          "source": "Tax behavior",
+          "message": "Tax behavior"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6YWRkaXRpb25hbFByb3BlcnRpZXMjOGFhZTBlYTJhMTI0MWI5YjkyNGZlMGFhOWNmYTcyOWVkYTU2N2EyOWU3OGJjYjdkMzVhMzMyMzQzZDEyNzJhMw.field.dGF4X2JlaGF2aW9y.allowed-value.c3RyaW5nOmV4Y2x1c2l2ZQ.display_name": {
+          "source": "exclusive",
+          "message": "exclusive"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6YWRkaXRpb25hbFByb3BlcnRpZXMjOGFhZTBlYTJhMTI0MWI5YjkyNGZlMGFhOWNmYTcyOWVkYTU2N2EyOWU3OGJjYjdkMzVhMzMyMzQzZDEyNzJhMw.field.dGF4X2JlaGF2aW9y.allowed-value.c3RyaW5nOmluY2x1c2l2ZQ.display_name": {
+          "source": "inclusive",
+          "message": "inclusive"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6YWRkaXRpb25hbFByb3BlcnRpZXMjOGFhZTBlYTJhMTI0MWI5YjkyNGZlMGFhOWNmYTcyOWVkYTU2N2EyOWU3OGJjYjdkMzVhMzMyMzQzZDEyNzJhMw.field.dGF4X2JlaGF2aW9y.allowed-value.c3RyaW5nOnVuc3BlY2lmaWVk.display_name": {
+          "source": "unspecified",
+          "message": "unspecified"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6YWRkaXRpb25hbFByb3BlcnRpZXMjOGFhZTBlYTJhMTI0MWI5YjkyNGZlMGFhOWNmYTcyOWVkYTU2N2EyOWU3OGJjYjdkMzVhMzMyMzQzZDEyNzJhMw.field.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "Amount"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6YWRkaXRpb25hbFByb3BlcnRpZXMjOGFhZTBlYTJhMTI0MWI5YjkyNGZlMGFhOWNmYTcyOWVkYTU2N2EyOWU3OGJjYjdkMzVhMzMyMzQzZDEyNzJhMw.field.dGF4X2JlaGF2aW9y.display_name": {
+          "source": "Tax behavior",
+          "message": "Tax behavior"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6YWRkaXRpb25hbFByb3BlcnRpZXMjOGFhZTBlYTJhMTI0MWI5YjkyNGZlMGFhOWNmYTcyOWVkYTU2N2EyOWU3OGJjYjdkMzVhMzMyMzQzZDEyNzJhMw.field.dGF4X2JlaGF2aW9y.allowed-value.c3RyaW5nOmV4Y2x1c2l2ZQ.display_name": {
+          "source": "exclusive",
+          "message": "exclusive"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6YWRkaXRpb25hbFByb3BlcnRpZXMjOGFhZTBlYTJhMTI0MWI5YjkyNGZlMGFhOWNmYTcyOWVkYTU2N2EyOWU3OGJjYjdkMzVhMzMyMzQzZDEyNzJhMw.field.dGF4X2JlaGF2aW9y.allowed-value.c3RyaW5nOmluY2x1c2l2ZQ.display_name": {
+          "source": "inclusive",
+          "message": "inclusive"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6YWRkaXRpb25hbFByb3BlcnRpZXMjOGFhZTBlYTJhMTI0MWI5YjkyNGZlMGFhOWNmYTcyOWVkYTU2N2EyOWU3OGJjYjdkMzVhMzMyMzQzZDEyNzJhMw.field.dGF4X2JlaGF2aW9y.allowed-value.c3RyaW5nOnVuc3BlY2lmaWVk.display_name": {
+          "source": "unspecified",
+          "message": "unspecified"
         }
       }
     }

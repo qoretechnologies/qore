@@ -3420,8 +3420,8 @@
           "message": "注文が完了したときにトリガー"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.desc": {
-          "source": "Fires when an order is completed in ClickFunnels",
-          "message": "ClickFunnelsで注文が完了したときにトリガーされます"
+          "source": "Fires once for each order when its service status becomes `completed`: when a one-time order was paid, or when the service period of a subscription order has run out. Orders that were completed before the start of the trigger are not reported",
+          "message": "注文のサービスステータスが`completed`になったときに、注文ごとに1回トリガーされます。1回限りの注文が支払われたとき、またはサブスクリプション注文のサービス期間が終了したときです。トリガーの開始前に完了した注文は報告されません"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.d29ya3NwYWNlX2lk.display_name": {
           "source": "Workspace ID",
@@ -3452,12 +3452,12 @@
           "message": "開始日"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "この日付より後に作成されたレコードのみを検出します"
+          "source": "Only detect orders completed after this date",
+          "message": "この日付より後に完了した注文のみを検出します"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "この日時より後に作成されたレコードのみを検出します"
+          "source": "Only detect orders completed after this date/time",
+          "message": "この日時より後に完了した注文のみを検出します"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.display_name": {
           "source": "Form submission created",

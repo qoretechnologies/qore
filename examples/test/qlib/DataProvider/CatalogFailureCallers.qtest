@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%exec-class CatalogFailureCallersTest
+
+#! Who may report and read the applications and actions that could not be initialized
+/** DataProviderActionCatalog keeps one list of them for the process.  A module reports the failure of an application
+    that it starts, also on the thread of a sandboxed caller that uses the application first: the failure is retained
+    with the original error, which the caller gets.  The code of a sandboxed Program reports nothing itself and reads
+    only the names of the applications that it may use.
+
+    Each case runs a child process with one kind of caller; the module that reports is library code (its directory is
+    in \c QORE_MODULE_DIR) or a module that the host loads by a path.
+*/
+class CatalogFailureCallersTest inherits QUnit::Test {
+    private {
+        string dir;
+        string qlib_dir;
+        string exec_mode_flag;
+
+        #! the results of the child for each kind of caller and of module
+        hash<string, hash<string, string>> results;
+
+        const Ctx = "/invented/reporter";
+
+        #! the ways in which the caller's own code reports
+        const OwnWays = ("own_direct", "own_by_name", "own_reference", "own_closure", "own_thread");
+    }
+
+    constructor() : Test("CatalogFailureCallersTest", "1.0", \ARGV) {
+        dir = get_script_dir() + "/CatalogFailureCallers";
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        *string mode = TestInterpreter::exec_mode(get_script_path());
+        exec_mode_flag = exists mode ? "--exec-mode=" + shellQuote(mode) : "";
+
+        foreach string load_mode in (("library", "path")) {
+            foreach string kind in (("default", "uncontrolled", "options")) {
+                string name = sprintf("%s module, caller %s: ", load_mode, kind);
+                addTestCase(name + "a module's report of a true failure is retained", \trueFailureTest(),
+                    (load_mode, kind));
+                addTestCase(name + "the caller's own report", \ownReportTest(), (load_mode, kind));
+                addTestCase(name + "what the caller reads", \readTest(), (load_mode, kind));
+            }
+        }
+        set_return_value(main());
+    }
+
+    private string entry(string id, string kind, string text, string app) {
+        return sprintf("[%s %s %s arg={arg: %y} ctx=%y]", kind, id, text, app, Ctx);
+    }
+
+    #! A failure that a module reports on the thread of its caller is retained with the original error
+    trueFailureTest(string load_mode, string kind) {
+        hash<string, string> r = getResults(load_mode, kind);
+        string text = "REPORTER-ERROR: original error of t-app";
+        assertEq(text + " " + entry("t-app", "app", text, "t-app"), r."true-app", "app");
+        text = "REPORTER-ERROR: original error of t-act";
+        assertEq(text + " " + entry("t-act", "app", text, "t-act") + " " + entry("t-act/act", "action", text, "t-act"),
+            r."true-action", "app and action");
+        assertEq("ok " + entry("t-pend/act", "action", "REPORTER-ERROR: deferred error of t-pend", "t-pend"),
+            r."true-deferred", "action of an application that the caller's use starts");
+        assertEq("ok " + entry("t-kept", "app", "REPORTER-ERROR: kept error of t-kept", "t-kept"), r."true-kept",
+            "in a closure of the module's start");
+        # a report is never refused to a module, which would replace the error that it handles
+        assertEq("ok", r."true-thread".split(" ")[0], "in a closure that the module makes on the caller's thread");
+        assertEq("[app t-host HOST-ERROR: host text of t-host arg={arg: \"host\"} ctx=\"/invented/host\"]",
+            r."true-host", "host");
+    }
+
+    #! The code of a sandboxed Program retains nothing and replaces nothing
+    ownReportTest(string load_mode, string kind) {
+        hash<string, string> r = getResults(load_mode, kind);
+        string kept = "[app o-kept HOST-ERROR: host text of o-kept arg={arg: \"host\"} ctx=\"/invented/host\"]";
+        foreach string way in (OwnWays) {
+            if (kind != "options") {
+                # a call through a reference that a module calls has no effect
+                string answer = way == "own_reference" ? "ok" : "PERMISSION-DENIED";
+                assertEq(answer + " ", r{way + "-new"}, way + ": nothing is retained");
+                assertEq(answer + " " + kept, r{way + "-replace"}, way + ": nothing is replaced");
+            } else {
+                # code that only parse options restrict, with no sandbox, is not refused
+                assertEq("ok [app o-" + way + " INVENTED: invented text arg=null ctx=null]", r{way + "-new"}, way);
+            }
+        }
+        assertEq(kind == "options" ? "0" : "1", r."own-revision", "whether the catalog did not change");
+    }
+
+    #! The code that a sandbox governs reads names only
+    readTest(string load_mode, string kind) {
+        hash<string, string> r = getResults(load_mode, kind);
+        string host = foldl $1 + " " + $2, (map sprintf("[%s HOST-ERROR: host text of %s arg={arg: \"host\"} "
+            "ctx=\"/invented/host\"]", $1[0], $1[1]), (("action r-ext/act", "r-ext"), ("app r-none", "r-none"),
+            ("action r-ok/act", "r-ok")));
+        assertEq(host, r."read-host", "the host reads the original errors");
+        if (kind == "options") {
+            assertEq(host, r.read, "no sandbox: the original errors");
+            assertEq(host, r.seal, "no sandbox: the original errors in the report of a discovery");
+            assertTrue(r."seal-source" =~ /SOURCE-ERROR: source text arg=\{arg: "source"\}/,
+                "no sandbox: the original error of an inventory source: " + r."seal-source");
+            return;
+        }
+        string code = "DATA-PROVIDER-INITIALIZATION-FAILED";
+        string ok = "[action r-ok/act " + code + ": action \"act\" of application \"r-ok\" could not be initialized "
+            "arg=null ctx=null]";
+        assertEq(ok, r.read, "names of the applications that it may use");
+        assertEq("0", r."read-all", "no entry of an application that is not registered");
+        assertEq("[action r-ext/act " + code + ": action \"act\" of application \"r-ext\" could not be initialized "
+            "arg=null ctx=null] [app r-none " + code + ": application \"r-none\" could not be initialized "
+            "arg=null ctx=null] " + ok, r.seal, "the report of a discovery has no original error");
+        assertEq("[source  " + code + ": a source could not be initialized arg=null ctx=null]", r."seal-source",
+            "nor that of an inventory source");
+    }
+
+    #! Returns the results of the child, which runs once for each kind
+    private hash<string, string> getResults(string load_mode, string kind) {
+        string key = load_mode + "/" + kind;
+        if (!results{key}) {
+            results{key} = runChild(load_mode, kind);
+        }
+        return results{key};
+    }
+
+    private hash<string, string> runChild(string load_mode, string kind) {
+        TmpDir tmp("qore-catalog-failure-callers-");
+        list<string> path = select (ENV.QORE_MODULE_DIR ?? "").split(":"),
+            $1 && normalize_dir($1) != qlib_dir && normalize_dir($1) != dir;
+        unshift path, qlib_dir;
+        if (load_mode == "library") {
+            unshift path, dir;
+        }
+        string out_path = tmp.path + "/out.txt";
+        string err_path = tmp.path + "/err.txt";
+        int rc = system(sprintf("env QORE_MODULE_DIR=%s %s --enable-debug %s %s %s > %s 2> %s < /dev/null",
+            shellQuote(path.join(":")), shellQuote(TestInterpreter::qore_interpreter()), exec_mode_flag,
+            shellQuote(dir + "/CatalogFailureCallersChild.q"), kind, shellQuote(out_path), shellQuote(err_path)));
+        string err = trim(ReadOnlyFile::readTextFile(err_path) ?? "");
+        assertEq(0, rc, "the child ends normally: " + err);
+        hash<string, string> rv;
+        foreach string line in ((ReadOnlyFile::readTextFile(out_path) ?? "").split("\n")) {
+            if (*list<*string> l = (line =~ x/^([^|]+)\|(.*)$/)) {
+                rv{l[0]} = l[1];
+            }
+        }
+        return rv;
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

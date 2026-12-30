@@ -73,6 +73,7 @@ cannot deadlock with a thread that keeps to the order.
 | 110 | the thread counter of the signal manager (`QSM.tcount`): no handler of its own, the handler of the signal manager takes and releases it | with rank 100 | nothing registered |
 | 150 | JIT compile lock (`QoreJIT::compile_mutex`) | TRY | JIT caches, JIT queue, type caches, environment |
 | 200 | async I/O controller singleton | ACQUIRE | Program cleanup callbacks |
+| 210 | the stripes of the locks of the poll operations (`poll_op_stripes`: 64 for the operations with a C++ poll operation and 64 for the others, qore#10143); the deletion of an operation takes the lock of its controller (one per controller, not registered) with one held | ACQUIRE | the locks that the holders of a controller's lock take: thread counters, the exit admission gate, thread list, condition waker and stack lock (it can start the I/O threads), leaf locks; no value that can have a destructor is released with it held |
 | 300 | AOT module state | ACQUIRE | condition waker, thread list |
 | 310 | plugin registry | ACQUIRE | thread list (cancellation checks), environment |
 | 320 | time zone manager (`QTZM`) | ACQUIRE | thread list (cancellation checks) |
@@ -119,7 +120,8 @@ acquire (see "The environment" below).
 
 The striped leaf lock arrays (the 64 constant value locks, the 64 class data locks, the 64 opaque target shard locks
 and the 64 stripe locks of the records of Programs, and the 16 locks of the table of the objects that builtin methods
-pin while they store values) are acquired like other leaf locks, except with ThreadSanitizer:
+pin while they store values) and the 128 stripe locks of the poll operations are acquired like other locks, except with
+ThreadSanitizer:
 its deadlock detector handles at most 128 locks held by one thread, which the stripes alone would exceed, so TSan
 builds only initialize them again in the child (`QFLM_STRIPED`). The child handler of the stripes of the records of
 Programs releases the locks that the forking thread acquired before `fork()`, and initializes them again in TSan
@@ -304,23 +306,28 @@ another thread across `fork()`.
 
 ## Children that exit without exit-time handlers
 
-A child created with `fork()` exits with `exit()`, which runs the `atexit()` handlers and C++ static destructors of
-every library in the process. Third-party libraries have exit-time code that assumes the process that loaded them:
-libnode's libuv joins its thread-pool threads (a hang in the child) and Node's static `SigintWatchdogHelper`
-destroys a Mach semaphore that a macOS child does not have (an abort); nats.c's `natsLib_Destructor()` takes a lock
-that a parent thread can hold; the Oracle Instant Client frees OpenSSL state under such locks. A module cannot change
-that code, so it requests a quick exit from its child handler with `qore_fork_child_exit_quickly()`
-(`include/qore/QoreForkHandler.h`).
+A child created with `fork()` never calls `exit()` (qore#9941). `exit()` takes the lock of the C library's list of
+`atexit()` handlers (`__exit_funcs_lock` in glibc, the same in macOS), which a thread of the parent can hold when the
+process is copied: `__cxa_atexit()` takes it for each function-local static object and each library that is loaded.
+The lock is private to the C library, so no fork handler can take it before `fork()` or initialize it again in the
+child, and a child that calls `exit()` then waits forever.
 
-- **The flag:** `qore_fork_quick_exit_generation` holds the fork generation (`qore_fork_generation`, incremented
-  first in the child handler of the registry) in which a request was made, 0 for none. A request only counts while
-  the registry runs the child handlers (`qore_fork_in_child_handlers`), so it is never in effect in the parent,
-  where the generation is 0, and any number of modules can make it in handlers of any rank. A child that this
-  child creates with `fork()` has the next generation, so it exits quickly only if a module requests it again in
-  that `fork()`; `exec()` replaces the process memory, so a program it starts begins without the request.
-  `qore_fork_child_exits_quickly()` compares the two generations; it takes no lock and allocates nothing.
-- **The exits:** `qore_fork_child_quick_exit(rc)` flushes the standard I/O streams and calls `_exit(rc)` if the
-  request is in effect, and returns otherwise.
+The handlers and destructors that `exit()` runs are not safe in a child either. Third-party libraries have exit-time
+code that assumes the process that loaded them: libnode's libuv joins its thread-pool threads (a hang in the child) and Node's static `SigintWatchdogHelper`
+destroys a Mach semaphore that a macOS child does not have (an abort); nats.c's `natsLib_Destructor()` takes a lock
+that a parent thread can hold; the Oracle Instant Client frees OpenSSL state under such locks. Modules once had to
+request this end for their children with `qore_fork_child_exit_quickly()` (`include/qore/QoreForkHandler.h`); the call
+is left without effect for the modules that make it.
+
+- **The test:** `qore_fork_child_exits_quickly()` is true if the fork generation (`qore_fork_generation`, incremented
+  first in the child handler of the registry) is not 0, so in every child and in the children of a child. It takes no
+  lock and allocates nothing. `exec()` replaces the process memory, so the program that it starts is no child.
+- **The streams:** `qore_flush_streams_at_exit()` writes the buffers. glibc initializes the lock of every stream again
+  in the child, so `fflush(nullptr)` cannot wait there. musl (1.2.5) and macOS do not: only `stdout` and `stderr` are
+  written, each after `ftrylockfile()`, and one that a lost thread was using is left out. Streams that a library opened
+  itself are not written there.
+- **The exits:** `qore_fork_child_quick_exit(rc)` flushes the standard I/O streams and calls `_exit(rc)` in a child
+  (or if the library cannot be destroyed safely, see its documentation), and returns otherwise.
   - `qore_main_intern()` calls it after `qore_cleanup()`, so programs, threads and module delete functions are torn
     down as in any process (an uncaught exception gives exit status 3 there).
   - `qore_exit_process()` (`exit()`, `GetOpt` errors) calls it where it called `exit(rc)`: in a single-threaded
@@ -333,14 +340,24 @@ that code, so it requests a quick exit from its child handler with `qore_fork_ch
     `main()` that `qcc` writes for executables linked from script objects (`qcc-main.cpp`).
   - Embedding programs that return from `main()` call it themselves after `qore_cleanup()`.
 - **What is skipped:** every `atexit()` handler and C++ static destructor, of every library and module, including the
-  library's own (`qore_jit_shutdown_at_exit()` is not needed: the background compiler is stopped before).
+  library's own (`qore_jit_shutdown_at_exit()` is not needed: the background compiler is stopped before, and
+  `QoreJIT::instance()` does not register it in a child, as `atexit()` could wait there, see below).
+  So a leak checker or a coverage tool that reports at exit says nothing about a child. ThreadSanitizer sets the exit
+  status in `_exit()` too.
+- **What stays:** a child that loads a library or reaches a function-local static object for the first time takes the
+  lock of the `atexit()` handlers in `__cxa_atexit()`, and can wait there as before. No code of Qore can prevent this;
+  see "What is not covered".  The library's own function-local statics are `QoreNeverDestroyed` objects, whose
+  destructor is `constexpr` so that clang registers no handler for them in a debug build either (gcc leaves it out at
+  `-Og`): `qore_cleanup()` uses one (`url_parse_warning_record()`) that a child can be the first to reach.
+  LLVM's `report_fatal_error()` calls `exit(1)` itself: a child in which LLVM finds an error that it cannot handle runs
+  the exit-time handlers.
 
 Tests: `examples/test/module-cpp-api/fork-exit/fork-exit.qtest` with the `forkexita` (an `atexit()` handler that
-blocks forever in a child) and `forkexitb` (a static destructor that aborts in a child) test modules, whose child
-handlers (at `QFR_MODULE_LEAF` and `QFR_MODULE_RESET`) request a quick exit twice each. The exit-time code writes a
-marker to a pipe before it blocks or aborts, so the scenario sees whether it ran without waiting for time. The
-scenario also runs compiled with `qcc` as an AOT executable, and `ForkExitEntryLib.qr` and `ForkExitEntry.qr` are
-linked into one executable from script objects, whose children end their main program.
+blocks forever in a child) and `forkexitb` (a static destructor that aborts in a child) test modules. The exit-time
+code writes a marker to a pipe before it blocks or aborts, so the scenario sees whether it ran without waiting for
+time: it must not run in a child, whether or not the module calls `qore_fork_child_exit_quickly()`, and must run in the
+parent. The scenario also runs compiled with `qcc` as an AOT executable, and `ForkExitEntryLib.qr` and
+`ForkExitEntry.qr` are linked into one executable from script objects, whose children end their main program.
 
 ## One-time initialization
 
@@ -597,6 +614,13 @@ Besides the locks:
   environment and creates descriptors). A reference to the parent's controller raises `ASYNC-IO-ERROR` in
   the child.
 
+- **Sockets**: the open sockets of the parent are shared with the child (`qore_socket_private::isInheritedLocked()`
+  compares the fork generation of the process that opened the descriptor).  A close in the child closes its
+  descriptor only: no `shutdown()`, no TLS `close_notify` alert, no HTTP/2 GOAWAY or QUIC CONNECTION_CLOSE, and the
+  file of a UNIX socket stays, as all of these would end the connection or listener of the parent.  The uses of the
+  descriptor by the parent's threads (`QoreSharedDescriptor`) are never released in the child: a descriptor with
+  such uses is replaced by an inert one, which closes the inherited one and keeps its number, and the first use in
+  the child counts its uses anew.  `Socket::shutdown()` keeps its effect on every process.
 - **Database connections**: the locks of every `Datasource`, `DatasourcePool` and `SQLStatement` are initialized
   again by the child handler of the DBI object registry, and the connections and statements of the parent are given
   up without calling the drivers, so that the child neither uses nor ends the parent's sessions; see
@@ -608,6 +632,9 @@ Besides the locks:
   socket, queue and mutex objects, namespaces, the gate of the synchronized static methods of a class.  A child that
   uses an object whose lock was held then waits forever, as before.  The locks of the DBI objects are the exception
   (see "What the child repairs").
+  A child can delete a `Mutex`, an `RWLock` or a `Gate` that such a thread held: this is not an error there, as the
+  holder does not exist (`AbstractSmartLock::destructor()`), and a module that gives each process a lock of its own can
+  therefore leave the parent's lock alone.
 - The data of a Program that changes only while it is parsed or torn down (its namespaces and code, the statement
   index of the debugger): it is not consistent in a child created while another thread parsed or tore down that
   Program.  The teardown of such a Program does not finish in the child, so the Program, and the references that
@@ -615,6 +642,8 @@ Besides the locks:
 - The locks that serialize the C library functions without a reentrant version, on systems that lack one
   (`localtime()`, `gmtime()`, `getpwnam()`, `getgrnam()` and their relatives), and the lock of `qcc`'s collected JSON
   diagnostics.
+- The lock of the C library's `atexit()` handlers, when the child itself registers one (`__cxa_atexit()`: the first use
+  of a function-local static object with a destructor, or loading a library); the end of a child does not take it.
 - Locks of third-party libraries (OpenSSL, LLVM, PCRE2, c-ares) and of the C++ runtime (the guard of a function-local
   static that another thread was initializing, for the statics that do not read the environment, and the per-object
   once flags of IR lowering).

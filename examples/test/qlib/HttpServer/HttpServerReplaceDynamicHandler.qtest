@@ -1,0 +1,324 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpClientIo
+
+%exec-class HttpServerReplaceDynamicHandlerTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! answers with its tag; a request with the header \c x-pause waits in the handler until it is released
+class TagHandler inherits AbstractHttpRequestHandler {
+    public {
+        string tag;
+        #! a paused request pushes its tag when it is in the handler
+        Queue entered();
+        #! a paused request returns its response when this Queue has an entry
+        Queue release();
+    }
+
+    constructor(string tag) {
+        self.tag = tag;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr."x-pause") {
+            entered.push(tag);
+            release.get(HangGuard);
+        }
+        return <HttpResponseInfo>{"code": 200, "body": tag};
+    }
+}
+
+#! HttpServer::replaceDynamicHandler(): the handler of a dynamic handler with a literal path is replaced in its place
+class HttpServerReplaceDynamicHandlerTest inherits QUnit::Test {
+    public {
+        const CertPem = "-----BEGIN CERTIFICATE-----
+MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
+MDE5MjIwMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAjZNfLFUyyo02MjZjouaR11FybkZNwDWBG/bhkpTVyj/x
+QKlwKf20LbGSCmMIYHaFnODMg6u6E6sfRJVk+ofwVHBN/Ug+mvoL1zlNJanMdXLH
+7oUsUILY6bVUDPm1ACZmFJsAc9jfHfkluJ6vfYG+DOJbyB0nsMfO9/fvrwndQPUQ
+k9eMq2VfDohni4ijk5BWD/P9UmrciZUNOaNISay469Le5ZrtfGt9An1+Ye3TckJC
+tTF4q7+V+GC88w5QtLd1AMQGf/1ax5cwqQv9SSFvhnwj9o3V3Wkz1dq4XA/9rSA1
+ecPHh/tJeGuvbD11Hyr9LTYjQ+DIel0DV0ZDHdc5vwIDAQABo1MwUTAdBgNVHQ4E
+FgQUYBBsVylVinbbAzTbUt0jRM6mJvwwHwYDVR0jBBgwFoAUYBBsVylVinbbAzTb
+Ut0jRM6mJvwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIAE
+EPvLO+gOnm366xJabLr2Sw3hfmvCq/zSTlPcrB9jdBlOLpMmKcdGiOOCNmzg9+BX
+YNX+I6+MNOGp0j3afWlVwEjiMD66ydSMPEQw0FTzvpIjFN3fHo/MJzFbingRLrk8
+LCo94GmjMBYG+50M8MCKE6EzqfmoYT9fiMJcyJwwdptOWf0URNYKKrG1wRlX4+o8
+uNjQ3VwynI95fAw9WcR/ZtP0pkmCor/hKaYgVRsSGjD78Fu0Uuhm/pCAOuObpEHj
+5eoTlaWC3pZzGA67piqlEDOWiRi9Mo2CzG0t5fmQ83KB51ImauKdYB21whxjkZ+5
+BjwMC4hqSD+bzO2B+A==
+-----END CERTIFICATE-----";
+
+        const KeyPem = "-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCNk18sVTLKjTYy
+NmOi5pHXUXJuRk3ANYEb9uGSlNXKP/FAqXAp/bQtsZIKYwhgdoWc4MyDq7oTqx9E
+lWT6h/BUcE39SD6a+gvXOU0lqcx1csfuhSxQgtjptVQM+bUAJmYUmwBz2N8d+SW4
+nq99gb4M4lvIHSewx8739++vCd1A9RCT14yrZV8OiGeLiKOTkFYP8/1SatyJlQ05
+o0hJrLjr0t7lmu18a30CfX5h7dNyQkK1MXirv5X4YLzzDlC0t3UAxAZ//VrHlzCp
+C/1JIW+GfCP2jdXdaTPV2rhcD/2tIDV5w8eH+0l4a69sPXUfKv0tNiND4Mh6XQNX
+RkMd1zm/AgMBAAECggEAATo1WYTgPK75DiS4PBR5UDS7DryvoN/LNOsGLUdQC9b+
+aEaacSrAvKKs9vJr2KuTtfahn0SbsjRKFZtL9aYRuHxZbhLfGWiF4MGflcOBQRq+
+eVFl6clwnaS+S/cq5rZD1/WODUhkisslqhI/cubvNwe2rvyduE510LgxYkLuIZ7a
++SCQz1XyPyhb8eVrWIZiprufjqXvDy01MC74l3ZYqaq1hr1oKi0ZDHI95Os7gtwQ
+4HQ3qdJsmYfbaf1223REp8gybnshsxkyjhKRU3nG7ZvgrRRMFkJvfHZ8VcS3cvsK
+ccKBJg7376+VDtc+RHUcBMyVZ881y4Rq2t6ssYVJVQKBgQDFq+N7ZGKOtQChSIXn
+ju/gP5WzSKJFaZhdkSggHi1K+PkuCZ1SXzKD3CPibreSUx9hzoZAAmTjzOfwhVZ7
+5HDqhrKfkWNeThAdXlglhNX5LVKhhmBsNGawANO8Pmq+pueWhK/76XgiGcOknyt6
+NH1ZE/QZpFeZB2binEhf6leYGwKBgQC3WgF2eaj2c4pugq13oZ9BHms5nsbYQgj8
+1H2C1wsgJNiz4tq6xFdvjiaw+r1OrCFrl9nz7npFc7uohtrRxXr7sq5nwMPO3QAP
+VxzyZ/TFP/FI70Avz6x+xX7HIlptpQ1mWacsdrvtoIG1c8veEJTyA4JgjoMhdDer
+JuPze+ZHLQKBgAzuLIhCzcul/W+Pberyx7A0mJdMtgiyWpwsRaKsNqxD0xD24gqk
+XYqQmOxT78Arnc7pEpEXVwArxDRQlJKwI87DluWnPgfKNXWmWT/DC7gsBc65Go+Z
+ceorc65JqvPjuRx4e4aQBCK+6rRXESICUvzDuGEBBhXljQ5fyMA1dRtnAoGAQSFH
+w74Ttvf0BK2G0SgoWglkLWOpXsiWSLlynDenTBPKppu+9vkn1gi41cU72eZrOL0I
+Pw5HgMRLtOGyeTGdLiuaqGBhLepzSv+22KT03dyI6U+TjWhH7gBZuIMLfEdVKzZN
+nA3RU+fgK4SmtotNXWrBtWrqScfuvm1iK+unMUECgYBrwc1rU/GI9tH4MWvBX99n
+pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
++Ki3i3lYOFNhTUCREt5Xx23hkksK6j7SYlfY0IV2UruWt/UubpsfEqxC1Uk07NTo
+l50Xb2GWQesIt9k5jF5IOw==
+-----END PRIVATE KEY-----";
+
+        #! the number of replacements while requests run
+        const Replacements = 1000;
+    }
+
+    private {
+        HttpServer server;
+        int port;
+        int ssl_port;
+        int h3_port;
+        int seq = 0;
+    }
+
+    constructor() : QUnit::Test("HttpServerReplaceDynamicHandler", "1.0", \ARGV) {
+        addTestCase("the handler is replaced in its place on HTTP/1.1, HTTP/2 and HTTP/3", \replacedTest());
+        addTestCase("a request in the old handler ends there; the next one gets the new handler", \pausedTest());
+        addTestCase("no request falls through to another handler while the handler is replaced", \noFallthroughTest());
+        addTestCase("a stale expected handler or a missing name changes nothing", \staleTest());
+        addTestCase("a regex configuration, a regex handler or another path is refused", \invalidTest());
+        addTestCase("a disabled handler stays disabled", \disabledTest());
+        addTestCase("a removal waits for the calls of both handlers", \removalTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("default", new TagHandler("default"));
+        # a regex handler that also matches the literal paths of the test: a request that misses its literal handler
+        # would go to it
+        server.setDynamicHandler("regex", "^hook", NOTHING, new TagHandler("regex"), NOTHING, True);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        ssl_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+        }).port;
+        h3_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! registers a literal dynamic handler with a name and a path of its own; returns the name; the path is name
+    private string add(TagHandler h) {
+        string name = sprintf("hook-%d", ++seq);
+        server.setDynamicHandler(name, name, NOTHING, h, NOTHING, False);
+        return name;
+    }
+
+    #! the configuration of a literal handler of a path
+    private hash<HttpHandlerConfigInfo> conf(string path, TagHandler h) {
+        return <HttpHandlerConfigInfo>{"path": path, "isregex": False, "handler": h};
+    }
+
+    private HTTPClient getH1Client() {
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": HangGuard});
+        hc.setHttp2Mode("disabled");
+        return hc;
+    }
+
+    private HTTPClient getH2Client() {
+        HTTPClient hc({
+            "url": "https://127.0.0.1:" + ssl_port,
+            "ssl_verify_cert": False,
+            "http_version": "2.0",
+            "timeout": HangGuard,
+        });
+        hc.setHttp2Mode("required");
+        return hc;
+    }
+
+    #! returns the body of the answer to a request on HTTP/1.1
+    private string get(string path, *hash<auto> hdr) {
+        return getH1Client().send(NOTHING, "GET", path, hdr).body;
+    }
+
+    #! returns the bodies of the answers to a request on HTTP/1.1, HTTP/2 and HTTP/3
+    private list<string> getAll(string path) {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": 15s,
+        });
+        on_exit delete mgr;
+        hash<auto> h2 = getH2Client().send(NOTHING, "GET", path);
+        assertEq("2", h2.http_version, "served on HTTP/2");
+        return (get(path), h2.body, mgr.request("https://127.0.0.1:" + h3_port, "GET", path).body);
+    }
+
+    replacedTest() {
+        TagHandler a1("a1");
+        TagHandler a2("a2");
+        string name = add(a1);
+        on_exit server.removeDynamicHandler(name);
+        assertEq(("a1", "a1", "a1"), getAll("/" + name));
+        assertTrue(server.replaceDynamicHandler(name, a1, conf(name, a2)));
+        assertEq(("a2", "a2", "a2"), getAll("/" + name));
+        # a leading "/" of the path is ignored, as by setDynamicHandler()
+        assertTrue(server.replaceDynamicHandler(name, a2, conf("/" + name, a1)));
+        assertEq(("a1", "a1", "a1"), getAll("/" + name));
+    }
+
+    pausedTest() {
+        TagHandler a1("a1");
+        TagHandler a2("a2");
+        string name = add(a1);
+        on_exit server.removeDynamicHandler(name);
+        Queue paused_body();
+        background paused_body.push(get("/" + name, {"x-pause": "1"}));
+        assertEq("a1", a1.entered.get(HangGuard));
+        assertTrue(server.replaceDynamicHandler(name, a1, conf(name, a2)));
+        assertEq("a2", get("/" + name));
+        a1.release.push(True);
+        assertEq("a1", paused_body.get(HangGuard), "the request ends in the handler that it was matched to");
+    }
+
+    noFallthroughTest() {
+        list<TagHandler> gens = (new TagHandler("a1"), new TagHandler("a2"));
+        string name = add(gens[0]);
+        on_exit server.removeDynamicHandler(name);
+        Counter running(1);
+        # the replacements run beside the requests
+        Queue failed();
+        background sub () {
+            on_exit running.dec();
+            for (int i = 0; i < Replacements; ++i) {
+                if (!server.replaceDynamicHandler(name, gens[i % 2], conf(name, gens[(i + 1) % 2]))) {
+                    failed.push(i);
+                    return;
+                }
+            }
+        }();
+        HTTPClient hc = getH1Client();
+        hash<string, int> bodies;
+        do {
+            ++bodies{hc.send(NOTHING, "GET", "/" + name).body};
+        } while (running.getCount());
+        # one request after the last replacement
+        ++bodies{hc.send(NOTHING, "GET", "/" + name).body};
+        assertEq(0, failed.size(), "every replacement found the handler that the one before it set");
+        assertEq({}, bodies - ("a1", "a2"), "only the handlers of the place answered");
+        # Replacements is even: the first handler is in the place again
+        assertEq("a1", hc.send(NOTHING, "GET", "/" + name).body);
+    }
+
+    staleTest() {
+        TagHandler a1("a1");
+        TagHandler a2("a2");
+        TagHandler a3("a3");
+        string name = add(a1);
+        on_exit server.removeDynamicHandler(name);
+        assertTrue(server.replaceDynamicHandler(name, a1, conf(name, a2)));
+        # the expected handler was replaced meanwhile
+        assertFalse(server.replaceDynamicHandler(name, a1, conf(name, a3)));
+        assertEq("a2", get("/" + name));
+        # no handler with the name
+        assertFalse(server.replaceDynamicHandler("no-such-handler", a2, conf(name, a3)));
+        assertEq("a2", get("/" + name));
+        # another dynamic handler has the same path and holds it in the path map: the place is not that of the name
+        string other = sprintf("hook-%d", ++seq);
+        server.setDynamicHandler(other, name, NOTHING, a3, NOTHING, False);
+        on_exit server.removeDynamicHandler(other);
+        assertEq("a3", get("/" + name));
+        assertFalse(server.replaceDynamicHandler(name, a2, conf(name, a1)));
+        assertEq("a3", get("/" + name));
+    }
+
+    invalidTest() {
+        TagHandler a1("a1");
+        TagHandler a2("a2");
+        string name = add(a1);
+        on_exit server.removeDynamicHandler(name);
+        # a configuration with a regular expression
+        assertThrows("REPLACEHANDLER-ERROR", \server.replaceDynamicHandler(), (name, a1,
+            <HttpHandlerConfigInfo>{"path": name, "isregex": True, "handler": a2}));
+        # another path
+        assertThrows("REPLACEHANDLER-ERROR", \server.replaceDynamicHandler(), (name, a1, conf(name + "-x", a2)));
+        assertEq("a1", get("/" + name));
+        # a regex handler
+        TagHandler r1("r1");
+        server.setDynamicHandler("re-" + name, "^re-" + name + "$", NOTHING, r1, NOTHING, True);
+        on_exit server.removeDynamicHandler("re-" + name);
+        assertThrows("REPLACEHANDLER-ERROR", \server.replaceDynamicHandler(), ("re-" + name, r1,
+            conf("^re-" + name + "$", a2)));
+        assertEq("r1", get("/re-" + name));
+    }
+
+    disabledTest() {
+        TagHandler a1("a1");
+        TagHandler a2("a2");
+        string name = add(a1);
+        on_exit server.removeDynamicHandler(name);
+        server.disableDynamicHandler(name);
+        # a disabled handler gets no request: its path matched, so the default handler gets it
+        assertEq("default", get("/" + name));
+        assertTrue(server.replaceDynamicHandler(name, a1, conf(name, a2)));
+        assertEq("default", get("/" + name), "the place stays disabled");
+    }
+
+    removalTest() {
+        TagHandler a1("a1");
+        TagHandler a2("a2");
+        string name = add(a1);
+        Queue body1();
+        Queue body2();
+        background body1.push(get("/" + name, {"x-pause": "1"}));
+        assertEq("a1", a1.entered.get(HangGuard));
+        assertTrue(server.replaceDynamicHandler(name, a1, conf(name, a2)));
+        background body2.push(get("/" + name, {"x-pause": "1"}));
+        assertEq("a2", a2.entered.get(HangGuard));
+        Queue removed();
+        background sub () {
+            server.removeDynamicHandler(name);
+            removed.push(True);
+        }();
+        # the call of the new handler ends: the removal still waits for that of the old one
+        a2.release.push(True);
+        assertEq("a2", body2.get(HangGuard));
+        assertEq(0, removed.size(), "the removal waits for the call of the old handler");
+        a1.release.push(True);
+        assertEq("a1", body1.get(HangGuard));
+        assertTrue(removed.get(HangGuard), "the removal ends with the last call");
+    }
+}

@@ -3420,8 +3420,8 @@
           "message": "Uruchom, gdy zamówienie zostanie zrealizowane"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.desc": {
-          "source": "Fires when an order is completed in ClickFunnels",
-          "message": "Uruchamia się po zrealizowaniu zamówienia w ClickFunnels"
+          "source": "Fires once for each order when its service status becomes `completed`: when a one-time order was paid, or when the service period of a subscription order has run out. Orders that were completed before the start of the trigger are not reported",
+          "message": "Uruchamia się raz dla każdego zamówienia, gdy jego status usługi zmieni się na `completed`: gdy zamówienie jednorazowe zostało opłacone lub gdy upłynął okres świadczenia usługi w zamówieniu subskrypcyjnym. Zamówienia zrealizowane przed uruchomieniem wyzwalacza nie są zgłaszane"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.d29ya3NwYWNlX2lk.display_name": {
           "source": "Workspace ID",
@@ -3452,12 +3452,12 @@
           "message": "Data rozpoczęcia"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Wykrywaj tylko rekordy utworzone po tej dacie"
+          "source": "Only detect orders completed after this date",
+          "message": "Wykrywaj tylko zamówienia zrealizowane po tej dacie"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Wykrywaj tylko rekordy utworzone po tej dacie i godzinie"
+          "source": "Only detect orders completed after this date/time",
+          "message": "Wykrywaj tylko zamówienia zrealizowane po tej dacie i godzinie"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.display_name": {
           "source": "Form submission created",

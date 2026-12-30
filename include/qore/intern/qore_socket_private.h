@@ -60,6 +60,7 @@
 #include "qore/intern/QoreHttpBodyCharset.h"
 #include "qore/intern/QoreConnectionDestinations.h"
 #include "qore/intern/SseEventFramer.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <algorithm>
 #include <cctype>
@@ -876,6 +877,12 @@ struct QoreSharedDescriptor {
         close that makes the descriptor inert (qore#7003)
     */
     std::vector<std::shared_ptr<std::function<void()>>> close_wakes;
+
+    //! the fork generation of the process that made the object (see qore_fork_get_generation())
+    /** The uses that the threads of a parent process had of the descriptor when it called fork() are never released
+        in the child, so an object with another generation does not tell whether the child uses the descriptor
+    */
+    const unsigned fork_generation = qore_fork_get_generation();
 
     DLLLOCAL explicit QoreSharedDescriptor(int fd) : fd(fd) {
     }
@@ -2419,6 +2426,33 @@ struct qore_socket_private : public QoreReferenceCounter {
     */
     std::shared_ptr<SharedDescriptor> shared_fd;
 
+    //! The fork generation of the process that opened or was given the descriptor; guarded by @ref close_m
+    /** See qore_fork_get_generation() and @ref isInheritedLocked()
+    */
+    unsigned sock_fork_generation = qore_fork_get_generation();
+
+    //! Returns true if the descriptor was inherited from the parent process, which called fork()
+    /** The connection or listener is then the parent's too: a close in this process closes this process's descriptor
+        and changes nothing else.  <tt>::shutdown()</tt>, a TLS alert or the removal of a UNIX socket's file would end
+        it for the parent and every other process that has it (qore#10143).  @ref close_m must be held, or no other
+        thread can use the socket.
+    */
+    DLLLOCAL bool isInheritedLocked() const {
+        return sock_fork_generation != qore_fork_get_generation();
+    }
+
+    //! Returns the shared descriptor for a new use of the socket's descriptor in this process
+    /** @ref close_m must be held, and the socket must have a descriptor.  The first use in a child process created
+        with fork() makes a new object, as the uses of the parent's threads are never released in the child.
+    */
+    DLLLOCAL const std::shared_ptr<SharedDescriptor>& getSharedDescriptorLocked() {
+        assert(sock != QORE_INVALID_SOCKET);
+        if (!shared_fd || shared_fd->fd != sock || shared_fd->fork_generation != qore_fork_get_generation()) {
+            shared_fd = std::make_shared<SharedDescriptor>(sock);
+        }
+        return shared_fd;
+    }
+
     //! Keeps the descriptor and the TLS connection of a socket valid for an I/O call
     /** Another thread can close the socket while the call runs: the call then fails, but neither its descriptor
         number nor its TLS connection can be released while it uses them.  Taken with @ref close_m held, so the
@@ -3535,6 +3569,20 @@ public:
         return true;
     }
 
+    //! Shuts down the connection before it is closed, unless it was inherited from the parent process
+    /** An inherited connection is not shut down: it is the parent's too (see @ref isInheritedLocked())
+    */
+    DLLLOCAL void shutdownForClose() {
+        bool inherited;
+        {
+            CloseLockHelper cl(*this);
+            inherited = isInheritedLocked();
+        }
+        if (!inherited) {
+            shutdown_direct();
+        }
+    }
+
     //! Shuts down the connection for sending and receiving; a TLS connection sends its close_notify alert first
     /** This is what QoreSocket::shutdown() and QoreSocketObject::shutdown() do, in the calling thread, whatever other
         threads do with the socket: the descriptor is shut down with only @ref close_m held, so that it can be neither
@@ -3545,6 +3593,9 @@ public:
         closeIo().
 
         The descriptor stays open and the socket's: it must still be closed.
+
+        The shutdown ends the connection for every process that has it; see @ref shutdownForClose() for the shutdown
+        that is part of a close.
 
         @return 0 for success, also if the socket has no descriptor, -1 for an error (see errno)
     */
@@ -3651,6 +3702,9 @@ public:
              @ref close_m is never held during blocking I/O, so waiting for
              it cannot deadlock with the thread blocked in I/O.
 
+        A descriptor inherited from the parent process is not shut down, as the connection is the parent's too (see
+        @ref isInheritedLocked()): the waits of this process for it are ended by the wakes of the close.
+
         Idempotent: @ref pre_close_interrupt_fired ensures at most one
         thread actually issues the shutdown/mark-closed side effects even
         if multiple concurrent @c close() calls arrive.
@@ -3693,11 +3747,13 @@ public:
                 return;
             }
 #endif
-            sendTlsCloseNotifyLocked();
-            ::shutdown(sock, SHUTDOWN_ARG);
+            if (!isInheritedLocked()) {
+                sendTlsCloseNotifyLocked();
+                ::shutdown(sock, SHUTDOWN_ARG);
 #ifdef DEBUG
-            shut = true;
+                shut = true;
 #endif
+            }
         }
 #ifdef DEBUG
         // a test holds the close here, after the shutdown and before the close, without the close lock
@@ -3752,9 +3808,11 @@ public:
             return false;
         }
         sock = new_fd;
+        sock_fork_generation = qore_fork_get_generation();
         // the caller closes the old descriptor, unless a use of it closes it when it ends with it
         close_old = true;
-        if (shared_fd && shared_fd->fd == old_fd && shared_fd.use_count() > 1) {
+        if (shared_fd && shared_fd->fd == old_fd && shared_fd.use_count() > 1
+            && shared_fd->fork_generation == qore_fork_get_generation()) {
             // the close wakes of the replaced descriptor's registration holds are not run: the replacement is made
             // in a step of the operation that has the registration (a connection that takes another attempt's
             // descriptor, a QUIC migration), which updates its registration after the step (harmless)
@@ -3835,6 +3893,7 @@ public:
     DLLLOCAL void setDescriptorLocked(int fd, std::shared_ptr<SharedDescriptor>& adopt, bool nonblocking,
             std::shared_ptr<SharedDescriptor>* hold, uint32_t* new_generation) {
         sock = fd;
+        sock_fork_generation = qore_fork_get_generation();
         shared_fd = adopt ? qore_owned_descriptor_adopt(adopt) : nullptr;
         if (hold && shared_fd) {
             *hold = shared_fd;
@@ -3964,7 +4023,8 @@ public:
 
     //! Closes the descriptor and resets the connection state; @ref close_m must be held
     /** If an I/O call uses the descriptor, the last I/O call using it closes it; see @ref SharedDescriptor.  If a
-        connection attempt holds it, the descriptor is made inert first (see makeInertLocked())
+        connection attempt holds it, the descriptor is made inert first (see makeInertLocked()), as is one that threads
+        of the parent process used when it called fork(): their uses are never released in this process
     */
     DLLLOCAL int close_and_reset_locked() {
         assert(sock != QORE_INVALID_SOCKET);
@@ -3990,7 +4050,8 @@ public:
             // a connection attempt in progress holds the descriptor (qore#6962): the shutdown does not stop a
             // connection that is being established, so the connection is closed now and the number is kept by an
             // inert descriptor until the attempt releases it
-            if (shared_fd->attempt_hold && !makeInertLocked(sock)) {
+            if ((shared_fd->attempt_hold || shared_fd->fork_generation != qore_fork_get_generation())
+                && !makeInertLocked(sock) && !isInheritedLocked()) {
                 // no inert socket: the connection being established is at least shut down, whichever close path
                 // this is (close_internal() shuts it down before, close_and_reset() does not)
                 ::shutdown(sock, SHUTDOWN_ARG);
@@ -4142,7 +4203,8 @@ public:
 #ifdef DEBUG
                 if (!dbgAbortiveCloseLocked())
 #endif
-                {
+                // a connection inherited from the parent process is the parent's too: only the descriptor is closed
+                if (!isInheritedLocked()) {
                     sendTlsCloseNotifyLocked();
 
                     // Cancel any in-flight I/O on this socket: a TCP-level shutdown(SHUT_RDWR) makes an I/O call in
@@ -4163,7 +4225,8 @@ public:
                 }
 
                 if (!socketname.empty()) {
-                    if (del) {
+                    // the file of an inherited socket belongs to the process that bound it
+                    if (del && !isInheritedLocked()) {
                         if (socket_dirfd >= 0) {
                             unlinkat(socket_dirfd, socket_leaf.c_str(), 0);
                         } else {
@@ -5241,6 +5304,7 @@ public:
         if ((sock = qore_socket_cloexec_nonblock(AF_UNIX, sock_type, protocol)) == QORE_INVALID_SOCKET) {
             return -1;
         }
+        sock_fork_generation = qore_fork_get_generation();
         fd_nonblocking.store(true, std::memory_order_relaxed);
         resetCloseInterrupt();
 
@@ -5261,6 +5325,7 @@ public:
         if ((sock = qore_socket_cloexec_nonblock(family, sock_type, protocol)) == QORE_INVALID_SOCKET) {
             return -1;
         }
+        sock_fork_generation = qore_fork_get_generation();
         fd_nonblocking.store(true, std::memory_order_relaxed);
         resetCloseInterrupt();
 

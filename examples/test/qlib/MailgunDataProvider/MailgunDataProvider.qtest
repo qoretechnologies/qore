@@ -227,6 +227,11 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         addTestCase("connection url tests", \connectionUrlTests());
         addTestCase("the events of the triggers", \eventTests());
         addTestCase("the signatures of events", \signedEventTests());
+        addTestCase("an event that comes again", \repeatedEventTest());
+        addTestCase("the time and the form of a signature", \signatureFormTest());
+        addTestCase("the queue of an infrastructure", \deliveryQueueTest());
+        addTestCase("the number of the tokens", \tokensTest());
+        addTestCase("how long a token is known", \tokenLifetimeTest());
         addTestCase("two triggers for one event", \twoTriggersTest());
         addTestCase("a running trigger and a changed connection", \changedConnectionTests());
         addTestCase("a trigger stops after a change of the connection", \stopAfterChangeTests());
@@ -866,6 +871,9 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         #! The webhooks of the triggers, as an application registers them
         static list<hash<auto>> webhooks = ();
 
+        #! The number of the last token of an event
+        static int last_token = 0;
+
         #! The addresses of the webhooks of the triggers
         static list<string> webhook_urls = ();
 
@@ -898,15 +906,19 @@ public class MailgunDataProviderTest inherits QUnit::Test {
     }
 
     #! Returns an event as Mailgun sends it: the time and a token are signed with the webhook signing key
-    private static hash<auto> signEvent(hash<auto> event, string key) {
-        return {
-            "signature": {
-                "timestamp": "1529006854",
-                "token": "event-token",
-                "signature": hmac("sha256", "1529006854event-token", key).toHex(),
-            },
-            "event-data": event,
+    /** Each event has a token of its own, as those of Mailgun
+    */
+    private static hash<auto> signEvent(hash<auto> event, string key, *string token, *string time) {
+        token = token ?? sprintf("event-token-%d", ++last_token);
+        time = time ?? get_epoch_seconds(now_us()).toString();
+        # a test can put values of other types there
+        hash<auto!> signature = {
+            "timestamp": time,
+            "token": token,
+            "signature": hmac("sha256", time + token, key).toHex(),
         };
+        hash<auto!> rv = {"signature": signature, "event-data": event};
+        return rv;
     }
 
     #! Returns the actions for the triggers
@@ -1560,6 +1572,300 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         }
     }
 
+    #! Starts a trigger for clicks with a logger
+    private AbstractDataProvider startClicked(Observer observer, CapturingAppender appender, *int port) {
+        MailgunDataProvider::MailgunDataProvider provider(new MailgunRestClient::MailgunRestClientIo({
+            "apikey": "test-api-key",
+            "url": "http://127.0.0.1:" + port,
+            "webhook_signing_key": "test-signing-key",
+        }));
+        AbstractDataProvider rv = startTrigger(provider, "/events/clicked", observer);
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        rv.setLogger(logger);
+        return rv;
+    }
+
+    #! The same delivery has one event; another event with its token has none
+    repeatedEventTest() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port);
+        on_exit server.stop();
+        FailingObserver observer();
+        CapturingAppender appender(True);
+        AbstractDataProvider source = startClicked(observer, appender, port);
+        code callback = webhooks[0].callback;
+
+        hash<auto> event = {"event": "clicked", "id": "1", "recipient": "a@example.com"};
+        hash<auto> signed = signEvent(event, "test-signing-key");
+        callback(signed);
+        callback(signed);
+        callback(signed);
+        assertEq(("1",), (map $1.data.id, observer.events));
+        assertEq((), appender.messages);
+
+        # the signature is right for these as well, as it is not made of the event
+        foreach hash<auto> other in ({"id": "2"}, {"recipient": "b@example.com"}) {
+            callback(signed + {"event-data": event + other});
+            assertEq(1, observer.events.size());
+            assertEq(1, appender.messages.size());
+            assertRegex("^WARN .*refused and probably lost: its token was used for another event",
+                appender.messages[0]);
+            assertNRegex("example-token|event-token|@example", appender.messages[0]);
+            appender.messages = ();
+        }
+
+        # the same event with another token is another delivery
+        callback(signEvent(event, "test-signing-key"));
+        assertEq(2, observer.events.size());
+
+        # an event that was not taken in can come again
+        signed = signEvent(event + {"id": "3"}, "test-signing-key");
+        observer.fail = True;
+        assertThrows("OBSERVER-NOTIFICATION-ERROR", callback, signed);
+        assertEq(2, observer.events.size());
+        observer.fail = False;
+        callback(signed);
+        callback(signed);
+        assertEq(("1", "1", "3"), (map $1.data.id, observer.events));
+
+        # an event of another type uses up its token, too
+        signed = signEvent({"event": "opened", "id": "4"}, "test-signing-key");
+        callback(signed);
+        callback(signed);
+        assertEq((), appender.messages);
+        callback(signed + {"event-data": event + {"id": "4"}});
+        assertEq(3, observer.events.size());
+        assertEq(1, appender.messages.size());
+        assertRegex("its token was used for another event", appender.messages[0]);
+        appender.messages = ();
+
+        # the same delivery while the first one is processed: an error, so that Mailgun sends it again
+        signed = signEvent(event + {"id": "5"}, "test-signing-key");
+        *hash<ExceptionInfo> error;
+        observer.on_event = sub () {
+            try {
+                callback(signed);
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+        };
+        callback(signed);
+        assertEq("MAILGUN-WEBHOOK-ERROR", error.err);
+        assertEq(4, observer.events.size());
+        callback(signed);
+        assertEq(4, observer.events.size());
+
+        assertEq((), appender.messages);
+
+        # the tokens are still known after another start
+        cast<DelayedObservable>(source).stopEvents();
+        cast<DelayedObservable>(source).observersReady();
+        call_function(webhooks.last().callback, signed);
+        assertEq(4, observer.events.size());
+        cast<DelayedObservable>(source).stopEvents();
+    }
+
+    #! A delivery needs a signature with a time that is not too far away
+    signatureFormTest() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port);
+        on_exit server.stop();
+        TestObserver observer();
+        CapturingAppender appender(True);
+        AbstractDataProvider source = startClicked(observer, appender, port);
+        code callback = webhooks[0].callback;
+        hash<auto> event = {"event": "clicked", "id": "1"};
+        int now = get_epoch_seconds(now_us());
+
+        # the limit has a minute on each side for a slow test
+        foreach int diff in (0, -8 * 3600, -9 * 3600 + 60, 9 * 3600 - 60) {
+            observer.events = ();
+            callback(signEvent(event, "test-signing-key", NOTHING, (now + diff).toString()));
+            assertEq(1, observer.events.size(), diff.toString());
+        }
+        # as a number
+        observer.events = ();
+        hash<auto> signed = signEvent(event, "test-signing-key");
+        signed.signature = signed.signature + {"timestamp": signed.signature.timestamp.toInt()};
+        callback(signed);
+        assertEq(1, observer.events.size());
+        assertEq((), appender.messages);
+
+        observer.events = ();
+        foreach hash<auto> row in (
+            {"time": (now - 9 * 3600 - 60).toString(), "text": "more than 9 hours ago"},
+            {"time": (now + 9 * 3600 + 60).toString(), "text": "more than 9 hours in the future"},
+            {"time": "0", "text": "more than 9 hours ago"},
+            {"time": "99999999999", "text": "more than 9 hours in the future"},
+            {"time": "999999999999999999999999", "text": "no valid time"},
+            {"time": "soon", "text": "no valid time"},
+            {"time": now.toString() + "x", "text": "no valid time"},
+            {"time": "-" + now.toString(), "text": "no valid time"},
+            {"time": " " + now.toString(), "text": "no valid time"},
+            {"time": "", "text": "no valid time"},
+        ) {
+            appender.messages = ();
+            callback(signEvent(event, "test-signing-key", NOTHING, row.time));
+            assertEq(1, appender.messages.size(), row.time);
+            assertRegex("^WARN .*refused and probably lost: .*" + row.text, appender.messages[0], row.time);
+        }
+
+        # what is no delivery of Mailgun
+        signed = signEvent(event, "test-signing-key");
+        foreach auto payload in (
+            NOTHING, "text", ("text",), {}, {"event-data": event}, signed + {"signature": "text"},
+            signed + {"event-data": "text"},
+            signed + {"signature": signed.signature + {"token": 1}},
+            signed + {"signature": signed.signature + {"token": ""}},
+            signed + {"signature": signed.signature + {"signature": True}},
+            signed + {"signature": signed.signature + {"timestamp": True}},
+            signed + {"signature": signed.signature - "signature"},
+        ) {
+            appender.messages = ();
+            callback(payload);
+            assertEq(1, appender.messages.size(), $#.toString());
+            assertRegex("^WARN .*refused and probably lost: it", appender.messages[0], $#.toString());
+        }
+        assertEq((), observer.events);
+
+        # the likely cause of a wrong signature
+        appender.messages = ();
+        callback(signEvent(event, "other-key"));
+        assertRegex("^WARN .*probably lost: .*webhook signing key of the connection, which is probably wrong",
+            appender.messages[0]);
+        assertNRegex("test-signing-key|other-key", appender.messages[0]);
+        cast<DelayedObservable>(source).stopEvents();
+    }
+
+    #! An infrastructure with a queue checks a delivery before it stores it, and knows it by its ID
+    deliveryQueueTest() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port);
+        on_exit server.stop();
+        TestObserver observer();
+        CapturingAppender appender(True);
+        AbstractDataProvider source = startClicked(observer, appender, port);
+        hash<auto> queue = webhooks[0].delivery_queue;
+        assertEq(("accept", "process", "id_path", "id_retention_secs"), keys queue);
+        assertEq(("event-data", "id"), queue.id_path);
+        assertEq(18 * 3600, queue.id_retention_secs);
+
+        hash<auto> event = {"event": "clicked", "id": "1"};
+        hash<auto> signed = signEvent(event, "test-signing-key");
+        assertNothing(call_function(queue.accept, signed));
+        assertEq((), observer.events);
+        call_function(queue.process, signed);
+        assertEq(("1",), (map $1.data.id, observer.events));
+        # the infrastructure knows the ID; it possibly could not store the first one
+        assertNothing(call_function(queue.accept, signed));
+        assertRegex("token was used for another event",
+            call_function(queue.accept, signed + {"event-data": event + {"id": "2"}}));
+        # without an ID, only the token tells
+        signed = signEvent({"event": "clicked"}, "test-signing-key");
+        assertNothing(call_function(queue.accept, signed));
+        assertRegex("accepted before", call_function(queue.accept, signed));
+        # the infrastructure finds no ID in these, so only the token tells as well
+        foreach hash<auto> payload in (
+            signEvent({}, "test-signing-key") - "event-data" + {"id": "4", "event": "clicked"},
+            signEvent({"event": "clicked", "id": ""}, "test-signing-key"),
+            signEvent({"event": "clicked", "id": 5}, "test-signing-key"),
+            signEvent({"event": "clicked", "id": {"a": "6"}}, "test-signing-key"),
+        ) {
+            assertNothing(call_function(queue.accept, payload), $#.toString());
+            assertRegex("accepted before", call_function(queue.accept, payload), $#.toString());
+        }
+
+        assertRegex("signature mismatch", call_function(queue.accept, signEvent(event, "other-key")));
+        assertRegex("more than 9 hours", call_function(queue.accept,
+            signEvent(event, "test-signing-key", NOTHING, "1529006854")));
+        assertRegex("no JSON object", call_function(queue.accept, "text"));
+
+        # an event of another type is accepted and has no event here
+        signed = signEvent({"event": "opened", "id": "3"}, "test-signing-key");
+        assertNothing(call_function(queue.accept, signed));
+        call_function(queue.process, signed);
+        assertEq(1, observer.events.size());
+        cast<DelayedObservable>(source).stopEvents();
+    }
+
+    #! A signature whose time is 9 hours ahead is right for 18 hours, so its token is known as long
+    tokenLifetimeTest() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port);
+        on_exit server.stop();
+        TestObserver observer();
+        ClickedTrigger trigger(new MailgunRestClient::MailgunRestClientIo({
+            "apikey": "test-api-key",
+            "url": "http://127.0.0.1:" + port,
+            "webhook_signing_key": "test-signing-key",
+        }), "mg.example.com");
+        trigger.registerObserver(observer);
+        webhooks = ();
+        trigger.observersReady();
+        on_exit trigger.stopEvents();
+        code callback = webhooks[0].callback;
+
+        date now = now_us();
+        hash<auto> signed = signEvent({"event": "clicked", "id": "1"}, "test-signing-key", NOTHING,
+            get_epoch_seconds(now + 9h - 1m).toString());
+        callback(signed);
+        assertEq(1, observer.events.size());
+        # each new token removes those that are too old at its time
+        foreach date later in (9h + 1m, 18h - 1m) {
+            assertEq(MailgunDataProvider::MailgunWebhookTokens::New,
+                trigger.getTokens().take("later-" + $#, "1", now + later));
+            callback(signed);
+            assertEq(1, observer.events.size(), later.toString());
+        }
+        # nothing is kept for ever
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::New,
+            trigger.getTokens().take("last", "1", now + 18h + 1m));
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::New,
+            trigger.getTokens().take(signed.signature.token, "1"));
+    }
+
+    #! The oldest tokens make room for new ones
+    tokensTest() {
+        MailgunDataProvider::MailgunWebhookTokens tokens(3, 1h);
+        foreach string token in ("a", "b", "c") {
+            assertEq(MailgunDataProvider::MailgunWebhookTokens::New, tokens.take(token, "1"), token);
+            tokens.confirm(token);
+        }
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::Known, tokens.take("a", "1"));
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::Other, tokens.take("a", "2"));
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::New, tokens.take("d", "1"));
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::Busy, tokens.take("d", "1"));
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::Other, tokens.take("d", "2"));
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::Known, tokens.take("b", "1"));
+        # "a" had to go
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::New, tokens.take("a", "2"));
+        tokens.release("a");
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::New, tokens.take("a", "3"));
+        # a token that is gone already
+        tokens.release("x");
+        tokens.confirm("x");
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::New, tokens.take("x", "1"));
+
+        # tokens that are too old
+        MailgunDataProvider::MailgunWebhookTokens short_lived(3, -1s);
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::New, short_lived.take("a", "1"));
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::New, short_lived.take("b", "1"));
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::New, short_lived.take("a", "2"));
+    }
+
     #! Connection tests - verify connection scheme registration
     connectionTests() {
         checkJson();
@@ -2182,6 +2488,37 @@ class CapturingAppender inherits LoggerAppenderWithLayout {
         if (type == LoggerAppender::EVENT_LOG) {
             push messages, params.toString();
         }
+    }
+}
+
+#! A trigger for clicks that gives its tokens to the test
+class ClickedTrigger inherits MailgunDataProvider::MailgunClickedEventDataProvider {
+    constructor(MailgunRestClient::MailgunRestClientIo rest, string domain)
+            : MailgunClickedEventDataProvider(rest, domain) {
+    }
+
+    MailgunDataProvider::MailgunWebhookTokens getTokens() {
+        return tokens;
+    }
+}
+
+#! An observer that can refuse events
+class FailingObserver inherits TestObserver {
+    public {
+        #! True if an event is refused
+        bool fail = False;
+        #! called once with the next event
+        *code on_event;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (*code call = remove on_event) {
+            call();
+        }
+        if (fail) {
+            throw "TEST-ERROR", "refused";
+        }
+        TestObserver::update(event_id, data_);
     }
 }
 

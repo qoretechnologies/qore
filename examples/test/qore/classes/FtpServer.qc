@@ -849,7 +849,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             }
 
             if (cmd =~ /^PWD/i) {
-                ftpSend(ns, 257, pwd ?? "/");
+                # the name is quoted, and a quote in it is doubled (RFC 959, appendix II)
+                string dir = pwd ?? "/";
+                dir =~ s/"/""/g;
+                ftpSend(ns, 257, "\"%s\" is the current directory", dir);
                 continue;
             }
 

@@ -55,6 +55,12 @@ public class KeapUpdateNoteRequestDataType inherits HashDataType {
                 "short_desc": "The note body",
                 "desc": "The new body content of the note",
             },
+            "user_id": {
+                "type": StringOrNothingType,
+                "display_name": "User ID",
+                "short_desc": "The user of the note",
+                "desc": "The ID of the user of the note. If it is empty, the user who created the note stays",
+            },
         };
     }
 
@@ -97,9 +103,29 @@ public class KeapUpdateNoteDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string cid = remove req.contact_id;
-        string nid = remove req.note_id;
-        return doPatch("contacts/" + cid + "/notes/" + nid, req);
+        string path = "contacts/" + req.contact_id + "/notes/" + req.note_id;
+        # Keap requires the user, and the title or the type, also if they do not change
+        hash<auto> note = doGet(path);
+        hash<auto> body;
+        if (req.title.val() || note.title.val()) {
+            body.title = req.title.val() ? req.title : note.title;
+        }
+        if (note.type.val()) {
+            body.type = note.type;
+        }
+        if (!body.title && !body.type) {
+            throw "KEAP-ERROR", "Keap requires a title or a type, and the note has neither of them; fill in the field "
+                "\"Title\"";
+        }
+        if (exists req.body) {
+            body.text = req.body;
+        }
+        if (req.user_id.val()) {
+            body.user_id = req.user_id;
+        } else {
+            body.user_id = note.created_by_user_id.val() ? note.created_by_user_id : getOwnUserId();
+        }
+        return KeapRecords::read("notes", doPatch(path, body));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

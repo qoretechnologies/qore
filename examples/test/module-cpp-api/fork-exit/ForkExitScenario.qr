@@ -5,12 +5,11 @@
 # Run by fork-exit.qtest: ForkExitScenario.qr <case> <qore binary> <exec mode>
 #
 # Loads the forkexita and forkexitb test modules, whose exit-time code blocks forever (forkexita: an atexit() handler)
-# or aborts (forkexitb: a static destructor) in a child process created with fork(), and which request a quick exit
-# in their child fork handlers if armed to.  The script forks, the child exits in the way the case names, and the
-# script reads the markers that the exit-time code of the child writes to a pipe before it blocks or aborts, until
-# the end of the pipe (all of its write ends are closed when the child has ended).  The child blocks only after it
-# has written its marker, which the script reads before it kills the child, so no wait depends on time; the hang
-# guard only turns an unexpected wait into a failure.  The script prints:
+# or aborts (forkexitb: a static destructor) in a child process created with fork(), and which call
+# qore_fork_child_exit_quickly() in their child fork handlers if armed to.  The script forks, the child exits in the
+# way the case names, and the script reads the markers that the exit-time code of the child writes to a pipe before it
+# blocks or aborts, until the end of the pipe (all of its write ends are closed when the child has ended).  No wait
+# depends on time; the hang guard only turns an unexpected wait into a failure.  The script prints:
 #   child markers=<markers> status=<exit status of the child, -1 if it did not exit normally>
 # and, at its own exit, the markers of its own exit-time code on stdout (which must run in the parent).
 
@@ -19,19 +18,30 @@
 %requires forkexita
 %requires forkexitb
 
-const HangGuard = 10m;
+const HangGuard = 1m;
+
+# the children that end while other threads of the parent use the lock of the atexit() handlers
+const LockChildren = 40;
 
 string test_case = shift ARGV;
 string qore_bin = shift ARGV ?? "qore";
 string exec_mode = shift ARGV ?? "ast";
 
 if (test_case == "exec-child") {
-    # started with exec() by a child that exits quickly: the request is not inherited, and the exit-time code runs
+    # started with exec() by a child: the program is no child of fork(), and the exit-time code runs
     ForkExitA::arm(1, False);
     ForkExitB::arm(1, False);
     printf("exec-child exits_quickly=%y\n", ForkExitA::exits_quickly());
     flush();
     exit(0);
+}
+
+# returns the exit status of a child after the end of its pipe
+int sub end_child(int pid) {
+    # the pipe ends when the child ends, as the modules hold its write end until then: the signal cannot change the
+    # status of the child, but it ends one that closed the pipe and goes on, which would be waited for without limit
+    kill(pid, SIGKILL);
+    return cpp_api_wait_child(pid);
 }
 
 # reads the marker lines from the pipe until its end; kills the process when a module's exit-time code blocks
@@ -56,6 +66,52 @@ string sub read_markers(ReadOnlyFile r, int pid) {
     return markers.join(",");
 }
 
+if (test_case == "exit-lock" || test_case == "end-lock" || test_case == "held-stream") {
+    # the children exit while other threads of the parent use a lock of the C library, which a child can inherit locked
+    ForkExitA::arm(-1, False);
+    ForkExitB::arm(-1, False);
+    bool used = True;
+    flush();
+    if (test_case != "held-stream") {
+        used = ForkExitA::use_exit_lock(4);
+    } else {
+        ForkExitA::hold_stream();
+    }
+    int children = used ? (test_case != "held-stream" ? LockChildren : 1) : 0;
+    int ended = 0;
+    # nothing can be printed while a thread holds the lock of the stream
+    string error;
+    for (int i = 0; i < children; ++i) {
+        hash<PipeInfo> cp = File::getPipe();
+        int cpid = fork();
+        if (!cpid) {
+            # exit() closes no file, so that the write end of the pipe is closed at the end of the process
+            if (test_case != "end-lock") {
+                exit(7);
+            }
+            # the end of the main program closes the files of the script; the module keeps the write end until the end
+            # of the process
+            ForkExitA::arm(cp.write.getPollableDescriptor(), False);
+            return 7;
+        }
+        cp.write.close();
+        string cmarkers = read_markers(cp.read, cpid);
+        int status = end_child(cpid);
+        if (cmarkers || status != 7) {
+            error = sprintf("child %d markers=%s status=%d\n", i, cmarkers, status);
+            break;
+        }
+        ++ended;
+    }
+    ForkExitA::end_lock_users();
+    ForkExitA::arm(1, False);
+    ForkExitB::arm(1, False);
+    print(error);
+    printf("children=%d ended=%d\n", children, ended);
+    flush();
+    exit(0);
+}
+
 # the modules whose exit-time code is armed, and whether they request a quick exit
 bool arm_a = True;
 bool arm_b = True;
@@ -66,7 +122,7 @@ switch (test_case) {
     case "control-end-a": arm_b = False; request = False; break;
     case "grandchild-unrequested": arm_b = False; break;
     case "parent-request":
-        # a request outside of a fork handler has no effect
+        # the call has no effect in the parent
         ForkExitA::request_now();
         ForkExitB::request_now();
         printf("parent exits_quickly=%y\n", ForkExitA::exits_quickly() || ForkExitB::exits_quickly());
@@ -106,7 +162,7 @@ if (!pid) {
 
         case "grandchild":
         case "grandchild-unrequested": {
-            # a child created by this child exits quickly only if a module requests it again in that fork()
+            # a child created by this child ends in the same way
             hash<PipeInfo> gp = File::getPipe();
             ForkExitA::arm(gp.write.getPollableDescriptor(), test_case == "grandchild");
             ForkExitB::arm(test_case == "grandchild" ? gp.write.getPollableDescriptor() : -1, test_case == "grandchild");
@@ -115,13 +171,12 @@ if (!pid) {
                 exit(4);
             }
             # the modules write to copies of the descriptors they are armed with: this child arms them with the pipe
-            # of its parent again, so that only the grandchild holds the write end of the grandchild's pipe; this
-            # child still exits quickly, since its own request is for the fork() that created it
+            # of its parent again, so that only the grandchild holds the write end of the grandchild's pipe
             ForkExitA::arm(fd, True);
             ForkExitB::arm(test_case == "grandchild" ? fd : -1, True);
             gp.write.close();
             string gmarkers = read_markers(gp.read, gpid);
-            printf("grandchild markers=%s status=%d\n", gmarkers, cpp_api_wait_child(gpid));
+            printf("grandchild markers=%s status=%d\n", gmarkers, end_child(gpid));
             flush();
             exit(6);
         }
@@ -138,5 +193,5 @@ ForkExitA::arm(1, False);
 ForkExitB::arm(1, False);
 p.write.close();
 string markers = read_markers(p.read, pid);
-printf("child markers=%s status=%d\n", markers, cpp_api_wait_child(pid));
+printf("child markers=%s status=%d\n", markers, end_child(pid));
 flush();

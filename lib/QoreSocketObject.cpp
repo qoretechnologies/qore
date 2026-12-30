@@ -5317,7 +5317,7 @@ void QoreSocketObject::closeIo(ExceptionSink* xsink) {
     AutoLocker al(priv->m);
     // a socket with no descriptor gets none from a connection being made (ex: resolving its host) (qore#7003)
     if (!priv->socket->priv->endConnectIfNoDescriptor()) {
-        qore_socket_private::get(*priv->socket)->shutdown_direct();
+        qore_socket_private::get(*priv->socket)->shutdownForClose();
         priv->socket->priv->close();
     }
 }
@@ -6713,9 +6713,9 @@ QoreHashNode* qore_socket_object_private::continuePollOnIoThread(SocketPollOpera
     return nullptr;
 }
 
-int qore_socket_object_private::flushHttp2PendingDataNonBlocking(ExceptionSink* xsink) {
+int qore_socket_object_private::flushHttp2PendingDataOnClose(ExceptionSink* xsink) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
-    if (!h2 || !h2->wantWrite()) {
+    if (!h2 || h2->isInherited() || !h2->wantWrite()) {
         return 0;
     }
     return h2->sendPendingData(0, xsink);

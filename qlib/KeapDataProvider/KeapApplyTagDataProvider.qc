@@ -91,7 +91,7 @@ public class KeapApplyTagDataProvider inherits KeapDataProviderBase {
             throw "KEAP-ERROR", sprintf("contact_id must be a numeric value; got: %y",
                 req.contact_id);
         }
-        list<int> contact_ids = (req.contact_id.toInt(),);
+        list<string> contact_ids = (req.contact_id,);
         hash<auto> result;
         foreach auto tag_id in (req.tag_ids) {
             result = doPost("tags/" + string(tag_id) + "/contacts:applyTags",
