@@ -68,6 +68,7 @@ class ExtractionActionTest inherits QUnit::Test {
         addTestCase("published custom schema option", \indexTest());
         addTestCase("shipment extraction through the action", \shipmentTest());
         addTestCase("nested shipment columns with mixed validation", \nestedTest());
+        addTestCase("empty shipment columns", \emptyTest());
         set_return_value(main());
     }
 
@@ -91,6 +92,18 @@ class ExtractionActionTest inherits QUnit::Test {
         assertRegex("integer", indexed.options.custom_schema.desc);
         assertTrue(exists indexed.options.custom_schema.type_info);
         assertTrue(inlist("invoice", map $1.value, indexed.options.schema_template.allowed_values));
+    }
+
+    emptyTest() {
+        assertEq((), AbstractDataProcessor::hashListToRecords({}));
+        assertEq((), AbstractDataProcessor::hashListToRecords({"document": ()}));
+        foreach string field in (("body", "document.body")) {
+            hash<auto> args = {"llm_mode": "http", "llm_url": "http://127.0.0.1:1",
+                "llm_model": "shipment", "text_field": field, "max_retries": 0, "custom_schema": Schema};
+            AbstractDataProcessor proc = DataProviderActionCatalog::getDataProviderForAction(
+                DataProviderActionCatalog::getAppActionEx(App, Action), \args);
+            assertNothing(proc.processRecordsBulk({"body": (), "document": ()}));
+        }
     }
 
     nestedTest() {
