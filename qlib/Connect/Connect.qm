@@ -26,7 +26,7 @@
 
 %requires qore >= 2.3
 %requires yaml
-%requires Mime >= 1.0
+%requires Mime >= 1.9
 %requires HttpServerUtil >= 1.20
 %requires(reexport) DataProvider
 %requires HttpClientIo >= 1.47
@@ -234,7 +234,9 @@ hash<ConnectCallResult> result = stream.finish();
     only (\c application/{codec}, \c application/connect+{codec}, and
     \c application/connect+datagram+{codec}) and returns HTTP 415 for any other or
     missing \c Content-Type, including \c application/grpc* and
-    \c application/grpc-web*.
+    \c application/grpc-web*.  The YAML types \c text/x-yaml, \c text/yaml and
+    \c application/x-yaml are read as \c application/yaml; %Qore's data stream and REST
+    clients send \c text/x-yaml.
 
     When the \c grpc binary module is installed, subclass
     @ref Connect::ConnectHandler "ConnectHandler" and override
@@ -567,7 +569,8 @@ hash<string, hash<auto>> all = refl.discoverAll();
     - @ref Connect::ConnectHandler now returns HTTP 415 for requests with an unsupported or missing
       \c Content-Type (including \c application/grpc* and \c application/grpc-web*) instead of decoding them with the
       default codec, and documents how a subclass dispatches gRPC and gRPC-Web requests to
-      @ref Connect::GrpcProtocolAdapter::handleGrpcRequest()
+      @ref Connect::GrpcProtocolAdapter::handleGrpcRequest(); the YAML types \c text/x-yaml, \c text/yaml and
+      \c application/x-yaml are read as \c application/yaml
       (<a href="https://github.com/qoretechnologies/qore/issues/9893">issue 9893</a>)
 
     @section connect_v1_25 Connect Module Version 1.25
