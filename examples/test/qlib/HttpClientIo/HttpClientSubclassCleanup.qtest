@@ -222,9 +222,11 @@ class HttpClientSubclassCleanupTest inherits QUnit::Test {
         }
         Program p = getProgram();
         list<string> points = ();
+        # the hook sees every manager: another thread can release that of an earlier case now
+        int tid = gettid();
         call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook",
             sub (string key, string point) {
-                if (key == "" && (point == "closing" || point == "closed")) {
+                if (gettid() == tid && key == "" && (point == "closing" || point == "closed")) {
                     points += point;
                     if (points.size() == 1) {
                         throw "INTERRUPTED", "test";
@@ -232,6 +234,15 @@ class HttpClientSubclassCleanupTest inherits QUnit::Test {
                 }
             });
         on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook");
+        {
+            # that of another manager is not counted
+            Counter ended(1);
+            background sub () {
+                on_exit ended.dec();
+                p.callFunction("make_and_delete_manager");
+            }();
+            ended.waitForZero();
+        }
         p.callFunction("make_and_delete_manager");
         assertEq(("closing", "closing", "closed"), points);
     }
