@@ -98,14 +98,28 @@ Both poll operations hand the results to the controller, which dispatches `onStr
 the one called forwards the result to the handler pool.  When the connection closes
 (`Http2PollOperation::failResponseSendWatches()` from `notifyStreamListenersClosed()` and
 `HttpAsyncSocketIoController::handleConnectionError()`; `Http3ServerPollOperation::notifyStreamListenersClosed()`),
-the remaining callbacks are called with `False` and no further watch is accepted.
+the remaining callbacks are called and no further watch is accepted.
+
+A result is noted on the I/O thread and delivered later by a worker, and several workers run at once: the client can
+read the response and close the connection, or the server can stop, before the worker calls `onStreamSendResult()`.  The
+close must not report such a response as not sent.  Therefore each sent response is also recorded at once, where the
+code that handles the close can read it (`takeResponseSent()`): over HTTP/2 in `Http2SentResponses`, which the session
+fills in `updateResponseSendWatches()` and shares with the poll operation, so that it outlives the session; over HTTP/3
+in `Http3ServerPollOperationPriv::sent_responses`.  At the close, a callback is called with `True` if its response is
+recorded there, and with `False` otherwise.  A callback is removed from its hash under the lock by whoever calls it, so
+it is called exactly once.  Only that thread takes the record of the response, too: a result that is delivered after the
+close has taken the callbacks finds no callback and leaves the record, which the close may not have read yet.
 
 ## Tests
 
 `examples/test/qlib/HttpServer/HttpServerAfterSend.qtest` covers every message body form over HTTP/1.1 (keep-alive
 and close), HTTP/1.0, HTTP/2 and HTTP/3, persistent sessions, inline handlers, the client going away on each
-transport, a client that closes its HTTP/2 or HTTP/3 connection before the response is watched, callback exceptions,
+transport, a client that closes its HTTP/2 or HTTP/3 connection before the response is watched, a connection that ends
+after the response was sent but before a worker delivers its result (the worker is held), callback exceptions,
 responses that are not sent as returned (and an invalid handler response being answered with a single error
 response), and — with a raw client socket that does
 not read until the callback has run — that the complete response can be read from the client socket when the
 callback runs.
+
+`examples/test/qore/security/http-response-watch-callback.qtest` covers a result that is delivered while the close is
+calling the callbacks it has taken.

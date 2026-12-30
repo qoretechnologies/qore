@@ -29,6 +29,20 @@ class RecordingOperation inherits HttpServerAsyncIo::Http2PollOperation {
     }
 }
 
+#! an operation whose record of the responses that have been sent is set by the test
+class SentOperation inherits RecordingOperation {
+    public {
+        hash<string, bool> sent();
+    }
+
+    constructor(Socket sock) : RecordingOperation(sock) {
+    }
+
+    bool takeResponseSent(int stream_id) {
+        return (remove sent{stream_id}) ?? False;
+    }
+}
+
 class HttpResponseWatchCallbackTest inherits QUnit::Test {
     private {
         const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
@@ -56,6 +70,7 @@ string sub watch(object op, softlist<int> ids, Queue<bool> results) {
         addTestCase("HTTP/2: refused", \http2RefusedTest());
         addTestCase("HTTP/2: allowed", \http2AllowedTest());
         addTestCase("HTTP/2: session", \http2SessionTest());
+        addTestCase("HTTP/2: a result that is delivered while the connection closes", \http2LateResultTest());
         addTestCase("HTTP/3", \http3Test());
 
         set_return_value(main());
@@ -128,6 +143,32 @@ string sub watch(object op, softlist<int> ids, Queue<bool> results) {
         # refused also when the connection is closed
         assertEq(Refused, restricted.callFunction("watch", op, 3, results));
         assertTrue(results.empty());
+    }
+
+    #! only the thread that calls the callback of a response takes the record that the response has been sent
+    http2LateResultTest() {
+        hash<auto> s = getSockets();
+        on_exit closeSockets(s);
+        SentOperation op(s.server);
+        hash<string, list<bool>> results = {"1": (), "3": (), "5": (), "7": ()};
+        op.watchResponseSend(1, sub (bool sent) { results."1" += sent; });
+        # a worker delivers the result of the next response when the close has taken all callbacks, but has not reported
+        # that response yet
+        op.watchResponseSend(3, sub (bool sent) {
+            results."3" += sent;
+            op.onStreamSendResult("5", True);
+        });
+        op.watchResponseSend(5, sub (bool sent) { results."5" += sent; });
+        op.watchResponseSend(7, sub (bool sent) { results."7" += sent; });
+        op.sent = {"1": True, "3": True, "5": True};
+
+        # a result that is delivered in time takes the record with it
+        op.onStreamSendResult("1", True);
+        assertEq({"3": True, "5": True}, op.sent);
+
+        op.failResponseSendWatches();
+        assertEq({"1": (True,), "3": (True,), "5": (True,), "7": (False,)}, results);
+        assertEq({}, op.sent);
     }
 
     http3Test() {

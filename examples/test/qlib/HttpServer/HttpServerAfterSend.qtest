@@ -443,6 +443,9 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("HTTP/3 client gone", \h3ClientGoneTest());
         addTestCase("HTTP/2 connection closed before the response", \h2ConnectionClosedTest());
         addTestCase("HTTP/3 connection closed before the response", \h3ConnectionClosedTest());
+        addTestCase("HTTP/2 connection closed before the result is delivered", \h2ClosedBeforeResultTest());
+        addTestCase("HTTP/2 server stopped before the result is delivered", \h2StoppedBeforeResultTest());
+        addTestCase("HTTP/3 server stopped before the result is delivered", \h3StoppedBeforeResultTest());
         set_return_value(main());
     }
 
@@ -855,5 +858,86 @@ l50Xb2GWQesIt9k5jF5IOw==
         }
         handler.releaseWait();
         assertNotSent(id);
+    }
+
+    #! returns a server of its own for a test that stops its listener, with one TLS listener for HTTP/1.1, HTTP/2 and HTTP/3
+    private HttpServer getOwnServer(reference<hash<auto>> info) {
+        Logger logger("after-send-own", LoggerLevel::getLevelInfo());
+        logger.addAppender(capture);
+        HttpServer rv(<HttpServerOptionInfo>{"logger": logger});
+        rv.setHandler("after-send", "/as/", NOTHING, handler);
+        info = rv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        });
+        rv.waitForAsyncIo();
+        return rv;
+    }
+
+    #! the client has the complete response, and the connection ends before a worker delivers the response's result
+    /** The worker is held right before it delivers the result, so that the end of the connection is always first.
+
+        @param protocol the protocol of the client
+        @param stop True: the listener stops while the client keeps the connection; False: the client closes it
+    */
+    private closedBeforeResultTest(string protocol, bool stop) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the delivery of a result can only be held in debug builds");
+        }
+        hash<auto> info;
+        HttpServer own = getOwnServer(\info);
+        Counter reached(1);
+        Counter release(1);
+        bool released;
+        on_exit if (!released) {
+            release.dec();
+        }
+        call_function("dbg_http_hold_at", "send-result-before-call", reached, release);
+
+        string id = getId("small");
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": 30s,
+            "connect_timeout": 15s,
+        });
+        hash<auto> resp = mgr.request("https://127.0.0.1:" + info.port, "GET", "/as/small", {"x-id": id});
+        checkResponse("small", resp);
+        assertEq(0, reached.waitForZero(30s), "a worker is about to deliver the result");
+        assertEq(0, recorder.results.size(), "the result has not been delivered");
+
+        Counter stopped(1);
+        if (stop) {
+            background sub () {
+                on_exit stopped.dec();
+                own.stopListenerID(info.id);
+            }();
+        } else {
+            stopped.dec();
+            delete mgr;
+        }
+        # the end of the connection reports the response while the worker is still held
+        assertSent(id);
+        released = True;
+        release.dec();
+        assertEq(0, stopped.waitForZero(60s), "the listener has stopped");
+        # waits for the callbacks of the server
+        delete own;
+        assertEq(0, recorder.results.size(), "the callback is called only once");
+    }
+
+    h2ClosedBeforeResultTest() {
+        closedBeforeResultTest("h2", False);
+    }
+
+    h2StoppedBeforeResultTest() {
+        closedBeforeResultTest("h2", True);
+    }
+
+    h3StoppedBeforeResultTest() {
+        closedBeforeResultTest("h3", True);
     }
 }

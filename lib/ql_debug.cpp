@@ -63033,9 +63033,11 @@ bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
         } else if (point == QoreDbgHttpHoldPoint::QuicClientOutput) {
             qore_dbg_quic_client_output_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::OnCompleteBeforeCall
-                || point == QoreDbgHttpHoldPoint::AbortBeforeCall) {
+                || point == QoreDbgHttpHoldPoint::AbortBeforeCall
+                || point == QoreDbgHttpHoldPoint::SendResultBeforeCall) {
             bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)].reached
-                || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)].reached;
+                || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)].reached
+                || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::SendResultBeforeCall)].reached;
             qore_dbg_callback_before_call_hold_armed.store(any, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::SyncExecSubmitted
                 || point == QoreDbgHttpHoldPoint::CancelSocketQueued
@@ -63330,6 +63332,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     thread that drives the operation); these hold the thread with the lock of the operation's socket held, so that a
     call that uses the socket (a request submitted on the client connection, a close of the listener) waits for the
     release (qore#9267);
+    \c "send-result-before-call": a callback worker is about to call onStreamSendResult() on an HTTP/2 or HTTP/3 server
+    operation with the result of a watched response (the worker thread, with no lock held);
     \c "sync-exec-submitted": AsyncIoControllerPriv::exec() pushed SubmitOp onto the I/O thread's command queue and is
     about to wait on the result queue (armed for the socket's AbstractPollableIoObjectBase; qore#9379);
     \c "cancel-socket-queued": AsyncIoControllerPriv::cancelAndCloseOnThread() pushed CancelAndCloseSocket onto the I/O
@@ -63508,6 +63512,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall);
     } else if (!strcmp(name->c_str(), "abort-before-call")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall);
+    } else if (!strcmp(name->c_str(), "send-result-before-call")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::SendResultBeforeCall);
     } else if (!strcmp(name->c_str(), "sync-exec-submitted")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted);
     } else if (!strcmp(name->c_str(), "cancel-socket-queued")) {
@@ -63745,7 +63751,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::QuicClientOutput)) {
         qore_dbg_quic_client_output_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)
-            || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)) {
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::SendResultBeforeCall)) {
         qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::CancelSocketQueued)

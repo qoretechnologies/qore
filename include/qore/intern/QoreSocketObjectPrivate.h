@@ -46,6 +46,7 @@ class SocketPollOperationBase;
 // an in-memory set of trusted CA certificates (include/qore/intern/QC_SSLTrustStore.h)
 class QoreSSLTrustStore;
 struct QoreTlsExporterArgs;
+class Http2SentResponses;
 class Http2Session;
 
 //! Returns the HTTP/2 session of the socket, or nullptr if it has none
@@ -520,6 +521,9 @@ public:
     /** @return (stream ID, sent) pairs; empty if there is no HTTP/2 session
     */
     DLLLOCAL std::vector<std::pair<int32_t, bool>> takeHttp2ResponseSendResultsForAsyncPoll();
+
+    //! Returns the record of the watched HTTP/2 responses that have been sent, or nullptr without an HTTP/2 session
+    DLLLOCAL std::shared_ptr<Http2SentResponses> getHttp2SentResponses();
 
     //! Watches the response on an HTTP/3 server stream so that the result of its transmission is reported
     /** Must be called before the response is submitted; see QuicSession::watchResponseSend().
