@@ -1,8 +1,9 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# The cases of the SharePointMutationConditionGuard-<n>.qtest tests: the common table takes most of the time, so
-# updates and deletes are checked with it in tests of their own
+# The cases of the SharePointMutationConditionGuard-<n>.qtest tests: each runs one part of them, so that each takes a
+# short time, and together they run every case (see addPartCase()); the common table takes most of the time, so its
+# conditions are divided among several parts
 
 class StandInSharePointHandler inherits AbstractHttpRequestHandler {
     public {
@@ -157,30 +158,40 @@ public class SharePointMutationConditionGuardBase inherits QUnit::Test {
         HttpServer server;
         StandInSharePointHandler handler;
         string url;
+
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
     }
 
-    #! Runs the cases of the test, or only the common table
+    #! Runs the cases of one part
     /** @param name the name of the test
-        @param table_call the call that is checked with the common table: "update" or "delete"; without it, all other
-        cases are run
+        @param part the part of the cases to run (see addPartCase())
     */
-    constructor(string name, *string table_call) : Test(name, "1.0") {
-        if (table_call) {
-            addTestCase("the common table: " + table_call, \testCommonTable(), table_call);
-            set_return_value(main());
-            return;
-        }
-        addTestCase("refused mutation conditions send 0 item GETs and 0 mutations", \testRefusedConditions());
-        addTestCase("value-kind matrix and single-evaluation template references", \testValueKindMatrix());
-        addTestCase("the item is compared if it is read by its ID", \testItemId());
-        addTestCase("conditions given to the service", \testServiceCondition());
-        addTestCase("search options", \testSearchOptions());
-        addTestCase("columns and metadata of the item", \testColumns());
-        addTestCase("boolean values", \testBoolean());
-        addTestCase("values that cannot be read as the type of the field", \testUnreadable());
-        addTestCase("keys inside logical operators", \testLogicalOperators());
-        addTestCase("no value in an error", \testMarker());
+    constructor(string name, int part) : Test(name, "1.0") {
+        self.part = part;
+        addPartCase(1, "refused mutation conditions send 0 item GETs and 0 mutations", \testRefusedConditions());
+        addPartCase(1, "value-kind matrix and single-evaluation template references", \testValueKindMatrix());
+        addPartCase(1, "the item is compared if it is read by its ID", \testItemId());
+        addPartCase(1, "conditions given to the service", \testServiceCondition());
+        addPartCase(1, "search options", \testSearchOptions());
+        addPartCase(1, "columns and metadata of the item", \testColumns());
+        addPartCase(1, "boolean values", \testBoolean());
+        addPartCase(1, "values that cannot be read as the type of the field", \testUnreadable());
+        addPartCase(1, "keys inside logical operators", \testLogicalOperators());
+        addPartCase(1, "no value in an error", \testMarker());
+        # every third condition of the table for an update, and every second one for a delete
+        addPartCase(2, "the common table: update, part 1 of 3", \testCommonTable(), ("update", 1, 3));
+        addPartCase(3, "the common table: update, part 2 of 3", \testCommonTable(), ("update", 2, 3));
+        addPartCase(4, "the common table: update, part 3 of 3", \testCommonTable(), ("update", 3, 3));
+        addPartCase(5, "the common table: delete, part 1 of 2", \testCommonTable(), ("delete", 1, 2));
+        addPartCase(6, "the common table: delete, part 2 of 2", \testCommonTable(), ("delete", 2, 2));
         set_return_value(main());
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     globalSetUp() {
@@ -400,7 +411,8 @@ public class SharePointMutationConditionGuardBase inherits QUnit::Test {
         };
     }
 
-    testCommonTable(string table_call) {
+    #! Checks one part of the conditions of the common table
+    testCommonTable(string table_call, int table_part, int table_parts) {
 %ifdef NoJson
         testSkip("no json module");
 %endif
@@ -433,7 +445,7 @@ public class SharePointMutationConditionGuardBase inherits QUnit::Test {
             return table_call == "update"
                 ? p.updateRecords({"Title": "x"}, cond)
                 : p.deleteRecords(cond);
-        }, requests);
+        }, requests, table_part, table_parts);
     }
 
     testItemId() {
