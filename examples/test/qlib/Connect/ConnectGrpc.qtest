@@ -89,6 +89,44 @@ class GrpcEchoHandler inherits Connect::ConnectHandler {
             }, new Connect::JsonConnectCodec(), NOTHING, give_handler ? self : NOTHING);
     }
 }
+
+# Exact subclass pattern documented in Connect.qm (@section connect_grpc_interop)
+class DualConnectGrpcHandler inherits Connect::ConnectHandler {
+    private {
+        Connect::AbstractConnectCodec grpc_codec;
+    }
+
+    constructor(Connect::AbstractConnectCodec grpc_codec) : Connect::ConnectHandler() {
+        self.grpc_codec = grpc_codec;
+        addCodec(grpc_codec);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s,
+            hash<auto> cx, hash<auto> hdr, *data body) {
+        bool is_grpc = Connect::GrpcDetection::isGrpcRequest(hdr);
+        bool is_grpc_web = Connect::GrpcDetection::isGrpcWebRequest(hdr);
+        if (hdr.method == "POST" && (is_grpc || is_grpc_web)) {
+            string path = (hdr.path ?? "").split("?")[0];
+            if (path[0] == "/") {
+                path = path.substr(1);
+            }
+            *hash<Connect::ConnectServerMethodInfo> mi = getMethodRegistry(){path};
+            if (!mi) {
+                return <HttpResponseInfo>{
+                    "code": 404,
+                    "body": sprintf("unknown method: %s", path),
+                    "hdr": {"Content-Type": "text/plain"},
+                };
+            }
+            return is_grpc_web
+                ? Connect::GrpcProtocolAdapter::handleGrpcWebRequest(
+                    s, cx, hdr, body, mi, grpc_codec, NOTHING, self)
+                : Connect::GrpcProtocolAdapter::handleGrpcRequest(
+                    s, cx, hdr, body, mi, grpc_codec, NOTHING, self);
+        }
+        return Connect::ConnectHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
 %endif
 
 class ConnectGrpcTest inherits QUnit::Test {
@@ -115,6 +153,8 @@ class ConnectGrpcTest inherits QUnit::Test {
             \testGrpcFramingValidation());
         addTestCase("a gRPC response that the client does not take is bounded by the minimum send rate (qore#7280)",
             \testGrpcSendMinRate());
+        addTestCase("documented DualConnectGrpcHandler subclass example (qore#9893)",
+            \testDualConnectGrpcHandlerExample());
         set_return_value(main());
     }
 
@@ -849,6 +889,57 @@ class ConnectGrpcTest inherits QUnit::Test {
         # (enhanced when grpc module becomes available)
         assertTrue(True, "grpc module loaded successfully");
     }
+
+    testDualConnectGrpcHandlerExample() {
+        DualConnectGrpcHandler handler(new Connect::JsonConnectCodec());
+        handler.registerUnary("Demo", "Echo", auto sub (auto req, hash<auto> metadata) {
+            return {"echo": req.msg};
+        });
+        HttpServer::HttpServer server(<HttpServer::HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelFatal()),
+        });
+        server.setDefaultHandler("dual", handler);
+        int p = server.addListener(<HttpServer::HttpListenerOptionInfo>{"service": 0}).port;
+        on_exit server.stop();
+
+        HTTPClient client({"url": "http://127.0.0.1:" + p});
+
+        # 1. gRPC-Web POST is dispatched by the subclass to GrpcProtocolAdapter
+        binary grpc_body = Connect::ConnectHelper::frameMessage(binary('{"msg":"hi-grpc"}'));
+        hash<auto> resp = client.send(grpc_body, "POST", "/Demo/Echo",
+            {"Content-Type": "application/grpc-web+json"}, False);
+        assertEq(200, resp.status_code);
+        list<string> trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 0", trailers[0]);
+
+        # 2. Connect POST is handled by ConnectHandler::handleRequest()
+        resp = client.send(binary('{"msg":"hi-connect"}'), "POST", "/Demo/Echo",
+            {"Content-Type": "application/json", "Connect-Protocol-Version": "1"}, False);
+        assertEq(200, resp.status_code);
+        assertTrue(resp.body.toString("utf-8") =~ /hi-connect/);
+
+        # 3. Non-POST with gRPC Content-Type falls through to ConnectHandler -> 405
+        int st = 0;
+        try {
+            resp = client.send(NOTHING, "GET", "/Demo/Echo",
+                {"Content-Type": "application/grpc-web+json"}, False);
+            st = resp.status_code;
+        } catch (hash<ExceptionInfo> ex) {
+            st = ex.arg.status_code ?? 0;
+        }
+        assertEq(405, st, "non-POST gRPC request falls through to 405");
+
+        # 4. Unknown method for gRPC-Web POST -> 404
+        st = 0;
+        try {
+            resp = client.send(grpc_body, "POST", "/Demo/Unknown",
+                {"Content-Type": "application/grpc-web+json"}, False);
+            st = resp.status_code;
+        } catch (hash<ExceptionInfo> ex) {
+            st = ex.arg.status_code ?? 0;
+        }
+        assertEq(404, st, "unknown method returns 404");
+    }
 %else
     #! Skips a case that needs the grpc module
     private skipWithoutGrpc() {
@@ -892,6 +983,10 @@ class ConnectGrpcTest inherits QUnit::Test {
     }
 
     testGrpcSendMinRate() {
+        skipWithoutGrpc();
+    }
+
+    testDualConnectGrpcHandlerExample() {
         skipWithoutGrpc();
     }
 %endif
