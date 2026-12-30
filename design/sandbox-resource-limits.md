@@ -503,7 +503,8 @@ asks every expired budget of the thread for its time (`QoreSandboxCallBudget::cl
 `QORE_SANDBOX_CLEANUP_BYTES` (1 MB) in `QoreSandboxMemory.h`.  `QoreSandboxCharge::cleanupAllows()` takes what the call
 itself has charged at the first check of a cleanup and allows 1 MB more (`cleanup_limit`), also for the checks before a
 large allocation (`qore_sb_check_alloc()`).  A check before an allocation that would be the first to exceed the limit
-sets no value, as the allocation may not be made.  The value is forgotten when no account of the charge is over its limit any
+sets no value, as the allocation may not be made; if it is made, the 1 MB is counted from the bytes in use with it, so
+the cleanups of a call can exceed the limit by up to about 2 MB in all.  The value is forgotten when no account of the charge is over its limit any
 more.  A call with a memory limit only has no time that ends: its cleanups are bound by their memory.
 
 ### Interrupt

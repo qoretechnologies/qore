@@ -4025,7 +4025,8 @@ public:
     DLLLOCAL void fireEvent() override {
         thread_list.wakeAllWaiters();
         for (QoreSandboxManager* sm : due) {
-            // clearInterrupt() can have ended the request since onEvent(): the operations go on then
+            // clearInterrupt() can have ended the request since onEvent(): the operations go on then.  If a new request
+            // came as well, they are cancelled although its time has just begun: rare, and only an earlier cancel
             if (sm->isInterruptRequested()) {
                 try {
                     runCallbacks(*sm, true);
