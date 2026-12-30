@@ -375,7 +375,7 @@ struct QoreParseContext {
     }
 
     DLLLOCAL const QoreTypeInfo* expressionAnalysisType() const {
-        return analysis.known_type ? analysis.known_type : analysis.narrowed_type;
+        return analysis.known_type;
     }
 
     DLLLOCAL bool expressionHasKnownType() const {
