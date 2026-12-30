@@ -1797,6 +1797,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             #! The number of tokens given to the client by other code than the processing of an answer
             transient int tokens_given = 0;
 
+            #! The number of changes of the token (protected by \c login_report_lock)
+            transient int token_changes = 0;
+
+            #! The last change of the token that is complete (protected by \c login_report_lock)
+            /** It is lower than \c token_changes while @ref updateToken() sets a token, and after this failed in a
+                method of a subclass
+            */
+            transient int token_changes_done = 0;
+
             #! The number of refresh tokens given in the same way
             transient int refresh_tokens_given = 0;
             #! True while a thread reports options
@@ -1953,7 +1962,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "getAnswerOptions", "getNewToken", "getNewTokenIntern", "getOAuth2LoginInfo",
                 "getOAuth2RefreshInfo", "getSealedOAuth2Credentials", "getSharedLoginCallback",
                 "getSharedLoginMethods", "getSharedLoginOptions", "getSharedLoginSettings", "getSharedLoginState",
-                "getToken", "getTokenSignerCreationOptions", "getTokenSignerFiles", "getTokenSignerSettings",
+                "getToken", "getTokenHeaderValue", "getTokenSignerCreationOptions", "getTokenSignerFiles",
+                "getTokenSignerSettings",
                 "getTokenType", "getUpdateOptionsAfterLogin", "gotOAuth2LoginInfo", "hasOAuth2ClientAssertion",
                 "holdLoginReport", "isLoginReplaced", "loginIntern", "raisesRenewalError", "refreshTokenForRequest",
                 "releaseLoginReport", "requiresRefresh", "runTokenRequest", "setAltTokenSigner",
@@ -7792,6 +7802,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
         #! Removes the \c update_options callback with \c login_report_lock held; see dropLentUpdateOptions()
         private:internal removeLentUpdateOptionsIntern() {
+            if (!update_options) {
+                # another thread has removed it; its record is the one that counts
+                return;
+            }
             *code callback = remove update_options;
             # a login that is requested now is still one of the owner
             ++callback_drops;
@@ -9792,23 +9806,48 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             # before the options that are to be reported are changed, as they are for the owner of the login
             dropLentUpdateOptions(SandboxManager::getImmediateCaller());
-            if (setTokenIntern(token_type, token, new_refresh_token, token_expiry)) {
+            # a method that a subclass can override: before the locks are taken
+            string header = getTokenHeaderValue(token_type, token);
+            if (setTokenIntern(token_type, token, header, new_refresh_token, token_expiry)) {
                 # the client has a login of its own now (qore#9811)
                 leaveLogin(new_refresh_token.val());
             }
         }
 
-        #! Sets the token and returns @ref True if other code than the processing of an answer has given it
+        #! Returns the value of the \c Authorization header with a token of the client
+        /** A class whose server takes tokens in another form overrides this method: the header then gets this form
+            together with the token (see @ref setToken() and @ref updateToken()).  It is called without a lock and
+            changes nothing.  It is not called for a token that is sent in the header of the option
+            \c token_api_key_header
 
-        private:internal bool setTokenIntern(string token_type, string token, *string new_refresh_token,
-                *date token_expiry) {
+            @param token_type the token type (e.g. \c "Bearer")
+            @param token the access token
+
+            @since %RestClientIo 1.42
+        */
+        private string getTokenHeaderValue(string token_type, string token) {
+            return sprintf("%s %s", token_type, token);
+        }
+
+        #! Sets the token and returns @ref True if other code than the processing of an answer has given it
+        /** @param token_type the token type
+            @param token the token
+            @param header the \c Authorization header with the token
+            @param new_refresh_token the refresh token that was given with the token, if any
+            @param token_expiry the time when the token expires, if known
+        */
+        private:internal bool setTokenIntern(string token_type, string token, string header,
+                *string new_refresh_token, *date token_expiry) {
+            string id = get_object_unique_hash(self);
+            # updateToken() completes the change when the method of a subclass is done as well
+            bool updating = isUpdatingToken();
             bool given = False;
             AutoLock kept_lock(login_report_lock);
             AutoWriteLock al(config_lock);
             bool use_token = True;
             if (isProcessingLogin()) {
                 # other code can have given the client a token since the login was requested
-                hash<auto> answer = rest_io_login_answers{get_object_unique_hash(self)};
+                hash<auto> answer = rest_io_login_answers{id};
                 use_token = tokens_given == answer.given;
                 if (use_token && answer.replace_header) {
                     custom_auth_header = False;
@@ -9816,13 +9855,14 @@ rest.addSensitiveHeaders("Qorus-Token");
                 if (refresh_tokens_given != answer.given_refresh) {
                     remove new_refresh_token;
                 }
-            } else if (isUpdatingToken()
-                && keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry)) {
-                # another thread has set this token or a newer one meanwhile
+            } else if (updating && keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry)) {
+                # another thread has set this token or a newer one meanwhile, or the client has it from a change that
+                # failed in the method of a subclass, which is completed now
+                remove rest_io_token_updates{id}.active;
+                rest_io_token_updates{id}.change = token_changes;
                 return False;
             } else {
-                if (isUpdatingToken()) {
-                    string id = get_object_unique_hash(self);
+                if (updating) {
                     # a further call for this client, from a method that a subclass overrides, is one of its own
                     remove rest_io_token_updates{id}.active;
                     if (rest_io_token_updates{id}.drop) {
@@ -9845,6 +9885,12 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (!use_token) {
                 return False;
             }
+            ++token_changes;
+            if (updating) {
+                rest_io_token_updates{id}.change = token_changes;
+            } else {
+                token_changes_done = token_changes;
+            }
             token_type_val = token_type;
             token_val = token;
             if (token_api_key_header_val.val()) {
@@ -9855,7 +9901,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 headers{token_api_key_header_val} = token;
             } else if (!custom_auth_header) {
                 removeAuthorizationHeader(\headers);
-                headers += {"authorization": sprintf("%s %s", token_type, token)};
+                headers += {"authorization": header};
             }
             if (token_expiry) {
                 setTokenExpiryIntern(token_expiry);
@@ -9894,7 +9940,16 @@ rest.addSensitiveHeaders("Qorus-Token");
                 AutoLock kept_lock(login_report_lock);
                 AutoWriteLock al(config_lock);
                 if (keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry)) {
-                    return True;
+                    if (token_changes_done == token_changes) {
+                        return True;
+                    }
+                    # setToken() of a subclass has not done all of its steps with the token: it is called again, with
+                    # the token that the client has
+                    token_type = token_type_val ?? "Bearer";
+                    token = token_val;
+                    new_refresh_token = refresh_token;
+                    token_expiry = oauth2_token_expiry;
+                    drop = False;
                 }
             }
             string id = get_object_unique_hash(self);
@@ -9908,6 +9963,11 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
             }
             setToken(token_type, token, new_refresh_token, token_expiry);
+            # only now, as a subclass can have further steps
+            if (*int change = rest_io_token_updates{id}.change) {
+                AutoLock al(login_report_lock);
+                token_changes_done = max(token_changes_done, change);
+            }
             return True;
         }
 
@@ -11351,7 +11411,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         /** While an answer of the token server is processed, this is done together with the token, as the token of the
             answer is not used if other code has given the client one
         */
-        private:internal replaceCustomAuthHeader() {
+        private replaceCustomAuthHeader() {
             if (isProcessingLogin()) {
                 rest_io_login_answers{get_object_unique_hash(self)}.replace_header = True;
                 return;
