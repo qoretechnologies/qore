@@ -10856,10 +10856,7 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
             while (entry_it.next()) {
                 entries.push_back(entry_it.get());
             }
-            if (qoreIrContainerLiteralMayRaise(cti, true, entries.size(),
-                    [&entries](size_t i) { return entries[i]; })) {
-                inst->exception_target = getCurrentExceptionTarget();
-            }
+            withExceptionTarget(inst);
             if (loadable_container) {
                 static_cast<QoreIRMakeHashInstruction*>(inst)->rebuilt_constant.set(expr);
             }
@@ -17488,9 +17485,7 @@ QoreIRValue QoreIRLowering::lowerContainerLiteral(const QoreValue& expr, std::st
             entries.push_back(entry_it.get());
         }
         auto* inst = builder.createMakeHashConstKeys(std::move(keys), values, nullptr, cti);
-        if (qoreIrContainerLiteralMayRaise(cti, true, entries.size(), [&entries](size_t i) { return entries[i]; })) {
-            inst->exception_target = getCurrentExceptionTarget();
-        }
+        withExceptionTarget(inst);
         return inst->result;
     }
 
@@ -17609,10 +17604,7 @@ QoreIRValue QoreIRLowering::lowerParseHash(const QoreValue& expr, std::string& e
             value_operands.push_back(value);
         }
         auto* inst = builder.createMakeHashConstKeys(std::move(const_keys), value_operands, hash->loc, parse_ti);
-        if (qoreIrContainerLiteralMayRaise(parse_ti, true, values_vec.size(),
-                [&values_vec](size_t i) { return values_vec[i]; })) {
-            inst->exception_target = getCurrentExceptionTarget();
-        }
+        withExceptionTarget(inst);
         QoreIRValue result = inst->result;
         releaseContainerElementTemps(value_operands, [&values_vec](size_t i) { return values_vec[i]; }, hash->loc);
         return result;

@@ -95,9 +95,12 @@ class NativeStringAllocFailureTest inherits QUnit::Test {
             testSkip("dbg_fail_allocation() is in the debug library only");
         }
         string fixture = get_script_dir() + "/NativeNumberAllocFailure.qr";
-        string success = "made_list=[123456, 123457]\nmade_date=\"date\"\n"
+        string success = "made_list=[123456, 123457]\nlocal_list=\"list\"\nlocal_hash=\"hash\"\n"
+            + "made_date=\"date\"\n"
             + "formatted=\"part=00123456\"\nas_number=123456\ntype_function=\"string\"\n";
-        string expected = success + "made_list=MEMORY-ALLOCATION-ERROR\nmade_date=MEMORY-ALLOCATION-ERROR\n"
+        string expected = success + "made_list=MEMORY-ALLOCATION-ERROR\n"
+            + "local_list=\"MEMORY-ALLOCATION-ERROR\"\nlocal_hash=\"MEMORY-ALLOCATION-ERROR\"\n"
+            + "made_date=MEMORY-ALLOCATION-ERROR\n"
             + "formatted=MEMORY-ALLOCATION-ERROR\nas_number=MEMORY-ALLOCATION-ERROR\n"
             + "type_function=MEMORY-ALLOCATION-ERROR\n" + success;
         foreach string mode in (("jit", "tiered")) {
