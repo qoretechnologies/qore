@@ -1,0 +1,133 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. MIT License
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires DataProvider
+%requires GitHubDataProvider
+%requires InstantlyDataProvider
+%requires InstantlyRestClient
+%requires ../../TestConnectionCount.qm
+%requires ../../RestActionTestServer.qm
+%requires GitHubRestClient
+%requires GitLabRestClient
+%requires GitLabDataProvider
+%requires ConfluenceRestClient
+%requires ConfluenceDataProvider
+%requires BitbucketRestClient
+%requires BitbucketDataProvider
+%requires KlaviyoRestClient
+%requires KlaviyoDataProvider
+%requires UnstructuredRestClient
+%requires UnstructuredDataProvider
+%requires QUnit
+%requires reflection
+
+%exec-class WebhookActionOptionsTest
+
+class WebhookActionOptionsTest inherits QUnit::Test {
+    constructor() : Test("Webhook action options", "1.0", \ARGV) {
+        addTestCase("the repository and actions of a GitHub event", \githubTest());
+        addTestCase("the campaign of an Instantly event", \instantlyTest());
+        addTestCase("the choices of the event forms", \choicesTest());
+        set_return_value(main());
+    }
+
+    private githubTest() {
+        GitHubEventsDataProvider parent(NOTHING);
+        list<hash<DataProviderActionInfo>> actions = select DataProviderActionCatalog::getActions("Github"),
+            $1.action_code == DPAT_EVENT;
+        assertEq(7, actions.size());
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            assertEq(("all_actions", "owner", "repo"), sort(keys action.options), action.action);
+            foreach string key in (("owner", "repo")) {
+                hash<auto> option = action.options{key};
+                assertTrue(option.required && option.preselected && option.allowed_values_creatable, key);
+                assertEq(GitHubBaseEventDataProvider::EventConstructorOptions{key}.ref_data, option.ref_data);
+            }
+            assertEq(("owner",), action.options.repo.depends_on);
+            assertFalse(action.options.all_actions.default_value);
+            {
+                DataProviderDataContextHelper dch({"owner": "sample", "repo": "demo", "all_actions": "true"});
+                AbstractDataProvider event = parent.getChildProviderEx(action.action);
+                assertEq("sample", member(event, "owner"));
+                assertEq("demo", member(event, "repo"));
+                assertTrue(member(event, "all_actions"));
+            }
+            AbstractDataProvider next = parent.getChildProviderEx(action.action);
+            assertNothing(member(next, "owner"));
+            assertNothing(member(next, "repo"));
+            assertFalse(member(next, "all_actions"));
+        }
+    }
+
+    private instantlyTest() {
+        InstantlyEventsDataProvider parent(new InstantlyRestClient::InstantlyRestClientIo({"apikey": "x"}));
+        list<hash<DataProviderActionInfo>> actions = select DataProviderActionCatalog::getActions(
+            InstantlyDataProvider::AppName), $1.action_code == DPAT_EVENT;
+        assertEq(4, actions.size());
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            assertEq(("campaign_id",), keys action.options, action.action);
+            assertFalse(action.options.campaign_id.required);
+            string name = (action.path =~ x/([^\/]+)$/)[0];
+            {
+                DataProviderDataContextHelper dch({"campaign_id": "first"});
+                assertEq("first", member(parent.getChildProviderEx(name), "campaign_id"));
+            }
+            assertNothing(member(parent.getChildProviderEx(name), "campaign_id"));
+        }
+    }
+
+    private choicesTest() {
+        RestActionServer server();
+        hash<auto> opts = {"url": server.url, "token": "sample"};
+        GitHubEventsDataProvider gh(new GitHubRestClient::GitHubRestClientIo(opts));
+        GitLabEventsDataProvider gl(new GitLabRestClient::GitLabRestClientIo(opts + {"hostname": server.url}));
+        BitbucketEventsDataProvider bb(new BitbucketRestClient::BitbucketRestClientIo(opts));
+        ConfluenceEventsDataProvider cf(new ConfluenceRestClient::ConfluenceRestClientIo(opts
+            + {"cloud_id": "sample"}));
+        KlaviyoEventsDataProvider kl(new KlaviyoRestClient::KlaviyoRestClientIo(opts));
+        UnstructuredPlatformEventsDataProvider us(new UnstructuredRestClient::UnstructuredPlatformRestClientIo(
+            {"platform_url": server.url, "apikey": "sample"}));
+        checkChoices(server, us.getChildProviderEx("job-finished"), UnstructuredPlatformManifest::RefWorkflow,
+            ({"id": "sample", "name": "demo"},), "sample");
+        checkChoices(server, kl.getChildProviderEx("new_list_profile"), KlaviyoManifest::RefList,
+            {"data": ({"type": "list", "id": "sample", "attributes": {"name": "demo"}},)}, "sample");
+        checkChoices(server, gh.getChildProviderEx("new_repository_issue"), GitHubManifest::RefOwner,
+            ({"owner": {"login": "sample"}},), "sample");
+        checkChoices(server, gh.getChildProviderEx("new_repository_issue"), GitHubManifest::RefRepository,
+            ({"name": "demo"},), "demo", {"owner": "sample"});
+        checkChoices(server, gl.getChildProviderEx("new_issue"), GitLabManifest::RefProject,
+            ({"id": 42, "name_with_namespace": "demo"},), "42");
+        checkChoices(server, gl.getChildProviderEx("new_commit"), GitLabManifest::RefBranch,
+            ({"name": "main"},), "main", {"project": "42"});
+        checkChoices(server, gl.getChildProviderEx("new_merge_request"), GitLabManifest::RefBranch,
+            ({"name": "stable"},), "stable", {"project": "43"});
+        checkChoices(server, gl.getChildProviderEx("new_commit_comment"), GitLabManifest::RefCommit,
+            ({"id": "abcd", "title": "demo"},), "abcd", {"project": "42"});
+        checkChoices(server, bb.getChildProviderEx("new_commit"), BitbucketManifest::RefWorkspace,
+            {"values": ({"workspace": {"slug": "sample"}},)}, "sample");
+        checkChoices(server, cf.getChildProviderEx("new_page"), ConfluenceManifest::RefSpace,
+            {"results": ({"id": "42", "name": "demo"},)}, "42");
+    }
+
+    private checkChoices(RestActionServer server, AbstractDataProvider event, string name, auto body,
+            string expected, *hash<auto> opts) {
+        assertTrue(event.getSupportedReferenceData(){name}, name);
+        # Without a configured response the server returns 404.
+        assertThrows("REFERENCE-DATA-ERROR", \event.getReferenceData(), (name, opts));
+        string path = server.takeRequest().path;
+        if (opts.project) {
+            assertRegex("/projects/" + opts.project + "/repository/", path);
+        }
+        server.handler.setAnswer("GET " + path, body);
+        assertEq(expected, event.getReferenceData(name, opts)[0].value.toString(), name);
+        assertEq(path, server.takeRequest().path);
+    }
+
+    private static auto member(AbstractDataProvider event, string name) {
+        return cast<NormalMember>(Class::getClass(event).getMember(name)).getValue(event);
+    }
+}

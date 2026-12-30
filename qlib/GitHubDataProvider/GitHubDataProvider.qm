@@ -117,6 +117,8 @@ module GitHubDataProvider {
                     "desc": cls.getConstant("Desc").getValue(),
                     "action_code": DPAT_EVENT,
                     "action_val": i.key,
+                    "options": DataProviderActionCatalog::getActionOptionFromFields(
+                        GitHubBaseEventDataProvider::EventConstructorOptions, {"loc": "constructor"}),
                     "groups": ("Events",),
                 };
             }

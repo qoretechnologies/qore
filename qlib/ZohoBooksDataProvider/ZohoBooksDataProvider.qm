@@ -1109,22 +1109,9 @@ module ZohoBooksDataProvider {
             "desc": "Fires when a new invoice is created in Zoho Books. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_INVOICE,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new invoices (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoBooksEventsDataProvider::ChildMap{EVENT_NEW_INVOICE},
+                ZohoBooksEventsDataProvider::ConnectionOptions),
         };
 
         # New Bill Trigger
@@ -1138,22 +1125,9 @@ module ZohoBooksDataProvider {
             "desc": "Fires when a new bill is created in Zoho Books. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_BILL,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new bills (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoBooksEventsDataProvider::ChildMap{EVENT_NEW_BILL},
+                ZohoBooksEventsDataProvider::ConnectionOptions),
         };
 
         # New Payment Trigger
@@ -1167,22 +1141,9 @@ module ZohoBooksDataProvider {
             "desc": "Fires when a new payment is recorded in Zoho Books. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_PAYMENT,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new payments (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoBooksEventsDataProvider::ChildMap{EVENT_NEW_PAYMENT},
+                ZohoBooksEventsDataProvider::ConnectionOptions),
         };
 
         # New Customer Trigger
@@ -1196,22 +1157,9 @@ module ZohoBooksDataProvider {
             "desc": "Fires when a new customer contact is created in Zoho Books. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CUSTOMER,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new customers (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoBooksEventsDataProvider::ChildMap{EVENT_NEW_CUSTOMER},
+                ZohoBooksEventsDataProvider::ConnectionOptions),
         };
 
         # New Expense Trigger
@@ -1225,22 +1173,9 @@ module ZohoBooksDataProvider {
             "desc": "Fires when a new expense is recorded in Zoho Books. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_EXPENSE,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new expenses (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoBooksEventsDataProvider::ChildMap{EVENT_NEW_EXPENSE},
+                ZohoBooksEventsDataProvider::ConnectionOptions),
         };
 
         # New Sales Order Trigger
@@ -1254,22 +1189,9 @@ module ZohoBooksDataProvider {
             "desc": "Fires when a new sales order is created in Zoho Books. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SALESORDER,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new sales orders (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoBooksEventsDataProvider::ChildMap{EVENT_NEW_SALESORDER},
+                ZohoBooksEventsDataProvider::ConnectionOptions),
         };
 
         # New Estimate Trigger
@@ -1283,22 +1205,9 @@ module ZohoBooksDataProvider {
             "desc": "Fires when a new estimate/quote is created in Zoho Books. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ESTIMATE,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new estimates (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoBooksEventsDataProvider::ChildMap{EVENT_NEW_ESTIMATE},
+                ZohoBooksEventsDataProvider::ConnectionOptions),
         };
 
         # New Item Trigger
@@ -1312,22 +1221,9 @@ module ZohoBooksDataProvider {
             "desc": "Fires when a new product/service item is created in Zoho Books. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ITEM,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new items (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoBooksEventsDataProvider::ChildMap{EVENT_NEW_ITEM},
+                ZohoBooksEventsDataProvider::ConnectionOptions),
         };
 
         # New Purchase Order Trigger
@@ -1341,22 +1237,9 @@ module ZohoBooksDataProvider {
             "desc": "Fires when a new purchase order is created in Zoho Books. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_PURCHASEORDER,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new purchase orders (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoBooksEventsDataProvider::ChildMap{EVENT_NEW_PURCHASEORDER},
+                ZohoBooksEventsDataProvider::ConnectionOptions),
         };
 
         # New Vendor Trigger
@@ -1370,22 +1253,9 @@ module ZohoBooksDataProvider {
             "desc": "Fires when a new vendor contact is created in Zoho Books. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_VENDOR,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "How often to check for new vendors (seconds)",
-                    "type": AbstractDataProviderTypeMap."int",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ZohoBooksEventsDataProvider::ChildMap{EVENT_NEW_VENDOR},
+                ZohoBooksEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };

@@ -35,6 +35,8 @@ public class ZohoBooksWatchDataProviderBase inherits ZohoBooksDataProviderBase,
         #! Constructor options for watch providers
         const WatchConstructorOptions = BaseConstructorOptions + {
             "organization_id": <DataProviderOptionInfo>{
+                "preselected": True,
+                "ref_data": "organizations",
                 "display_name": "Organization",
                 "short_desc": "Zoho Books organization",
                 "type": AbstractDataProviderTypeMap."*softstring",

@@ -1781,23 +1781,9 @@ module FreshBooksDataProvider {
             "desc": "Fires when a new invoice is created in FreshBooks. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_INVOICE_CREATED,
-            "options": {
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account ID",
-                    "short_desc": "FreshBooks account ID",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The FreshBooks account ID for accounting API endpoints",
-                    "ref_data": "accounts",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshBooksEventsDataProvider::ChildMap{EVENT_INVOICE_CREATED},
+                FreshBooksEventsDataProvider::ConnectionOptions),
         };
 
         # Payment Created Trigger
@@ -1811,23 +1797,9 @@ module FreshBooksDataProvider {
             "desc": "Fires when a new payment is recorded in FreshBooks. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PAYMENT_CREATED,
-            "options": {
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account ID",
-                    "short_desc": "FreshBooks account ID",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The FreshBooks account ID for accounting API endpoints",
-                    "ref_data": "accounts",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshBooksEventsDataProvider::ChildMap{EVENT_PAYMENT_CREATED},
+                FreshBooksEventsDataProvider::ConnectionOptions),
         };
 
         # Client Created Trigger
@@ -1841,23 +1813,9 @@ module FreshBooksDataProvider {
             "desc": "Fires when a new client is created in FreshBooks. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CLIENT_CREATED,
-            "options": {
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account ID",
-                    "short_desc": "FreshBooks account ID",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The FreshBooks account ID for accounting API endpoints",
-                    "ref_data": "accounts",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshBooksEventsDataProvider::ChildMap{EVENT_CLIENT_CREATED},
+                FreshBooksEventsDataProvider::ConnectionOptions),
         };
 
         # Expense Created Trigger
@@ -1871,23 +1829,9 @@ module FreshBooksDataProvider {
             "desc": "Fires when a new expense is recorded in FreshBooks. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_EXPENSE_CREATED,
-            "options": {
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account ID",
-                    "short_desc": "FreshBooks account ID",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The FreshBooks account ID for accounting API endpoints",
-                    "ref_data": "accounts",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshBooksEventsDataProvider::ChildMap{EVENT_EXPENSE_CREATED},
+                FreshBooksEventsDataProvider::ConnectionOptions),
         };
 
         # Estimate Created Trigger
@@ -1901,23 +1845,9 @@ module FreshBooksDataProvider {
             "desc": "Fires when a new estimate is created in FreshBooks. Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ESTIMATE_CREATED,
-            "options": {
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account ID",
-                    "short_desc": "FreshBooks account ID",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The FreshBooks account ID for accounting API endpoints",
-                    "ref_data": "accounts",
-                },
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                FreshBooksEventsDataProvider::ChildMap{EVENT_ESTIMATE_CREATED},
+                FreshBooksEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
