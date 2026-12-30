@@ -2080,7 +2080,8 @@ const uint64_t* qore_rt_list_get_data_unchecked(uint64_t list_val);
 //! Returns the list that a loop reads through the address of its values: \a list_val, or, for a list that a weak
 //! reference designates, which another thread can change in place, a copy of it, made with the lock of the changes
 //! through weak references held and kept in \a slot (which releases the copy of an earlier run of the loop); raises
-//! an exception and returns \a list_val if the copy cannot be allocated
+//! MEMORY-ALLOCATION-ERROR and returns NOTHING (a list of size 0, so that the loop reads no entry) if the copy cannot
+//! be allocated
 uint64_t qore_rt_list_loop_source(uint64_t list_val, uint64_t* slot, ExceptionSink* xsink);
 
 //! Raise the type error of the assignment to the variable of a typed foreach loop if the element has another type.

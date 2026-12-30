@@ -12276,7 +12276,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_loop_source(uint64_t list_val, uint64
     // no code runs while a thread holds such a lock, and the loop starts in code
     assert(!qore_thread_holds_weak_write());
 #endif
-    QoreListNode* copy;
+    QoreListNode* copy = nullptr;
     try {
         // the changes made through weak references take this lock (LValueHelper::lockWeakWrite()): none can move the
         // values while they are copied; the copy only takes references, so no code runs with the lock held.  The
@@ -12284,9 +12284,15 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_loop_source(uint64_t list_val, uint64
         // changed in place through a weak reference (LValueHelper::lockWeakList())
         std::lock_guard<std::recursive_mutex> lock(qore_weak_write_lock(list));
         copy = list->copy();
-    } catch (std::bad_alloc&) {
-        xsink->outOfMemory();
-        return list_val;
+    } catch (const std::bad_alloc&) {
+        // MEMORY-ALLOCATION-ERROR, as the other helpers raise it (QORE_RT_CATCH_ALLOCATION_FAILURE())
+        qore_rt_raise_allocation_failure(xsink);
+    }
+    if (!copy) {
+        // the loop gets no list: its size is 0, so that a loop whose exception check is deferred reads no entry
+        // before the check; the copy of an earlier run is released
+        qore_rt_list_loop_source_direct(toBits(QoreValue()), slot, xsink);
+        return toBits(QoreValue());
     }
     QoreValue old = fromBits(*slot);
     *slot = toBits(QoreValue(copy));

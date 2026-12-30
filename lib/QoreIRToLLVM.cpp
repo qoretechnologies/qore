@@ -23004,7 +23004,7 @@ llvm::Value* QoreIRToLLVM::emitLoopSource(llvm::Module& module, llvm::Function* 
     loop_source_calls[source_slot] = source;
 #endif
     // the copy can fail (out of memory): the loop does not start then; where the exception checks are deferred, the
-    // helper returns the original list, which the loop then reads until the check
+    // helper returns NOTHING, whose size is 0, so that the loop reads no entry before the check
     emitExceptionCheck(module, llvm_func, inst);
     if (slot_out) {
         *slot_out = source_slot;

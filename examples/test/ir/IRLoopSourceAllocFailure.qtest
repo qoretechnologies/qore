@@ -1,0 +1,70 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes with their own execution modes and in a qcc executable
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class IRLoopSourceAllocFailureTest
+
+#! A loop whose copy of a list that a weak reference designates cannot be allocated raises MEMORY-ALLOCATION-ERROR
+/** Native code reads the entries of a counted loop over a list without an index check from a copy of a list that a
+    weak reference designates (qore_rt_list_loop_source()); when the copy's storage cannot be allocated, the helper
+    raises MEMORY-ALLOCATION-ERROR, which the script catches, and the loop reads no entry.  The AST and the IR
+    interpreter read the list itself and make no copy, so the armed failure (dbg_fail_allocation(), debug builds) does
+    not apply to them.
+*/
+class IRLoopSourceAllocFailureTest inherits QUnit::Test {
+    public {
+        const Expected = "before 12497500\nvalue 12497500\nafter 12497500 5000\n";
+        const ExpectedNative = "before 12497500\nraised MEMORY-ALLOCATION-ERROR\nafter 12497500 5000\n";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string fixture = get_script_dir() + "/IRLoopSourceAllocFailure/loop-source.q";
+    }
+
+    constructor() : Test("loop source allocation failure", "1.0", \ARGV) {
+        addTestCase("interpreted and JIT modes", \modes());
+        addTestCase("qcc executable", \compiled());
+        set_return_value(main());
+    }
+
+    modes() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the allocation failure hook needs a debug build of the library");
+        }
+        string env = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1";
+        foreach string mode in ("ast", "ir") {
+            assertEq(Expected, ExecModeHarness::run_stdout(sprintf("%s %s -b --exec-mode=%s %s", env,
+                quote(qore_bin), mode, quote(fixture))), mode);
+        }
+        assertEq(ExpectedNative, ExecModeHarness::run_stdout(sprintf("%s %s -b --exec-mode=jit %s", env,
+            quote(qore_bin), quote(fixture))), "jit");
+    }
+
+    compiled() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the allocation failure hook needs a debug build of the library");
+        }
+        TmpDir dir("qore-loop-source-alloc-failure-");
+        string exe = dir.path + "/loop-source";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -O0 -o %s %s",
+            quote(qcc_bin), quote(exe), quote(fixture)));
+        assertEq(0, r.rc, r.out);
+        r = ExecModeHarness::run_command(sprintf("%s -b", quote(exe)));
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, r.out);
+        assertEq(ExpectedNative, r.stdout);
+    }
+
+    private static string quote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+}
