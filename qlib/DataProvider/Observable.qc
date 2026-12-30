@@ -331,18 +331,34 @@ public class Observable {
         @param other the Observable object to which observers are handed over
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create both objects (since
-        DataProvider 3.70)
+        DataProvider 3.70); also if this object was created for sandboxed code that did not create the other one,
+        whoever calls the method: use @ref handoverObserversOf() for such objects
     */
     handoverObservers(Observable other) {
-        if (other == self) {
+        Observable::handoverObserversOf(self, other);
+    }
+
+    #! Hands the observers of one Observable object over to another one
+    /** As @ref handoverObservers(), but only the calling code decides if it may change the two objects, not the
+        sandbox that the source object was created for
+
+        @param source the object whose observers are handed over
+        @param target the object that gets them
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create both objects
+
+        @since DataProvider 3.71
+    */
+    static handoverObserversOf(Observable source, Observable target) {
+        if (source == target) {
             return;
         }
-        SandboxManager::checkObjectOwnedByCaller(self, "hand over the observers of");
-        SandboxManager::checkObjectOwnedByCaller(other, "replace the observers of");
+        SandboxManager::checkObjectOwnedByCaller(source, "hand over the observers of");
+        SandboxManager::checkObjectOwnedByCaller(target, "replace the observers of");
         # the map has no value if no observer was ever registered or after an earlier handover
-        if (*hash<string, hash<ObserverEventInfo>> observers = remove observer_map) {
-            other.stopped_observers = remove stopped_observers ?? {};
-            other.observer_map = observers;
+        if (*hash<string, hash<ObserverEventInfo>> observers = remove source.observer_map) {
+            target.stopped_observers = remove source.stopped_observers ?? {};
+            target.observer_map = observers;
         }
     }
 
