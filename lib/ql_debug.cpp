@@ -39575,6 +39575,12 @@ static QoreValue f_dbg_h2_client_wait_drain_read_pass(const QoreListNode* params
     return result ? new QoreStringNode(result) : QoreValue();
 }
 
+//! Debug-only: submits a GOAWAY frame on all active HTTP/2 client sessions
+static QoreValue f_dbg_h2_client_submit_goaway_all(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_h2_client_submit_goaway_all(get_param_value(params, 0).getAsBigInt(), xsink);
+}
+
 //! Debug-only: arms or disarms the failure of an HTTP/2 server connection's stream queue drain at its read of a stream
 /** When armed, the stream queue drain of the next read pass of an HTTP/2 server connection whose step returned a poll
     info fails its first read that has a stream's data, as when the connection's HTTP/2 session is gone (issue #7846);
@@ -40758,6 +40764,37 @@ static QoreValue f_dbg_socket_set_nonblocking(const QoreListNode* params, Runtim
         return xsink->raiseErrnoException("DBG-SOCKET-NONBLOCKING-ERROR", errno, "cannot change the socket's mode");
     }
     return (fl & O_NONBLOCK) != 0;
+}
+
+//! Sets \c SO_RCVBUF on the descriptor of a socket (qore#9967); returns the resulting buffer size, or nothing if
+//! the socket has no descriptor
+static QoreValue f_dbg_socket_set_rcvbuf(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    int64 sz = get_param_value(params, 1).getAsBigInt();
+    if (sz <= 0 || sz > INT_MAX) {
+        return xsink->raiseException("DBG-SOCKET-RCVBUF-ERROR", "invalid SO_RCVBUF size: " QLLD, sz);
+    }
+    ReferenceHolder<QoreSocketObject> sock(
+        static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET, xsink)), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    qore_socket_private* sp = qore_socket_private::get(*my_socket_priv::getPriv(**sock)->socket);
+    qore_socket_private::IoUseHelper io_use(*sp);
+    int fd = io_use.getDescriptor();
+    if (fd == QORE_INVALID_SOCKET) {
+        return QoreValue();
+    }
+    int opt = static_cast<int>(sz);
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&opt), sizeof(opt)) < 0) {
+        return xsink->raiseErrnoException("DBG-SOCKET-RCVBUF-ERROR", errno, "cannot set SO_RCVBUF on the socket");
+    }
+    int actual = 0;
+    socklen_t len = sizeof(actual);
+    if (getsockopt(fd, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char*>(&actual), &len) < 0) {
+        return opt;
+    }
+    return actual;
 }
 #endif
 
@@ -69655,6 +69692,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_h2_client_wait_drain_read_pass", f_dbg_h2_client_wait_drain_read_pass,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_h2_client_submit_goaway_all", f_dbg_h2_client_submit_goaway_all,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "error_code");
     qns.addBuiltinVariant("dbg_h2_server_fail_drain_read", f_dbg_h2_server_fail_drain_read,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
@@ -71218,6 +71258,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_socket_set_nonblocking", f_dbg_socket_set_nonblocking, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK | QDOM_NETWORK, boolOrNothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
         boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_socket_set_rcvbuf", f_dbg_socket_set_rcvbuf, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK | QDOM_NETWORK, bigIntOrNothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "size");
     qns.addBuiltinVariant("dbg_pipe_cloexec", f_dbg_pipe_cloexec, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "nonblock");
 #endif

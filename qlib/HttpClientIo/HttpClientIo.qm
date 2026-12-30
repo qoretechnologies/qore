@@ -343,6 +343,10 @@ if (state == HttpClientConnectionState::Draining) {
       one that renews the login for an asynchronous request
       (<a href="https://github.com/qoretechnologies/qore/issues/10156">issue 10156</a>)
 
+    @subsection httpclientio_v1_49 Version 1.49
+    - a connection that ends leaves the pool of its connection manager also when the time limit of the sandboxed code
+      that made the manager was reached, or when that code was stopped; before, it kept its place in the pool
+
     @subsection httpclientio_v1_48 Version 1.48
     - after a failed connection, the failed address family and the change to another HTTP version are remembered also
       when a logger throws at the message about the failure

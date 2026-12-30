@@ -171,15 +171,48 @@ class SseNotifierPollOperation inherits Qore::AbstractPollOperation<auto> {
     }
 }
 
+#! What a delivery task and its observable share, as the observable can be deleted before the task runs
+class SseDeliveryTask {
+    public {
+        #! True if the task ended with an exception, so that it does nothing for the observable any more
+        /** Read and written with the lock of the observable held
+        */
+        bool ended = False;
+    }
+
+    private:internal {
+        #! The lock of the observable
+        Mutex m;
+
+        #! The condition that SseObservable::stopEvents() waits for
+        Condition cond;
+    }
+
+    constructor(Mutex m, Condition cond) {
+        self.m = m;
+        self.cond = cond;
+    }
+
+    #! Tells a thread that waits for the task that it has ended
+    end() {
+        AutoLock al(m);
+        ended = True;
+        cond.broadcast();
+    }
+}
+
 } # namespace Priv
 
-public class SseObservable inherits DataProvider::DelayedObservable {
+public class SseObservable inherits DataProvider::DelayedObservable, HttpClientIo::AbstractOwnedObjects {
     private:internal {
         #! Runs the observers on the threads of the application that created the observable
-        AsyncSocketIo::ApplicationDelivery app_delivery();
+        AsyncSocketIo::ApplicationDelivery app_delivery;
 
         #! The delivery task that was submitted last; it is waiting, or it has begun
         *AsyncSocketIo::DeliveryTicket delivery_ticket;
+
+        #! The state of this task
+        *Priv::SseDeliveryTask delivery_task;
 
         #! True while there is a delivery task; there is only one at a time, so the events stay in their order
         bool delivery_active = False;
@@ -191,9 +224,13 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         bool drain_again = False;
 
         #! What the delivery task is to do before it reads the queue
-        /** Each closure holds the observable, until it is called or dropped
+        /** Data and no code, as code would be governed by the sandbox of the thread that adds it: a start operation of
+            sandboxed code that the observable is lent to adds entries, too.  Keys of each entry:
+            - \c start: @ref True to start the poll operation of the stream, @ref False to report its end
+            - \c id: the number of the start
+            - \c info: the data of @ref EVENT_SSE_CLOSED, if any
         */
-        list<code<nothing()>> delivery_calls = ();
+        list<hash<auto>> delivery_calls = ();
 
         #! True if the poll operation of the last start ended, and a delivery task is to report the end
         bool poll_ended = False;
@@ -370,6 +407,9 @@ public class SseObservable inherits DataProvider::DelayedObservable {
           validation of deserialized event data; this takes precedence over \c asyncapi
         - \c asyncapi_channel: the AsyncAPI channel name to use with \c asyncapi or \c validator; required when
           either validation option is configured
+        - \c delivery: an @ref AsyncSocketIo::ApplicationDelivery "ApplicationDelivery" object of the application whose
+          threads call the observers; for a module that creates the observable for another application than the one
+          that calls it (default: the application that creates the observable; since HttpClientStreamingIo 1.14)
     */
     constructor(HttpClientIo::HttpClientConnectionManager mgr, string url,
             string method, string path, *hash<auto> headers, *data body,
@@ -396,6 +436,13 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         if (exists self.opts.startup_callback) {
             startup_callback = self.opts.startup_callback;
         }
+        # not kept in the options, which a subclass or a restart can read
+        auto delivery = remove self.opts.delivery;
+        if (exists delivery && !(delivery instanceof AsyncSocketIo::ApplicationDelivery)) {
+            throw "SSE-OBSERVABLE-OPTION-ERROR", sprintf("option \"delivery\" must be an ApplicationDelivery object; "
+                "got type %y instead", delivery.fullType());
+        }
+        app_delivery = delivery ?? new AsyncSocketIo::ApplicationDelivery();
         configureAsyncApiOptions(self.opts);
     }
 
@@ -691,11 +738,11 @@ public class SseObservable inherits DataProvider::DelayedObservable {
 
         if (stopped_before_activation) {
             started_stream.cancel();
-            SseObservable::callObservers(self, sub (SseObservable obs) { obs.notifyClosed(NOTHING, id); });
+            callObservers({"start": False, "id": id});
             return;
         }
 
-        SseObservable::callObservers(self, sub (SseObservable obs) { obs.startPoll(id); }, id);
+        callObservers({"start": True, "id": id});
     }
 
     #! Starts the notifier poll operation of the given start, unless there was another start since
@@ -788,32 +835,42 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             }
         });
         if (report) {
-            SseObservable::callObservers(self, sub (SseObservable obs) { obs.notifyClosed(info, id); });
+            callObservers({"start": False, "id": id, "info": info});
         }
     }
 
-    #! Calls code that calls the observers
-    /** In a thread that serves the whole process, the code is called by a delivery task, unless the application makes
-        the start in that thread itself
+    #! Does what calls the observers: starts the poll operation of the stream, or reports the end of a start
+    /** In a thread that serves the whole process, a delivery task does it, unless the application makes the start in
+        that thread itself
 
-        @param obs the observable; the task holds it, as a start that is in progress does
-        @param call the code
-        @param id the number of a start that failed if the code raises an exception in the task
+        @param call see @ref delivery_calls
     */
-    private:internal static callObservers(SseObservable obs, code<nothing(SseObservable)> call, *int id) {
-        if (!AsyncIoController::onIoExecutionPath() && (!AsyncIoController::inCallback() || obs.inStart())) {
-            call(obs);
+    private:internal callObservers(hash<auto> call) {
+        if (!AsyncIoController::onIoExecutionPath() && (!AsyncIoController::inCallback() || inStart())) {
+            runCall(call);
             return;
         }
-        obs.addDeliveryCall(sub () {
-            try {
-                call(obs);
-            } catch (hash<ExceptionInfo> ex) {
-                if (exists id) {
-                    obs.startupFailed(ex, id);
-                }
+        addDeliveryCall(call);
+    }
+
+    #! Does an entry of @ref delivery_calls
+    private:internal runCall(hash<auto> call) {
+        if (call.start) {
+            startPoll(call.id);
+        } else {
+            notifyClosed(call.info, call.id);
+        }
+    }
+
+    #! Does an entry of @ref delivery_calls in a delivery task, where nobody gets an exception
+    private:internal runDeliveryCall(hash<auto> call) {
+        try {
+            runCall(call);
+        } catch (hash<ExceptionInfo> ex) {
+            if (call.start) {
+                startupFailed(ex, call.id);
             }
-        });
+        }
     }
 
     #! Returns True if the calling thread makes a start
@@ -829,14 +886,15 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         return rv;
     }
 
-    private:internal addDeliveryCall(code<nothing()> call) {
+    #! Adds an entry to @ref delivery_calls
+    private:internal addDeliveryCall(hash<auto> call) {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
         bool submitted;
         # also in a cancelled thread, which gets no lock
         defer_thread_cancel(sub () {
             AutoLock al(m_pin);
-            delivery_calls += call;
+            push delivery_calls, call;
             submitted = submitDelivery();
         });
         if (!submitted) {
@@ -844,18 +902,72 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         }
     }
 
+    #! Makes the delivery task and the poll operation of the stream, as code of the owner of this object
+    /** They serve the observers of the owner, also when sandboxed code that this object is lent to starts the stream:
+        in its sandbox they would end with it, and have its limits.  An observer of sandboxed code is governed by the
+        sandbox of that code in any case.
+
+        @param what \c "delivery", with the lock held, or \c "poll" and the number of the start, without it
+
+        @throw SSE-OBSERVABLE-ERROR \a what is another name
+    */
+    private nothing makeOwned(string what) {
+        if (what == "delivery") {
+            code<nothing()> run = \runDeliveries();
+            code<nothing()> dropped = \dropDeliveries();
+            Priv::SseDeliveryTask task(m, stop_cond);
+            delivery_ticket = app_delivery.submit(sub () { SseObservable::runTask(task, run); },
+                sub () { SseObservable::runTask(task, dropped); });
+            delivery_task = task;
+            return;
+        }
+        if (what !~ /^poll[0-9]+$/) {
+            throw "SSE-OBSERVABLE-ERROR", sprintf("cannot make unknown object %y", what);
+        }
+        # Pin @c m across this method: see @ref sse_lock_pin
+        Mutex m_pin = m;
+        int id = what.substr(4).toInt();
+        *EventNotifier own_notifier;
+        *string key;
+        {
+            AutoLock al(m);
+            if (id == start_id) {
+                own_notifier = notifier;
+                key = poll_key;
+            }
+        }
+        if (!own_notifier) {
+            # there was another start since, which ended the stream
+            return;
+        }
+        Priv::SseNotifierPollOperation poll_op(own_notifier, id, \scheduleDrain(), \pollEnded(),
+            \isIdleReadAsked(), idle_timeout_ms);
+        AsyncSocketIo::getGlobalAsyncIoController().submit(<SocketPollOperationInfo>{
+            "sock": own_notifier,
+            "spop": poll_op,
+            "owner": get_object_unique_hash(self),
+            "key": key,
+            "has_on_complete": True,
+            # SSE streams are long-lived; use idle_timeout_ms and
+            # poll_timeout_ms for inactivity detection instead of the
+            # controller's absolute operation timeout.  -1s is the
+            # codebase convention for "no timeout" (see e.g.
+            # HttpAsyncSocketIoController accept submissions).
+            "to": -1s,
+        }, True);
+    }
+
     #! Submits a delivery task if there is none; called with the lock held
     /** @return False if the application cannot have one
     */
     private:internal bool submitDelivery(bool again = False) {
-        if (delivery_active && !again) {
+        # a task that ended with an exception before it began does nothing any more: another one takes its place
+        if (delivery_active && !delivery_task.ended && !again) {
             return True;
         }
-        code<nothing()> run = \runDeliveries();
-        code<nothing()> dropped = \dropDeliveries();
         try {
-            delivery_ticket = app_delivery.submit(sub () { SseObservable::runTask(run); },
-                sub () { SseObservable::runTask(dropped); });
+            # as code of the owner of this object: sandboxed code can be calling
+            makeForOwner("delivery");
             delivery_active = True;
             return True;
         } catch (hash<ExceptionInfo> ex) {
@@ -866,10 +978,16 @@ public class SseObservable inherits DataProvider::DelayedObservable {
     }
 
     #! Runs a method of an observable that can be gone, or in a thread that can be cancelled
-    private:internal static runTask(code<nothing()> method) {
+    /** @param task is told if the method raises an exception: stopEvents() must not wait for it in a destructor, when
+            the method cannot run any more
+        @param method the method to run
+    */
+    private:internal static runTask(Priv::SseDeliveryTask task, code<nothing()> method) {
         try {
             method();
         } catch (hash<ExceptionInfo> ex) {
+            # also in a cancelled thread, which gets no lock
+            defer_thread_cancel(\task.end());
             if (ex.err != "OBJECT-ALREADY-DELETED" && ex.err != "THREAD-CANCELLED") {
                 rethrow;
             }
@@ -900,7 +1018,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             }
         }
         while (True) {
-            *code<nothing()> call;
+            *hash<auto> call;
             *int id;
             bool ended;
             # also in a cancelled thread, which gets no lock
@@ -934,7 +1052,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                 return;
             }
             if (call) {
-                call();
+                runDeliveryCall(call);
                 continue;
             }
             try {
@@ -1003,7 +1121,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         Mutex m_pin = m;
         *HttpClientIo::HttpClientStreamHandle own_stream;
         # released without the lock
-        list<code<nothing()>> calls;
+        list<hash<auto>> calls;
         int id;
         # also in a cancelled thread, which gets no lock
         defer_thread_cancel(sub () {
@@ -1172,26 +1290,10 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         }
 
         try {
-            AsyncSocketIo::AsyncSocketIoController controller =
-                AsyncSocketIo::getGlobalAsyncIoController();
-            Priv::SseNotifierPollOperation poll_op(own_notifier, id, \scheduleDrain(), \pollEnded(),
-                \isIdleReadAsked(), idle_timeout_ms);
             # Prime the idle-timeout deadline so the first drain pass has a
             # reference point; reset on every received event inside the drain.
             last_event_us = clock_get_monotonic_us();
-            controller.submit(<SocketPollOperationInfo>{
-                "sock": own_notifier,
-                "spop": poll_op,
-                "owner": get_object_unique_hash(self),
-                "key": poll_key,
-                "has_on_complete": True,
-                # SSE streams are long-lived; use idle_timeout_ms and
-                # poll_timeout_ms for inactivity detection instead of the
-                # controller's absolute operation timeout.  -1s is the
-                # codebase convention for "no timeout" (see e.g.
-                # HttpAsyncSocketIoController accept submissions).
-                "to": -1s,
-            }, True);
+            makeForOwner("poll" + id);
             # The server can queue an immediate SSE event before this poll
             # operation is installed. Kick the notifier once so any pre-submit
             # queue contents are drained promptly instead of waiting for another
@@ -1224,8 +1326,12 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         If no observer is being called, the end is reported in the calling thread: it does not wait for a thread of
         the application
 
-        @note if an observer of this stream is being called in another thread, this method waits for it; observers of
-        two streams that stop each other's stream therefore wait for each other without end
+        @note
+        - if an observer of this stream is being called in another thread, this method waits for it; observers of two
+          streams that stop each other's stream therefore wait for each other without end
+        - in a class that calls this method in its destructor, a thread that releases the last reference to the object
+          waits as well while an observer blocks, also if it is an I/O thread that serves other connections; stop the
+          events before the last reference is released if an observer can block for long
     */
     stopEvents() {
         # Pin @c m across this method: see @ref sse_lock_pin
@@ -1257,12 +1363,12 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         bool own_task;
         bool notify_without_wait;
         # what a delivery task that has not begun was to do
-        list<code<nothing()>> calls = ();
+        list<hash<auto>> calls = ();
         # a cancelled wait does not lose them
         on_error if (calls) {
             defer_thread_cancel(sub () {
-                foreach code<nothing()> call in (calls) {
-                    call();
+                foreach hash<auto> call in (calls) {
+                    runDeliveryCall(call);
                 }
             });
         }
@@ -1272,9 +1378,11 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                 if (id != start_id) {
                     return;
                 }
-                if (delivery_active && !delivery_tid && delivery_ticket.cancel()) {
-                    # the task has not begun: this thread does its work
+                if (delivery_active && (delivery_task.ended || (!delivery_tid && delivery_ticket.cancel()))) {
+                    # the task has not begun, or it could not go on, as this object is being deleted: this thread does
+                    # its work
                     delivery_active = False;
+                    remove delivery_tid;
                     calls += delivery_calls;
                     delivery_calls = ();
                 }
@@ -1289,6 +1397,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                 }
                 if (!delivery_active) {
                     delivery_active = own_task = end_here = True;
+                    remove delivery_task;
                     delivery_tid = tid = gettid();
                     break;
                 }
@@ -1306,8 +1415,8 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             }
         }
         # each reports an end; the first one that belongs to this start counts
-        while (*code<nothing()> call = shift calls) {
-            call();
+        while (*hash<auto> call = shift calls) {
+            runDeliveryCall(call);
         }
         if (end_here) {
             on_exit if (own_task) {

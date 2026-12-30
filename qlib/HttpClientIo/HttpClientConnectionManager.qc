@@ -10666,6 +10666,13 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: handles connection result from poll operation completion
+    /** A connection that ended is closed and leaves the pool in any case: also if the time of the sandboxed code that
+        made the manager is over, or if its sandbox was stopped.  Such code gets no lock any more, so the end of a
+        connection is processed with the cancellation of the thread deferred.  A connection that did not end stays in
+        the pool, and is closed only if its I/O operation cannot go on.  Code of a trusted sandbox (see
+        @ref SandboxManager::setUncontrolledApiPolicy()) that is called here, such as a logger, is not ended by a limit
+        or an interruption either until the end is processed; see defer_thread_cancel()
+    */
     handleConnectionResult(string key, HttpClientConnection conn,
             hash<SocketPollResultInfo> result) {
         if (result.canceled) {
@@ -10674,98 +10681,24 @@ printf("%d connection(s) migrated\n", migrated);
         }
 
         if (result.ex) {
-            on_exit {
-                try {
-                    conn.close();
-                } catch (hash<ExceptionInfo> ex) {
-                    try {
-                        log(LoggerLevel::DEBUG, "connection %d close after error: %s",
-                            conn.getConnectionId(), log_get_masked_exception_summary(ex));
-                    } catch () {}
-                }
-                removeConnectionFromPool(key, conn);
-            }
-            # everything that later requests need is remembered before the first message is logged: an error of the
-            # logger must not make the next request repeat the attempt that failed
-            hash<auto> close_entry = recordClose(conn, sprintf("its I/O operation failed: %s",
-                log_get_masked_exception_summary(result.ex)));
-            bool h1_fallback = conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(result.ex);
-            # Cache the h1 fallback only on a definitive refusal of HTTP/2 by
-            # the endpoint; see isDefinitiveH2AlpnRefusal() for why the broader
-            # isH2cIncompatible() set must not be used here (this callback runs
-            # on the I/O thread and cannot see the sibling H3 candidate)
-            if (h1_fallback) {
-                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                on_exit HttpClientDeferredLog::writeUnlock(al);
-                cacheProtocol(key, "h1");
-            }
-            # logs its message after the family is remembered
-            recordH3FamilyFailure(key, conn, result.ex.err);
-            logRecordedClose(close_entry);
-            if (h1_fallback) {
-                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
-            }
-            log(LoggerLevel::ERROR, "connection %d error: %s",
-                conn.getConnectionId(), log_get_masked_exception_summary(result.ex));
+            defer_thread_cancel(sub () { handleConnectionError(key, conn, result.ex); });
             return;
         }
 
-        conn.handlePollResult();
-
-        HttpClientPollOperation op = conn.getPollOperation();
-        if (op.isClosed() || op.hasError()) {
-            on_exit {
-                # Close the connection to notify pending streams — their
-                # Promises are rejected so threads in f.get() wake up
-                # instead of waiting until request_timeout
-                try { conn.close(); } catch () {}
-                removeConnectionFromPool(key, conn);
-            }
-            # Cache the h1 fallback only on a definitive ALPN refusal (see the
-            # result.ex branch above and isDefinitiveH2AlpnRefusal())
-            *hash<auto> op_err = op.getError();
-            # remembered before the first message is logged, as above
-            hash<auto> close_entry = recordClose(conn, op_err
-                ? sprintf("its I/O operation closed: %s", log_get_masked_exception_summary(op_err))
-                : "its I/O operation closed");
-            bool h1_fallback = conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err);
-            if (h1_fallback) {
-                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                on_exit HttpClientDeferredLog::writeUnlock(al);
-                cacheProtocol(key, "h1");
-            }
-            recordH3FamilyFailure(key, conn, op_err.err);
-            logRecordedClose(close_entry);
-            if (h1_fallback) {
-                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
-            }
-            log(LoggerLevel::DEBUG, "connection %d closed", conn.getConnectionId());
+        bool ended;
+        # set if the connection drains; it takes the lock of the connection, so it is not asked for again below
+        *int outstanding_streams;
+        defer_thread_cancel(sub () { ended = handleConnectionEnd(key, conn, \outstanding_streams); });
+        if (ended) {
             return;
-        }
-
-        bool draining_outstanding = False;
-        int outstanding_streams = 0;
-        if (conn.isDraining()) {
-            outstanding_streams = conn.getOutstandingStreamCount();
-            if (!outstanding_streams) {
-                on_exit removeConnectionFromPool(key, conn);
-                closeRecorded((conn,), "the server sent GOAWAY, and its streams completed");
-                log(LoggerLevel::DEBUG,
-                    "connection %d drained after GOAWAY; removing from pool",
-                    conn.getConnectionId());
-                return;
-            }
-            draining_outstanding = True;
         }
 
         try {
-            op.continueReading();
+            conn.getPollOperation().continueReading();
         } catch (hash<ExceptionInfo> ex) {
-            on_exit removeConnectionFromPool(key, conn);
-            closeRecorded((conn,), sprintf("its I/O operation could not go on reading: %s",
-                log_get_masked_exception_summary(ex)));
-            log(LoggerLevel::ERROR, "connection %d continueReading error: %s",
-                conn.getConnectionId(), log_get_masked_exception_summary(ex));
+            defer_thread_cancel(sub () {
+                endConnection(key, conn, "could not go on reading", "continueReading error", ex);
+            });
             return;
         }
         # Re-submit with initial=False to suppress redundant log line; a connection that cannot be submitted again is
@@ -10773,22 +10706,135 @@ printf("%d connection(s) migrated\n", migrated);
         try {
             submitConnectionToController(key, conn, False);
         } catch (hash<ExceptionInfo> ex) {
-            on_exit removeConnectionFromPool(key, conn);
-            # the reason is logged and given by getStats(): its description is masked as in the log message
-            closeRecorded((conn,), sprintf("its I/O operation could not be submitted again: %s",
-                log_get_masked_exception_summary(ex)));
-            log(LoggerLevel::ERROR, "connection %d could not be submitted again: %s", conn.getConnectionId(),
-                log_get_masked_exception_summary(ex));
+            defer_thread_cancel(sub () {
+                endConnection(key, conn, "could not be submitted again", "could not be submitted again", ex);
+            });
             return;
         }
-        if (draining_outstanding) {
+        if (exists outstanding_streams) {
             log(LoggerLevel::DEBUG,
                 "connection %d is draining (GOAWAY received, outstanding=%d)",
                 conn.getConnectionId(), outstanding_streams);
         }
     }
 
+    #! Internal: closes and removes a connection whose poll operation raised an exception
+    private:internal handleConnectionError(string key, HttpClientConnection conn, hash<ExceptionInfo> ex) {
+        on_exit {
+            try {
+                conn.close();
+            } catch (hash<ExceptionInfo> close_ex) {
+                try {
+                    log(LoggerLevel::DEBUG, "connection %d close after error: %s",
+                        conn.getConnectionId(), log_get_masked_exception_summary(close_ex));
+                } catch () {}
+            }
+            removeConnectionFromPool(key, conn);
+        }
+        # everything that later requests need is remembered before the first message is logged: an error of the
+        # logger must not make the next request repeat the attempt that failed
+        hash<auto> close_entry = recordClose(conn, sprintf("its I/O operation failed: %s",
+            log_get_masked_exception_summary(ex)));
+        bool h1_fallback = conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(ex);
+        # Cache the h1 fallback only on a definitive refusal of HTTP/2 by
+        # the endpoint; see isDefinitiveH2AlpnRefusal() for why the broader
+        # isH2cIncompatible() set must not be used here (this callback runs
+        # on the I/O thread and cannot see the sibling H3 candidate)
+        if (h1_fallback) {
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
+            cacheProtocol(key, "h1");
+        }
+        # logs its message after the family is remembered
+        recordH3FamilyFailure(key, conn, ex.err);
+        logRecordedClose(close_entry);
+        if (h1_fallback) {
+            log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
+        }
+        log(LoggerLevel::ERROR, "connection %d error: %s",
+            conn.getConnectionId(), log_get_masked_exception_summary(ex));
+    }
+
+    #! Internal: updates the state of a connection, and closes and removes it if it ended
+    /** @param key the key of the connection in the pool
+        @param conn the connection
+        @param outstanding_streams set to the number of streams in progress if the connection drains
+
+        @return @ref True if the connection ended
+    */
+    private:internal bool handleConnectionEnd(string key, HttpClientConnection conn,
+            reference<*int> outstanding_streams) {
+        try {
+            conn.handlePollResult();
+        } catch (hash<ExceptionInfo> ex) {
+            endConnection(key, conn, "could not be processed", "state update error", ex);
+            return True;
+        }
+
+        if (conn.getPollOperation().isClosed() || conn.getPollOperation().hasError()) {
+            handleConnectionClosed(key, conn);
+            return True;
+        }
+
+        if (!conn.isDraining()) {
+            return False;
+        }
+        outstanding_streams = conn.getOutstandingStreamCount();
+        if (outstanding_streams) {
+            return False;
+        }
+        on_exit removeConnectionFromPool(key, conn);
+        closeRecorded((conn,), "the server sent GOAWAY, and its streams completed");
+        log(LoggerLevel::DEBUG,
+            "connection %d drained after GOAWAY; removing from pool",
+            conn.getConnectionId());
+        return True;
+    }
+
+    #! Internal: closes and removes a connection whose poll operation closed
+    private:internal handleConnectionClosed(string key, HttpClientConnection conn) {
+        on_exit {
+            # Close the connection to notify pending streams — their
+            # Promises are rejected so threads in f.get() wake up
+            # instead of waiting until request_timeout
+            try { conn.close(); } catch () {}
+            removeConnectionFromPool(key, conn);
+        }
+        # Cache the h1 fallback only on a definitive ALPN refusal; see handleConnectionError()
+        *hash<auto> op_err = conn.getPollOperation().getError();
+        # remembered before the first message is logged, as above
+        hash<auto> close_entry = recordClose(conn, op_err
+            ? sprintf("its I/O operation closed: %s", log_get_masked_exception_summary(op_err))
+            : "its I/O operation closed");
+        bool h1_fallback = conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err);
+        if (h1_fallback) {
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
+            cacheProtocol(key, "h1");
+        }
+        recordH3FamilyFailure(key, conn, op_err.err);
+        logRecordedClose(close_entry);
+        if (h1_fallback) {
+            log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
+        }
+        log(LoggerLevel::DEBUG, "connection %d closed", conn.getConnectionId());
+    }
+
+    #! Internal: closes and removes a connection that cannot go on
+    private:internal endConnection(string key, HttpClientConnection conn, string reason, string msg,
+            hash<ExceptionInfo> ex) {
+        on_exit removeConnectionFromPool(key, conn);
+        # the reason is logged and given by getStats(): its description is masked as in the log message
+        closeRecorded((conn,), sprintf("its I/O operation %s: %s", reason, log_get_masked_exception_summary(ex)));
+        log(LoggerLevel::ERROR, "connection %d %s: %s", conn.getConnectionId(), msg,
+            log_get_masked_exception_summary(ex));
+    }
+
     #! Internal: removes a connection from the pool
+    /** When a connection ends, this method is called with the cancellation of the thread deferred, so that it removes
+        the connection also if the time of the code that made the manager is over.  Restricted code never runs in this
+        way: an override in a class of such code can leave the connection in the pool of its own manager then.
+    */
     private removeConnectionFromPool(string key, HttpClientConnection conn) {
         RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
         on_exit HttpClientDeferredLog::writeUnlock(al);
@@ -11145,6 +11191,7 @@ printf("%d connection(s) migrated\n", migrated);
             || err == "HTTP3-EMPTY-READ"
             || err == "HTTP2-EMPTY-READ"
             || err == "HTTP2-CONNECTION-CLOSED"
+            || err == "HTTP2-PROTOCOL-ERROR"
             || err == "HTTP2-CONNECT-ERROR"
             || err == "HTTP2-CONNECT-TIMEOUT"    # connect_timeout expired in the connect phase
             || err == "HTTP2-ALPN-ERROR"
