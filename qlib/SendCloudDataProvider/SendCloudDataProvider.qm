@@ -723,7 +723,7 @@ printf("Created parcel: %d\n", result.id);
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
       \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
-    - the clients for the other servers of the service receive a renewed token, too
+    - threads that use another server of the service at the same time share one client for it
 
     @subsection sendclouddataproviderv1_7 SendCloudDataProvider v1.7
     - the event for returns compares the complete list with the states that are known, as a return has no time of its

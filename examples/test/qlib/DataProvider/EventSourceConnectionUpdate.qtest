@@ -220,45 +220,13 @@ class FastGmailWatch inherits GmailDataProvider::GmailMessageWatchDataProvider {
     }
 }
 
-class RacyRestClientIo inherits RestClientIo::RestClientIo {
-    private {
-        list<code> on_get_oauth2 = ();
-    }
-    constructor(hash<auto> opts) : RestClientIo(opts) {}
-    enqueueOnGetOAuth2(code cb) {
-        push on_get_oauth2, cb;
-    }
-    hash<auto> getOAuth2Options() {
-        hash<auto> ro = RestClientIo::getOAuth2Options();
-        if (on_get_oauth2) {
-            code cb = shift on_get_oauth2;
-            cb();
-        }
-        return ro;
-    }
-}
-
 class TestSendCloudDerivedProvider inherits SendCloudDataProvider::SendCloudDataProviderBase {
-    private {
-        list<code> on_after_create = ();
-    }
     constructor(RestClientIo::RestClientIo r, hash<auto> creds) : SendCloudDataProviderBase(r) {
         sc_creds = creds;
     }
     string getName() { return "sc-derived-test"; }
-    enqueueOnAfterCreate(code cb) {
-        push on_after_create, cb;
-    }
     RestClientIo::RestClientIo makeDerived(string url) {
         return getBaseUrlClient(url);
-    }
-    private RestClientIo::RestClientIo createBaseUrlClient(hash<auto> copts) {
-        RestClientIo::RestClientIo c = SendCloudDataProviderBase::createBaseUrlClient(copts);
-        if (on_after_create) {
-            code cb = shift on_after_create;
-            cb();
-        }
-        return c;
     }
     private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
         return <DataProvider::DataProviderInfo>{"name": "sc-derived-test", "type": "TestSendCloudDerivedProvider"};
@@ -874,56 +842,54 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         assertTrue(app.updateConnectionToken(<ConnectionTokenInfo>{"token": "ap-3", "token_expiry": t3}));
         assertEq("ap-3", ap.getToken());
 
-        # 5. SendCloud derived base_url_clients receive renewed token too (H.2)
-        RestClientIo::RestClientIo sc_root({"url": "http://127.0.0.1:1", "token": "sc-0"});
+        # 5. the clients of a SendCloud provider for other base URLs keep a login of their own
+        PollGateHandler sc_handler(hash<auto> sub (int n, hash<auto> hdr, *data body) {
+            return {
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json({"access_token": "own-" + n, "expires_in": 3599, "token_type": "bearer"}),
+            };
+        });
+        hash<auto> sc_srv = startServer(sc_handler);
+        on_exit sc_srv.srv.stop();
+        RestClientIo::RestClientIo sc_root({
+            "url": "http://127.0.0.1:1",
+            "token": "sc-0",
+            "oauth2_refresh_token": "sc-refresh-0",
+        });
         TestSendCloudDerivedProvider scp(sc_root, {
             "public_key": "pk",
             "secret_key": "sk",
             "oauth2": True,
-            "oauth2_token_url": "http://127.0.0.1:1/token",
+            "oauth2_token_url": sc_srv.url + "/token",
         });
-        RestClientIo::RestClientIo sc_v3 = scp.makeDerived("http://127.0.0.1:1/api/v3");
-        assertEq("sc-0", sc_v3.getToken());
-        assertTrue(scp.updateConnectionToken(<ConnectionTokenInfo>{"token": "sc-1", "token_expiry": t1}));
+        RestClientIo::RestClientIo sc_other = scp.makeDerived("http://127.0.0.1:2/api/v3");
+        string sc_other_token = sc_other.getToken();
+        assertRegex("^own-", sc_other_token, "SendCloud client for another server");
+        assertTrue(scp.updateConnectionToken(<ConnectionTokenInfo>{
+            "token": "sc-1", "refresh_token": "sc-refresh-1", "token_expiry": t1,
+        }));
         assertEq("sc-1", sc_root.getToken());
-        assertEq("sc-1", sc_v3.getToken(), "existing derived SendCloud base_url_client must get renewed token");
-        # A newly derived client created AFTER renewal also inherits the renewed token
-        RestClientIo::RestClientIo sc_sp = scp.makeDerived("http://127.0.0.1:1/servicepoints");
-        assertEq("sc-1", sc_sp.getToken(), "newly derived SendCloud base_url_client must inherit renewed token");
+        foreach RestClientIo::RestClientIo c in (sc_other, scp.makeDerived("http://127.0.0.1:3/servicepoints")) {
+            assertRegex("^own-", c.getToken(), "SendCloud client for another server after a renewal");
+            assertNothing(c.getOAuth2Options().oauth2_refresh_token);
+        }
+        assertEq(sc_other_token, sc_other.getToken(), "a renewal does not change the login of the other client");
 
-        # Deterministic race row 1: updateConnectionToken() fires between reading rest's token and storing the
-        # derived client (plus a second renewal during catch-up)
-        RacyRestClientIo sc_racy({"url": "http://127.0.0.1:1", "token": "sc-r0"});
-        TestSendCloudDerivedProvider scp_racy(sc_racy, {
-            "public_key": "pk",
-            "secret_key": "sk",
-            "oauth2": True,
-            "oauth2_token_url": "http://127.0.0.1:1/token",
-        });
-        sc_racy.enqueueOnGetOAuth2(sub () {
-            scp_racy.updateConnectionToken(<ConnectionTokenInfo>{"token": "sc-r1", "token_expiry": t1});
-        });
-        sc_racy.enqueueOnGetOAuth2(sub () {
-            scp_racy.updateConnectionToken(<ConnectionTokenInfo>{"token": "sc-r2", "token_expiry": t2});
-        });
-        RestClientIo::RestClientIo sc_raced = scp_racy.makeDerived("http://127.0.0.1:1/api/v3");
-        assertEq("sc-r2", sc_racy.getToken(), "root SendCloud client must have latest renewed token");
-        assertEq("sc-r2", sc_raced.getToken(),
-            "derived SendCloud client built across token renewal must receive latest token");
-        assertEq("sc-r2", scp_racy.makeDerived("http://127.0.0.1:1/api/v3").getToken(),
-            "cached derived SendCloud client must hold latest token");
-
-        # Deterministic race row 2: updateConnectionToken() fires strictly between building c and storing c
-        scp_racy.enqueueOnAfterCreate(sub () {
-            scp_racy.updateConnectionToken(<ConnectionTokenInfo>{"token": "sc-r3", "token_expiry": t3});
-        });
-        RestClientIo::RestClientIo sc_raced2 = scp_racy.makeDerived("http://127.0.0.1:1/servicepoints");
-        assertEq("sc-r3", sc_racy.getToken(), "root SendCloud client must advance to sc-r3");
-        assertEq("sc-r3", sc_raced.getToken(), "already-cached derived client must advance to sc-r3");
-        assertEq("sc-r3", sc_raced2.getToken(),
-            "derived SendCloud client with renewal between build and store must hold sc-r3");
-        assertEq("sc-r3", scp_racy.makeDerived("http://127.0.0.1:1/servicepoints").getToken(),
-            "cached derived SendCloud client stored after build/store renewal must hold sc-r3");
+        # threads that ask for a client for the same URL at the same time get one client
+        Counter sc_gate(1);
+        Queue sc_clients();
+        for (int i = 0; i < 8; ++i) {
+            background sub () {
+                sc_gate.waitForZero(10s);
+                sc_clients.push(scp.makeDerived("http://127.0.0.1:4/api/v3"));
+            }();
+        }
+        sc_gate.dec();
+        RestClientIo::RestClientIo sc_first = sc_clients.get(10s);
+        for (int i = 1; i < 8; ++i) {
+            assertTrue(sc_first === sc_clients.get(10s));
+        }
 
         # 6. RestClient::setToken() replaces Authorization / token_api_key_header atomically (no header-less window)
         #    and serializes with concurrent addDefaultHeaders() so no default header update is lost
