@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -53,6 +53,9 @@ public:
     DLLLOCAL QoreLoggerAppenderFile(QoreObject* self, const QoreObject* layout, const QoreStringNode* filename,
             const QoreEncoding* enc, ExceptionSink* xsink);
 
+    //! Creates the private data of a copy, with a file of its own that is not open; see QoreLoggerAppender
+    DLLLOCAL QoreLoggerAppenderFile(ExceptionSink* xsink, QoreObject* self, const QoreLoggerAppenderFile& old);
+
     //! Returns the file object for the appender
     DLLLOCAL QoreValue getFile(ExceptionSink* xsink) const;
 
@@ -91,6 +94,9 @@ protected:
     std::atomic<bool> lifecycle_markers{false};
 
     DLLLOCAL void init(const QoreStringNode* filename, const QoreEncoding* enc, ExceptionSink* xsink);
+
+    //! Creates the file of the appender, which is not open, and sets the internal member that gives it to Qore code
+    DLLLOCAL void initFile(const QoreEncoding* enc, ExceptionSink* xsink);
 
     using QoreLoggerAppenderWithLayout::derefIntern;
     DLLLOCAL virtual void derefIntern(ExceptionSink* xsink);

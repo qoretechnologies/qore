@@ -332,7 +332,9 @@ it registers, with `qore_location_receiver_view_capture()`, and gives the locati
 (`LoggerAppenderWithLayout`) runs in the thread of the code that logs: the appender captures the view of the code that
 sets its layout, as it decides the host's values of `%h`, `%P` and `%E` for that code (qore#7586), and the location
 fields of a `LoggerLayoutPattern` that the appender's formatting formats itself give the location with that view, for
-the appender that gets the result: the appender passes it down to `QoreLoggerLayoutPattern::resolveField()`.  Qore code
+the appender that gets the result: the appender passes it down to `QoreLoggerLayoutPattern::resolveField()`.  A copy of
+an appender gives a location only as both the code that set the layout of the original and the code that makes the copy
+see it (`qore_location_receiver_view_combine()`).  Qore code
 that runs in the formatting (a layout's `format()`, a `LoggerEventParameter` that `%m` formats, code that calls
 `LoggerLayoutPattern::format()` itself, a `serializeImpl()` override that calls the builtin one) reads the location
 for the appender (`qore_get_location_for_caller_and_receiver()`, `_QORE_HAS_CALLER_AND_RECEIVER_LOCATION_VIEW`,

@@ -723,6 +723,10 @@ void QoreInternalDataSet::copyFrom(const QoreInternalDataSet& old) {
         // a copy that cannot be added (an allocation failure) is released, and the exception goes on
         ExceptionSink xsink;
         ReferenceHolder<QoreHashNode> copy(h->copy(), &xsink);
+#ifdef DEBUG
+        // the copy holds the members of an object, as the original does
+        qore_hash_private::get(**copy)->is_obj = true;
+#endif
         insert(id, *copy);
         copy.release();
         return false;
