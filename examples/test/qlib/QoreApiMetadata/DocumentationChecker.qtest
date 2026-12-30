@@ -37,6 +37,8 @@ class DocumentationCheckerTest inherits QUnit::Test {
         addTestCase("comment: what is public", \publicTest());
         addTestCase("comment: excluded code", \excludedTest());
         addTestCase("comment: methods of base classes", \overrideTest());
+        addTestCase("comment: names of base classes", \baseClassNameTest());
+        addTestCase("comment: overloaded methods of base classes", \overloadTest());
         addTestCase("constructor", \constructorTest());
         addTestCase("param", \paramTest());
         addTestCase("param-name", \paramNameTest());
@@ -294,7 +296,7 @@ public class B inherits A {
         assertEq(0, checker.getReport().unknown_overrides);
 
         # an indirect base class, with a path, an access modifier or type arguments; the base class is not public
-        foreach string parent in ("A", "N::A", "private A", "public N::A", "A<int>", "X, A", "A, X") {
+        foreach string parent in ("A", "::A", "private A", "public ::A", "A<int>", "X, A", "A, X") {
             DocumentationChecker derived_checker();
             derived_checker.addSource(sprintf("class A {\n#! text\n f() {} }\nclass X {}\nclass M inherits %s {}\n"
                 "#! class\npublic class C inherits M { f() {} }\n", parent), "test.qm");
@@ -312,6 +314,82 @@ public class B inherits A {
         assertEq(("5 comment constant B::K",),
             check("class A { public {\n#! text\n const K = 1; } }\n#! class\npublic class B inherits A { public { "
                 "const K = 2; } }\n"));
+    }
+
+    baseClassNameTest() {
+        # two classes with the same name; only one of them has a comment for the method
+        string bases = "public namespace Left {\n#! class\npublic class Base {\n#! text\n f() {} }\n"
+            "public namespace Deep {\n#! class\npublic class Base {} } }\n"
+            "public namespace Right {\n#! class\npublic class Base {}\n";
+        string child = "#! class\npublic class Child inherits %s { f() {} } }\n";
+        # in namespace "Right", in the order in which the parser finds them
+        foreach hash<auto> i in ({
+            "Right::Base": False,
+            "Base": False,
+            "::Right::Base": False,
+            "Deep::Base": False,
+            "Left::Deep::Base": False,
+            "Left::Base": True,
+            "::Left::Base": True,
+        }.pairIterator()) {
+            assertEq(i.value ? () : ("13 comment method Right::Child::f()",),
+                check(bases + sprintf(child, i.key)), i.key);
+        }
+
+        # classes that are not in the files: the method can override a documented one
+        foreach string name in ("Other::Base", "::Base", "::Deep::Base", "Right::Deep::Base", "eft::Base") {
+            string source = bases + sprintf(child, name);
+            DocumentationChecker checker();
+            checker.addSource(source, "test.qm");
+            hash<DocumentationReport> report = checker.getReport();
+            assertEq((), report.findings, name);
+            assertEq(1, report.unknown_overrides, name);
+            assertEq(("13 override method Right::Child::f()",), check(source, DocumentationRules), name);
+        }
+
+        # without a class in the same namespace: the one with the fewest namespaces, also in another file
+        DocumentationChecker checker();
+        checker.addSource("public namespace X {\n#! class\npublic class C inherits Base { f() {} } }\n", "c.qm");
+        checker.addSource("namespace A { namespace B { class Base {} } }\n", "deep.qm");
+        assertEq(("3 comment method X::C::f()",), getFindings(checker));
+        checker.addSource("namespace Z { class Base {\n#! text\n f() {} } }\n", "z.qm");
+        assertEq((), getFindings(checker));
+
+        # the base class of a base class is found from the namespace of that class
+        assertEq((), check("namespace N { class Top {\n#! text\n f() {} }\nclass Mid inherits Top {} }\n"
+            "class Top {}\n#! class\npublic class C inherits N::Mid { f() {} }\n"));
+        # a class with its namespace in its declaration
+        assertEq((), check("namespace N {}\nclass N::A {\n#! text\n f() {} }\n#! class\n"
+            "public class C inherits N::A { f() {} }\n"));
+    }
+
+    overloadTest() {
+        string source = "namespace N { class T {} }\nclass A {\n#! text\n f(%s) {} }\n"
+            "#! class\npublic class B inherits A { f(%s) {} }\n";
+        # the same parameter types: other names, default values, white space and namespaces do not matter
+        foreach list<string> types in ((
+            ("", ""),
+            ("string s", "string text = 'x'"),
+            ("hash<string, int> h", "hash<string,int> h"),
+            ("*N::T t, int i", "*T t, int i"),
+            ("list<hash<N::T>> l", "list<hash<T>> l"),
+        )) {
+            assertEq((), check(sprintf(source, types[0], types[1])), types[1]);
+        }
+        # other parameter types: the method does not override the one with a comment
+        foreach list<string> types in ((
+            ("", "string s"),
+            ("string s", ""),
+            ("string s", "*string s"),
+            ("string s", "int s"),
+            ("int i, string s", "string s, int i"),
+            ("hash<string, int> h", "hash<string, bool> h"),
+        )) {
+            assertEq(("6 comment method B::f()",), check(sprintf(source, types[0], types[1])), types[1]);
+        }
+        # each of several methods with the same name
+        assertEq(("7 comment method B::f()",), check("class A {\n#! text\n f() {}\n f(int i) {} }\n"
+            "#! class\npublic class B inherits A {\n f(int i) {}\n f() {} }\n"));
     }
 
     constructorTest() {

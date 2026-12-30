@@ -89,10 +89,10 @@ hashdecl DocumentationCandidate {
     hash<DocumentationFinding> finding;
     #! The namespace of the declaration; empty for the root namespace
     string ns;
-    #! The unqualified name of the class of a method that has no comment
+    #! The path of the class of a method that has no comment
     *string class_name;
-    #! The unqualified name of a method that has no comment
-    *string method_name;
+    #! The name of a method that has no comment, with the types of its parameters
+    *string method_signature;
 }
 
 #! Finds public declarations in %Qore source files without documentation comments, and incomplete comments
@@ -128,7 +128,9 @@ map printf("%s:%d: %s %s %s\n", $1.file, $1.line, $1.kind, $1.name, $1.message),
         tag for the name; statements in \c try blocks and in closures are ignored
 
     A method without a comment is not reported if a base class in the files has a comment for a method with the same
-    name.  The rules for parameters and return values do not apply to a comment with <tt>\@copydoc</tt>,
+    name and the same parameter types.  Base classes are found by their names as %Qore finds them: a name with
+    namespaces is the class with this path below any namespace, and a name without namespaces is a class in the same
+    namespace or else in another one.  The rules for parameters and return values do not apply to a comment with <tt>\@copydoc</tt>,
     <tt>\@copydetails</tt>, or <tt>\@overload</tt>.
 
     @note The exceptions that a function can throw are not in its signature and can come from any code that it calls, so
@@ -153,10 +155,13 @@ public class DocumentationChecker inherits AstMetadataExtractor {
         #! The namespaces that are declared public
         hash<string, bool> public_namespaces = {};
 
-        #! The unqualified names of the base classes of each class, by its unqualified name
+        #! The names of the base classes of each class as they are in the source, by the path of the class
         hash<string, hash<string, bool>> base_classes = {};
 
-        #! The names of the methods that have comments, by the unqualified name of the class
+        #! The paths of the classes with each unqualified name, in the order of the files
+        hash<string, hash<string, bool>> class_paths = {};
+
+        #! The names and parameter types of the methods that have comments, by the path of the class
         hash<string, hash<string, bool>> documented_methods = {};
 
         #! What was found
@@ -254,8 +259,8 @@ public class DocumentationChecker inherits AstMetadataExtractor {
                 continue;
             }
             hash<DocumentationFinding> finding = candidate.finding;
-            if (candidate.method_name) {
-                *string rule = getMethodRule(candidate.class_name, candidate.method_name);
+            if (candidate.method_signature) {
+                *string rule = getMethodRule(candidate.class_name, candidate.method_signature);
                 if (rule == DOCRULE_OVERRIDE && rules{DOCRULE_COMMENT} && !rules{rule}) {
                     ++report.unknown_overrides;
                 }
@@ -304,26 +309,71 @@ public class DocumentationChecker inherits AstMetadataExtractor {
     }
 
     #! Returns the rule for a method without a comment, or nothing if a base class has a comment for it
-    private:internal *string getMethodRule(string class_name, string method_name) {
+    /** @param class_name the path of the class
+        @param method_signature the name of the method with the types of its parameters
+
+        @return the rule, if any
+    */
+    private:internal *string getMethodRule(string class_name, string method_signature) {
         bool unknown = False;
         hash<string, bool> seen{class_name} = True;
-        list<string> todo = keys base_classes{class_name};
+        list<string> todo = (class_name,);
         while (todo) {
-            string base = shift todo;
-            if (seen{base}) {
-                continue;
+            string path = shift todo;
+            foreach string name in (keys base_classes{path}) {
+                *string base = findBaseClass(name, path);
+                if (!base) {
+                    unknown = True;
+                    continue;
+                }
+                if (seen{base}) {
+                    continue;
+                }
+                seen{base} = True;
+                if (documented_methods{base}{method_signature}) {
+                    return NOTHING;
+                }
+                push todo, base;
             }
-            seen{base} = True;
-            if (documented_methods{base}{method_name}) {
-                return NOTHING;
-            }
-            if (!exists base_classes{base}) {
-                unknown = True;
-                continue;
-            }
-            todo += keys base_classes{base};
         }
         return unknown ? DOCRULE_OVERRIDE : DOCRULE_COMMENT;
+    }
+
+    #! Finds a base class in the files as the parser finds it
+    /** @param name the name of the base class as it is in the source
+        @param class_name the path of the class with the base class
+
+        @return the path of the base class; no value if it is not in the files
+    */
+    private:internal *string findBaseClass(string name, string class_name) {
+        hash<string, bool> paths = class_paths{AstMetadataExtractor::baseName(name)} ?? {};
+        # "::A" is in the root namespace
+        if (name =~ /^::/) {
+            string path = name.substr(2);
+            return paths{path} ? path : NOTHING;
+        }
+        if (name !~ /::/) {
+            # the namespace of the class comes first
+            *string ns = AstMetadataExtractor::namespacePath(class_name);
+            string path = ns ? ns + "::" + name : name;
+            if (paths{path}) {
+                return path;
+            }
+        }
+        # the first namespace of the name can be in any other one; the one with the fewest around it comes first
+        *string rv;
+        int depth;
+        foreach string path in (keys paths) {
+            if (path != name && !path.endsWith("::" + name)) {
+                continue;
+            }
+            int path_depth = path.split("::").size();
+            if (!rv || path_depth < depth) {
+                rv = path;
+                depth = path_depth;
+            }
+        }
+        return rv;
     }
 
     #! Checks the declarations in a namespace
@@ -347,7 +397,7 @@ public class DocumentationChecker inherits AstMetadataExtractor {
                 continue;
             }
             if (node.type == "class_declaration") {
-                addClass(node, name);
+                addClass(node, getPath(ns, name));
             }
             bool checked = is_public && checkDeclaration(node, ns, name);
             # the comments of the methods of all classes are needed for the methods that override them
@@ -359,9 +409,17 @@ public class DocumentationChecker inherits AstMetadataExtractor {
         }
     }
 
+    #! Returns the path of a type
+    private:internal static string getPath(string ns, string name) {
+        return ns ? ns + "::" + name : name;
+    }
+
     #! Stores the base classes of a class
-    private:internal addClass(hash<auto> node, string name) {
-        string class_name = AstMetadataExtractor::baseName(name);
+    /** @param node the syntax tree node of the class
+        @param class_name the path of the class
+    */
+    private:internal addClass(hash<auto> node, string class_name) {
+        class_paths{AstMetadataExtractor::baseName(class_name)}{class_name} = True;
         hash<string, bool> bases = base_classes{class_name} ?? {};
         if (*hash<auto> superclasses = AstMetadataExtractor::findChildByType(node, "superclass_list")) {
             foreach hash<auto> superclass in (superclasses.children) {
@@ -369,7 +427,7 @@ public class DocumentationChecker inherits AstMetadataExtractor {
                     # the name can have an access modifier, namespaces and type arguments
                     string base = AstMetadataExtractor::nodeText(superclass, src.lines);
                     base =~ s/<.*$//s;
-                    bases{(base =~ x/(\w+)\s*$/)[0]} = True;
+                    bases{(base =~ x/((?:::)?\w+(?:::\w+)*)\s*$/)[0]} = True;
                 }
             }
         }
@@ -394,7 +452,7 @@ public class DocumentationChecker inherits AstMetadataExtractor {
             }
             string name = getName(node);
             if (node.type == "method_declaration" && getDoc(node)) {
-                documented_methods{AstMetadataExtractor::baseName(type_name)}{name} = True;
+                documented_methods{getPath(ns, type_name)}{getSignature(node, name)} = True;
             }
             if (is_public && (getAccess(node) ?? "public") == "public") {
                 checkDeclaration(node, ns, name, type_name);
@@ -440,8 +498,8 @@ public class DocumentationChecker inherits AstMetadataExtractor {
         hash<DocumentationCandidate> candidate({"ns": ns});
         switch (kind) {
             case "method":
-                candidate.class_name = AstMetadataExtractor::baseName(type_name);
-                candidate.method_name = name;
+                candidate.class_name = getPath(ns, type_name);
+                candidate.method_signature = getSignature(node, name);
                 break;
             case "constructor":
                 if (getParameters(node)) {
@@ -538,6 +596,25 @@ public class DocumentationChecker inherits AstMetadataExtractor {
         list<string> rv();
         map rv += getName($1), parent.children, $1.type == "parameter";
         return rv;
+    }
+
+    #! Returns the name of a method with the types of its parameters
+    /** The types are without their namespaces, which are not needed in every place, and without white space
+    */
+    private:internal string getSignature(hash<auto> node, string name) {
+        hash<auto> parent = AstMetadataExtractor::findChildByType(node, "parameter_list") ?? node;
+        list<string> types();
+        foreach hash<auto> param in (parent.children) {
+            if (param.type != "parameter") {
+                continue;
+            }
+            *hash<auto> type = AstMetadataExtractor::findChildByField(param, "type");
+            string text = type ? AstMetadataExtractor::nodeText(type, src.lines) : "auto";
+            text =~ s/\s+//g;
+            text =~ s/(\w*::)+//g;
+            push types, text;
+        }
+        return sprintf("%s(%s)", name, types.join(","));
     }
 
     #! Returns True if a function or method takes arguments after its parameters
