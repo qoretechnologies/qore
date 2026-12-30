@@ -153,8 +153,24 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
     */
     constructor(HTTPClient http) {
         self.http = http;
+        # TLS credentials supplied as objects at construction are omitted from getHttpConfig() /
+        # getOptionsFromClient(); fetch them locally and pass them directly to the connection manager without
+        # placing them into opts or exposing them to callers
+        *hash<HttpClientIo::HttpClientOriginTlsCredentials> origin_creds;
+        if (*hash<auto> tls_creds = HTTPClient::getOriginTlsCredentials(http)) {
+            if (!tls_creds.origins) {
+                throw "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR",
+                    "TLS client credentials are restricted to the configured origins";
+            }
+            origin_creds = <HttpClientIo::HttpClientOriginTlsCredentials>{
+                "url": tls_creds.origins[0],
+                "additional_origins": tls_creds.origins.size() > 1 ? tls_creds.origins[1..] : NOTHING,
+                "cert": tls_creds.cert,
+                "key": tls_creds.key,
+            };
+        }
         hash<auto> opts = HttpClientDataProviderBase::getOptionsFromClient(http);
-        setup(HttpClientDataProviderBase::getHttpConnectionManager(opts), opts.url, opts);
+        setup(HttpClientDataProviderBase::getHttpConnectionManagerIntern(opts, origin_creds), opts.url, opts);
     }
 
     #! Creates the object from an HttpClientIo connection manager
@@ -322,6 +338,12 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         the target of the client for the borrower
     */
     static HttpClientIo::HttpClientConnectionManager getHttpConnectionManager(hash<auto> options) {
+        return HttpClientDataProviderBase::getHttpConnectionManagerIntern(options, NOTHING);
+    }
+
+    #! Internal helper creating a connection manager, optionally with origin-bound TLS credentials from HTTPClient
+    private:internal static HttpClientIo::HttpClientConnectionManager getHttpConnectionManagerIntern(
+            hash<auto> options, *hash<HttpClientIo::HttpClientOriginTlsCredentials> origin_tls_credentials) {
         # a string that is not valid in its encoding is no version, and cannot be looked up (a UTF-16 string raises
         # ENCODING-CONVERSION-ERROR) nor written (qore#9006)
         *string protocol = AbstractDataProvider::isEncodingInvalid(options.http_version)
@@ -365,13 +387,30 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
                 mgr_opts.sensitive_headers = sh;
             }
         }
-        *data cert = HttpClientDataProviderBase::getTlsData(options, "cert");
-        if (exists cert) {
-            mgr_opts.client_cert = new SSLCertificate(cert);
-        }
-        *data key = HttpClientDataProviderBase::getTlsData(options, "key");
-        if (exists key) {
-            mgr_opts.client_pk = new SSLPrivateKey(key, options.ssl_key_password);
+        if (origin_tls_credentials) {
+            hash<HttpClientIo::HttpClientOriginTlsCredentials> creds = origin_tls_credentials;
+            if (!creds.cert) {
+                *data cert = HttpClientDataProviderBase::getTlsData(options, "cert");
+                if (exists cert) {
+                    creds.cert = new SSLCertificate(cert);
+                }
+            }
+            if (!creds.key) {
+                *data key = HttpClientDataProviderBase::getTlsData(options, "key");
+                if (exists key) {
+                    creds.key = new SSLPrivateKey(key, options.ssl_key_password);
+                }
+            }
+            mgr_opts.origin_tls_credentials = creds;
+        } else {
+            *data cert = HttpClientDataProviderBase::getTlsData(options, "cert");
+            if (exists cert) {
+                mgr_opts.client_cert = new SSLCertificate(cert);
+            }
+            *data key = HttpClientDataProviderBase::getTlsData(options, "key");
+            if (exists key) {
+                mgr_opts.client_pk = new SSLPrivateKey(key, options.ssl_key_password);
+            }
         }
         return new HttpClientIo::HttpClientConnectionManager(mgr_opts);
     }
@@ -382,6 +421,11 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         @return data provider constructor options with the client's URL (including user information), timeouts,
         protocol version, redirect handling, proxy, TLS settings (including any pinned server certificate) and client
         certificate, default headers, and response handling options
+
+        @note TLS credentials supplied to \a http as @ref Qore::SSLCertificate "SSLCertificate" or
+        @ref Qore::SSLPrivateKey "SSLPrivateKey" objects are intentionally omitted from the returned hash (as in
+        @ref Qore::HTTPClient::getHttpConfig() "HTTPClient::getHttpConfig()"); they are carried over only when
+        constructing a data provider directly from the @ref Qore::HTTPClient "HTTPClient" object
     */
     static hash<auto> getOptionsFromClient(HTTPClient http) {
         hash<auto> config = http.getHttpConfig();
