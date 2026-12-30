@@ -1098,6 +1098,9 @@ protected:
             // a socket deleted while it is polled is kept as it is: the operation sees it closed (qore#7779)
             qore_hash_private::setKeyValueAsStored(**info, "socket", sock, xsink);
         }
+        if (*xsink) {
+            return nullptr;
+        }
         return info.release();
     }
 

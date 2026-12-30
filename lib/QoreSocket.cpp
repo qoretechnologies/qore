@@ -3625,6 +3625,9 @@ private:
                 new QoreSocketControllerPollable(accepted_socket.get()));
         }
         info->setKeyValue("socket", accepted_pollable_obj->objectRefSelf(), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
         return info.release();
     }
 
