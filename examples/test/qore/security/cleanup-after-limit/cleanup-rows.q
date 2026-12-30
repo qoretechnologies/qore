@@ -42,6 +42,33 @@ int sub deep(code make) {
 }
 ";
 
+#! the first sandbox of the process is created and used in an exit block of the host, which began before there was any
+/** The cleanup of the trusted code that it calls gets its time, and the host's block goes on as before
+*/
+string sub first_sandbox() {
+    string rv = "not run";
+    {
+        on_exit {
+            SandboxManager sm();
+            sm.setWallTimeLimit(Limit);
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            p.parse(Code, "code");
+            p.setSandboxManager(sm);
+            bool cleaned = False;
+            string err = "ok";
+            try {
+                p.callFunction("call", sub () { on_exit { usleep(1ms); cleaned = True; } while (True) {} });
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            usleep(1ms);
+            rv = sprintf("%s; %s", err, cleaned ? "cleaned" : "NOT cleaned");
+        }
+    }
+    return rv;
+}
+string first = first_sandbox();
+
 sub spin(int ms) {
     date end = now_us() + milliseconds(ms);
     while (now_us() < end) {}
@@ -789,4 +816,5 @@ for (int i = 0; i < 8; ++i) {
     }();
 }
 running.waitForZero();
+printf("the first sandbox of the process, in an exit block of the host: %s\n", first);
 map printf("%s: %s\n", $1.name, $1.result), rows;

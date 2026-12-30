@@ -10165,7 +10165,20 @@ DLLLOCAL bool qore_thread_in_exit_block_cleanup();
 /** @return true if marked: the thread is in a call of a sandbox, and the code of the block is not restricted; the
     caller then calls qore_exit_block_cleanup_end() when the block has ended, in whatever way
 */
-DLLLOCAL bool qore_exit_block_cleanup_begin();
+DLLLOCAL bool qore_exit_block_cleanup_begin_intern();
+
+//! documented in QoreClassIntern.h
+DLLLOCAL extern std::atomic<bool> qore_sandbox_seen_flag;
+
+//! As qore_exit_block_cleanup_begin_intern(), with one load for a process that has never seen a sandbox
+/** There is no limit then that a mark could postpone, and the thread is in no call of a sandbox (see
+    qore_sandbox_seen()).  A sandbox that code enters while the block runs changes nothing for the block, which began
+    outside of its calls: it is not marked either if the process has seen a sandbox before
+*/
+static inline bool qore_exit_block_cleanup_begin() {
+    return __builtin_expect(qore_sandbox_seen_flag.load(std::memory_order_acquire), 0)
+        && qore_exit_block_cleanup_begin_intern();
+}
 
 //! Ends the marks of \a count exit blocks (see qore_exit_block_cleanup_begin())
 DLLLOCAL void qore_exit_block_cleanup_end(unsigned count = 1);

@@ -97,6 +97,11 @@ bool QoreSandboxCharge::cleanupAllows(int64_t n) {
     int64_t bytes = static_cast<int64_t>(state.load(std::memory_order_relaxed) & (REF_UNIT - 1));
     int64_t most = cleanup_limit.load(std::memory_order_relaxed);
     if (!most) {
+        // a request before an allocation, which may never be made, starts nothing: what the cleanups may use is
+        // counted from the bytes in use when a limit is exceeded
+        if (!findOverLimit()) {
+            return n <= QORE_SANDBOX_CLEANUP_BYTES;
+        }
         int64_t start = bytes + QORE_SANDBOX_CLEANUP_BYTES;
         // another thread of the call can have set it meanwhile, which is then returned in most
         if (cleanup_limit.compare_exchange_strong(most, start, std::memory_order_relaxed)) {

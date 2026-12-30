@@ -33113,7 +33113,7 @@ bool qore_thread_in_exit_block_cleanup() {
 }
 
 // documented in qore_thread_intern.h
-bool qore_exit_block_cleanup_begin() {
+bool qore_exit_block_cleanup_begin_intern() {
     ThreadData* td = thread_data.get();
     // outside of the calls of sandboxes there is no limit, and no Program entry pays for the mark
     if (!td || (!td->cancel_scope_call_depth && td->sandbox_budgets.empty() && !td->inherited_sandbox_context)) {

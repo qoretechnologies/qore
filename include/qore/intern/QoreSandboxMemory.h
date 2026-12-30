@@ -136,7 +136,8 @@ public:
     DLLLOCAL QoreSandboxMemoryAccount* findOverLimit() const;
 
     //! Returns true if the cleanup of trusted code may use \a n more bytes although a limit is exceeded
-    /** The first call after the limit was exceeded sets what the call's cleanups may use, live data only
+    /** The first call after the limit was exceeded sets what the call's cleanups may use, live data only; a call before
+        that, for an allocation that would exceed it, sets nothing
     */
     DLLLOCAL bool cleanupAllows(int64_t n);
 

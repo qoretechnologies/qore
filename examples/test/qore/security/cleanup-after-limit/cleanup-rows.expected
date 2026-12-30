@@ -1,3 +1,4 @@
+the first sandbox of the process, in an exit block of the host: SANDBOX-TIMEOUT; cleaned
 wall: on_exit, exception, lock free: SANDBOX-TIMEOUT; cleaned, lock free; in time
 wall: on_exit, exception, lock held: SANDBOX-TIMEOUT; cleaned, lock free; in time
 wall: on_error, exception, lock free: SANDBOX-TIMEOUT; cleaned, lock free; in time

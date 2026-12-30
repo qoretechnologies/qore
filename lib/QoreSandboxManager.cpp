@@ -4025,10 +4025,13 @@ public:
     DLLLOCAL void fireEvent() override {
         thread_list.wakeAllWaiters();
         for (QoreSandboxManager* sm : due) {
-            try {
-                runCallbacks(*sm, true);
-            } catch (std::bad_alloc&) {
-                // not called: such an operation runs to its own end
+            // clearInterrupt() can have ended the request since onEvent(): the operations go on then
+            if (sm->isInterruptRequested()) {
+                try {
+                    runCallbacks(*sm, true);
+                } catch (std::bad_alloc&) {
+                    // not called: such an operation runs to its own end
+                }
             }
             sm->deref(nullptr);
         }
@@ -4173,6 +4176,8 @@ void QoreInterruptCleanupTimer::runCallbacks(QoreSandboxManager& sm, bool held) 
         std::lock_guard<std::mutex> lock(sm.cancel_mutex);
         callbacks.reserve(sm.cancel_callbacks.size());
         for (const auto& cb : sm.cancel_callbacks) {
+            // start() on purpose, not only a lookup: the time of a held operation starts with the request, as the
+            // operation may make no check that would start it; it returns the end of a time that already runs
             const bool cleanup = t.isHeld(cb.first) && (held || q_get_monotonic_us() < t.start(sm));
             if (cleanup == held) {
                 callbacks.push_back(cb.second);

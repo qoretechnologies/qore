@@ -470,8 +470,9 @@ because every entry into a sandboxed Program must hide both: `ProgramThreadCount
 the whole value away and gives it back at the exit, so sandboxed code that a cleanup calls has nothing of it.
 
 An exit block is marked where it starts (`qore_exit_block_cleanup_begin()`) and only if the thread runs in a call of a
-sandbox and the code of the block isn't restricted; outside of such a call it costs one test.  The marks end on every
-way out of the block:
+sandbox and the code of the block isn't restricted.  In a process that has never seen a sandbox it costs one load
+(`qore_sandbox_seen_flag`); once one was created, every exit block asks whether the thread is in such a call.  The marks
+end on every way out of the block:
 
 |!Code|!Start|!End
 |AST and IR interpreter, handlers out of line in native code|`QoreExitBlockRunning::start()`|its destructor or `end()`
@@ -501,7 +502,8 @@ asks every expired budget of the thread for its time (`QoreSandboxCallBudget::cl
 
 `QORE_SANDBOX_CLEANUP_BYTES` (1 MB) in `QoreSandboxMemory.h`.  `QoreSandboxCharge::cleanupAllows()` takes what the call
 itself has charged at the first check of a cleanup and allows 1 MB more (`cleanup_limit`), also for the checks before a
-large allocation (`qore_sb_check_alloc()`).  The value is forgotten when no account of the charge is over its limit any
+large allocation (`qore_sb_check_alloc()`).  A check before an allocation that would be the first to exceed the limit
+sets no value, as the allocation may not be made.  The value is forgotten when no account of the charge is over its limit any
 more.  A call with a memory limit only has no time that ends: its cleanups are bound by their memory.
 
 ### Interrupt
@@ -510,7 +512,9 @@ more.  A call with a memory limit only has no time that ends: its cleanups are b
 sandbox or an enclosing one; the time belongs to the request, not to a call.  Trusted destructors defer an interrupt
 entirely, as before.  A cancel callback that a driver registers in an exit block of trusted code
 (`registerCancelCallback()`) is held until the time ends, so that a commit or rollback that has begun can finish; the
-callbacks of all other operations are called at once.  `clearInterrupt()` and a new request reset the time.  The
+callbacks of all other operations are called at once.  One case stays open: if a block passes its last check just
+before the end of the time and registers its callback just after it, nothing calls the callback any more, and an
+operation that makes no check itself runs to its own end.  `clearInterrupt()` and a new request reset the time.  The
 class is the only place that knows about it: with a `timeLeft()` that returns false and a `holdCallback()` that does
 nothing, interrupts behave as before.
 
