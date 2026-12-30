@@ -106,6 +106,20 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                     mgr_opts.ssl_trust_store = SSLTrustStore::getEmpty();
                 }
             }
+            # TLS credentials supplied as objects at construction are omitted from getHttpConfig(); pass the
+            # objects and their permitted origins directly to the connection manager (qore#10361)
+            if (*hash<auto> tls_creds = HTTPClient::getOriginTlsCredentials(hc)) {
+                if (!tls_creds.origins) {
+                    throw "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR",
+                        "TLS client credentials are restricted to the configured origins";
+                }
+                mgr_opts.origin_tls_credentials = {
+                    "url": tls_creds.origins[0],
+                    "additional_origins": tls_creds.origins.size() > 1 ? tls_creds.origins[1..] : NOTHING,
+                    "cert": tls_creds.cert,
+                    "key": tls_creds.key,
+                };
+            }
             bound_mgr = HttpIoSupport::createManager(mgr_opts);
             bound_info = HttpIoSupport::getRequestInfo(config.url ?? hc.getURL(), <HttpIoRequestInfo>{
                 "headers": config.headers ?? {},
@@ -998,6 +1012,9 @@ class HttpIoSupport {
         #! The connection manager options type
         const ManagerOptionsType = "HttpClientIo::HttpClientConnectionManagerOptions";
 
+        #! The origin TLS credentials type
+        const OriginTlsCredentialsType = "HttpClientIo::HttpClientOriginTlsCredentials";
+
         #! Maps \c http_version location option values to connection manager protocol values
         const ProtocolMap = {
             "auto": "auto",
@@ -1144,17 +1161,33 @@ class HttpIoSupport {
         if (opts.sensitive_headers) {
             mgr_opts.sensitive_headers = opts.sensitive_headers;
         }
-        *data cert = exists opts.ssl_cert_data
-            ? opts.ssl_cert_data
-            : (opts.ssl_cert_path.val() ? readCredentialFile(opts.ssl_cert_path, "certificate") : NOTHING);
-        if (exists cert) {
-            mgr_opts.client_cert = new SSLCertificate(cert);
-        }
-        *data key = exists opts.ssl_key_data
-            ? opts.ssl_key_data
-            : (opts.ssl_key_path.val() ? readCredentialFile(opts.ssl_key_path, "private key") : NOTHING);
-        if (exists key) {
-            mgr_opts.client_pk = new SSLPrivateKey(key, opts.ssl_key_password);
+        *data cert = opts.origin_tls_credentials.cert
+            ? NOTHING
+            : (exists opts.ssl_cert_data
+                ? opts.ssl_cert_data
+                : (opts.ssl_cert_path.val() ? readCredentialFile(opts.ssl_cert_path, "certificate") : NOTHING));
+        *data key = opts.origin_tls_credentials.key
+            ? NOTHING
+            : (exists opts.ssl_key_data
+                ? opts.ssl_key_data
+                : (opts.ssl_key_path.val() ? readCredentialFile(opts.ssl_key_path, "private key") : NOTHING));
+        if (opts.origin_tls_credentials) {
+            hash<auto> creds = opts.origin_tls_credentials;
+            if (!creds.cert && exists cert) {
+                creds.cert = new SSLCertificate(cert);
+            }
+            if (!creds.key && exists key) {
+                creds.key = new SSLPrivateKey(key, opts.ssl_key_password);
+            }
+            TypedHash cred_th(OriginTlsCredentialsType);
+            mgr_opts.origin_tls_credentials = cred_th.doCast(creds);
+        } else {
+            if (exists cert) {
+                mgr_opts.client_cert = new SSLCertificate(cert);
+            }
+            if (exists key) {
+                mgr_opts.client_pk = new SSLPrivateKey(key, opts.ssl_key_password);
+            }
         }
         TypedHash th(ManagerOptionsType);
         return create_object(ManagerClass, th.doCast(mgr_opts));

@@ -15808,6 +15808,42 @@ QoreSSLTrustStore* qore_http_client_object_ops::getCaTrustStore(ExceptionSink* x
     return ts;
 }
 
+bool qore_http_client_object_ops::getOriginTlsCredentials(QoreSSLCertificate*& out_cert,
+        QoreSSLPrivateKey*& out_key, QoreListNode*& out_origins) const {
+    AutoLocker al(b->priv->m);
+    const my_socket_priv& msock = *b->priv;
+    QoreSSLCertificate* raw_cert = (msock.opaque_cert && b->http_priv->owned_cert)
+        ? const_cast<QoreSSLCertificate*>(*b->http_priv->owned_cert) : nullptr;
+    QoreSSLPrivateKey* raw_key = (msock.opaque_key && b->http_priv->owned_key)
+        ? const_cast<QoreSSLPrivateKey*>(*b->http_priv->owned_key) : nullptr;
+    if (!raw_cert && !raw_key) {
+        return false;
+    }
+    SimpleRefHolder<QoreSSLCertificate> cert;
+    if (raw_cert) {
+        raw_cert->ref();
+        cert = raw_cert;
+    }
+    SimpleRefHolder<QoreSSLPrivateKey> key;
+    if (raw_key) {
+        raw_key->ref();
+        key = raw_key;
+    }
+    ReferenceHolder<QoreListNode> origins(new QoreListNode(stringTypeInfo), nullptr);
+    if (b->http_priv->owned_origin && b->http_priv->owned_origin->has_url()) {
+        origins->push(b->http_priv->owned_origin->get_own_url(0), nullptr);
+    }
+    for (const auto& origin : b->http_priv->additional_credential_origins) {
+        if (origin.has_url()) {
+            origins->push(origin.get_own_url(0), nullptr);
+        }
+    }
+    out_cert = cert.release();
+    out_key = key.release();
+    out_origins = origins.release();
+    return true;
+}
+
 QoreListNode* qore_http_client_object_ops::getSensitiveHeadersImpl(const QoreHttpClientObject* b) {
     ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), nullptr);
     http_sensitive_header_set_t sh_set = b->http_priv->copySensitiveHeaders();
