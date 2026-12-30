@@ -1162,11 +1162,25 @@ if (info.docComment) {
     if (!info.enclosingClass.empty()) {
         h->setKeyValue("enclosing_class", new QoreStringNode(info.enclosingClass), xsink);
     }
+    if (!info.ownerNs.empty()) {
+        h->setKeyValue("owner_ns", new QoreStringNode(info.ownerNs), xsink);
+    }
+    if (!info.enclosingNs.empty()) {
+        h->setKeyValue("enclosing_ns", new QoreStringNode(info.enclosingNs), xsink);
+    }
+    if (!info.namespacePath.empty()) {
+        h->setKeyValue("namespace_path", new QoreStringNode(info.namespacePath), xsink);
+    }
     if (!info.qualifier.empty()) {
         h->setKeyValue("qualifier", new QoreStringNode(info.qualifier), xsink);
     }
     h->setKeyValue("is_public", info.isPublic, xsink);
     h->setKeyValue("is_hash_key", info.isHashKey, xsink);
+    h->setKeyValue("owner_leading_colons", info.ownerLeadingColons, xsink);
+    h->setKeyValue("owner_unresolved", info.ownerUnresolved, xsink);
+    h->setKeyValue("qualifier_leading_colons", info.qualifierLeadingColons, xsink);
+    h->setKeyValue("is_untyped_receiver", info.isUntypedReceiver, xsink);
+    h->setKeyValue("is_ambiguous", info.isAmbiguous, xsink);
     return h.release();
 }
 
@@ -1181,6 +1195,10 @@ if (info.docComment) {
     @param relatedTypes optional list of related type names (ancestors/descendants) for member receiver matching
     @param skippedUntyped optional reference receiving a hash mapping URI to skipped untyped-receiver counts
     @param memberOwner optional resolved declaring class name promoting an unresolved inherited/qualified member
+    @param searchOpts optional hash with keys \c known_decls (list<string>), \c known_types (list<string>), and
+        \c strict_rename (bool)
+    @param searchStatus optional reference receiving status hash with \c skipped_ambiguous, \c origin_ambiguous,
+        and \c origin_untyped
 
     @return list of location hashes {uri, range}, or NOTHING if none found
 
@@ -1189,7 +1207,7 @@ if (info.docComment) {
 
     @since %Qore 3.0
  */
-*list<auto> AstTreeSearcher::findReferencesCrossDoc(astparser::AstTree[AstTreeHolder] tree, string uri, int line, int col, bool includeDecl, *hash<auto> otherDocs, *list<string> relatedTypes, *reference<hash<auto>> skippedUntyped, *string memberOwner) {
+*list<auto> AstTreeSearcher::findReferencesCrossDoc(astparser::AstTree[AstTreeHolder] tree, string uri, int line, int col, bool includeDecl, *hash<auto> otherDocs, *list<string> relatedTypes, *reference<hash<auto>> skippedUntyped, *string memberOwner, *hash<auto> searchOpts, *reference<hash<auto>> searchStatus) {
     AstParseResult* result = tree->get();
     if (!result) {
         return QoreValue();
@@ -1248,6 +1266,9 @@ if (info.docComment) {
     std::string currentUri(uri->c_str());
     CSTSearcher::MemberRefContext memberCtx;
     std::unordered_map<std::string, int> skippedMap;
+    std::unordered_map<std::string, int> skippedAmbigMap;
+    bool originAmbig = false;
+    bool originUntyped = false;
     if (relatedTypes && relatedTypes->size()) {
         ConstListIterator li(relatedTypes);
         while (li.next()) {
@@ -1263,8 +1284,47 @@ if (info.docComment) {
     if (skippedUntyped) {
         memberCtx.skippedUntyped = &skippedMap;
     }
+    if (searchOpts) {
+        QoreValue kd = searchOpts->getKeyValue("known_decls");
+        if (kd.getType() == NT_LIST) {
+            ConstListIterator li(kd.get<const QoreListNode>());
+            while (li.next()) {
+                QoreValue elem = li.getValue();
+                if (elem.getType() == NT_STRING) {
+                    const QoreStringNode* s = elem.get<const QoreStringNode>();
+                    if (s && s->size()) {
+                        memberCtx.knownDecls.insert(s->c_str());
+                    }
+                }
+            }
+        }
+        QoreValue kt = searchOpts->getKeyValue("known_types");
+        if (kt.getType() == NT_LIST) {
+            ConstListIterator li(kt.get<const QoreListNode>());
+            while (li.next()) {
+                QoreValue elem = li.getValue();
+                if (elem.getType() == NT_STRING) {
+                    const QoreStringNode* s = elem.get<const QoreStringNode>();
+                    if (s && s->size()) {
+                        memberCtx.knownTypes.insert(s->c_str());
+                    }
+                }
+            }
+        }
+        QoreValue sr = searchOpts->getKeyValue("strict_rename");
+        if (sr.getAsBool()) {
+            memberCtx.strictRename = true;
+        }
+    }
+    if (searchStatus) {
+        memberCtx.skippedAmbiguous = &skippedAmbigMap;
+        memberCtx.originAmbiguous = &originAmbig;
+        memberCtx.originUntyped = &originUntyped;
+    }
     const CSTSearcher::MemberRefContext* ctxPtr =
-        (!memberCtx.relatedTypes.empty() || !memberCtx.resolvedMemberOwner.empty() || skippedUntyped) ? &memberCtx : nullptr;
+        (!memberCtx.relatedTypes.empty() || !memberCtx.knownDecls.empty() || !memberCtx.knownTypes.empty()
+         || !memberCtx.resolvedMemberOwner.empty() || memberCtx.strictRename || skippedUntyped || searchStatus)
+        ? &memberCtx : nullptr;
     std::unique_ptr<std::vector<DefinitionResult>> vec(
         CSTSearcher::findReferencesCrossDoc(result,
             static_cast<uint32_t>(line), static_cast<uint32_t>(col),
@@ -1283,6 +1343,36 @@ if (info.docComment) {
             }
         }
         if (r.assign(sh.release())) {
+            return QoreValue();
+        }
+    }
+    if (searchStatus && !*xsink && (!skippedAmbigMap.empty() || originAmbig || originUntyped)) {
+        QoreTypeSafeReferenceHelper r(searchStatus, xsink);
+        if (!r) {
+            return QoreValue();
+        }
+        ReferenceHolder<QoreHashNode> sth(new QoreHashNode(autoTypeInfo), xsink);
+        if (!skippedAmbigMap.empty()) {
+            ReferenceHolder<QoreHashNode> ah(new QoreHashNode(autoTypeInfo), xsink);
+            for (const auto& kv : skippedAmbigMap) {
+                const std::string& skUri = kv.first.empty() ? currentUri : kv.first;
+                ah->setKeyValue(skUri.c_str(), static_cast<int64>(kv.second), xsink);
+                if (*xsink) {
+                    return QoreValue();
+                }
+            }
+            sth->setKeyValue("skipped_ambiguous", ah.release(), xsink);
+        }
+        if (originAmbig) {
+            sth->setKeyValue("origin_ambiguous", true, xsink);
+        }
+        if (originUntyped) {
+            sth->setKeyValue("origin_untyped", true, xsink);
+        }
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (r.assign(sth.release())) {
             return QoreValue();
         }
     }

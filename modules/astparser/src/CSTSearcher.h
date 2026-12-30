@@ -250,17 +250,31 @@ public:
         std::string name;
         std::string scope;    //!< "local", "module", or "global"
         std::string kind;     //!< "local", "global", "member", "top_level", "unresolved", "hash_key", "named_arg"
-        std::string owner;    //!< enclosing class/hashdecl name when kind == "member"
-        std::string enclosingClass; //!< innermost enclosing class/out-of-line method class when kind == "unresolved"
-        std::string qualifier;      //!< immediate scope qualifier before :: when kind == "unresolved"
+        std::string owner;    //!< canonical (or unresolved raw) class/hashdecl name when kind == "member"
+        std::string ownerNs;  //!< enclosing namespace where unresolved owner type was written
+        std::string enclosingClass; //!< canonical innermost enclosing class/out-of-line method class
+        std::string enclosingNs;    //!< enclosing namespace path at cursor
+        std::string namespacePath;  //!< canonical namespace path for global/top_level targets
+        std::string qualifier;      //!< full scope qualifier before :: for qualified uses
         bool isPublic = false;
         bool isHashKey = false;
+        bool ownerLeadingColons = false;
+        bool ownerUnresolved = false;
+        bool qualifierLeadingColons = false;
+        bool isUntypedReceiver = false;
+        bool isAmbiguous = false;
     };
 
     struct MemberRefContext {
         std::unordered_set<std::string> relatedTypes;
-        std::string resolvedMemberOwner; //!< promotes unresolved inherited/scoped class member to Member of this owner
+        std::unordered_set<std::string> knownDecls; //!< canonical qualified names of known top-level/global decls
+        std::unordered_set<std::string> knownTypes; //!< canonical qualified names of known classes/hashdecls/enums
+        std::string resolvedMemberOwner; //!< canonical declaring class promoting an unresolved/external member
         std::unordered_map<std::string, int>* skippedUntyped = nullptr;
+        std::unordered_map<std::string, int>* skippedAmbiguous = nullptr;
+        bool strictRename = false; //!< skip ambiguous matches (recording them) and refuse uncertain origins
+        bool* originAmbiguous = nullptr;
+        bool* originUntyped = nullptr;
     };
 
     //! Classify the identifier at position (0-indexed) to determine candidate file scope.

@@ -407,6 +407,39 @@ public class QLSServer {
         #! Class graph of the indexed files; built when needed and discarded when an index changes
         *hash<ClassGraph> indexedClassGraph;
 
+        #! Cached class graph for workspaceIndex only (rebuilt when workspaceIndex changes)
+        *hash<ClassGraph> workspaceClassGraph;
+
+        #! Cached load-graph metadata for workspaceIndex only (without stdModuleIndex)
+        *hash<auto> indexedLoadGraph;
+
+        #! Cached load-graph metadata for workspaceIndex + stdModuleIndex
+        *hash<auto> indexedLoadGraphWithStd;
+
+        #! Cached combined load-graph (indexed + open documents) without stdModuleIndex
+        *hash<auto> cachedUniverseLoadGraph;
+
+        #! Cached combined load-graph (indexed + open documents) with stdModuleIndex
+        *hash<auto> cachedUniverseLoadGraphWithStd;
+
+        #! Cached combined ClassGraph (indexed + open documents) without stdModuleIndex
+        *hash<ClassGraph> cachedCombinedClassGraph;
+
+        #! Cached combined ClassGraph (indexed + open documents) with stdModuleIndex
+        *hash<ClassGraph> cachedCombinedClassGraphWithStd;
+
+        #! Cached top-level/global decls by bare name for workspaceIndex
+        *hash<string, hash<string, bool>> cachedWorkspaceDeclsByBare;
+
+        #! Cached top-level/global decls by bare name for workspaceIndex + stdModuleIndex
+        *hash<string, hash<string, bool>> cachedAllDeclsByBare;
+
+        #! Cached reachable candidates {openUris, indexes} keyed by seed+scope+std (invalidated on open-doc or index change)
+        hash<string, hash<auto>> cachedReachableBySeed = {};
+
+        #! Cached forward-reachable URIs keyed by inStd|uri (invalidated on open-doc or index change)
+        hash<string, list<string>> cachedFwdByUri = {};
+
         #! URIs of ignored documents
         hash<auto> ignoredUris;
 
@@ -976,7 +1009,7 @@ public class QLSServer {
                 *FileIndex index = indexFile(uri);
                 if (index) {
                     workspaceIndex{uri} = index;
-                    delete indexedClassGraph;
+                    invalidateIndexCaches();
                 }
             }
             ++indexDone;
@@ -1231,7 +1264,7 @@ public class QLSServer {
                 ++count;
             }
         }
-        delete indexedClassGraph;
+        invalidateIndexCaches();
 
         # measure end time
         date end = now_us();
@@ -1263,7 +1296,7 @@ public class QLSServer {
                 ++count;
             }
         }
-        delete indexedClassGraph;
+        invalidateIndexCaches();
         log(0, "removed workspace folder %y and the index of %d files", root, count);
     }
 
@@ -1405,7 +1438,7 @@ public class QLSServer {
     private:internal setStdModuleIndex(hash<string, FileIndex> index) {
         stdModuleIndex = index;
         stdModuleIndexLoaded = True;
-        delete indexedClassGraph;
+        invalidateIndexCaches();
     }
 
     private:internal ensureStdModuleIndex(string reason = "unspecified") {
@@ -1899,7 +1932,7 @@ public class QLSServer {
                     }
                     if (!isIndexedWorkspaceFile(uri)) {
                         remove workspaceIndex{uri};
-                        delete indexedClassGraph;
+                        invalidateIndexCaches();
                         break;
                     }
                     *FileIndex index = indexFile(uri);
@@ -1908,13 +1941,13 @@ public class QLSServer {
                     } else {
                         remove workspaceIndex{uri};
                     }
-                    delete indexedClassGraph;
+                    invalidateIndexCaches();
                     break;
                 case FileChangeType.Deleted:
                     remove workspaceIndex{uri};
                     # a deleted folder: the files under it
                     removeWorkspaceFilesUnder(uri);
-                    delete indexedClassGraph;
+                    invalidateIndexCaches();
                     break;
                 default:
                     break;
@@ -1993,7 +2026,7 @@ public class QLSServer {
                 remove workspaceIndex{fileUri};
             }
         }
-        delete indexedClassGraph;
+        invalidateIndexCaches();
         log(1, "indexed %d files under folder %y", count, uri);
         return True;
     }
@@ -2307,7 +2340,7 @@ public class QLSServer {
             if (textDoc.uri =~ /^file:\//) {
                 # the open document replaces the index of the file; the editor text may differ from the file on disk
                 if (remove workspaceIndex{textDoc.uri}) {
-                    delete indexedClassGraph;
+                    invalidateIndexCaches();
                 }
                 treeCache.invalidate(textDoc.uri);
                 doc = new Document(textDoc.uri, textDoc.text, textDoc.languageId, textDoc.version);
@@ -2317,6 +2350,7 @@ public class QLSServer {
             }
             if (doc != NOTHING) {
                 documents{textDoc.uri} = doc;
+                invalidateOpenDocCaches();
                 log(1, "opened text document: '%s'", textDoc.uri);
                 # the Qore parser checks the file, so the editor text must be the same as the file
                 if (QLSServer::sameAsFile(doc)) {
@@ -2365,6 +2399,7 @@ public class QLSServer {
             doc.didChange(change);
         }
         doc.changeVersion(textDoc.version);
+        invalidateOpenDocCaches();
         log(1, "text document changed: '%s'", textDoc.uri);
 
         # the diagnostics of the last Qore check are for the saved text, so the syntax errors are published until
@@ -2628,7 +2663,7 @@ public class QLSServer {
         string uri = request.params.textDocument.uri;
         # keep the symbols of the closed document and release its syntax tree
         workspaceIndex{uri} = (remove documents{uri}).getIndex();
-        delete indexedClassGraph;
+        invalidateIndexCaches();
         remove qoreDiagnostics{uri};
         remove semanticTokensResults{uri};
         log(1, "closed text document: '%s'", uri);
@@ -4929,6 +4964,50 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
             }
         }
 
+        *hash<auto> scopeInfo = doc.getReferenceScope(request.params.position);
+        if (scopeInfo && (scopeInfo.is_untyped_receiver || scopeInfo.is_ambiguous)) {
+            return make_jsonrpc_response(jsonRpcVer, request.id, NOTHING);
+        }
+        if (scopeInfo && scopeInfo.name && scopeInfo.scope != "local" && !scopeInfo.is_hash_key) {
+            bool inStd = exists stdModuleIndex{uri} || (stdModuleIndexLoaded && (doc.getLoadInfo().requiredModules || doc.getLoadInfo().requiredUris));
+            if (scopeInfo.kind == "member" && scopeInfo.owner && scopeInfo.owner_unresolved) {
+                hash<ClassGraph> graph = getCombinedClassGraph(inStd);
+                *list<string> ambigCands;
+                FileIndex::resolveQualifiedName(scopeInfo.owner_ns ?? "",
+                    scopeInfo.owner_leading_colons ?? False, scopeInfo.owner,
+                    graph.qualifiedParents, graph.classesByBareName, \ambigCands);
+                if (ambigCands) {
+                    return make_jsonrpc_response(jsonRpcVer, request.id, NOTHING);
+                }
+            } else if (scopeInfo.kind == "unresolved") {
+                if (scopeInfo.qualifier) {
+                    hash<ClassGraph> graph = getCombinedClassGraph(inStd);
+                    *list<string> ambigCands;
+                    FileIndex::resolveQualifiedName(scopeInfo.enclosing_ns ?? "",
+                        scopeInfo.qualifier_leading_colons ?? False, scopeInfo.qualifier,
+                        graph.qualifiedParents, graph.classesByBareName, \ambigCands);
+                    if (ambigCands) {
+                        return make_jsonrpc_response(jsonRpcVer, request.id, NOTHING);
+                    }
+                } else {
+                    list<string> decls = collectKnownTopLevelDecls(scopeInfo.name, inStd);
+                    if (decls.size() > 1) {
+                        hash<string, bool> declSet = (map {$1: True}, decls) ?? {};
+                        hash<string, hash<string, bool>> byBare = {};
+                        foreach string d in (decls) {
+                            byBare{FileIndex::getLastComponent(d)}{d} = True;
+                        }
+                        *list<string> ambigCands;
+                        FileIndex::resolveQualifiedName(scopeInfo.enclosing_ns ?? "", False,
+                            scopeInfo.name, declSet, byBare, \ambigCands);
+                        if (ambigCands) {
+                            return make_jsonrpc_response(jsonRpcVer, request.id, NOTHING);
+                        }
+                    }
+                }
+            }
+        }
+
         return make_jsonrpc_response(jsonRpcVer, request.id, {
             "range": symbolInfo.range,
             "placeholder": symbolInfo.name,
@@ -4958,33 +5037,56 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
 
         Document doc = documents{uri};
 
-        # Get all references (include declaration) via cross-doc search
+        # Get all references (include declaration) via cross-doc search in strict rename mode
         *hash<auto> skippedUntyped;
-        *list<auto> refs = findReferencesCrossDoc(doc, request.params.position, True, NOTHING, \skippedUntyped, True);
-        if (!exists refs) {
-            refs = doc.findReferences(request.params.position, True);
+        *hash<auto> searchStatus;
+        *list<auto> refs = findReferencesCrossDoc(doc, request.params.position, True, NOTHING,
+            \skippedUntyped, True, True, \searchStatus);
+        if (searchStatus.origin_untyped) {
+            string symName = QLSServer::getIdentifierAt(doc, request.params.position) ?? "";
+            return ErrorResponse::invalidParams(request,
+                sprintf("Cannot rename member %y: receiver has an untyped or unknown type", symName));
         }
-
+        if (searchStatus.origin_ambiguous) {
+            string symName = QLSServer::getIdentifierAt(doc, request.params.position) ?? "";
+            string detail = searchStatus.ambiguous_candidates
+                ? sprintf(" (%s)", join(", ", searchStatus.ambiguous_candidates)) : "";
+            return ErrorResponse::invalidParams(request,
+                sprintf("Cannot rename %y: symbol is ambiguous across multiple namespaces%s", symName, detail));
+        }
         if (!refs) {
             return make_jsonrpc_response(jsonRpcVer, request.id, NOTHING);
         }
 
-        if (skippedUntyped) {
-            int totalSkipped = 0;
+        code<string(hash<auto>)> formatSkippedFiles = string sub (hash<auto> skMap) {
             list<string> fileNames = ();
-            foreach string skUri in (sort(keys skippedUntyped)) {
-                totalSkipped += skippedUntyped{skUri};
+            foreach string skUri in (sort(keys skMap)) {
                 string fname = skUri;
                 try { fname = basename(Document::getFilePath(skUri)); } catch () {}
-                push fileNames, sprintf("%s (%d)", fname, skippedUntyped{skUri});
+                push fileNames, sprintf("%s (%d)", fname, skMap{skUri});
             }
             if (fileNames.size() > 5) {
                 fileNames = fileNames[0..4] + (sprintf("and %d more", fileNames.size() - 5),);
             }
+            return join(", ", fileNames);
+        };
+
+        if (skippedUntyped) {
+            int totalSkipped = 0;
+            map totalSkipped += $1, skippedUntyped.iterator();
             string symName = QLSServer::getIdentifierAt(doc, request.params.position) ?? "";
             push messagesToSend, Notification::showMessage(jsonRpcVer, MessageType.Warning,
                 sprintf("Rename of %y skipped %d occurrence(s) on untyped receiver(s) in %d file(s): %s",
-                    symName, totalSkipped, skippedUntyped.size(), join(", ", fileNames)));
+                    symName, totalSkipped, skippedUntyped.size(), formatSkippedFiles(skippedUntyped)));
+        }
+        if (searchStatus.skipped_ambiguous) {
+            int totalAmbig = 0;
+            map totalAmbig += $1, searchStatus.skipped_ambiguous.iterator();
+            string symName = QLSServer::getIdentifierAt(doc, request.params.position) ?? "";
+            push messagesToSend, Notification::showMessage(jsonRpcVer, MessageType.Warning,
+                sprintf("Rename of %y skipped %d ambiguous occurrence(s) in %d file(s): %s",
+                    symName, totalAmbig, searchStatus.skipped_ambiguous.size(),
+                    formatSkippedFiles(searchStatus.skipped_ambiguous)));
         }
 
         # Group edits by URI
@@ -6116,57 +6218,212 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
 
         @return a hash of URI → Document, in search order
     */
-    #! Returns load metadata for every file in the candidate universe (open docs + workspace, plus std modules only if needed)
-    private:internal hash<string, hash<FileLoadInfo>> collectUniverseLoadInfo(bool includeStd) {
-        hash<string, hash<FileLoadInfo>> loadMap = {};
-        hash<string, string> dirToModule = {};
+    #! Invalidates cached overlays that depend on open documents (didOpen / didChange / didClose)
+    private:internal invalidateOpenDocCaches() {
+        delete cachedUniverseLoadGraph;
+        delete cachedUniverseLoadGraphWithStd;
+        delete cachedCombinedClassGraph;
+        delete cachedCombinedClassGraphWithStd;
+        cachedReachableBySeed = {};
+        cachedFwdByUri = {};
+    }
 
-        # Workspace index first
-        foreach hash<auto> i in (workspaceIndex.pairIterator()) {
-            checkCancelled();
-            hash<FileLoadInfo> li = i.value.getLoadInfo();
-            loadMap{i.key} = li;
-            if (li.isModule && li.moduleName && i.key =~ /\.qm$/) {
-                dirToModule{dirname(i.key)} = li.moduleName;
+    #! Invalidates cached indexed class graphs, load graphs, and decl maps whenever workspaceIndex or stdModuleIndex changes
+    private:internal invalidateIndexCaches() {
+        invalidateOpenDocCaches();
+        delete indexedClassGraph;
+        delete workspaceClassGraph;
+        delete indexedLoadGraph;
+        delete indexedLoadGraphWithStd;
+        delete cachedWorkspaceDeclsByBare;
+        delete cachedAllDeclsByBare;
+    }
+
+    #! Adds one file's load edges into a mutable load graph hash
+    private:internal static addLoadGraphEdges(reference<hash<auto>> g, string u, hash<FileLoadInfo> li) {
+        g.loadMap{u} = li;
+        if (li.isModule && li.moduleName) {
+            g.moduleFiles{li.moduleName}{u} = True;
+            if (u =~ /\.qm$/) {
+                g.dirToModule{dirname(u)} = li.moduleName;
             }
         }
-        # Standard module index only when the target belongs to a standard module
-        if (includeStd && stdModuleIndexLoaded) {
+        foreach string inc in (li.includeUris) {
+            g.includeAdj{u}{inc} = True;
+            g.includeAdj{inc}{u} = True;
+        }
+        foreach string rm in (li.requiredModules) {
+            g.revReqMod{rm}{u} = True;
+        }
+        foreach string ru in (li.requiredUris) {
+            g.revReqUri{ru}{u} = True;
+        }
+    }
+
+    #! Removes one file's load edges from a mutable load graph hash
+    private:internal static removeLoadGraphEdges(reference<hash<auto>> g, string u, hash<FileLoadInfo> li) {
+        if (li.isModule && li.moduleName) {
+            if (exists g.moduleFiles{li.moduleName}) {
+                remove g.moduleFiles{li.moduleName}{u};
+            }
+            if (u =~ /\.qm$/ && g.dirToModule{dirname(u)} == li.moduleName) {
+                remove g.dirToModule{dirname(u)};
+            }
+        }
+        foreach string inc in (li.includeUris) {
+            if (exists g.includeAdj{u}) {
+                remove g.includeAdj{u}{inc};
+            }
+            if (exists g.includeAdj{inc}) {
+                remove g.includeAdj{inc}{u};
+            }
+        }
+        foreach string rm in (li.requiredModules) {
+            if (exists g.revReqMod{rm}) {
+                remove g.revReqMod{rm}{u};
+            }
+        }
+        foreach string ru in (li.requiredUris) {
+            if (exists g.revReqUri{ru}) {
+                remove g.revReqUri{ru}{u};
+            }
+        }
+    }
+
+    #! Returns the cached indexed load graph (workspaceIndex, plus stdModuleIndex when includeStd is True)
+    private:internal hash<auto> getIndexedLoadGraph(bool includeStd) {
+        bool wantStd = includeStd && stdModuleIndexLoaded;
+        if (wantStd && indexedLoadGraphWithStd) {
+            return indexedLoadGraphWithStd;
+        }
+        if (!wantStd && indexedLoadGraph) {
+            return indexedLoadGraph;
+        }
+        hash<auto> g = {
+            "loadMap": {},
+            "dirToModule": {},
+            "includeAdj": {},
+            "moduleFiles": {},
+            "revReqMod": {},
+            "revReqUri": {},
+        };
+        foreach hash<auto> i in (workspaceIndex.pairIterator()) {
+            checkCancelled();
+            QLSServer::addLoadGraphEdges(\g, i.key, i.value.getLoadInfo());
+        }
+        if (wantStd) {
             foreach hash<auto> i in (stdModuleIndex.pairIterator()) {
                 checkCancelled();
-                if (!exists loadMap{i.key}) {
-                    hash<FileLoadInfo> li = i.value.getLoadInfo();
-                    loadMap{i.key} = li;
-                    if (li.isModule && li.moduleName && i.key =~ /\.qm$/) {
-                        dirToModule{dirname(i.key)} = li.moduleName;
-                    }
+                if (!exists g.loadMap{i.key}) {
+                    QLSServer::addLoadGraphEdges(\g, i.key, i.value.getLoadInfo());
                 }
             }
         }
-        # Open documents override indexed entries with live edited text
-        foreach hash<auto> i in (documents.pairIterator()) {
-            hash<FileLoadInfo> li = i.value.getLoadInfo();
-            loadMap{i.key} = li;
-            if (li.isModule && li.moduleName && i.key =~ /\.qm$/) {
-                dirToModule{dirname(i.key)} = li.moduleName;
-            }
-        }
-        # Link split-module .qc siblings (including unsaved/virtual open docs) to their directory's .qm module
-        if (dirToModule) {
-            foreach hash<auto> i in (loadMap.pairIterator()) {
+        # Link split-module .qc siblings to their directory's .qm module
+        if (g.dirToModule) {
+            foreach hash<auto> i in (g.loadMap.pairIterator()) {
+                checkCancelled();
                 if (!i.value.isModule && i.key =~ /\.qc$/) {
-                    *string mod = dirToModule{dirname(i.key)};
+                    *string mod = g.dirToModule{dirname(i.key)};
                     if (mod) {
                         hash<FileLoadInfo> updated = i.value;
                         updated.isModule = True;
                         updated.isLibrary = False;
                         updated.moduleName = mod;
-                        loadMap{i.key} = updated;
+                        g.loadMap{i.key} = updated;
+                        g.moduleFiles{mod}{i.key} = True;
                     }
                 }
             }
         }
-        return loadMap;
+        if (wantStd) {
+            indexedLoadGraphWithStd = g;
+        } else {
+            indexedLoadGraph = g;
+        }
+        return g;
+    }
+
+    #! Returns the combined load graph overlaying live open documents on top of the cached indexed load graph
+    private:internal hash<auto> getUniverseLoadGraph(bool includeStd) {
+        bool wantStd = includeStd && stdModuleIndexLoaded;
+        if (wantStd && cachedUniverseLoadGraphWithStd) {
+            return cachedUniverseLoadGraphWithStd;
+        }
+        if (!wantStd && cachedUniverseLoadGraph) {
+            return cachedUniverseLoadGraph;
+        }
+        hash<auto> g = getIndexedLoadGraph(includeStd);
+        list<string> newQmDirs = ();
+        foreach hash<auto> i in (documents.pairIterator()) {
+            checkCancelled();
+            string u = i.key;
+            hash<FileLoadInfo> li = i.value.getLoadInfo();
+            if (!li.isModule && u =~ /\.qc$/) {
+                *string mod = g.dirToModule{dirname(u)};
+                if (mod) {
+                    li.isModule = True;
+                    li.isLibrary = False;
+                    li.moduleName = mod;
+                }
+            }
+            *hash<FileLoadInfo> prev = g.loadMap{u};
+            if (prev && prev == li) {
+                continue;
+            }
+            if (prev) {
+                QLSServer::removeLoadGraphEdges(\g, u, prev);
+            }
+            QLSServer::addLoadGraphEdges(\g, u, li);
+            if (u =~ /\.qm$/ && ((prev && prev.moduleName != li.moduleName) || (li.isModule && li.moduleName))) {
+                push newQmDirs, dirname(u);
+            }
+        }
+        # If an open .qm changed/added/removed a module for a directory, update .qc siblings in that directory
+        if (newQmDirs) {
+            hash<string, bool> dirSet = (map {$1: True}, newQmDirs) ?? {};
+            foreach hash<auto> i in (g.loadMap.pairIterator()) {
+                checkCancelled();
+                if (i.key =~ /\.qc$/) {
+                    string d = dirname(i.key);
+                    if (dirSet{d}) {
+                        *string mod = g.dirToModule{d};
+                        if (i.value.moduleName != mod) {
+                            if (i.value.isModule && i.value.moduleName && exists g.moduleFiles{i.value.moduleName}) {
+                                remove g.moduleFiles{i.value.moduleName}{i.key};
+                            }
+                            hash<FileLoadInfo> updated = i.value;
+                            if (mod) {
+                                updated.isModule = True;
+                                updated.isLibrary = False;
+                                updated.moduleName = mod;
+                                g.moduleFiles{mod}{i.key} = True;
+                            } else {
+                                updated.isModule = False;
+                                updated.isLibrary = True;
+                                delete updated.moduleName;
+                            }
+                            g.loadMap{i.key} = updated;
+                        }
+                    }
+                }
+            }
+        }
+        # Precompute workspace library URIs so forward-seed BFS does not rescan loadMap per request
+        hash<string, bool> libUris = {};
+        foreach hash<auto> i in (g.loadMap.pairIterator()) {
+            checkCancelled();
+            if (i.value.isLibrary && !exists stdModuleIndex{i.key}) {
+                libUris{i.key} = True;
+            }
+        }
+        g.libraryUris = libUris;
+        if (wantStd) {
+            cachedUniverseLoadGraphWithStd = g;
+        } else {
+            cachedUniverseLoadGraph = g;
+        }
+        return g;
     }
 
     private:internal hash<string, Document> getReferenceCandidates(Document doc, hash<auto> position,
@@ -6192,7 +6449,8 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         # cursor is on an unresolved reference in a file that %requires external modules/files)
         bool inStd = exists stdModuleIndex{uri};
         bool needForwardSeed = info && (info.kind == "unresolved"
-            || (info.kind == "member" && info.scope != "module"));
+            || (info.kind == "member" && info.scope != "module")
+            || (info.kind == "top_level" && info.enclosing_class));
         if (!inStd && stdModuleIndexLoaded && needForwardSeed) {
             hash<FileLoadInfo> docLi = doc.getLoadInfo();
             if (docLi.requiredModules || docLi.requiredUris) {
@@ -6200,89 +6458,80 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
             }
         }
 
-        hash<string, hash<FileLoadInfo>> loadMap = collectUniverseLoadInfo(inStd);
-
-        # Build bidirectional %include adjacency, module -> files map, and reverse %requires maps
-        hash<string, hash<string, bool>> includeAdj = {};
-        hash<string, list<string>> moduleFiles = {};
-        hash<string, list<string>> revReqMod = {};
-        hash<string, list<string>> revReqUri = {};
-
-        foreach hash<auto> i in (loadMap.pairIterator()) {
-            string u = i.key;
-            hash<FileLoadInfo> li = i.value;
-            if (li.isModule && li.moduleName) {
-                push moduleFiles{li.moduleName}, u;
-            }
-            foreach string inc in (li.includeUris) {
-                includeAdj{u}{inc} = True;
-                includeAdj{inc}{u} = True;
-            }
-            foreach string rm in (li.requiredModules) {
-                push revReqMod{rm}, u;
-            }
-            foreach string ru in (li.requiredUris) {
-                push revReqUri{ru}, u;
-            }
-        }
+        hash<auto> lg = getUniverseLoadGraph(inStd);
+        hash<auto> loadMap = lg.loadMap;
+        hash<auto> includeAdj = lg.includeAdj;
+        hash<auto> moduleFiles = lg.moduleFiles;
+        hash<auto> revReqMod = lg.revReqMod;
+        hash<auto> revReqUri = lg.revReqUri;
 
         # If the cursor is on an unresolved use (e.g. call to a library/module/included symbol),
         # seed only from declaring files actually visible forward from uri (never unrelated scripts).
         list<string> seedUris = (uri,);
         if (needForwardSeed) {
-            hash<string, bool> fwd = {};
-            list<string> fq = (uri,);
-            fwd{uri} = True;
-            # Workspace libraries (.ql / standalone .qc) are visible to workspace files
-            if (!exists stdModuleIndex{uri}) {
-                foreach hash<auto> i in (loadMap.pairIterator()) {
-                    if (i.value.isLibrary && !exists stdModuleIndex{i.key} && !fwd{i.key}) {
-                        fwd{i.key} = True;
-                        push fq, i.key;
-                    }
-                }
-            }
-            int fi = 0;
-            while (fi < fq.size()) {
-                string cur = fq[fi++];
-                foreach string nb in (keys includeAdj{cur}) {
-                    if (!fwd{nb} && exists loadMap{nb}) {
-                        fwd{nb} = True;
-                        push fq, nb;
-                    }
-                }
-                *hash<FileLoadInfo> cli = loadMap{cur};
-                if (!cli) {
-                    continue;
-                }
-                if (cli.isModule && cli.moduleName) {
-                    foreach string mf in (moduleFiles{cli.moduleName}) {
-                        if (!fwd{mf}) {
-                            fwd{mf} = True;
-                            push fq, mf;
+            string fwdKey = sprintf("%d|%s", inStd ? 1 : 0, uri);
+            *list<string> fwdUris = cachedFwdByUri{fwdKey};
+            if (!exists fwdUris) {
+                hash<string, bool> fwd = {};
+                list<string> fq = (uri,);
+                fwd{uri} = True;
+                # Workspace libraries (.ql / standalone .qc) are visible to workspace files
+                if (!exists stdModuleIndex{uri}) {
+                    foreach string libUri in (keys lg.libraryUris) {
+                        checkCancelled();
+                        if (!fwd{libUri}) {
+                            fwd{libUri} = True;
+                            push fq, libUri;
                         }
                     }
                 }
-                foreach string rm in (cli.requiredModules) {
-                    foreach string mf in (moduleFiles{rm}) {
-                        if (!fwd{mf}) {
-                            fwd{mf} = True;
-                            push fq, mf;
+                int fi = 0;
+                while (fi < fq.size()) {
+                    checkCancelled();
+                    string cur = fq[fi++];
+                    foreach string nb in (keys includeAdj{cur}) {
+                        if (!fwd{nb} && exists loadMap{nb}) {
+                            fwd{nb} = True;
+                            push fq, nb;
+                        }
+                    }
+                    *hash<FileLoadInfo> cli = loadMap{cur};
+                    if (!cli) {
+                        continue;
+                    }
+                    if (cli.isModule && cli.moduleName) {
+                        foreach string mf in (keys moduleFiles{cli.moduleName}) {
+                            if (!fwd{mf}) {
+                                fwd{mf} = True;
+                                push fq, mf;
+                            }
+                        }
+                    }
+                    foreach string rm in (cli.requiredModules) {
+                        foreach string mf in (keys moduleFiles{rm}) {
+                            if (!fwd{mf}) {
+                                fwd{mf} = True;
+                                push fq, mf;
+                            }
+                        }
+                    }
+                    foreach string ru in (cli.requiredUris) {
+                        if (!fwd{ru} && exists loadMap{ru}) {
+                            fwd{ru} = True;
+                            push fq, ru;
                         }
                     }
                 }
-                foreach string ru in (cli.requiredUris) {
-                    if (!fwd{ru} && exists loadMap{ru}) {
-                        fwd{ru} = True;
-                        push fq, ru;
-                    }
-                }
+                fwdUris = keys fwd;
+                cachedFwdByUri{fwdKey} = fwdUris;
             }
-            foreach string furi in (keys fwd) {
+            string seedSym = (info.kind == "member" && info.owner)
+                ? FileIndex::getLastComponent(info.owner) : name;
+            foreach string furi in (fwdUris) {
+                checkCancelled();
                 if (furi == uri) {
                     continue;
                 }
-                string seedSym = (info.kind == "member" && info.owner) ? info.owner : name;
                 if (exists documents{furi}) {
                     if (documents{furi}.getTree()
                             && (documents{furi}.findMatchingSymbols(seedSym, True, True)
@@ -6310,6 +6559,10 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         }
         searchedStd = inStd;
 
+        string reachKey = sprintf("%d|%d|%s|%s", inStd ? 1 : 0, (info && info.scope == "module") ? 1 : 0,
+            uri, join("\n", sort(seedUris)));
+        *hash<auto> cachedReach = cachedReachableBySeed{reachKey};
+        if (!exists cachedReach) {
         # Step 1: Bidirectional %include connected component from seed URIs (design point #3)
         hash<string, bool> reachable = {};
         list<string> queue = ();
@@ -6321,6 +6574,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         }
         int qi = 0;
         while (qi < queue.size()) {
+            checkCancelled();
             string cur = queue[qi++];
             foreach string nb in (keys includeAdj{cur}) {
                 if (!reachable{nb} && exists loadMap{nb}) {
@@ -6336,6 +6590,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         list<string> modQueue = ();
         list<string> uriQueue = ();
         foreach string u in (keys reachable) {
+            checkCancelled();
             *hash<FileLoadInfo> li = loadMap{u};
             if (!li) {
                 continue;
@@ -6356,7 +6611,8 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
 
         # Add all files belonging to the same module(s) (design point #2: safe minimum for private:internal)
         foreach string m in (keys targetModules) {
-            foreach string f in (moduleFiles{m}) {
+            checkCancelled();
+            foreach string f in (keys moduleFiles{m}) {
                 if (!reachable{f}) {
                     reachable{f} = True;
                     push uriQueue, f;
@@ -6369,6 +6625,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         if (!info || info.scope != "module") {
             if (includeWorkspaceAll) {
                 foreach string u in (keys loadMap) {
+                    checkCancelled();
                     if (!exists stdModuleIndex{u}) {
                         reachable{u} = True;
                     }
@@ -6390,7 +6647,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                 if (dli && dli.isModule && dli.moduleName && !targetModules{dli.moduleName}) {
                     targetModules{dli.moduleName} = True;
                     push modQueue, dli.moduleName;
-                    foreach string mf in (moduleFiles{dli.moduleName}) {
+                    foreach string mf in (keys moduleFiles{dli.moduleName}) {
                         if (!reachable{mf} && exists loadMap{mf} && (inStd || !exists stdModuleIndex{mf})) {
                             reachable{mf} = True;
                             push uriQueue, mf;
@@ -6414,10 +6671,10 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                 list<string> dependents = ();
                 if (mi < modQueue.size()) {
                     string m = modQueue[mi++];
-                    dependents = revReqMod{m} ?? ();
+                    dependents = keys revReqMod{m} ?? ();
                 } else {
                     string tu = uriQueue[ui++];
-                    dependents = revReqUri{tu} ?? ();
+                    dependents = keys revReqUri{tu} ?? ();
                 }
                 foreach string dep in (dependents) {
                     markReachable(dep);
@@ -6425,62 +6682,154 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
             }
         }
 
-        # Step 3: Materialize only reachable files that actually contain the identifier
+        list<string> openUris = ();
+        list<FileIndex> idxList = ();
         foreach string candUri in (keys reachable) {
             checkCancelled();
-            if (doc.getVersion() != startVersion) {
-                throw "QLS-REQUEST-CANCELLED", "document changed during reference search";
-            }
             if (candUri == uri) {
                 continue;
             }
             if (exists documents{candUri}) {
-                ret{candUri} = documents{candUri};
-                openVersions{candUri} = documents{candUri}.getVersion();
+                push openUris, candUri;
                 continue;
             }
             *FileIndex index = workspaceIndex{candUri} ?? (inStd ? stdModuleIndex{candUri} : NOTHING);
-            if (index && index.mayContainIdentifier(name) && index.sourceContains(name)) {
+            if (index) {
+                push idxList, index;
+            }
+        }
+        cachedReach = {"openUris": openUris, "indexes": idxList};
+        cachedReachableBySeed{reachKey} = cachedReach;
+        }
+
+        # Step 3: Materialize only reachable files that actually contain the identifier
+        foreach string openUri in (cachedReach.openUris) {
+            if (exists documents{openUri}) {
+                ret{openUri} = documents{openUri};
+                openVersions{openUri} = documents{openUri}.getVersion();
+            }
+        }
+        int checkedCount = 0;
+        foreach FileIndex index in (cachedReach.indexes) {
+            if ((++checkedCount & 63) == 0) {
+                checkCancelled();
+                if (doc.getVersion() != startVersion) {
+                    throw "QLS-REQUEST-CANCELLED", "document changed during reference search";
+                }
+            }
+            if (index.mayContainIdentifier(name) && index.sourceContains(name)) {
                 addIndexedDocument(\ret, index);
             }
+        }
+        checkCancelled();
+        if (doc.getVersion() != startVersion) {
+            throw "QLS-REQUEST-CANCELLED", "document changed during reference search";
         }
         return ret;
     }
 
-    #! Finds references across documents
-    /** @param doc the open document
-        @param position the LSP position of the identifier
-        @param includeDecl whether to include the declaration
-        @param searchedDocs receives the documents searched, keyed by URI
-
-        @return list of {uri, range} locations, or @ref nothing
-    */
-    #! Builds the combined directed class graph from cached indexes and open documents
-    private:internal hash<ClassGraph> getCombinedClassGraph(bool includeStd) {
-        hash<ClassGraph> graph();
-        if (includeStd) {
-            graph = getIndexedClassGraph();
-        } else {
+    #! Returns the cached finalized ClassGraph for workspaceIndex only
+    private:internal hash<ClassGraph> getWorkspaceClassGraph() {
+        if (!workspaceClassGraph) {
+            hash<ClassGraph> graph();
             foreach FileIndex idx in (workspaceIndex.iterator()) {
                 checkCancelled();
                 idx.addToClassGraph(\graph);
             }
+            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled());
+            workspaceClassGraph = graph;
         }
+        return workspaceClassGraph;
+    }
+
+    #! Builds the combined directed class graph from cached indexes and live open documents
+    private:internal hash<ClassGraph> getCombinedClassGraph(bool includeStd) {
+        bool wantStd = includeStd && stdModuleIndexLoaded;
+        if (wantStd && cachedCombinedClassGraphWithStd) {
+            return cachedCombinedClassGraphWithStd;
+        }
+        if (!wantStd && cachedCombinedClassGraph) {
+            return cachedCombinedClassGraph;
+        }
+        bool hasOpenStdOverlap = False;
+        if (includeStd && stdModuleIndexLoaded) {
+            foreach string openUri in (keys documents) {
+                if (exists stdModuleIndex{openUri}) {
+                    hasOpenStdOverlap = True;
+                    break;
+                }
+            }
+        }
+        if (hasOpenStdOverlap) {
+            # An open document shadows a stdModuleIndex entry: build fresh excluding shadowed std URIs
+            hash<ClassGraph> graph();
+            foreach FileIndex idx in (workspaceIndex.iterator()) {
+                checkCancelled();
+                idx.addToClassGraph(\graph);
+            }
+            foreach hash<auto> i in (stdModuleIndex.pairIterator()) {
+                checkCancelled();
+                if (!exists documents{i.key}) {
+                    i.value.addToClassGraph(\graph);
+                }
+            }
+            foreach FileIndex idx in (getOpenDocumentIndexes()) {
+                checkCancelled();
+                idx.addToClassGraph(\graph);
+            }
+            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled());
+            cachedCombinedClassGraphWithStd = graph;
+            return graph;
+        }
+        hash<ClassGraph> graph = (includeStd && stdModuleIndexLoaded)
+            ? getIndexedClassGraph()
+            : getWorkspaceClassGraph();
+        list<string> addedClasses = ();
+        hash<string, bool> addedBareNames = {};
         foreach FileIndex idx in (getOpenDocumentIndexes()) {
             checkCancelled();
+            list<hash<IndexedClass>> clist = idx.getClasses();
+            if (!clist) {
+                continue;
+            }
             idx.addToClassGraph(\graph);
+            foreach hash<IndexedClass> cls in (clist) {
+                push addedClasses, cls.qualifiedName;
+                addedBareNames{cls.name} = True;
+            }
+        }
+        if (addedClasses) {
+            # Re-resolve newly added classes and any existing class referencing a newly added bare name
+            hash<string, bool> toResolve = (map {$1: True}, addedClasses) ?? {};
+            foreach hash<auto> kv in (graph.rawParents.pairIterator()) {
+                checkCancelled();
+                if (toResolve{kv.key}) {
+                    continue;
+                }
+                foreach string p in (kv.value) {
+                    if (addedBareNames{FileIndex::getLastComponent(p)}) {
+                        toResolve{kv.key} = True;
+                        break;
+                    }
+                }
+            }
+            FileIndex::finalizeQualifiedClassGraph(\graph, keys toResolve, \checkCancelled());
+        }
+        if (wantStd) {
+            cachedCombinedClassGraphWithStd = graph;
+        } else {
+            cachedCombinedClassGraph = graph;
         }
         return graph;
     }
 
-    #! Collects directed ancestors (inclusive) of a type name
+    #! Collects directed canonical namespace-qualified ancestors (inclusive) of a canonical type name
     private:internal list<string> getTypeAncestors(string typeName, hash<ClassGraph> graph) {
-        string seed = FileIndex::getLastComponent(typeName);
-        hash<string, bool> visited = {seed: True};
-        list<string> q = (seed,);
+        hash<string, bool> visited = {typeName: True};
+        list<string> q = (typeName,);
         for (int qi = 0; qi < q.size(); ++qi) {
             checkCancelled();
-            foreach string parent in (keys graph.parents{q[qi]}) {
+            foreach string parent in (keys graph.qualifiedParents{q[qi]}) {
                 if (!visited{parent}) {
                     visited{parent} = True;
                     push q, parent;
@@ -6490,18 +6839,17 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         return q;
     }
 
-    #! Collects the directed class inheritance family (ancestors union descendants) for a type name
+    #! Collects the directed canonical class inheritance family (ancestors union descendants)
     private:internal list<string> getRelatedTypeFamily(string ownerType, bool includeStd,
             *hash<ClassGraph> prebuiltGraph) {
         hash<ClassGraph> graph = prebuiltGraph ?? getCombinedClassGraph(includeStd);
-        string seed = FileIndex::getLastComponent(ownerType);
-        hash<string, bool> result = {seed: True};
+        hash<string, bool> result = {ownerType: True};
 
         # Directed walk up to ancestors (never crosses laterally into sibling subclasses)
-        list<string> up = (seed,);
+        list<string> up = (ownerType,);
         for (int qi = 0; qi < up.size(); ++qi) {
             checkCancelled();
-            foreach string parent in (keys graph.parents{up[qi]}) {
+            foreach string parent in (keys graph.qualifiedParents{up[qi]}) {
                 if (!result{parent}) {
                     result{parent} = True;
                     push up, parent;
@@ -6510,11 +6858,11 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         }
 
         # Directed walk down to descendants
-        hash<string, bool> downSeen = {seed: True};
-        list<string> down = (seed,);
+        hash<string, bool> downSeen = {ownerType: True};
+        list<string> down = (ownerType,);
         for (int qi = 0; qi < down.size(); ++qi) {
             checkCancelled();
-            foreach string child in (keys graph.children{down[qi]}) {
+            foreach string child in (keys graph.qualifiedChildren{down[qi]}) {
                 if (!downSeen{child}) {
                     downSeen{child} = True;
                     result{child} = True;
@@ -6525,7 +6873,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         return keys result;
     }
 
-    #! Resolves the nearest class in typeName or its ancestors that declares memberName, or NOTHING
+    #! Resolves the nearest canonical class in typeName or its ancestors that declares memberName, or NOTHING
     private:internal *string resolveInheritedMemberOwner(string typeName, string memberName, bool includeStd,
             hash<ClassGraph> graph) {
         list<string> ancestors = getTypeAncestors(typeName, graph);
@@ -6534,14 +6882,17 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         }
         hash<string, bool> memberClasses = {};
         foreach FileIndex idx in (getOpenDocumentIndexes()) {
-            map memberClasses{$1} = True, idx.getClassesWithMember(memberName);
+            checkCancelled();
+            map memberClasses{$1} = True, idx.getQualifiedClassesWithMember(memberName);
         }
         foreach FileIndex idx in (workspaceIndex.iterator()) {
-            map memberClasses{$1} = True, idx.getClassesWithMember(memberName);
+            checkCancelled();
+            map memberClasses{$1} = True, idx.getQualifiedClassesWithMember(memberName);
         }
         if (includeStd && stdModuleIndexLoaded) {
             foreach FileIndex idx in (stdModuleIndex.iterator()) {
-                map memberClasses{$1} = True, idx.getClassesWithMember(memberName);
+                checkCancelled();
+                map memberClasses{$1} = True, idx.getQualifiedClassesWithMember(memberName);
             }
         }
         foreach string cls in (ancestors) {
@@ -6552,22 +6903,117 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         return NOTHING;
     }
 
+    #! Returns cached bare-name -> canonical top-level/global decls map for indexed files
+    private:internal hash<string, hash<string, bool>> getIndexedDeclsByBare(bool includeStd) {
+        bool wantStd = includeStd && stdModuleIndexLoaded;
+        if (wantStd && cachedAllDeclsByBare) {
+            return cachedAllDeclsByBare;
+        }
+        if (!wantStd && cachedWorkspaceDeclsByBare) {
+            return cachedWorkspaceDeclsByBare;
+        }
+        hash<string, hash<string, bool>> declMap = {};
+        foreach FileIndex idx in (workspaceIndex.iterator()) {
+            checkCancelled();
+            idx.addTopLevelDeclsToMap(\declMap);
+        }
+        if (wantStd) {
+            foreach hash<auto> i in (stdModuleIndex.pairIterator()) {
+                checkCancelled();
+                if (!exists workspaceIndex{i.key}) {
+                    i.value.addTopLevelDeclsToMap(\declMap);
+                }
+            }
+            cachedAllDeclsByBare = declMap;
+        } else {
+            cachedWorkspaceDeclsByBare = declMap;
+        }
+        return declMap;
+    }
+
+    #! Collects canonical top-level/global declarations matching bareName across indexed and open files
+    private:internal list<string> collectKnownTopLevelDecls(string bareName, bool includeStd) {
+        hash<string, bool> decls = {};
+        hash<string, hash<string, bool>> idxMap = getIndexedDeclsByBare(includeStd);
+        if (idxMap{bareName}) {
+            decls += idxMap{bareName};
+        }
+        foreach FileIndex idx in (getOpenDocumentIndexes()) {
+            checkCancelled();
+            map decls{$1} = True, idx.getQualifiedTopLevelDecls(bareName);
+        }
+        return keys decls;
+    }
+
+    #! Finds references across documents
+    /** @param doc the open document
+        @param position the LSP position of the identifier
+        @param includeDecl whether to include the declaration
+        @param searchedDocs receives the documents searched, keyed by URI
+        @param skippedUntyped receives counts of skipped untyped receivers per URI
+        @param trackSkipped whether to track skipped untyped receivers
+        @param strictRename when True, refuses uncertain/untyped origins and skips ambiguous sites
+        @param searchStatus receives status hash (skipped_ambiguous, origin_ambiguous, origin_untyped)
+
+        @return list of {uri, range} locations, or @ref nothing
+    */
     private:internal *list<auto> findReferencesCrossDoc(Document doc, hash<auto> position, bool includeDecl,
             *reference<hash<string, Document>> searchedDocs, *reference<hash<auto>> skippedUntyped,
-            bool trackSkipped = False) {
+            bool trackSkipped = False, bool strictRename = False, *reference<hash<auto>> searchStatus) {
         int startVersion = doc.getVersion();
         *hash<auto> scopeInfo = doc.getReferenceScope(position);
+        if (strictRename && scopeInfo && scopeInfo.is_untyped_receiver) {
+            searchStatus = {"origin_untyped": True};
+            return NOTHING;
+        }
         hash<string, int> openVersions = {};
         bool searchedStd = False;
         hash<string, Document> docs = getReferenceCandidates(doc, position, scopeInfo, \openVersions, \searchedStd);
         searchedDocs = docs;
         *list<string> relatedTypes;
         *string memberOwner;
+        hash<string, bool> knownTypesSet = {};
+        list<string> knownDecls = ();
+
+        bool needGraph = scopeInfo && (
+            (scopeInfo.kind == "member" && scopeInfo.owner)
+            || ((scopeInfo.kind == "unresolved" || scopeInfo.kind == "top_level")
+                && scopeInfo.name && (scopeInfo.enclosing_class || scopeInfo.qualifier))
+        );
+        *hash<ClassGraph> graph;
+        if (needGraph) {
+            graph = getCombinedClassGraph(searchedStd);
+        }
+
         if (scopeInfo && scopeInfo.kind == "member" && scopeInfo.owner) {
-            relatedTypes = getRelatedTypeFamily(scopeInfo.owner, searchedStd);
+            string resolvedOwner = scopeInfo.owner;
+            if (scopeInfo.owner_unresolved && graph) {
+                *list<string> ambigCands;
+                *string canon = FileIndex::resolveQualifiedName(
+                    scopeInfo.owner_ns ?? "", scopeInfo.owner_leading_colons ?? False,
+                    scopeInfo.owner, graph.qualifiedParents, graph.classesByBareName, \ambigCands);
+                if (canon) {
+                    resolvedOwner = canon;
+                    memberOwner = canon;
+                } else if (ambigCands) {
+                    if (strictRename) {
+                        searchStatus = {
+                            "origin_ambiguous": True,
+                            "ambiguous_candidates": ambigCands,
+                        };
+                        return NOTHING;
+                    }
+                    # Add all ambiguous classes to knownTypes so C++ knows about all of them
+                    map knownTypesSet{$1} = True, ambigCands;
+                }
+            }
+            if (graph && exists graph.qualifiedParents{resolvedOwner}) {
+                relatedTypes = getRelatedTypeFamily(resolvedOwner, searchedStd, graph);
+            } else if (!scopeInfo.owner_unresolved) {
+                relatedTypes = getRelatedTypeFamily(resolvedOwner, searchedStd, graph);
+            }
         } else if (scopeInfo && scopeInfo.kind == "unresolved" && scopeInfo.name
-                && (scopeInfo.enclosing_class || scopeInfo.qualifier)) {
-            hash<ClassGraph> graph = getCombinedClassGraph(searchedStd);
+                && (scopeInfo.enclosing_class || scopeInfo.qualifier) && graph) {
             if (scopeInfo.enclosing_class) {
                 *string declCls = resolveInheritedMemberOwner(
                     scopeInfo.enclosing_class, scopeInfo.name, searchedStd, graph);
@@ -6576,22 +7022,72 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                     relatedTypes = getRelatedTypeFamily(declCls, searchedStd, graph);
                 }
             } else if (scopeInfo.qualifier) {
-                string q = FileIndex::getLastComponent(scopeInfo.qualifier);
-                *string declCls = resolveInheritedMemberOwner(q, scopeInfo.name, searchedStd, graph);
-                if (declCls) {
-                    memberOwner = declCls;
-                    relatedTypes = getRelatedTypeFamily(declCls, searchedStd, graph);
-                } else if (exists graph.parents{q}) {
-                    memberOwner = q;
-                    relatedTypes = getRelatedTypeFamily(q, searchedStd, graph);
+                *list<string> ambigCands;
+                *string qCls = FileIndex::resolveQualifiedName(
+                    scopeInfo.enclosing_ns ?? "", scopeInfo.qualifier_leading_colons ?? False,
+                    scopeInfo.qualifier, graph.qualifiedParents, graph.classesByBareName, \ambigCands);
+                if (qCls) {
+                    *string declCls = resolveInheritedMemberOwner(qCls, scopeInfo.name, searchedStd, graph);
+                    if (declCls) {
+                        memberOwner = declCls;
+                        relatedTypes = getRelatedTypeFamily(declCls, searchedStd, graph);
+                    } else if (exists graph.qualifiedParents{qCls}) {
+                        memberOwner = qCls;
+                        relatedTypes = getRelatedTypeFamily(qCls, searchedStd, graph);
+                    }
+                } else if (ambigCands && strictRename) {
+                    searchStatus = {
+                        "origin_ambiguous": True,
+                        "ambiguous_candidates": ambigCands,
+                    };
+                    return NOTHING;
+                }
+            }
+        } else if (scopeInfo && scopeInfo.kind == "top_level" && scopeInfo.enclosing_class && scopeInfo.name && graph) {
+            # If bare call inside a class inherits a method from a base class in another file, promote to Member
+            *string declCls = resolveInheritedMemberOwner(
+                scopeInfo.enclosing_class, scopeInfo.name, searchedStd, graph);
+            if (declCls) {
+                memberOwner = declCls;
+                relatedTypes = getRelatedTypeFamily(declCls, searchedStd, graph);
+            }
+        }
+
+        # Populate knownTypes for every class sharing a bare name with relatedTypes (O(1) via classesByBareName)
+        if (graph && relatedTypes) {
+            foreach string rt in (relatedTypes) {
+                knownTypesSet{rt} = True;
+                string bare = FileIndex::getLastComponent(rt);
+                foreach string sib in (keys graph.classesByBareName{bare}) {
+                    knownTypesSet{sib} = True;
                 }
             }
         }
-        *list<auto> rv = trackSkipped
+        # Populate knownDecls for non-local, non-hash-key, non-member targets so cross-file namespace shadowing is exact
+        if (scopeInfo && scopeInfo.name && scopeInfo.scope != "local" && !scopeInfo.is_hash_key
+                && scopeInfo.kind != "member" && !memberOwner) {
+            knownDecls = collectKnownTopLevelDecls(scopeInfo.name, searchedStd);
+        }
+
+        *hash<auto> searchOpts;
+        if (knownDecls || knownTypesSet || strictRename) {
+            searchOpts = {};
+            if (knownDecls) {
+                searchOpts.known_decls = knownDecls;
+            }
+            if (knownTypesSet) {
+                searchOpts.known_types = keys knownTypesSet;
+            }
+            if (strictRename) {
+                searchOpts.strict_rename = True;
+            }
+        }
+
+        *list<auto> rv = (trackSkipped || strictRename)
             ? doc.findReferencesCrossDoc(position, includeDecl, QLSServer::getTrees(docs),
-                relatedTypes, \skippedUntyped, memberOwner)
+                relatedTypes, \skippedUntyped, memberOwner, searchOpts, \searchStatus)
             : doc.findReferencesCrossDoc(position, includeDecl, QLSServer::getTrees(docs),
-                relatedTypes, NOTHING, memberOwner);
+                relatedTypes, NOTHING, memberOwner, searchOpts);
         if (doc.getVersion() != startVersion) {
             throw "QLS-REQUEST-CANCELLED", "document changed during reference search";
         }
@@ -6760,8 +7256,12 @@ printf("%d files indexed, %d syntax trees cached\n", info.workspaceFiles, info.c
         if (!indexedClassGraph) {
             hash<ClassGraph> graph();
             foreach hash<string, FileIndex> indexes in (getSearchIndexes()) {
-                map $1.addToClassGraph(\graph), indexes.iterator();
+                foreach FileIndex idx in (indexes.iterator()) {
+                    checkCancelled();
+                    idx.addToClassGraph(\graph);
+                }
             }
+            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled());
             indexedClassGraph = graph;
         }
         return indexedClassGraph;

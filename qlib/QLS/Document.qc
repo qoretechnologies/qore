@@ -360,11 +360,13 @@ public class Document {
     */
     *list<auto> findReferencesCrossDoc(hash<auto> Position, bool includeDecl,
             *hash<auto> otherDocs, *list<string> relatedTypes,
-            *reference<hash<auto>> skippedUntyped, *string memberOwner) {
+            *reference<hash<auto>> skippedUntyped, *string memberOwner,
+            *hash<auto> searchOpts, *reference<hash<auto>> searchStatus) {
         AstTreeSearcher searcher();
         if (tree) {
             return searcher.findReferencesCrossDoc(tree, uri, Position.line,
-                Position.character, includeDecl, otherDocs, relatedTypes, \skippedUntyped, memberOwner);
+                Position.character, includeDecl, otherDocs, relatedTypes, \skippedUntyped, memberOwner,
+                searchOpts, \searchStatus);
         }
         return NOTHING;
     }

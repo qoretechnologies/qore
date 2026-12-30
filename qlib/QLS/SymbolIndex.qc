@@ -105,6 +105,18 @@ public hashdecl ClassGraph {
 
     #! The names of the classes that inherit each class
     hash<string, hash<string, bool>> children = {};
+
+    #! The canonical namespace-qualified parent class names of each class
+    hash<string, hash<string, bool>> qualifiedParents = {};
+
+    #! The canonical namespace-qualified child class names of each class
+    hash<string, hash<string, bool>> qualifiedChildren = {};
+
+    #! Raw superclass names as written for each canonical qualified class name
+    hash<string, list<string>> rawParents = {};
+
+    #! Mapping from bare class name to all canonical namespace-qualified class names
+    hash<string, hash<string, bool>> classesByBareName = {};
 }
 
 #! The symbols declared in a source file, without its syntax tree
@@ -184,9 +196,11 @@ public class FileIndex {
             push bareNames, haveBare ? bare[i].name : FileIndex::getLastComponent(sym.name);
             ranges += (sym.kind, range.start.line, range.start.character, range.end.line, range.end.character);
             if (sym.kind == ASTSymbolKind.Class) {
+                string qname = (sym.name.size() >= 2 && sym.name.substr(0, 2) == "::")
+                    ? sym.name.substr(2) : sym.name;
                 push classes, <IndexedClass>{
                     "name": bareNames[i],
-                    "qualifiedName": sym.name,
+                    "qualifiedName": qname,
                     "parents": doc.getSuperclassNames(range.start) ?? (),
                     "symbol": i,
                 };
@@ -208,6 +222,86 @@ public class FileIndex {
     static string getLastComponent(string name) {
         int i = name.rfind("::");
         return i == -1 ? name : name.substr(i + 2);
+    }
+
+    #! Returns the enclosing namespace path of a canonical qualified name, or "" for root
+    static string getParentNamespace(string name) {
+        int i = name.rfind("::");
+        return i == -1 ? "" : name.substr(0, i);
+    }
+
+    #! Unified Qore name resolution rule (matches parser semantics, NO suffix comparison):
+    #! 1. Leading "::" anchors strictly at root.
+    #! 2. Walks enclosing namespaces from innermost outward to root (own namespace before root).
+    #! 3. Qualified names (containing "::") never match by suffix outside enclosing scopes.
+    #! 4. Bare names fall back to unique global lookup iff unambiguous; multiple candidates set ambiguousCands.
+    static *string resolveQualifiedName(string curNs, bool leadingColons, string relPath,
+            hash<string, auto> knownSet, *hash<string, hash<string, bool>> byBareName,
+            *reference<list<string>> ambiguousCands) {
+        if (!relPath.val()) {
+            return NOTHING;
+        }
+        if (leadingColons) {
+            return exists knownSet{relPath} ? relPath : NOTHING;
+        }
+        list<string> nsSegs = curNs.val() ? curNs.split("::") : ();
+        for (int k = nsSegs.size(); k >= 0; --k) {
+            string cand = k == 0 ? relPath : (join("::", nsSegs[0..k - 1]) + "::" + relPath);
+            if (exists knownSet{cand}) {
+                return cand;
+            }
+        }
+        if (relPath.find("::") != -1) {
+            return NOTHING;
+        }
+        if (byBareName && byBareName{relPath}) {
+            list<string> cands = keys byBareName{relPath};
+            if (cands.size() == 1) {
+                return cands[0];
+            }
+            if (cands.size() > 1) {
+                ambiguousCands = sort(cands);
+            }
+        }
+        return NOTHING;
+    }
+
+    #! Resolves raw superclass names in a ClassGraph into canonical namespace-qualified parent/child edges
+    static finalizeQualifiedClassGraph(reference<hash<ClassGraph>> graph, *list<string> onlyClasses,
+            *code checkCancel) {
+        list<string> targets = onlyClasses ?? keys graph.rawParents;
+        foreach string cls in (targets) {
+            if (checkCancel) {
+                checkCancel();
+            }
+            if (graph.qualifiedParents{cls}) {
+                foreach string oldP in (keys graph.qualifiedParents{cls}) {
+                    if (exists graph.qualifiedChildren{oldP}) {
+                        remove graph.qualifiedChildren{oldP}{cls};
+                    }
+                }
+            }
+            graph.qualifiedParents{cls} = {};
+            *list<string> rawPs = graph.rawParents{cls};
+            if (!rawPs) {
+                continue;
+            }
+            string curNs = FileIndex::getParentNamespace(cls);
+            foreach string parent in (rawPs) {
+                bool lc = False;
+                string rel = parent;
+                if (rel.size() >= 2 && rel.substr(0, 2) == "::") {
+                    lc = True;
+                    rel = rel.substr(2);
+                }
+                *string resolved = FileIndex::resolveQualifiedName(
+                    curNs, lc, rel, graph.qualifiedParents, graph.classesByBareName);
+                if (resolved && resolved != cls) {
+                    graph.qualifiedParents{cls}{resolved} = True;
+                    graph.qualifiedChildren{resolved}{cls} = True;
+                }
+            }
+        }
     }
 
     #! Returns the URI of the file
@@ -399,6 +493,23 @@ public class FileIndex {
             if (!graph.parents{cls.name}) {
                 graph.parents{cls.name} = {};
             }
+            if (!graph.qualifiedParents{cls.qualifiedName}) {
+                graph.qualifiedParents{cls.qualifiedName} = {};
+            }
+            if (cls.parents) {
+                if (graph.rawParents{cls.qualifiedName}) {
+                    foreach string p in (cls.parents) {
+                        if (!graph.rawParents{cls.qualifiedName}.contains(p)) {
+                            push graph.rawParents{cls.qualifiedName}, p;
+                        }
+                    }
+                } else {
+                    graph.rawParents{cls.qualifiedName} = cls.parents;
+                }
+            } else if (!exists graph.rawParents{cls.qualifiedName}) {
+                graph.rawParents{cls.qualifiedName} = ();
+            }
+            graph.classesByBareName{cls.name}{cls.qualifiedName} = True;
             foreach string parent in (cls.parents) {
                 string parentName = FileIndex::getLastComponent(parent);
                 graph.parents{cls.name}{parentName} = True;
@@ -439,6 +550,86 @@ public class FileIndex {
             }
         }
         return ret;
+    }
+
+    #! Returns the canonical namespace-qualified names of classes in the file that declare the given member
+    list<string> getQualifiedClassesWithMember(string member) {
+        if (!classes || !bareNames.contains(member)) {
+            return ();
+        }
+        hash<string, bool> classSet = (map {$1.qualifiedName: True}, classes) ?? {};
+        string suffix = "::" + member;
+        list<string> ret = ();
+        for (int i = 0; i < names.size(); ++i) {
+            if (bareNames[i] != member || names[i].length() <= suffix.length()
+                    || names[i].substr(-suffix.length()) != suffix) {
+                continue;
+            }
+            string prefix = names[i].substr(0, names[i].length() - suffix.length());
+            if (prefix.size() >= 2 && prefix.substr(0, 2) == "::") {
+                prefix = prefix.substr(2);
+            }
+            if (classSet{prefix} && !ret.contains(prefix)) {
+                push ret, prefix;
+            }
+        }
+        return ret;
+    }
+
+    #! Returns the canonical qualified names of non-member top-level/global declarations with the given bare name
+    list<string> getQualifiedTopLevelDecls(string bareName) {
+        if (!bareNames.contains(bareName)) {
+            return ();
+        }
+        hash<string, bool> classSet = (map {$1.qualifiedName: True}, classes) ?? {};
+        string suffix = "::" + bareName;
+        list<string> ret = ();
+        for (int i = 0; i < names.size(); ++i) {
+            if (bareNames[i] != bareName) {
+                continue;
+            }
+            int kind = ranges[i * RangeFields];
+            if (kind == ASTSymbolKind.Method || kind == ASTSymbolKind.Constructor
+                    || kind == ASTSymbolKind.Field || kind == ASTSymbolKind.Property
+                    || kind == ASTSymbolKind.Module) {
+                continue;
+            }
+            string qname = (names[i].size() >= 2 && names[i].substr(0, 2) == "::")
+                ? names[i].substr(2) : names[i];
+            if ((kind == ASTSymbolKind.Constant || kind == ASTSymbolKind.Function)
+                    && qname.length() > suffix.length()
+                    && qname.substr(-suffix.length()) == suffix
+                    && classSet{qname.substr(0, qname.length() - suffix.length())}) {
+                continue;
+            }
+            if (!ret.contains(qname)) {
+                push ret, qname;
+            }
+        }
+        return ret;
+    }
+
+    #! Adds all non-member top-level/global declarations in this file to a bare-name -> canonical-names map
+    addTopLevelDeclsToMap(reference<hash<string, hash<string, bool>>> declMap) {
+        hash<string, bool> classSet = (map {$1.qualifiedName: True}, classes) ?? {};
+        for (int i = 0; i < names.size(); ++i) {
+            int kind = ranges[i * RangeFields];
+            if (kind == ASTSymbolKind.Method || kind == ASTSymbolKind.Constructor
+                    || kind == ASTSymbolKind.Field || kind == ASTSymbolKind.Property
+                    || kind == ASTSymbolKind.Module) {
+                continue;
+            }
+            string qname = (names[i].size() >= 2 && names[i].substr(0, 2) == "::")
+                ? names[i].substr(2) : names[i];
+            string bname = bareNames[i];
+            if ((kind == ASTSymbolKind.Constant || kind == ASTSymbolKind.Function)
+                    && qname.length() > bname.length() + 2
+                    && qname.substr(-(bname.length() + 2)) == "::" + bname
+                    && classSet{qname.substr(0, qname.length() - bname.length() - 2)}) {
+                continue;
+            }
+            declMap{bname}{qname} = True;
+        }
     }
 
     #! Returns @ref True if the file can contain the identifier when it was indexed
