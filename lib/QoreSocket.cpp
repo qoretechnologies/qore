@@ -27052,11 +27052,9 @@ void SocketHttp2ClientMultiplexPollOperation::queueStreamingUndelivered(int32_t 
         hdr_resp = new QoreHashNode(autoTypeInfo);
         hdr_resp->setKeyValue("stream_id", (int64)stream_id, xsink);
         hdr_resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
-        if (!hdr_stream->headers.empty()) {
-            hdr_resp->setKeyValue("headers", hdr_stream->is_connect
-                ? h2_connect_response_headers(*hdr_stream, xsink)
-                : httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
-        }
+        hdr_resp->setKeyValue("headers", hdr_stream->is_connect
+            ? h2_connect_response_headers(*hdr_stream, xsink)
+            : httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
     }
     ReferenceHolder<QoreHashNode> body_resp(xsink);
     if (!body.empty()) {
@@ -27157,9 +27155,8 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
     response->setKeyValue("status_code", stream->status_code, xsink);
 
     // Convert headers map to Qore hash (handle duplicate headers per RFC 7540)
-    if (!stream->headers.empty()) {
-        response->setKeyValue("headers", httpMultiHeadersToQoreHash(stream->headers), xsink);
-    }
+    // a response with only a status has an empty hash of headers, as with HTTP/1.1 and HTTP/3
+    response->setKeyValue("headers", httpMultiHeadersToQoreHash(stream->headers), xsink);
 
     // Convert body vector to Qore binary or string based on content-type
     if (!stream->body.empty()) {
@@ -27392,9 +27389,7 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                         resp->setKeyValue("stream_id", (int64)hdr_stream->stream_id, xsink);
                         resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
                         // Copy response headers
-                        if (!hdr_stream->headers.empty()) {
-                            resp->setKeyValue("headers", h2_connect_response_headers(*hdr_stream, xsink), xsink);
-                        }
+                        resp->setKeyValue("headers", h2_connect_response_headers(*hdr_stream, xsink), xsink);
                         // NOT end_stream — the CONNECT tunnel is still open
                         // Mark the stream as streaming for subsequent data delivery
                         h2_session->setStreamStreaming(hdr_stream->stream_id);
@@ -27426,10 +27421,7 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                     ReferenceHolder<QoreHashNode> resp(new QoreHashNode(autoTypeInfo), xsink);
                     resp->setKeyValue("stream_id", (int64)hdr_stream->stream_id, xsink);
                     resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
-                    if (!hdr_stream->headers.empty()) {
-                        resp->setKeyValue("headers",
-                            httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
-                    }
+                    resp->setKeyValue("headers", httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
                     // Intentionally NOT setting end_stream — the stream is still open,
                     // body chunks and end marker will follow via subsequent events.
                     {
