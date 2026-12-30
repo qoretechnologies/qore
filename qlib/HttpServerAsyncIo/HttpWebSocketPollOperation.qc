@@ -154,7 +154,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         bool completion_target_set;
 
         #! True once the connection was failed because its received frames could not be processed
-        /** Protected by @ref dispatch_mutex: the connection is failed once, with one close frame and one log entry,
+        /** Protected by @ref dispatch_mutex "dispatch_mutex": the connection is failed once, with one close frame and one log entry,
             whether its frames were lost by a drainer whose task cannot run it, by a drainer that cannot be submitted
             (see @ref abortDrain()) or because its completion context is gone (see @ref onPollComplete(), qore#8484)
         */

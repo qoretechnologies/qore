@@ -51,7 +51,7 @@ sse.disconnect();
     - @ref EVENT_SSE_DATA "EVENT_SSE_DATA": raised for each event received; the data is deserialized according to the serialization
       option
     - @ref EVENT_SSE_CLOSED "EVENT_SSE_CLOSED": raised when the event stream ends, including when it is stopped with
-      @ref disconnect()
+      @ref ServerSentEventClient::ServerSentEventClientIo::disconnect() "disconnect()"
 
     @note The event loop runs in a background thread.  Event callbacks are invoked from
     that thread.  This class is thread-safe for connect/disconnect/reconnect calls; the event thread holds the

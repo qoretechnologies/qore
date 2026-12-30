@@ -599,7 +599,7 @@ public class HttpAsyncSocketIoController {
         - \c io_operation_timeout: the time allowed for an I/O operation of a connection: the TLS handshake of a
           connection to an HTTPS listener, reading the first request of a connection, reading a request header
           after the idle time (\c ttl) of a keep-alive connection, and waiting for progress sending an HTTP/1
-          response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than zero
+          response (default @ref AsyncSocketIo::AsyncSocketIoController::DefaultIoOperationTimeout "AsyncSocketIoController::DefaultIoOperationTimeout"); must be greater than zero
         - \c request_query_log_mask: a @ref HttpServer::HttpQueryLogMask "HttpQueryLogMask" object: how the
           query values of the request targets that the diagnostics log are masked (default: the values of parameters
           with a sensitive name; see @ref httpserverutil_query_log_masking)

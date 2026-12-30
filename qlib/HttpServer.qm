@@ -212,7 +212,7 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
 
     A handler's @ref HttpServer::AbstractHttpRequestHandler::preprocessRequest() "preprocessRequest()" or its
     authenticator can set header fields (for example CORS fields) in the \c "error-response-headers" key of the request
-    context, a hash.  @ref HttpServer::HttpServer::getErrorResponseContextHeaders() "getErrorResponseContextHeaders()"
+    context, a hash.  \c getErrorResponseContextHeaders()
     returns them for an error response that the server builds itself; a subclass of the server can override it to give
     other fields, or none.  They replace fields of the response with the same name, except for \c Date and for those of
     the message framing, of the connection and of the body, which are ignored: \c Connection, \c Content-Encoding,
@@ -631,7 +631,7 @@ log("started listener on %s", lh.desc);
       (<a href="https://github.com/qoretechnologies/qore/issues/10389">issue 10389</a>)
 
     @section http1_35 HttpServer 1.35
-    - @ref HttpServer::HttpServer::getErrorResponseContextHeaders() "HttpServer::getErrorResponseContextHeaders()": a
+    - \c HttpServer::getErrorResponseContextHeaders(): a
       server class can decide the header fields that the server's own error responses take from the request context;
       these fields can no longer replace the framing or the type of the response (see @ref httpserver_error_fields)
 
@@ -1120,7 +1120,7 @@ log("started listener on %s", lh.desc);
     - fixed logging sensitive data: logged message headers and bodies are masked as with
       @ref HttpServer::http_mask_value() "http_mask_value()", and a binary body sent is logged only by its size
     - fixed @ref HttpServer::HttpServer::setListenerLogOptions() "setListenerLogOptions()": logging response bodies
-      was set by @ref HttpServer::LLO_RECV_BODY "LLO_RECV_BODY" instead of @ref HttpServer::LLO_SEND_BODY "LLO_SEND_BODY"
+      was set by @ref HttpServer::HttpServer::LLO_RECV_BODY "LLO_RECV_BODY" instead of @ref HttpServer::HttpServer::LLO_SEND_BODY "LLO_SEND_BODY"
     - request and response log messages are masked and formatted only if they will be logged; added
       @ref HttpServer::HttpServer::isLogInfoEnabled() "HttpServer::isLogInfoEnabled()"; whether the request line,
       the request body and the response of a request are logged at the \c INFO level is decided once when the request
@@ -1231,7 +1231,7 @@ log("started listener on %s", lh.desc);
       (responses with a message body, \c 204, \c 3xx, or \c 4xx/5xx are sent as finite responses; in 2.2.1, a socket
       handler answering \c text/event-stream started the dedicated handler on \c HEAD and on \c GET even with a
       message body, a \c 3xx, or a \c 4xx)
-    - new @ref HttpServer::HttpServer::acceptsHttpMethod() "acceptsHttpMethod()" method
+    - new \c acceptsHttpMethod() method
     - the time allowed for an I/O operation of a connection, which was always 30 seconds, can be set with the new
       \c io_operation_timeout option in @ref HttpServer::HttpServerOptionInfo "HttpServerOptionInfo"
     - fixed an error response that the server sends for a request, for example \c 400 for an invalid
@@ -1968,10 +1968,10 @@ public hashdecl HttpServerOptionInfo {
     /** The request line logged at \c INFO, the \c masked_path key of the request context, the \c path key of a
         logged request header hash and the diagnostics of HTTP/1.x, HTTP/2 and HTTP/3 connections have their query
         values masked as this mode selects (see @ref httpserverutil_query_log_masking):
-        - @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" (the default): the values of parameters with a
+        - @ref HttpServer::HttpQueryLogMasking "NameMasked" (the default): the values of parameters with a
           sensitive name (see @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()")
-        - @ref HttpServer::HttpQueryLogMasking::MaskAll "MaskAll": every value
-        - @ref HttpServer::HttpQueryLogMasking::Full "Full": only the values of parameters whose names
+        - @ref HttpServer::HttpQueryLogMasking "MaskAll": every value
+        - @ref HttpServer::HttpQueryLogMasking "Full": only the values of parameters whose names
           @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" takes as sensitive, as the server masks
           every log message by default (see @ref HttpServer::HttpServer::maskData() "maskData()"; a mask function set
           with @ref HttpServer::HttpServer::setMaskCode() "setMaskCode()" replaces it); for debugging only, as other
@@ -2004,7 +2004,7 @@ HttpServer server2(cast<hash<HttpServerOptionInfo>>({"request_query_log_masking"
 
     #! The names of further query parameters whose values are masked in the request targets that the server logs
     /** Added to the default names with
-        @ref HttpServer::HttpQueryLogMasking::NameMasked "HttpQueryLogMasking::NameMasked" (see
+        @ref HttpServer::HttpQueryLogMasking "HttpQueryLogMasking::NameMasked" (see
         @ref HttpServer::HttpSensitiveQueryParamNames "HttpSensitiveQueryParamNames"); compared without regard to
         case, with \c "-" and \c "_" taken as the same character (see @ref httpserverutil_query_log_masking)
 
@@ -4169,7 +4169,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         own_listener_ids{oid} = lid;
     }
 
-    #! Removes a listener of this server from #own_listeners (qore#9539)
+    #! Removes a listener of this server from \c own_listeners (qore#9539)
     /** @return @ref True if it was there: the caller releases its count in the server's wait group then, as its stop
         did not
     */
@@ -4180,7 +4180,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         return removeOwnListenerUnlocked(lid);
     }
 
-    #! Removes a listener of this server from #own_listeners and #own_listener_ids; lm must be held (qore#9539)
+    #! Removes a listener of this server from \c own_listeners and \c own_listener_ids; lm must be held (qore#9539)
     /** @return @ref True if it was there
     */
     private:internal bool removeOwnListenerUnlocked(string lid) {
@@ -6477,7 +6477,7 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
 
         @param mode how query values are masked
         @param names further query parameter names whose values are masked with
-        @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked", beside the defaults; replaces the names given
+        @ref HttpServer::HttpQueryLogMasking "NameMasked", beside the defaults; replaces the names given
         before
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
@@ -6718,7 +6718,7 @@ server.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> h
 
     #! Returns the content encodings of a response that an \c Accept-Encoding header value accepts
     /** The result depends only on the header value and every request of a client carries the same one, so it is
-        computed once per distinct value (see @ref encoding_preferences_cache), with what each request takes from it
+        computed once per distinct value (see \c encoding_preferences_cache), with what each request takes from it
         (qore#5759)
     */
     private static hash<Priv::ContentEncodingInfo> getContentEncodingInfo(*string header) {
@@ -13289,7 +13289,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @param hdr parsed HTTP headers
         @param header_info the header information of the request, if any
         @return the handler if found, NOTHING otherwise, including for a request that the server rejects without
-        calling a handler (see @ref HttpServer::acceptsHttpMethod() "HttpServer::acceptsHttpMethod()"), for one whose
+        calling a handler (see \c HttpServer::acceptsHttpMethod()), for one whose
         path the full path refuses, and for one that a dynamic handler could serve
 
         @note The handler is chosen from the request head that the full path routes on (the decoded resource path
@@ -14093,7 +14093,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         Safe to call from any thread; idempotent (no-op if no session with the token
         @c uh is registered, e.g. when the dedicated thread has already
         exited).  The wait for the cleanup is bounded by
-        @ref PersistentSessionCloseTimeout: if the dedicated thread has not completed its cleanup by then, the wait
+        @ref PersistentSessionCloseTimeout "PersistentSessionCloseTimeout": if the dedicated thread has not completed its cleanup by then, the wait
         ends and an error is logged (qore#6921).
 
         @param uh the session token of the persistent session to close (\c cx.session_token in the request context

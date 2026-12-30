@@ -317,17 +317,17 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section websockethandler_v2_10 Version 2.10
-    - the owner ID that @ref WebSocketConnection::getOwnerId() "WebSocketConnection::getOwnerId()" gives for async I/O
+    - the owner ID that @ref WebSocketHandler::WebSocketConnection::getOwnerId() "WebSocketConnection::getOwnerId()" gives for async I/O
       operations is @ref Qore::get_object_unique_hash() "get_object_unique_hash()" of the connection: a subclass that
       declares \c uniqueHash() cannot change it
       (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>)
 
     @section websockethandler_v2_9 Version 2.9
-    - the wait of @ref WebSocketHandler::waitForConnectionsClosed() is bounded once, on the monotonic clock, for all
-      the connections together, also for a deadline that @ref WebSocketHandler::startClosingConnections() did not
+    - the wait of @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosed() "WebSocketHandler::waitForConnectionsClosed()" is bounded once, on the monotonic clock, for all
+      the connections together, also for a deadline that @ref WebSocketHandler::WebSocketHandler::startClosingConnections() "WebSocketHandler::startClosingConnections()" did not
       return: a step of the system clock no longer shortens it or lengthens it by the size of the step; new
-      @ref WebSocketHandler::waitForConnectionsClosedMonotonic() and
-      @ref WebSocketHandler::waitForConnectionsClosedFor() take a time of the monotonic clock and a relative timeout
+      @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedMonotonic() "WebSocketHandler::waitForConnectionsClosedMonotonic()" and
+      @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "WebSocketHandler::waitForConnectionsClosedFor()" take a time of the monotonic clock and a relative timeout
       (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
     - an exception of an incoming extension transform other than \c WEBSOCKET-INVALID-PAYLOAD and
       \c WEBSOCKET-MESSAGE-TOO-BIG closes the connection on the server (\c WEBSOCKET-EXTENSION-ERROR with 1007, any
@@ -4305,7 +4305,7 @@ class WebSocketStreamProcessor {
         only reads a long message slowly is not taken for gone.  Neither end waits for a send in progress.
 
         @param generation the timer's number; a timer that was replaced does nothing
-        @param entered set to @ref True: an error from here on is not that of a processor deleted before the call
+        @param entered set to @ref True "True": an error from here on is not that of a processor deleted before the call
     */
     private handleHeartbeatTimer(int generation, reference<bool> entered) {
         entered = True;
@@ -7264,7 +7264,7 @@ handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
     /** The wait is measured on the monotonic clock, so that a step of the system clock does not shorten it or
         lengthen it by the size of the step.  The deadline is converted to a time of the monotonic clock once, when the
         method is entered, and that time bounds the wait for all the connections together.  A deadline that
-        @ref startClosingConnections() returned (the case of @ref HttpServer::stop()) is taken relative to the time
+        @ref startClosingConnections() returned (the case of @ref HttpServer::HttpServer::stop() "HttpServer::stop()") is taken relative to the time
         of the monotonic clock at which it was returned, so that a step between the two does not change it; any other
         deadline is a time of the system clock and is converted with the system clock as it is on entry.  A caller
         that can measure its deadline on the monotonic clock uses @ref waitForConnectionsClosedMonotonic() or

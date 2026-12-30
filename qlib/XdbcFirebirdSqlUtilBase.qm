@@ -3488,13 +3488,13 @@ string str = table.getSqlValue(date);
             return AbstractTable::getSetOperatorSql(op);
         }
 
-        #! Returns @ref nothing: Firebird supports recursive queries (see @ref select_option_recursive)
+        #! Returns @ref nothing "nothing": Firebird supports recursive queries (see @ref select_option_recursive)
         /** @since XdbcFirebirdSqlUtilBase 0.2
         */
         private *string getRecursiveQueryUnsupportedReasonImpl() {
         }
 
-        #! Returns @ref False: a recursive query needs \c UNION \c ALL on Firebird
+        #! Returns @ref False "False": a recursive query needs \c UNION \c ALL on Firebird
         /** @since XdbcFirebirdSqlUtilBase 0.2
         */
         private bool recursiveQuerySupportsUnionDistinctImpl() {

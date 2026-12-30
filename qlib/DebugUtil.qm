@@ -592,7 +592,7 @@ string str = get_display_url("ws://user:password@myhost:8001/debug");
         DataBreakpoint = "databreakpoint",
     }
 
-    #! The changes of data breakpoints in @ref DebugEventCmd "DebugEventCmd::DataBreakpoint" events
+    #! The changes of data breakpoints in @ref DebugUtil::DebugEventCmd "DebugEventCmd::DataBreakpoint" events
     /** @since DebugUtil 0.2
     */
     public enum DebugDataBreakpointChange : string {

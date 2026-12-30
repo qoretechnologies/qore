@@ -67,7 +67,7 @@ public class HttpAsyncTarget {
 
         @note The body of an HTTP/1.x request that was read before the call is in \c info.header_info.body.  A target
         that reads the body from the socket itself must first take the part that has arrived from
-        \c info.header_info.pending_body (a @ref HttpServer::PendingRequestBody "PendingRequestBody"), if there is one,
+        \c info.header_info.pending_body (a \c PendingRequestBody), if there is one,
         with its \c take() method, and then read only the rest.  A target must return \c return_to_idle for an
         HTTP/1.x request only if the whole body has been read: the rest of it would be taken for the next request.
 

@@ -766,7 +766,7 @@ list l = db.getAlignSql(schema_hash);
     }
 
     #! Returns the object that reads the catalog for all the objects of a schema description at once, or @ref nothing
-    /** The base class method returns @ref nothing: the driver reads the catalog for each object.
+    /** The base class method returns @ref nothing "nothing": the driver reads the catalog for each object.
 
         @param schema_hash the schema description; its options were validated, but not the values in it, so that an
         implementation must accept values of any type and leave their errors to the alignment; it runs no SQL

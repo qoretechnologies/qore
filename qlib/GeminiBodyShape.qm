@@ -188,7 +188,7 @@ provider.complete("Classify invoices by department", invoice_text, NOTHING,
     null}</tt>.  References are resolved and a recursive one is shown as <tt>{…}</tt>.  When the shape is too large,
     its deepest levels are shortened to <tt>{…}</tt> / <tt>[…]</tt> first, and then the members of the value that do
     not fit are replaced by <tt>…</tt>; the caller still validates the decoded value against the full schema.  The providers record which arguments of which tools of a request are JSON text
-    (@ref GeminiChatRequest::stringified_arguments) and return tool calls (@ref QoreLlmUtils::ChatResponse::tool_calls,
+    (@ref GeminiBodyShape::GeminiChatRequest::stringified_arguments "GeminiChatRequest::stringified_arguments") and return tool calls (@ref QoreLlmUtils::ChatResponse::tool_calls,
     and the function calls of streamed chunks) with these values parsed, so tool callers and tool contracts keep the
     original schema.  Tool calls replayed in the conversation history are sent in the declared form.  A request that
     uses cached content should be given the tools of the cache, so that their arguments are decoded.

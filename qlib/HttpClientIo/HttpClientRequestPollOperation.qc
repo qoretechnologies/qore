@@ -1420,7 +1420,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     /** User information is removed only if @ref Qore::parse_url() "parse_url()" finds some.  Otherwise the URL is
         given as @ref Qore::get_masked_url() "get_masked_url()" gives it, as an '@' after the host is not the end of
         user information; that function can mask the text before such an '@', so the result does not always show the
-        host that is read (ex: <tt>ftp://[::1]/p#a\@b</tt> is given as <tt>ftp://[:&lt;masked&gt;\@b</tt>)
+        host that is read (ex: <tt>ftp://[::1]/p\#a\@b</tt> is given as <tt>ftp://[:&lt;masked&gt;\@b</tt>)
     */
     private static string safeUrl(string url) {
         # a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
