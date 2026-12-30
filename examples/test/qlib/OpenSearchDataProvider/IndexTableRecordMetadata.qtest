@@ -242,14 +242,14 @@ class IndexTableRecordMetadataTest inherits QUnit::Test {
 
     openSearchTests() {
         OpenSearchIndexTableDataProvider dp(rest, "my-index", {
-            "mappings": {"properties": {"title": {"type": "text"}, "_doc_count": {"type": "integer"}}},
+            "mappings": {"properties": {"title": {"type": "text"}}},
         });
         runProviderChecks(dp);
     }
 
     elasticSearchTests() {
         ElasticSearchIndexTableDataProvider dp(rest, "my-index", {
-            "mappings": {"properties": {"title": {"type": "text"}, "_doc_count": {"type": "integer"}}},
+            "mappings": {"properties": {"title": {"type": "text"}}},
         });
         runProviderChecks(dp);
     }

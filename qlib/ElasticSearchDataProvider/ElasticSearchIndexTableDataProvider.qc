@@ -369,6 +369,8 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
             "_id": new QoreDataField("_id", "the document ID", AbstractDataProviderTypeMap."softstring"),
             "_score": new QoreDataField("_score", "the score for the match (read-only)",
                 AbstractDataProviderTypeMap."float"),
+            "_doc_count": new QoreDataField("_doc_count", "the pre-aggregated document count",
+                IntOrNothingType),
         };
     }
 
