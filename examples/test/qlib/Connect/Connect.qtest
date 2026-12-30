@@ -639,10 +639,10 @@ class ConnectTest inherits QUnit::Test {
             on_exit server.stop();
             server.setDefaultHandler("json", json_handler);
             int json_port = server.addListener(<HttpServer::HttpListenerOptionInfo>{
-                "node": "127.0.0.1",
+                "node": "localhost",
                 "service": 0,
             }).port;
-            HTTPClient json_client({"url": "http://127.0.0.1:" + json_port});
+            HTTPClient json_client({"url": "http://localhost:" + json_port});
             foreach string type in ("application/yaml", "text/x-yaml") {
                 hash<auto> resp = post(json_client, "/Demo/Echo", type, make_yaml(msg));
                 if (add_yaml) {
