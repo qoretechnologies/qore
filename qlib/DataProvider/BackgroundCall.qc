@@ -63,9 +63,11 @@ public class BackgroundCall {
     static run(Queue job, WaitGroup wg) {
         on_exit wg.done();
         # the object can end in this thread, which must not wait for its own report then
-        *WaitGroup outer = BackgroundCallPriv::current_wg;
-        BackgroundCallPriv::current_wg = wg;
-        on_exit BackgroundCallPriv::current_wg = outer;
+        *list<WaitGroup> outer = BackgroundCallPriv::current_groups;
+        list<WaitGroup> groups = outer ?? new list<WaitGroup>();
+        groups += wg;
+        BackgroundCallPriv::current_groups = groups;
+        on_exit BackgroundCallPriv::current_groups = outer;
         # the call is still there if the thread was cancelled before it took it
         on_exit job.clear();
         BackgroundCall::call(job);
@@ -85,16 +87,21 @@ public class BackgroundCall {
             p.setError(ex.err, ex.desc, ex.arg);
             return;
         }
-        p.set(rv);
+        # the thread does not hold the result any more when it is given
+        p.set(remove rv);
     }
 
     #! Waits for the threads of a group, but not in a thread that @ref run() counts in this very group
-    /** Such a thread reports its end only after the calling code has returned
+    /** Such a thread reports its end only after the calling code has returned; this is also so if the calling code
+        runs in a call of @ref run() that was made in another one, for the groups of both
     */
     static wait(WaitGroup wg) {
-        if (BackgroundCallPriv::current_wg !== wg) {
-            wg.wait();
+        foreach WaitGroup current in (BackgroundCallPriv::current_groups) {
+            if (current === wg) {
+                return;
+            }
         }
+        wg.wait();
     }
 
     #! Takes the call and runs it; the code of a frame can keep the call until the frame ends, so it has its own
@@ -107,6 +114,6 @@ public class BackgroundCall {
 
 #! private namespace
 namespace BackgroundCallPriv {
-#! the group that counts the current thread (see DataProvider::BackgroundCall::run())
-thread_local *WaitGroup current_wg;
+#! the groups that count the current thread (see DataProvider::BackgroundCall::run())
+thread_local *list<WaitGroup> current_groups;
 }

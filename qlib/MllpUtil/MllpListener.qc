@@ -138,9 +138,8 @@ public namespace MllpUtil {
             *Counter current = MllpListenerPriv::current_threads;
             {
                 AutoLock al(m);
-                if (!running && !listener.isOpen() && clients.empty()) {
-                    return;
-                }
+                # the counters tell if there is anything to wait for: a thread that has closed its socket already can
+                # still hold the listener
                 stopping = True;
                 closeSocketIntern(listener);
                 foreach Socket client in (clients.values()) {
@@ -250,10 +249,9 @@ public namespace MllpUtil {
 
         private startClient(Socket client, code<*string(string)> handler) {
             int client_id = addClient(client);
-            on_error {
-                removeClient(client_id);
-                active_clients.dec();
-            }
+            # also in a cancelled thread, which gets no lock: stop() would wait for a thread that never started
+            on_error active_clients.dec();
+            on_error defer_thread_cancel(sub () { removeClient(client_id); });
             Queue job();
             # the variable keeps the listener: a closure alone does not
             MllpListener me = self;

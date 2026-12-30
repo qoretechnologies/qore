@@ -135,6 +135,45 @@ class WaitingObject {
     }
 }
 
+#! Records the thread that it ends in
+class EndingObject {
+    private {
+        Queue ends;
+    }
+
+    constructor(Queue ends) {
+        self.ends = ends;
+    }
+
+    destructor() {
+        ends.push(gettid());
+    }
+}
+
+#! Holds the thread that gives a result
+class HoldingPromise inherits Promise {
+    public {
+        #! Released when the result was given
+        Counter given(1);
+        #! Released when the thread may go on
+        Counter go(1);
+    }
+
+    private {
+        Queue results();
+    }
+
+    set(auto val) {
+        results.push(remove val);
+        given.dec();
+        go.waitForZero(30s);
+    }
+
+    release() {
+        results.clear();
+    }
+}
+
 public class BackgroundCallTest inherits QUnit::Test {
     private {
         const Calls = {
@@ -154,7 +193,9 @@ public class BackgroundCallTest inherits QUnit::Test {
         }
         addTestCase("an object that waits for its own thread", \testWait());
         addTestCase("a nested call", \testNested());
+        addTestCase("a thread waits for a group again after its call", \testWaitAfterCall());
         addTestCase("a call that raises an exception", \testError());
+        addTestCase("the thread does not hold the result that it has given", \testResult());
         set_return_value(main());
     }
 
@@ -231,6 +272,7 @@ public class BackgroundCallTest inherits QUnit::Test {
             Queue other();
             other.push(sub () {
                 BackgroundCall::wait(inner);
+                BackgroundCall::wait(outer);
                 result.push("inner");
             });
             BackgroundCall::run(other, inner);
@@ -238,10 +280,49 @@ public class BackgroundCallTest inherits QUnit::Test {
             result.push("outer");
         });
         background BackgroundCall::run(job, outer);
-        assertEq(0, outer.wait(30s));
+        int rc = outer.wait(30s);
+        if (rc) {
+            # ends the wait of the thread for itself
+            outer.done();
+        }
+        assertEq(0, rc);
         assertEq(0, inner.wait(30s));
         assertEq("inner", result.get(30s));
         assertEq("outer", result.get(30s));
+    }
+
+    #! After a call, the thread waits for the threads of the group again
+    testWaitAfterCall() {
+        WaitGroup wg();
+        wg.add();
+        Queue job();
+        job.push(sub () {});
+        BackgroundCall::run(job, wg);
+        Queue result();
+        wg.add();
+        background sub () {
+            on_exit wg.done();
+            usleep(100ms);
+            result.push(True);
+        }();
+        BackgroundCall::wait(wg);
+        assertEq(1, result.size());
+    }
+
+    #! The object that the call returns ends in the thread that got it
+    testResult() {
+        Queue ends();
+        HoldingPromise p();
+        # the thread ends also if an assertion fails
+        on_exit p.go.dec();
+        Queue job();
+        job.push(auto sub () { return new EndingObject(ends); });
+        background BackgroundCall::set(job, p);
+        assertEq(0, p.given.waitForZero(30s));
+        assertEq(0, ends.size());
+        p.release();
+        assertEq(1, ends.size());
+        assertEq(gettid(), ends.get(30s));
     }
 
     testError() {
