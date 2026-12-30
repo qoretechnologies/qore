@@ -44127,6 +44127,32 @@ static QoreValue f_dbg_dsp_fail_storage_growth(const QoreListNode* params, Runti
     }
     return QoreValue();
 }
+
+static QoreValue f_dbg_dsp_idle_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* o = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    ReferenceHolder<DatasourcePool> dsp(o->getReferencedPrivateData<DatasourcePool>(CID_DATASOURCEPOOL, xsink), xsink);
+    return dsp ? dsp->dbgIdleInfo() : QoreValue();
+}
+
+static QoreValue f_dbg_dsp_idle_wait(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* o = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    int what = static_cast<int>(get_param_value(params, 1).getAsBigInt());
+    int64 arg = get_param_value(params, 2).getAsBigInt();
+    int timeout_ms = static_cast<int>(get_param_value(params, 3).getAsBigInt());
+    ReferenceHolder<DatasourcePool> dsp(o->getReferencedPrivateData<DatasourcePool>(CID_DATASOURCEPOOL, xsink), xsink);
+    return dsp ? dsp->dbgIdleWait(what, arg, timeout_ms) : QoreValue();
+}
+
+static QoreValue f_dbg_dsp_idle_ctrl(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* o = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    int op = static_cast<int>(get_param_value(params, 1).getAsBigInt());
+    int64 arg = get_param_value(params, 2).getAsBigInt();
+    ReferenceHolder<DatasourcePool> dsp(o->getReferencedPrivateData<DatasourcePool>(CID_DATASOURCEPOOL, xsink), xsink);
+    if (dsp) {
+        dsp->dbgIdleCtrl(op, arg);
+    }
+    return QoreValue();
+}
 #endif
 
 // --- code flag oracle (debug builds only) ---
@@ -70271,6 +70297,20 @@ void init_debug_functions(QoreNamespace& qns) {
         QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_dsp_idle_info", f_dbg_dsp_idle_info,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
+        QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool");
+    qns.addBuiltinVariant("dbg_dsp_idle_wait", f_dbg_dsp_idle_wait,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 4,
+        QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "what",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "arg",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_dsp_idle_ctrl", f_dbg_dsp_idle_ctrl,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3,
+        QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "op",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "arg");
     qns.addBuiltinVariant("dbg_hold_program_release_at_thread_exit", f_dbg_hold_program_release_at_thread_exit,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
     qns.addBuiltinVariant("dbg_wait_program_release_held", f_dbg_wait_program_release_held, QCF_NO_FLAGS,
