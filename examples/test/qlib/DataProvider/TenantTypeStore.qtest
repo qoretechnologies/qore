@@ -129,6 +129,25 @@ string sub try_set_tenant() {
         return ex.err;
     }
 }
+
+# captures the type-cache handle the tenant sees once, then reads a host-only path and a built-in path
+# through that same stored handle: a gated read view hides the host-only type but shows the built-in one,
+# so returning True proves the stored handle is the view and never the raw process-wide cache (qore#10127)
+bool sub stored_cache_hides(string hidden, string visible) {
+    DataProviderTypeCache c = DataProvider::getTypeCache();
+    return !exists c.getType(hidden) && exists c.getType(visible);
+}
+
+# a read of an on-demand type path: tenant-isolated code loads no type module on demand and the view passes
+# no type loader to the process cache, so this must return 'no' (NOTHING) and never raise (qore#10127, qore#9062)
+string sub read_on_demand(string path) {
+    try {
+        *AbstractDataProviderType t = DataProvider::getType(path);
+        return exists t ? 'yes' : 'no';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
 ";
     }
 
@@ -172,6 +191,10 @@ string sub try_set_tenant() {
         addTestCase("a tenant whose callback raises sees the built-in types only", \callbackRaisesTest());
         addTestCase("the visible type tree reached through getRoot() holds no hidden host type", \getRootVisibleOnlyTest());
         addTestCase("marking a type built-in freezes it against host mutation", \freezeAtMarkTest());
+        addTestCase("a tenant read of an on-demand type loads nothing and never re-enters the write lock",
+            \onDemandNoLockReentryTest());
+        addTestCase("a type-cache handle a tenant holds stays a gated view, never a passthrough",
+            \preOptInCacheTest());
         set_return_value(main());
     }
 
@@ -361,5 +384,39 @@ string sub try_set_tenant() {
         assertTrue(t instanceof HashDataType);
         assertFalse(cast<HashDataType>(t).getFields().hasKey("tenant-probe"),
             "a tenant's refused mutation does not reach the shared type");
+    }
+
+    onDemandNoLockReentryTest() {
+        # tenant-isolated code loads no type module on demand (qore#9062), and the forwarding read view asks the
+        # process-wide cache with no type loader (DataProviderTypeReadView.qc getTypeImpl()), so a getType() of a
+        # path the host would otherwise resolve by loading a type module must not raise - an earlier copying form
+        # of the view raised LOCK-ERROR "write lock twice" by taking the cache write lock while holding its read
+        # lock - and must return NOTHING, because the tenant cannot drive a process-wide on-demand registration
+        # (qore#10127)
+        Program p = tenantProgram(DomainA);
+        assertEq("no", p.callFunction("read_on_demand", "qore/ftp/event"));
+        assertEq("no", p.callFunction("read_on_demand", "qore/sftp/event"));
+        # the view is still live: the marked built-in type and the tenant's own type resolve, so the result above
+        # is the on-demand path being closed, not a dead view
+        assertEq("yes", p.callFunction("read", BuiltinPath));
+        assertEq("yes", p.callFunction("read", TenantAPath));
+    }
+
+    preOptInCacheTest() {
+        # a DataProviderTypeCache handle the tenant captures is the gated read view, never the raw process-wide
+        # cache: DataProvider::getTypeCache() returns getCallerTypeView() for tenant-isolated code, a fresh view
+        # each call, so a stored handle cannot become a passthrough to the host's unmarked types.  Reading a
+        # host-only path and a built-in path through the one stored handle proves it hides the first and shows the
+        # second (the raw cache would show both) (qore#10127)
+        Program p = tenantProgram(DomainA);
+        assertTrue(p.callFunction("stored_cache_hides", HostOnlyPath, BuiltinPath),
+            "a stored type-cache handle stays a gated view: hides the host-only type, shows the built-in one");
+        # a fail-closed tenant (no tenant cache: the callback returns nothing for an unknown domain) still gets a
+        # gated view, not the raw cache: its stored handle hides the host's unmarked type (HostOnlyPath, which the
+        # raw cache holds) and shows only the host-marked built-in one -- HostOnlyPath is the discriminator (a
+        # leaked raw cache would show it), the tenant-A type would not be (it is not in the process-wide cache)
+        Program p2 = tenantProgram(DomainUnknown);
+        assertTrue(p2.callFunction("stored_cache_hides", HostOnlyPath, BuiltinPath),
+            "a fail-closed tenant's stored handle hides the host's unmarked types, showing only the built-in one");
     }
 }
