@@ -1028,9 +1028,8 @@ class SearchTransactionWritesTest inherits QUnit::Test {
     }
 
     #! A search of sandboxed code that is over its time limit leaves no transaction
-    /** The changes are stored only if the driver can still commit then: SQLite does, and the PostgreSQL driver may not
-        use the network any more.  The caller gets the time limit as the error in both cases, and only once, as the
-        refused commit reports the same limit again
+    /** The module's code has a limited time for its cleanup after the limit, in which the end of the search commits the
+        changes.  The caller gets the time limit as the error, and only once
     */
     private timeLimitTest(string label, AbstractDatasource ds, string dsname) {
         DbTableDataProvider prov = getProvider(ds);
@@ -1043,7 +1042,7 @@ class SearchTransactionWritesTest inherits QUnit::Test {
         list<string> errors = getErrors(sub () { p.callFunction("run", prov); });
         assertEq(("SANDBOX-TIMEOUT",), errors, dsname);
         assertFalse(ds.currentThreadInTransaction(), dsname);
-        assertEq(label == "pgsql" ? "NEW" : "LIMIT", stored(label, 1), dsname);
+        assertEq("LIMIT", stored(label, 1), dsname);
         checkAfter(label, ds, dsname);
     }
 
