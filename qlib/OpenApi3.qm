@@ -575,6 +575,7 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 
 
     @section openapi3_1_21 OpenApi3 v1.21
+    - a scalar or array declared with a \c not constraint keeps its declared type in data provider fields
     - object values retain the conversions made by the matching oneOf or first matching anyOf alternative (issue #10341)
     - OpenAPI 3.1 lists of types accept each listed type and publish their union. Parameter text is tried in
       declaration order using JSON spellings for numbers and booleans (issue #10388).
@@ -9275,13 +9276,19 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         update_shared_cache(self, sub () { alternativeDataType = record.prev; });
     }
 
+    # A "not" restricts values without changing a declared scalar or array into an object.
+    # Keep the object validator for a "not" with no declared type.
+    private bool usesPlainType() {
+        return type != "object" && !properties && (!notSchema || type != "any");
+    }
+
     #! Returns @ref True if getDataType() returns a plain scalar or array type, which getAlternativeDataType() builds itself
     private bool isPlainAlternative() {
         return (prefix_items ? False : additional_items)
             && !(discriminatorMapping && !oneOf && !anyOf)
             && !isAllOfWrapper()
             && !((oneOf || anyOf) && !isConstraintOnlyComposition())
-            && type != "object" && !properties && !notSchema;
+            && usesPlainType();
     }
 
     #! Releases the types and fields that this object caches
@@ -9452,7 +9459,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             return orNothingDataType;
         }
-        if (type != "object" && !properties && !notSchema) {
+        if (usesPlainType()) {
             # scalar and array types are shared by schemas of the same type and format, so a schema with
             # constraints gets its own copy
             if (required) {
