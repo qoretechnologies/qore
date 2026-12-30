@@ -599,6 +599,18 @@ descriptors plus the thread's **wakeup channel**:
   a forked child that waits replaces the inherited channel with its own, so a cancellation in either
   process can never wake the other.  On macOS a kqueue is not inherited at all, and the child only
   forgets the descriptor number.
+- **fork inside a registration.**  If the forking thread has an active `qore_cancel_wakeup_register()`
+  registration, the child fork handler of the thread list gives it a channel of the child's own
+  (`ThreadEntry::renewCancelWakeup()`), with `thread_list.lck` held since before the fork and nothing
+  allocated by the library.  The new channel takes the same descriptor number, since the caller's loop holds
+  that number, and it starts signalled, so the child checks once for a request made around the fork.  On
+  macOS the number is taken only if it is free in the child.  A registration that the child never ends stays
+  usable: later waits are nested in it.  An `epoll` set inherited from the parent still watches the parent's
+  channel, so a child that goes on waiting needs a set of its own.  If the channel cannot be created, the
+  child neither signals nor drains the inherited one; the next wait, check or nested registration tries
+  again and raises `THREAD-ERROR` if that fails.  Until then no request wakes a loop that polls the
+  descriptor itself, so such a loop calls `qore_cancel_wakeup_check()` once after the fork.  On macOS, a
+  number that something else in the child has taken makes this last until the registration ends.
 - **Failure.**  If the channel cannot be created (descriptor exhaustion), the wait raises
   `THREAD-ERROR` instead of waiting uninterruptibly.
 

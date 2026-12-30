@@ -520,7 +520,9 @@ Besides the locks:
   threads (`dbg_run_in_foreign_thread()` would reuse the last TID given out; see "Thread list").
 - **Thread list**: only the forking thread's entry is kept; the entries of the other threads are freed (their
   thread data is not, since Programs can still refer to it), with their cancellation state, wait registrations
-  and wakeup descriptors.  Their TIDs are never given out again in the child, nor in the children it creates
+  and wakeup descriptors.  If the forking thread has an active wakeup registration, its channel is replaced by one of
+  the child's own (see "Wakeup descriptor" in `design/cooperative-cancellation.md`).  The TIDs of the other
+  threads are never given out again in the child, nor in the children it creates
   (`QoreThreadList::vanished()`, `qore_tid_vanished()`): the copies of objects can record them as the holders of
   locks (an r-section, a write lock, a scan lock), and a thread of the child with such a TID took such a lock as its
   own (a scan entered an object as if it held its r-section, and a dereference then waited for itself).  So a TID

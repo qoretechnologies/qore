@@ -1172,6 +1172,14 @@ DLLEXPORT int qore_cancellable_poll(struct pollfd* fds, unsigned nfds, int timeo
     called while one is active.  While cancellation is deferred the descriptor can become readable, but
     @ref qore_cancel_wakeup_check() then returns 0.
 
+    In a child process created with \c fork() while a registration is active, the registration of the forking thread
+    goes on with a wakeup channel of the child's own on the same descriptor number, which is readable once, so that
+    the child checks; a request in one process never wakes the other.  An \c epoll set inherited from the parent
+    still watches the parent's channel: a child that goes on waiting must create a set of its own.  If the channel
+    cannot be created, the next call for the registration in the child tries again and raises \c THREAD-ERROR if that
+    fails; until then no request wakes a wait on the descriptor, so a loop that goes on in the child must call
+    @ref qore_cancel_wakeup_check() once after the \c fork().
+
     @param xsink the exception sink for the cancellation exception
     @param operation the operation named in the cancellation exception
 
@@ -1191,8 +1199,8 @@ DLLEXPORT int qore_cancel_wakeup_register(ExceptionSink* xsink, const char* oper
     @param xsink the exception sink for the cancellation exception
     @param operation the operation named in the cancellation exception
 
-    @return -1 if \c THREAD-CANCELLED or \c PROGRAM-INTERRUPTED has been raised (end the wait), 0 if there is
-    nothing to deliver (continue waiting)
+    @return -1 if \c THREAD-CANCELLED or \c PROGRAM-INTERRUPTED has been raised, or \c THREAD-ERROR in a child
+    process that has no wakeup channel of its own (end the wait), 0 if there is nothing to deliver (continue waiting)
 
     @since %Qore 3.0
 */

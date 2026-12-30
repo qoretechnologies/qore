@@ -178,6 +178,12 @@ while (true) {
     before it checks, so a request made after the drain makes it readable again.  Registrations nest, and
     <tt>qore_cancellable_poll()</tt> can be called while one is active.
 
+    In a child process created with \c fork() while a registration is active, the forking thread's registration goes on
+    with a wakeup channel of the child's own on the same descriptor number, which is readable once.  An \c epoll set
+    inherited from the parent still watches the parent's channel, so a child that goes on waiting creates its own.  It
+    also calls <tt>qore_cancel_wakeup_check()</tt> once after the \c fork(): if the channel could not be created, the
+    call tries again and raises \c THREAD-ERROR if that fails, and without it no request would wake the loop.
+
     @section interruptible_io_transport Libraries that Let the Module Supply the Transport
 
     If a library takes custom streams or I/O callbacks (custom stream initiators and stream vtables, OpenSSL BIOs,

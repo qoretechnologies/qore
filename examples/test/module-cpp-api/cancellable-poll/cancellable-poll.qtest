@@ -24,6 +24,22 @@ class CancellablePollTest inherits QUnit::Test {
         #! the most a woken wait may take to end after the request, in microseconds; the wait has no timeout, so
         #! a missed wakeup never ends it
         const MaxLatencyUs = 100000;
+
+        #! the steps of cpp_api_fork_in_registration(), and whether the parent is cancelled while the child makes them
+        const ForkSteps = {
+            "unregister": True,
+            "check": True,
+            "poll": True,
+            "rewait": True,
+            "no-channel": True,
+            "nested": True,
+            "nested-no-channel": True,
+            "grandchild": True,
+            "first-check": False,
+            "cancel": False,
+            "own": False,
+            "wait": False,
+        };
     }
 
     constructor() : QUnit::Test("CancellablePollTest", "1.0", \ARGV) {
@@ -31,6 +47,10 @@ class CancellablePollTest inherits QUnit::Test {
         addTestCase("a cancellation ends the wait", \testCancel());
         addTestCase("a request made before the wait", \testPending());
         addTestCase("a delivered request leaves no readiness", \testReadinessCleared());
+        # a test case for each step of the child, so that each is reported
+        foreach hash<auto> i in (ForkSteps.pairIterator()) {
+            addTestCase("a registration at a fork(): " + i.key, \testFork(), (i.key, i.value));
+        }
         set_return_value(main());
     }
 
@@ -127,6 +147,19 @@ class CancellablePollTest inherits QUnit::Test {
         started.get();
         cancel_thread(tid, "readiness");
         assertFalse(result.get(), "the next registration's descriptor is not readable");
+    }
+
+    #! parent and child each see their own cancellation, and only that, when a wait is registered at the fork()
+    testFork(string step, bool cancelled) {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        hash<auto> h = cpp_api_fork_in_registration(step);
+        # one comparison, so that a failure shows what both processes saw
+        assertEq({"child": 0, "readable": cancelled, "delivered": cancelled}, h, "every check of the child passed, "
+            "and the parent is woken by its own cancellation only");
+        # the calling thread's next wait starts unsignalled
+        assertFalse(cpp_api_wakeup_fd_readable(), "no readiness is left in the parent");
     }
 
     #! runs a call in a new thread, cancels it once it has started, and returns its exception and the time from the
