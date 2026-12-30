@@ -461,7 +461,8 @@ or a date, and a \c date-time string property of an object alternative a date
     schema can be used, and a value that is decided before its check comes back to the schema is accepted or refused as
     with any other schema, for example by an alternative before the one that leads back.  If the check comes back to
     the schema for the same value, the value is refused with \c INVALID-REFERENCE, in requests and in responses; the
-    error shows the way from the schema back to itself.
+    error shows the way from the schema back to itself.  This is so for schemas in other files, too, also if two files
+    refer to each other.
 
     @subsection openapi3_check_limit Limit of the Checks in Alternatives
 
@@ -590,6 +591,8 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       shows the way (see @ref openapi3_circles)
     - an array whose elements lead back to the array has the type of a list of any values; building its type ended with
       \c STACK-LIMIT-EXCEEDED (<a href="https://github.com/qoretechnologies/qore/issues/10270">issue 10270</a>)
+    - a reference to another file or location gives one schema for each place in it, so that a schema there that refers
+      back to itself is found as one in the document is; before, a value for it ended with \c STACK-LIMIT-EXCEEDED
 
     @section openapi3_1_24 OpenApi3 v1.24
     - checking a value takes less work if its schema has no \c not
@@ -1658,6 +1661,15 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         #! The schema objects whose \c "allOf" is composed when the outermost one is read (qore#9810)
         transient list<SchemaObject> pending_compositions = ();
 
+        #! the names of the schema objects for external references, by reference, so that each has one object
+        transient *hash<string, string> external_names;
+
+        #! the schema objects for external references, by reference, while the document is read
+        transient *hash<string, SchemaObject> external_schemas;
+
+        #! the definitions being read that only refer to another schema, in their order
+        transient *hash<string, bool> open_references;
+
         #! type map; identifer -> {Y,N} -> type
         hash<string, hash<string, AbstractDataProviderType>> typemap;
 
@@ -2077,7 +2089,7 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         # the discriminator mappings are resolved now, while only this thread can read the document, so that the
         # validation of a value of a shared or published document finds them and writes nothing (qore#6947)
         resolveDiscriminatorMappings();
-        SchemaCircle::mark(components.schemas);
+        SchemaCircle::mark((components.schemas ?? {}) + remove external_schemas);
         # the sources of the schemas are not needed any more
         finishNotSchemas();
         load_complete = True;
@@ -2366,14 +2378,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     SchemaObject resolveSchemaObject(string name, string refstr, hash<auto> oh) {
         # resolve external reference
         if (refstr !~ /^#\//) {
-            hash<auto> source = getExternalReference(refstr);
-            if (!load_complete) {
-                external_sources{refstr} = source;
-            }
-            SchemaObject external = SchemaObject::newSchemaObject(name, source, self, NOTHING, NOTHING, refstr);
-            return oh."x-qore-sensitive"
-                ? external.copyForUse(self, NOTHING, oh."x-qore-sensitive")
-                : external;
+            return resolveExternalSchema(name, refstr, oh, {});
         }
         if (refstr !~ /^#\/components\/schemas\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y reference %y", name, refstr);
@@ -2395,6 +2400,55 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             ref = ref.copyForUse(self, NOTHING, oh."x-qore-sensitive");
         }
         return ref;
+    }
+
+    #! Resolves a reference to a schema in another file
+    /** Each reference has one schema object, also where a schema in the file refers back to it, so that a schema that
+        refers to itself for a part of its value ends, and one that does it for the same value is found by
+        \c SchemaCircle.  The object has the name of the first use.
+
+        @param name the name of the object
+        @param refstr the reference
+        @param oh the object with the reference
+        @param way the references that lead here, if each of them is only a reference
+
+        @throw INVALID-REFERENCE invalid reference, or it only leads back to itself
+    */
+    private:internal SchemaObject resolveExternalSchema(string name, string refstr, hash<auto> oh,
+            hash<string, bool> way) {
+        if (way{refstr}) {
+            throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y: the external reference %y only refers "
+                "back to itself: %s", name, refstr, (keys way + refstr).join(" -> "));
+        }
+        # also checks the access to the file each time
+        hash<auto> source = getExternalReference(refstr);
+        if (!load_complete) {
+            external_sources{refstr} = source;
+        }
+        SchemaObject external;
+        auto next = source."$ref";
+        if (next.typeCode() == NT_STRING && next !~ /^#\//) {
+            external = resolveExternalSchema(name, next, source, way + {refstr: True});
+        } else if (exists next) {
+            external = SchemaObject::newSchemaObject(name, source, self, NOTHING, NOTHING, refstr);
+        } else {
+            string key = external_names{refstr} ?? name;
+            string hash_str;
+            bool created = !exists tryGetSchemaObject(key, source, \hash_str);
+            if (created) {
+                # set before the schema is read, as it can refer back to itself
+                external_names{refstr} = key;
+            }
+            external = SchemaObject::newSchemaObject(key, source, self, NOTHING, NOTHING, refstr);
+            if (!load_complete) {
+                external_schemas{refstr} = external;
+            } else if (created) {
+                SchemaCircle::mark({refstr: external});
+            }
+        }
+        return oh."x-qore-sensitive"
+            ? external.copyForUse(self, NOTHING, oh."x-qore-sensitive")
+            : external;
     }
 
     #! resolves a reference to a parameter
@@ -3780,6 +3834,17 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (value.typeCode() != NT_HASH)
             throw "INVALID-FIELD-TYPE", sprintf("OpenApi3 Object: invalid definition datatype %y (val %y) for key %y",
                 value.type(), value, key);
+        if (value."$ref".typeCode() != NT_STRING) {
+            return components.schemas{key} = SchemaObject::newSchemaObject(key, value, self, NOTHING, NOTHING,
+                AbstractRestSchemaObject::childSchemaIdentity("#/components/schemas", key));
+        }
+        # a definition that is only a reference has no schema object before the other one is read
+        if (open_references{key}) {
+            throw "INVALID-REFERENCE", sprintf("schema %y only refers back to itself: %s", key,
+                (keys open_references + key).join(" -> "));
+        }
+        open_references{key} = True;
+        on_exit remove open_references{key};
         return components.schemas{key} = SchemaObject::newSchemaObject(key, value, self, NOTHING, NOTHING,
             AbstractRestSchemaObject::childSchemaIdentity("#/components/schemas", key));
     }

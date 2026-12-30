@@ -154,7 +154,8 @@ RestHandler handler(NOTHING, swagger);
     \c allOf for the same value, which says nothing about the value.  A document with such a schema can be used, and a
     value that is decided before its check comes back to the schema is accepted or refused as with any other schema.  If
     the check comes back to the schema for the same value, the value is refused with \c INVALID-REFERENCE, in requests
-    and in responses; the error shows the way from the schema back to itself.
+    and in responses; the error shows the way from the schema back to itself.  This is so for schemas in other files,
+    too, also if two files refer to each other.
 
     See @subpage swagger_relnotes "Swagger Module Release Notes" for the changes in each version.
 */
@@ -164,6 +165,8 @@ RestHandler handler(NOTHING, swagger);
     @section swagger_2_32 Swagger v2.32
     - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
       shows the way (see @ref swagger_circles)
+    - a reference to another file or location gives one schema for each place in it, so that a schema there that refers
+      back to itself is found as one in the document is; before, a value for it ended with \c STACK-LIMIT-EXCEEDED
 
     @section swagger_2_31 Swagger v2.31
     - operation headers override inherited headers regardless of case and boolean query and header values are sent as
@@ -1330,6 +1333,15 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         #! The schema objects whose \c "allOf" is composed when the outermost one is read (qore#9810)
         transient list<SchemaObject> pending_compositions = ();
+
+        #! the names of the schema objects for external references, by reference, so that each has one object
+        transient *hash<string, string> external_names;
+
+        #! the schema objects for external references, by reference, while the document is read
+        transient *hash<string, SchemaObject> external_schemas;
+
+        #! the definitions being read that only refer to another schema, in their order
+        transient *hash<string, bool> open_references;
     }
 
     #! Builds the schema representation from the deserialized schema hash describing the root document object
@@ -1538,7 +1550,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             if (optional_field(objType, oh, "externalDocs", NT_HASH, \extDocsObj))
                 externalDocs = new ExternalDocumentationObject(extDocsObj);
         }
-        SchemaCircle::mark(definitions);
+        SchemaCircle::mark((definitions ?? {}) + remove external_schemas);
         load_complete = True;
     }
 
@@ -1617,7 +1629,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     SchemaObject resolveSchemaObject(string name, string refstr, hash<auto> oh) {
         # resolve external reference
         if (refstr !~ /^#\//)
-            return SchemaObject::newSchemaObject(name, getExternalReference(refstr), self, NOTHING, refstr);
+            return resolveExternalSchema(name, refstr, oh, {});
         if (refstr !~ /^#\/definitions\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y reference %y", name, refstr);
         string rstr = (refstr =~ x/^#\/definitions\/(.*)$/)[0];
@@ -1639,6 +1651,50 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         }
         # additional sibling elements are ignored...
         return ref;
+    }
+
+    #! Resolves a reference to a schema in another file
+    /** Each reference has one schema object, also where a schema in the file refers back to it, so that a schema that
+        refers to itself for a part of its value ends, and one that does it for the same value is found by
+        \c SchemaCircle.  The object has the name of the first use.
+
+        @param name the name of the object
+        @param refstr the reference
+        @param oh the object with the reference
+        @param way the references that lead here, if each of them is only a reference
+
+        @throw INVALID-REFERENCE invalid reference, or it only leads back to itself
+    */
+    private:internal SchemaObject resolveExternalSchema(string name, string refstr, hash<auto> oh,
+            hash<string, bool> way) {
+        if (way{refstr}) {
+            throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y: the external reference %y only refers "
+                "back to itself: %s", name, refstr, (keys way + refstr).join(" -> "));
+        }
+        # also checks the access to the file each time
+        hash<auto> source = getExternalReference(refstr);
+        SchemaObject external;
+        auto next = source."$ref";
+        if (next.typeCode() == NT_STRING && next !~ /^#\//) {
+            external = resolveExternalSchema(name, next, source, way + {refstr: True});
+        } else if (exists next) {
+            external = SchemaObject::newSchemaObject(name, source, self, NOTHING, refstr);
+        } else {
+            string key = external_names{refstr} ?? name;
+            string hash_str;
+            bool created = !exists tryGetSchemaObject(key, source, \hash_str);
+            if (created) {
+                # set before the schema is read, as it can refer back to itself
+                external_names{refstr} = key;
+            }
+            external = SchemaObject::newSchemaObject(key, source, self, NOTHING, refstr);
+            if (!load_complete) {
+                external_schemas{refstr} = external;
+            } else if (created) {
+                SchemaCircle::mark({refstr: external});
+            }
+        }
+        return external;
     }
 
     #! resolves a reference to a parameter items schema object
@@ -3291,6 +3347,17 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (value.typeCode() != NT_HASH)
             throw "INVALID-FIELD-TYPE", sprintf("Swagger Object: invalid definition datatype %y (val %y) for key %y",
                 value.type(), value, key);
+        if (value."$ref".typeCode() != NT_STRING) {
+            return definitions{key} = SchemaObject::newSchemaObject(key, value, self, NOTHING,
+                AbstractRestSchemaObject::childSchemaIdentity("#/definitions", key));
+        }
+        # a definition that is only a reference has no schema object before the other one is read
+        if (open_references{key}) {
+            throw "INVALID-REFERENCE", sprintf("schema %y only refers back to itself: %s", key,
+                (keys open_references + key).join(" -> "));
+        }
+        open_references{key} = True;
+        on_exit remove open_references{key};
         return definitions{key} = SchemaObject::newSchemaObject(key, value, self, NOTHING,
             AbstractRestSchemaObject::childSchemaIdentity("#/definitions", key));
     }
