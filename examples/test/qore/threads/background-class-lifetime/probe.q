@@ -154,6 +154,7 @@ foreach string cls in ("Plain", "WithContext", "IntBox") {
 foreach hash<auto> row in (
     {"method": "getQualified", "arg": "Foo"},
     {"method": "getSimple", "arg": "Foo"},
+    {"method": "getSimple", "arg": "reference<Foo>"},
 ) {
     free_retired();
     int before = declarations();

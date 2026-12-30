@@ -66,6 +66,7 @@ class BackgroundClassLifetimeTest inherits QUnit::Test {
         foreach hash<auto> i in ({
             "getQualified Foo": "list<object<Foo>>",
             "getSimple Foo": "list<object<Foo>>",
+            "getSimple reference<Foo>": "list<reference<object<Foo>>>",
         }.pairIterator()) {
             assertRegex(sprintf("%s: kept=2 type=%s released=True\n", i.key, i.value), out,
                 i.key + ": the class of the type argument is kept for the reference and released with it");

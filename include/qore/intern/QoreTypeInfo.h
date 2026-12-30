@@ -180,8 +180,8 @@ public:
     //! Returns true if the walk that references the declarations of the type is known to find none (issue #6126)
     /** Set when the declarations of the type are referenced (QoreExternalTypeDeclRefs, QoreTypeDeclRefs) and the walk
         of the type finds none, under the type lock (the walk follows the element types of containers, the type
-        arguments of parameterized classes, wildcard bounds and the signatures of typed code, but not the target of a
-        reference type nor more than 64 levels); the declarations that a type names are fixed when the type is made
+        arguments of parameterized classes, wildcard bounds, the targets of reference types and the signatures of typed
+        code, to a fixed depth); the declarations that a type names are fixed when the type is made
         (an orphaned pointer is repointed to a tombstone declaration of the same kind only), so the walk of such a type
         never finds one, and the references of the type are made without the lock and without a walk; a type is marked
         also when its walk stopped at the depth limit, as a later walk stops at the same types and finds none, as

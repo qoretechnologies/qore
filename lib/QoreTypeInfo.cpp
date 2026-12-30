@@ -8574,8 +8574,8 @@ public:
 
     //! Adds the declarations of the targets of the reference types in \a ti, at any depth, to \a p, and returns -1
     //! if the walk of add() would stop at its depth limit in \a ti or in such a target (qore#6948)
-    /** For qore_type_for_each_declaration(), which must not take a walk that was cut short, or that does not follow
-        the targets of references, for one that finds every declaration; the caller holds the type lock
+    /** For qore_type_for_each_declaration(), which must not take a walk that was cut short for one that finds every
+        declaration; the caller holds the type lock
     */
     DLLLOCAL static int addCheckedTargets(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti,
             int depth, int targets) {
@@ -8628,8 +8628,7 @@ public:
     //! References the mortal declarations that \a ti and the types in it name, also through the target of a reference
     //! type; the caller holds the type lock (qore#7540)
     /** A mortal declaration is one that the declaration lifetime system decides (QoreTypeOwner::isTypeOwnerSystem() is
-        false): the builtin declarations of a static namespace or of a module are not referenced.  The marks of
-        QoreTypeInfo::namesNoDeclarations() are not used, as they do not cover the targets of reference types.
+        false): the builtin declarations of a static namespace or of a module are not referenced.
     */
     DLLLOCAL static void addMortal(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti,
             int depth) {
@@ -8803,6 +8802,8 @@ private:
                 found |= walk<Probe>(p, wti->getBound(), depth + 1);
             } else if (const QoreTypeInfo* elem = spec.getElementType()) {
                 found |= walk<Probe>(p, elem, depth + 1);
+            } else if (const QoreTypeInfo* target = spec.getComplexReference()) {
+                found |= walk<Probe>(p, target, depth + 1);
             }
         }
         if (const QoreComplexCodeTypeInfo* cti = QoreTypeInfo::getComplexCodeType(ti)) {
@@ -9035,8 +9036,8 @@ int qore_type_for_each_declaration(const QoreTypeInfo* ti,
     }
     // the declarations are referenced under the type lock, as for QoreExternalTypeDeclRefs, and \a f is called with
     // the references held and without the lock (qore#6948); a type nested more deeply than the walk goes is refused,
-    // as the walk would miss the declarations below its limit, and the targets of references are walked too (the
-    // mark of a type that names no declarations does not cover them)
+    // as the walk would miss the declarations below its limit; each target of a reference is walked with a limit of
+    // its own
     std::unique_ptr<qore_type_decl_refs_private> p;
     {
         AutoLocker al(ctl);
