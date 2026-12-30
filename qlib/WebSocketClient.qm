@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.26";
+    version = "2.27";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -534,6 +534,12 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_27 v2.27
+    - a data provider disconnects its client when it is deleted only if the code that created the provider owns the
+      client, whichever code drops the last reference to the provider; the end of a copy of a data provider leaves the
+      client connected; a copy whose connection is replaced has the new client for itself, and the original keeps its
+      client and the observers
 
     @section wsc_v2_26 v2.26
     - the origin-bound header fields of the \c headers option and the fields of the \c token and \c cookie options
@@ -10891,10 +10897,20 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
     private:internal {
         #! Calls replaceClientIntern() outside of the sandbox of the provider
         static *code replace_call = WebSocketClientDataProviderBase::initReplaceCall();
+
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing, unless the connection of the copy was replaced
+        */
+        *string holder_id;
+
+        #! Disconnects the client; not set if the code that created this object does not own the client
+        *code<nothing()> stop_call;
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
+        holder_id = get_object_unique_hash(self);
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options, RequiredConstructorOptions);
         if (copts.wsclient) {
             client = copts.wsclient;
@@ -10909,9 +10925,18 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 Logger::LoggerWrapper::setLoggerOf(client, copts.logger, self);
             }
         }
+        takeStopCall();
     }
 
+    #! Deletes the object
+    /** The client is disconnected if the code that created this object owns the client.  It makes no difference which
+        code or thread drops the last reference to this object.  The end of a copy does not disconnect the client,
+        unless the copy got a client of its own with @ref updateConnectionObjects().
+    */
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         if (client) {
             # Shut down the connection and its async I/O explicitly while we still hold the
             # reference, then drop it.  `remove` (not `delete`) destroys the client by reference
@@ -10920,13 +10945,22 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             # (which would throw OBJECT-ALREADY-DELETED).  Doing the I/O shutdown here rather than
             # leaving it to the implicit destructor keeps teardown deterministic.
             on_exit remove client;
-            try {
-                client.disconnect();
-            } catch (hash<ExceptionInfo> ex) {
-                # the client of other code, which this code may not disconnect: it stays connected for its owner
-                if (ex.err != "PERMISSION-DENIED") {
-                    rethrow;
-                }
+            # not set for the client of other code: it stays connected for its owner
+            if (stop_call) {
+                stop_call();
+            }
+        }
+    }
+
+    #! Takes the call that disconnects the client, if the calling code owns the client
+    private:internal takeStopCall() {
+        remove stop_call;
+        try {
+            stop_call = client.getStopCall();
+        } catch (hash<ExceptionInfo> ex) {
+            # sandboxed code that the client was lent to calls this method
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
             }
         }
     }
@@ -11013,6 +11047,9 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         restrict it from the file system, the network or external information (ex: @ref Qore::PO_NO_FILESYSTEM) can be
         changed only if its sandbox created both clients.
 
+        A copy of a provider shares its client and the observers with the original, which keeps them: the new client of
+        the copy has no observers.
+
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
         restricted as above, and the sandbox of the provider did not create both clients; nothing was changed
@@ -11035,12 +11072,24 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         }
         info("WebSocketClientDataProvider: replacing WebSocket client object %y (%s) with %y (%s)",
             old_client.uniqueHash(), old_client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());
+        # a copy shares the client and its observers with the original, which keeps both
+        bool shared = get_object_unique_hash(self) != holder_id;
         # shut down the old client's I/O explicitly, then destroy it by reference count (clean
         # async-shutdown drain while valid) rather than force-deleting it while in-flight async I/O
         # callbacks still log through it
-        replace(old_client, new_client);
+        if (!shared) {
+            replace(old_client, new_client, !stop_call);
+            if (stop_call) {
+                stop_call();
+            }
+        }
+        if (!shared || new_client !== old_client) {
+            # also a copy has a client of its own from now on
+            holder_id = get_object_unique_hash(self);
+        }
         client = new_client;
         remove old_client;
+        takeStopCall();
         # with the rights of the provider: the new client connects only where the sandbox of the provider may
         if (!client.isOpen()) {
             client.connect();
@@ -11118,9 +11167,11 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
     #! Hands the observers of a client over to its replacement and disconnects it
     private:internal static nothing replaceClientIntern(WebSocketClientWithSerialization old_client,
-            WebSocketClientWithSerialization new_client) {
+            WebSocketClientWithSerialization new_client, bool disconnect) {
         DataProvider::Observable::handoverObserversOf(old_client, new_client);
-        old_client.disconnect();
+        if (disconnect) {
+            old_client.disconnect();
+        }
     }
 
     #! Returns connection info
