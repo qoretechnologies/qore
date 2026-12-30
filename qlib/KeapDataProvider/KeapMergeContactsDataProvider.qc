@@ -85,8 +85,9 @@ public class KeapMergeContactsDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = remove req.contact_id;
-        return doPost("contacts/" + id + ":merge", req);
+        # the answer has all fields only if they are requested
+        string query = buildQueryString({"fields": KeapContactsDataProvider::ContactFields.join(",")});
+        return KeapRecords::read("contacts", doPost("contacts:merge?" + query, req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

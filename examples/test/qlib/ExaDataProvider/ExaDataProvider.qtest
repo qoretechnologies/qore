@@ -291,6 +291,11 @@ public class ExaDataProviderTest inherits QUnit::Test {
             "id": "sample", "name": "Check the title",
         }, monitor);
         assertEq("Check the title", req.body.name);
+        # Only the URL monitor accepts instructions. The search branch excludes them with "not".
+        req = RestActionWire::record(actions, "update-monitor", {
+            "id": "sample", "instructions": "Check the title",
+        }, monitor);
+        assertEq("Check the title", req.body.instructions);
         foreach string name in (("get-monitor", "delete-monitor")) {
             req = RestActionWire::record(actions, name, {"id": "sample"}, monitor);
             assertEq(monitor.url, req.answer.url);

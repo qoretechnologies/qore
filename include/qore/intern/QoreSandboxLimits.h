@@ -106,6 +106,9 @@ struct QoreSandboxCallLimits {
     DLLLOCAL void tightenCpuPeriod(int64 limit_ms, int64 period_ms);
 };
 
+//! Returns true if the manager of a budget, \a manager, is \a sm or one of its constituents
+DLLLOCAL bool qore_sandbox_budget_of(const QoreSandboxManager* manager, const QoreSandboxManager* sm);
+
 //! The CPU time of a running call; see qore_sandbox_get_call_cpu_times()
 struct QoreSandboxCallCpuTime {
     //! the TID of the thread that entered the sandbox
@@ -122,6 +125,14 @@ struct QoreSandboxCallCpuTime {
 /** May throw std::bad_alloc
 */
 DLLLOCAL void qore_sandbox_get_call_cpu_times(const QoreSandboxManager& sm, std::vector<QoreSandboxCallCpuTime>& out);
+
+//! The time in microseconds that the cleanup of trusted code has after the wall or CPU time limit of a call has run
+//! out, or after an interrupt of a sandbox (see "Cleanup after a limit" in design/sandbox-resource-limits.md)
+/** One time for all cleanups of a call, on all its threads; it starts with the first check for cancellation that a
+    cleanup makes after the limit has run out.  Long enough for the rollback or commit of a distant database.
+    QORE_SANDBOX_CLEANUP_BYTES is the memory that they may use beyond a memory limit
+*/
+constexpr int64_t QORE_SANDBOX_CLEANUP_TIME_US = 5 * 1000 * 1000;
 
 //! The CPU clock of a thread, which other threads can read; see QoreSandboxCallBudget
 /** Linux and the BSDs: pthread_getcpuclockid(); macOS: the thread's Mach port and thread_info().  Where neither is
@@ -224,6 +235,13 @@ public:
         return expired.load(std::memory_order_acquire);
     }
 
+    //! Returns true if the cleanup of trusted code can go on although the budget has expired
+    /** The first call starts the time that all cleanups of the call share (QORE_SANDBOX_CLEANUP_TIME_US), and the
+        watchdog wakes the waits of the budget's threads at its end.  Always false if the budget marks limits that
+        cannot be enforced, or if the watchdog cannot be used
+    */
+    DLLLOCAL bool cleanupTimeLeft();
+
     //! Records that the code that ran under this budget ended with the time of another budget of the same sandbox, so
     //! that no other code of the sandbox runs under this one (qore#9751)
     /** Belongs to the budget, as several deletions can share it.  The code that runs under it already is not stopped.
@@ -311,10 +329,12 @@ public:
         return derefNotLast(refs);
     }
 
-    //! Expires the budget at its deadline, or measures the CPU time of its threads; see QoreTimedEvent
+    //! Expires the budget at its deadline, or measures the CPU time of its threads; for an expired budget, the end
+    //! of the time of the call's cleanups (cleanupTimeLeft()); see QoreTimedEvent
     DLLLOCAL int64 onEvent(int64 now) override;
 
-    //! Sets the sandbox limit bit of the threads of a budget that onEvent() expired; see QoreTimedEvent
+    //! Sets the sandbox limit bit of the threads of a budget that onEvent() expired, and ends their waits; see
+    //! QoreTimedEvent
     DLLLOCAL void fireEvent() override;
 
     //! Keeps the CPU time of the call for the child, which cannot read the clocks of the parent's threads
@@ -340,6 +360,8 @@ private:
     int64 deadline_us;
     //! true once the deadline has passed or the CPU time is used up; set under the watchdog lock
     std::atomic<bool> expired{false};
+    //! the monotonic end of the time of the call's cleanups, 0 if it has not started; set under the watchdog lock
+    std::atomic<int64> cleanup_deadline_us{0};
     //! the limit that expired the budget (@ref QSB_LIMIT_WALL_TIME, @ref QSB_LIMIT_CPU_TIME or
     //! @ref QSB_LIMIT_CPU_PERIOD); set before expired
     unsigned expired_kind = 0;
@@ -644,6 +666,11 @@ public:
     //! Returns true if \a budget is currently attached on the thread's frames (qore#9788)
     DLLLOCAL bool hasBudgetOnFrames(const QoreSandboxCallBudget* budget) const;
 
+    //! Returns the budget that ends the code under an expired budget: itself, or its cleanup budget if that has expired
+    /** @return nullptr if the budget has not expired, or if its cleanup budget is on the frames and not over (qore#9788)
+    */
+    DLLLOCAL QoreSandboxCallBudget* findEnding(QoreSandboxCallBudget* budget) const;
+
     //! Fast-path check: returns true if any budget on the thread's frames is over (expired or used up; qore#9788)
     DLLLOCAL bool hasAnyFramesOver() const {
         for (const Frame& frame : frames) {
@@ -763,6 +790,13 @@ public:
 
     //! Returns the outermost expired budget, or nullptr if no budget of the thread has expired
     DLLLOCAL const QoreSandboxCallBudget* findExpired() const;
+
+    //! As findExpired(), for the cleanup of trusted code: leaves out the budgets whose cleanup time lasts
+    /** Not those whose sandbox governs the code that cleans up (see qore_cleanup_is_governed())
+
+        @param extra set to true if an expired budget was left out
+    */
+    DLLLOCAL const QoreSandboxCallBudget* findExpiredInCleanup(bool& extra) const;
 
     //! Returns the stack limit in bytes of the frame that set the given stack limit address, or 0 if none did
     /** Used to report which limit a thread exceeded (see check_stack())

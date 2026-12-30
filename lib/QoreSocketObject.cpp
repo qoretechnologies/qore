@@ -417,7 +417,6 @@ private:
 static std::shared_ptr<QuicSession> qore_socket_object_get_quic_session(const QoreSocketObject* s,
         int64_t session_id);
 static std::shared_ptr<QuicSession> qore_socket_object_get_first_quic_session(const QoreSocketObject* s);
-static Http2SessionPtr qore_socket_object_get_h2_session(const QoreSocketObject* s);
 
 class QoreSocketObjectStreamDrainPollOperation : public SocketPollOperationBase {
 public:
@@ -1547,7 +1546,7 @@ static QoreObject* qore_socket_object_make_pollable_wrapper(QoreSocketObject* s)
     return new QoreObject(QC_ABSTRACTPOLLABLEIOOBJECTBASE, getProgram(), s);
 }
 
-static void qore_socket_object_wake_async_controller(QoreSocketObject* s, ExceptionSink* xsink) {
+void qore_socket_object_wake_async_controller(QoreSocketObject* s, ExceptionSink* xsink) {
     if (qore_on_async_io_thread()) {
         return;
     }
@@ -1588,7 +1587,7 @@ static std::shared_ptr<QuicSession> qore_socket_object_get_first_quic_session(co
     return sp->quic_sessions.begin()->second;
 }
 
-static Http2SessionPtr qore_socket_object_get_h2_session(const QoreSocketObject* s) {
+Http2SessionPtr qore_socket_object_get_h2_session(const QoreSocketObject* s) {
     my_socket_priv* priv = my_socket_priv::getPriv(*const_cast<QoreSocketObject*>(s));
     AutoLocker al(priv->m);
     qore_socket_private* sp = qore_socket_private::get(*priv->socket);
@@ -5318,7 +5317,7 @@ void QoreSocketObject::closeIo(ExceptionSink* xsink) {
     AutoLocker al(priv->m);
     // a socket with no descriptor gets none from a connection being made (ex: resolving its host) (qore#7003)
     if (!priv->socket->priv->endConnectIfNoDescriptor()) {
-        qore_socket_private::get(*priv->socket)->shutdown_direct();
+        qore_socket_private::get(*priv->socket)->shutdownForClose();
         priv->socket->priv->close();
     }
 }
@@ -6714,9 +6713,9 @@ QoreHashNode* qore_socket_object_private::continuePollOnIoThread(SocketPollOpera
     return nullptr;
 }
 
-int qore_socket_object_private::flushHttp2PendingDataNonBlocking(ExceptionSink* xsink) {
+int qore_socket_object_private::flushHttp2PendingDataOnClose(ExceptionSink* xsink) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
-    if (!h2 || !h2->wantWrite()) {
+    if (!h2 || h2->isInherited() || !h2->wantWrite()) {
         return 0;
     }
     return h2->sendPendingData(0, xsink);

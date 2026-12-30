@@ -1,0 +1,83 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file CatalogFailureReporter.qm a module that starts applications and reports their failures, for the tests
+
+/*  CatalogFailureReporter.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+*/
+
+%modern
+
+%requires DataProvider
+
+module CatalogFailureReporter {
+    version = "1.0";
+    desc = "reports initialization failures to the data provider catalog, for tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+public namespace CatalogFailureReporter {
+    #! Starts applications that fail, on the thread of its caller, and reports the failures
+    public class FailureReporter {
+        public {
+            #! the module path that the reports give
+            const Context = "/invented/reporter";
+        }
+
+        private:internal {
+            #! a closure of the module's own start
+            static code kept = sub (string app) { FailureReporter::report("app", app, NOTHING, "kept"); };
+        }
+
+        #! Raises the original error of an application and reports it while it is raised
+        static startApp(string app) {
+            on_error DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, $1, Context);
+            throw "REPORTER-ERROR", "original error of " + app, {"arg": app};
+        }
+
+        #! Reports the failures of an application and of its action while the original error is raised
+        static startAppAndAction(string app, string action) {
+            on_error {
+                DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, $1, Context);
+                DataProviderActionCatalog::reportInitializationFailure("action", app, action, $1, Context);
+            }
+            throw "REPORTER-ERROR", "original error of " + app, {"arg": app};
+        }
+
+        #! Registers a deferred start of an application that succeeds but for one action
+        static registerPending(hash<DataProviderAppInfo> app, string action) {
+            DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+                DataProviderActionCatalog::registerApp(app);
+                FailureReporter::report("action", app.name, action, "deferred");
+            });
+        }
+
+        #! Reports in a thread that it starts
+        static startInThread(string app) {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                FailureReporter::report("app", app, NOTHING, "thread");
+            }();
+            done.waitForZero();
+        }
+
+        #! Reports in the closure that the module made in its start
+        static startKept(string app) {
+            call_function(kept, app);
+        }
+
+        #! Calls what its caller gives
+        static auto relay(code c) {
+            return call_function_args(c, argv);
+        }
+
+        private:internal static report(string kind, string app, *string action, string how) {
+            try {
+                throw "REPORTER-ERROR", how + " error of " + app, {"arg": app};
+            } catch (hash<ExceptionInfo> ex) {
+                DataProviderActionCatalog::reportInitializationFailure(kind, app, action, ex, Context);
+            }
+        }
+    }
+}

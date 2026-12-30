@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in child processes with explicit execution modes and in compiled programs
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%exec-class CleanupAfterLimitTest
+
+#! The cleanup of trusted code finishes after a limit of the sandboxed call ran out or its sandbox was interrupted
+/** The rows are in cleanup-rows.q, which runs them in one process for each execution mode and as a compiled program:
+    exit blocks take different ways in each of them.  What every row gives is in cleanup-rows.expected.
+*/
+class CleanupAfterLimitTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string prefix;
+        string worker = get_script_dir() + DirSep + "cleanup-rows.q";
+        list<string> expected = ReadOnlyFile::readTextFile(get_script_dir() + DirSep + "cleanup-rows.expected")
+            .split("\n");
+    }
+
+    constructor() : QUnit::Test("CleanupAfterLimitTest", "1.0", \ARGV) {
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " ";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase(mode, \modeTest(), (mode,));
+        }
+        foreach int opt in (0, 3) {
+            addTestCase(sprintf("qcc -O%d", opt), \aotTest(), (opt,));
+        }
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string run(string command) {
+        hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command(command);
+        assertEq(0, result.rc, sprintf("%s\n%s", command, result.out));
+        return result.out;
+    }
+
+    #! compares each row, so that a failure names it
+    private check(string command) {
+        list<string> rows = run(command).split("\n");
+        assertEq(expected.size(), rows.size(), "number of rows");
+        foreach string row in (expected) {
+            assertEq(row, rows[$#] ?? "", (row =~ x/^(.*): /)[0] ?? "end");
+        }
+    }
+
+    modeTest(string mode) {
+        # the threshold makes the functions native or IR at their first call
+        check(prefix + "QORE_IR_THRESHOLD=1 " + quote(qore_bin) + " -b --enable-debug --exec-mode=" + mode + " "
+            + quote(worker));
+    }
+
+    aotTest(int opt) {
+        TmpDir tmp("qore-cleanup-after-limit-");
+        string exe = tmp.path + DirSep + "cleanup-rows";
+        run(prefix + quote(TestInterpreter::require_qcc_compiler()) + sprintf(" -O%d -o ", opt) + quote(exe) + " "
+            + quote(worker));
+        check(prefix + quote(exe) + " -b --enable-debug");
+    }
+}

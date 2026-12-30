@@ -148,7 +148,7 @@ public class KeapUpdateOpportunityDataProvider inherits KeapDataProviderBase {
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string id = remove req.opportunity_id;
-        return doPatch("opportunities/" + id, req);
+        return KeapRecords::read("opportunities", doPatch("opportunities/" + id, req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

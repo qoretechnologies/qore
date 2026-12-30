@@ -30,15 +30,14 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.74
-
+%requires(reexport) DataProvider >= 3.75
 %requires RestClientIo >= 1.43
 %requires(reexport) GoogleRestClient >= 1.3.0
 %requires json
 %requires FileLocationHandler >= 3.11
 
 module GoogleDataProvider {
-    version = "2.9";
+    version = "2.10";
     desc = "user module providing a base data provider API for Google REST cloud services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -107,11 +106,15 @@ string mime = msg.raw.toString();
 
     @section googledataprovider_relnotes Release Notes
 
-    @subsection googledataprovider_v2_9 GoogleDataProvider v2.9
+    @subsection googledataprovider_v2_10 GoogleDataProvider v2.10
     - data providers take over a changed connection with
       @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" without a
       change of the connection path of the given client, and a renewed token with
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+
+    @subsection googledataprovider_v2_9 GoogleDataProvider v2.9
+    - reading the description of an API raises the error of a cancelled thread, or of a limit of a sandbox, instead
+      of leaving out a default value
 
     @subsection googledataprovider_v2_7 GoogleDataProvider v2.7
     - behaviour change: remove any decoding of @ref googledataprovider_binary "binary response members", which

@@ -32,7 +32,7 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.75
 %requires Logger >= 1.12
 %requires(reexport) RestSchemaValidator >= 2.22
 %requires(reexport) RestClientIo >= 1.43
@@ -43,7 +43,7 @@
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.15";
+    version = "2.16";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -95,10 +95,15 @@ module RestSchemaDataProvider {
 
     @section restschemamdataprovider_relnotes Release Notes
 
-    @subsection restschemamdataprovider_v2_15 RestSchemaDataProvider v2.15
+    @subsection restschemamdataprovider_v2_16 RestSchemaDataProvider v2.16
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
       \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+
+    @subsection restschemamdataprovider_v2_15 RestSchemaDataProvider v2.15
+    - added the private method \c onSend() to
+      @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider", which is called right
+      before a request is handed to the REST client
 
     @subsection restschemamdataprovider_v2_14 RestSchemaDataProvider v2.14
     - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the

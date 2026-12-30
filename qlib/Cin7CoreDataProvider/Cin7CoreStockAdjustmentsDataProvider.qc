@@ -66,7 +66,7 @@ public class Cin7CoreStockAdjustmentsDataProvider inherits Cin7CoreDataProviderB
                 "preselected": True,
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "Draft", "desc": "Draft adjustment"},
-                    <AllowedValueInfo>{"value": "Authorized", "desc": "Authorized adjustment"},
+                    <AllowedValueInfo>{"value": "Authorized", "desc": "Completed (authorized) adjustment"},
                     <AllowedValueInfo>{"value": "Void", "desc": "Voided adjustment"},
                 ),
             },
@@ -74,13 +74,15 @@ public class Cin7CoreStockAdjustmentsDataProvider inherits Cin7CoreDataProviderB
                 "display_name": "Location",
                 "short_desc": "Filter by location",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
-                "desc": "Filter by warehouse location",
+                "desc": "Filter by warehouse location. Cin7 Core has no such filter here, so the step ends with an "
+                    "error if it is filled in",
             },
             "ModifiedSince": <DataProviderOptionInfo>{
                 "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return adjustments modified after this date/time",
+                "desc": "Return adjustments modified after this date/time. Cin7 Core has no such filter here, so the "
+                    "step ends with an error if it is filled in",
             },
             "Page": <DataProviderOptionInfo>{
                 "display_name": "Page",
@@ -132,40 +134,19 @@ public class Cin7CoreStockAdjustmentsDataProvider inherits Cin7CoreDataProviderB
     #! Searches for stock adjustments
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        hash<auto> params;
-
-        # Build query parameters from search options
-        if (search_options.ID) {
-            params.ID = search_options.ID;
-        }
-        if (search_options.TaskID) {
-            params.TaskID = search_options.TaskID;
-        }
-        if (search_options.Status) {
-            params.Status = search_options.Status;
-        }
-        if (search_options.Location) {
-            params.Location = search_options.Location;
-        }
-        if (search_options.ModifiedSince) {
-            params.ModifiedSince = search_options.ModifiedSince;
-        }
-        if (search_options.Page) {
-            params.Page = search_options.Page;
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: search_options=%y", http_mask_value(search_options)));
+        checkFilters(search_options, ("Location", "ModifiedSince"));
+        *string status = search_options.Status.val() ? getStatus(search_options.Status, StockStatuses) : NOTHING;
+        *string task_id = search_options.TaskID.val() ? search_options.TaskID : search_options.ID;
+        *list<auto> adjustments;
+        if (task_id.val()) {
+            # the list cannot be filtered by the ID
+            adjustments = select (doGet("/stockadjustment", {"TaskID": task_id}),), !status || $1.Status == status;
         } else {
-            params.Page = 1;
+            adjustments = doGet("/stockadjustmentList", getPageParams(search_options)
+                + getWithValues({"Status": status})).StockAdjustmentList;
         }
-        if (search_options.Limit) {
-            params.Limit = search_options.Limit;
-        } else {
-            params.Limit = DefaultPageSize;
-        }
-
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
-
-        hash<auto> response = doGet("/StockAdjustment", params);
-        list<hash<auto>> records = response.StockAdjustmentList ?? ();
-
+        list<hash<auto>> records = (map getStockAdjustment($1), adjustments) ?? ();
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());
     }

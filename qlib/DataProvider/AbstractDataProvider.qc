@@ -34,7 +34,7 @@ public const string DataProviderRedactedValue = "[REDACTED]";
     When more than one reason applies, the most specific one takes precedence: @ref UCUR_WEBHOOK over
     @ref UCUR_POSITION over @ref UCUR_CLIENT.
 
-    @since %DataProvider 3.74
+    @since %DataProvider 3.75
 */
 public enum UpdateConnectionUnsupportedReason : string {
     #! The provider holds a client or live connection that cannot be swapped in place
@@ -48,7 +48,7 @@ public enum UpdateConnectionUnsupportedReason : string {
 }
 
 #! Renewed token information for @ref AbstractDataProvider::updateConnectionToken()
-/** @since %DataProvider 3.74
+/** @since %DataProvider 3.75
 */
 public hashdecl ConnectionTokenInfo {
     #! The token type (e.g. \c "Bearer")
@@ -6559,7 +6559,7 @@ if (provider.supportsRequestObservation()) {
 
         @since
         - %DataProvider 3.0
-        - %DataProvider 3.74 refuses by default for event-source providers unless opted in and checks caller
+        - %DataProvider 3.75 refuses by default for event-source providers unless opted in and checks caller
           ownership
     */
     updateConnectionObjects(object conn, object connobj) {
@@ -6585,7 +6585,7 @@ if (provider.supportsRequestObservation()) {
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
 
-        @since %DataProvider 3.74
+        @since %DataProvider 3.75
     */
     bool updateConnectionToken(hash<ConnectionTokenInfo> info) {
         SandboxManager::checkObjectOwnedByCaller(self, "update the connection token of");
@@ -6599,7 +6599,7 @@ if (provider.supportsRequestObservation()) {
 
         @return the highest-precedence reason, or @ref nothing if none apply
 
-        @since %DataProvider 3.74
+        @since %DataProvider 3.75
     */
     static *string selectUpdateConnectionUnsupportedReason(*softlist<*string> reasons) {
         bool has_pos = False;
@@ -6629,7 +6629,7 @@ if (provider.supportsRequestObservation()) {
         swap their client in place override this to return @ref nothing and implement
         @ref updateConnectionObjectsImpl().
 
-        @since %DataProvider 3.74
+        @since %DataProvider 3.75
     */
     private *string getUpdateConnectionUnsupportedReasonImpl() {
         if (supportsObservable() || self instanceof Observable) {
@@ -6641,7 +6641,7 @@ if (provider.supportsRequestObservation()) {
     #! Throws \c UPDATE-CONNECTION-UNSUPPORTED for the given reason with a matching description
     /** @param reason one of @ref UpdateConnectionUnsupportedReason
 
-        @since %DataProvider 3.74
+        @since %DataProvider 3.75
     */
     private throwUpdateConnectionUnsupported(string reason) {
         string msg;
@@ -6670,7 +6670,7 @@ if (provider.supportsRequestObservation()) {
         @param conn the new AbstractConnection object
         @param connobj the new connection object itself
 
-        @since %DataProvider 3.74
+        @since %DataProvider 3.75
     */
     private updateConnectionObjectsImpl(object conn, object connobj) {
         # intentionally blank
@@ -6684,7 +6684,7 @@ if (provider.supportsRequestObservation()) {
         @return @ref True if the token was applied (or skipped because a newer expiry is already held);
         @ref False if the provider has no client that accepts a token
 
-        @since %DataProvider 3.74
+        @since %DataProvider 3.75
     */
     private bool updateConnectionTokenImpl(hash<ConnectionTokenInfo> info) {
         return False;

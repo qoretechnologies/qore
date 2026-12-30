@@ -1253,9 +1253,21 @@ if (pid = fork()) {
       given up in the child without changing the parent's sessions, and the child opens new connections when it uses
       these objects; an action that would continue a transaction of the parent raises \c DATASOURCE-FORK-ERROR (see
       @ref datasource_fork)
+    - the open sockets of the parent (also the connections of objects such as @ref Qore::HTTPClient "HTTPClient") are
+      shared with the child: when the child closes or deletes such a socket, only the child's descriptor is closed.
+      The connection or listener goes on in the parent, the peer is told nothing (no end of the stream and no TLS
+      \c close_notify alert), and the file of a UNIX domain socket is not removed; a connection ends when every
+      process has closed it.  @ref Qore::Socket::shutdown() "Socket::shutdown()" ends it for every process.  Only one
+      of the processes should send and receive data on a connection.  A client that says goodbye in its own protocol
+      when it disconnects or is destroyed still does so in the child, which ends the session of the parent: for example
+      the \c Pop3Client class (\c QUIT, which also makes deletions final, unless its \c noquit flag is set) and the
+      \c ImapClient class (\c LOGOUT)
     - on some platforms, after a fork(), the only safe call is @ref exec(), many system calls are not async-signal
       safe, including pthread_create() which is used to start new threads; on these platforms, the %Qore process will
       crash if unsafe operations are called after a fork()
+    - a child process ends without running the exit-time code of native libraries (\c atexit() handlers and static
+      destructors), which is not safe there; the exit status, the end of %Qore's own programs and modules and the
+      output to the standard output and error are not changed by this
     - the signal-handling thread cannot be reliably started on some platforms after a fork(), so signal handling is
       currently disabled in the child process after a fork() on all platforms but Linux and macOS
     - a child process created by a thread other than the main thread (the thread that initialized the library, which

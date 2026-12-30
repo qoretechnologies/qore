@@ -1,0 +1,88 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ConnectionProvider
+
+%exec-class FilesystemConnectionDeserializeTest
+
+class FilesystemConnectionDeserializeTest inherits QUnit::Test {
+    constructor() : QUnit::Test("FilesystemConnectionDeserialize", "1.0") {
+        addTestCase("deserialized file://host/path keeps full normalized directory",
+            \testFileHostPathDeserialize());
+        addTestCase("deserialized dir://host/path keeps full normalized directory",
+            \testDirHostPathDeserialize());
+        addTestCase("deserialized file:// with env var expands to the right directory",
+            \testEnvVarPathDeserialize());
+        addTestCase("deserialized file:// connection get() and getDataProvider() use the right directory",
+            \testDeserializedDirAndDataProvider());
+        set_return_value(main());
+    }
+
+    private testFileHostPathDeserialize() {
+        FilesystemConnection fc("f1", "test", "file://srv/subdir");
+        assertEq("/srv/subdir", fc.getInfo().url_hash.path, "original path");
+        assertNothing(fc.getInfo().url_hash.host, "original host removed");
+
+        FilesystemConnection fc2 = Serializable::deserialize(fc.serialize());
+        assertEq("/srv/subdir", fc2.getInfo().url_hash.path,
+            "deserialized file://srv/subdir must keep /srv/subdir");
+        assertNothing(fc2.getInfo().url_hash.host,
+            "deserialized file://srv/subdir must not leave 'srv' in url_hash.host");
+        assertEq("/srv/subdir", fc2.get(False).path(),
+            "deserialized get(False) Dir must point to /srv/subdir");
+    }
+
+    private testDirHostPathDeserialize() {
+        FilesystemConnection fc("d1", "test", "dir://var/tmp");
+        assertEq("/var/tmp", fc.getInfo().url_hash.path);
+
+        FilesystemConnection fc2 = Serializable::deserialize(fc.serialize());
+        assertEq("/var/tmp", fc2.getInfo().url_hash.path,
+            "deserialized dir://var/tmp must keep /var/tmp");
+        assertNothing(fc2.getInfo().url_hash.host);
+    }
+
+    private testEnvVarPathDeserialize() {
+        # only the path is compared: nothing in the directory is read
+        string expected = normalize_dir(substitute_env_vars("/$HOME/child"));
+        assertEq(-1, expected.find("$"), "the variable is replaced");
+        assertNeq("/child", expected, "the variable has a value");
+        FilesystemConnection fc("e1", "test", "file:///$HOME/child");
+        assertEq(expected, fc.getInfo().url_hash.path);
+
+        FilesystemConnection fc2 = Serializable::deserialize(fc.serialize());
+        assertEq(expected, fc2.getInfo().url_hash.path,
+            "deserialized file:///$HOME/child must expand env var");
+        assertNothing(fc2.getInfo().url_hash.host);
+    }
+
+    private testDeserializedDirAndDataProvider() {
+        TmpDir tmp("fs-deser-dp-");
+        string marker = "hello-deser.txt";
+        File f();
+        f.open2(tmp.path + "/" + marker, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("ok");
+        f.close();
+
+        # Strip leading '/' so URL is file://tmp/fs-deser-dp-... (host="tmp", path="/fs-deser-dp-...")
+        string url = "file://" + regex_subst(tmp.path, "^/+", "");
+        FilesystemConnection fc("dp1", "test", url);
+        assertEq(tmp.path, fc.getInfo().url_hash.path);
+
+        FilesystemConnection fc2 = Serializable::deserialize(fc.serialize());
+        assertEq(tmp.path, fc2.getInfo().url_hash.path, "deserialized path matches TmpDir");
+        Dir d = fc2.get(True);
+        assertEq(tmp.path, d.path(), "deserialized get(True) Dir matches TmpDir");
+        assertTrue(inlist(marker, d.listFiles()), "deserialized Dir lists marker file");
+
+        AbstractDataProvider dp = fc2.getDataProvider();
+        list<hash<auto>> entries = dp.getChildProvider("list").doRequest({"path": "."});
+        list<string> names = map $1.name, entries;
+        assertTrue(inlist(marker, names), "deserialized getDataProvider() sees marker file in TmpDir");
+    }
+}

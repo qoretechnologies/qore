@@ -18,14 +18,8 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
     }
 
     private {
-        #! Local webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! EasyPost webhook ID (returned when subscribing)
-        *string webhook_id;
-
-        #! The secret that the webhook was created with; EasyPost signs each delivery with it
-        *string webhook_secret;
+        #! The webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
     #! Creates the object with a REST client
@@ -34,7 +28,8 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Returns the event type that this provider handles
@@ -48,38 +43,27 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
 
     #! Called when all observers have been added to the object
     observersReady() {
-        # Create the local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-            "signature_headers": (SignatureHeader,),
-        });
-
-        try {
-            # Generate a random shared secret for HMAC verification
-            webhook_secret = sprintf("qore-easypost-%s-%d",
-                make_base64_string(get_random_bytes(16)), now_us().getEpochSeconds());
-
-            hash<auto> body = {
-                "url": webhook_info.url,
-                "webhook_secret": webhook_secret,
-                "custom_headers": (),
-            };
-
-            auto response = doPostWrapped("webhooks", WrapperKeyWebhook, body);
-            if (response.typeCode() == NT_HASH) {
-                webhook_id = response.id;
-            }
-
-            log(LoggerLevel::INFO, "EasyPostBaseEventDataProvider: registered webhook %y (id=%y) for %s",
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
-        } catch (hash<ExceptionInfo> ex) {
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            rethrow;
+        # the trigger can be deleted during its start, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
+        if (!rest) {
+            throw "EASYPOST-WEBHOOK-ERROR", sprintf("cannot register a webhook for %s: no REST client is available",
+                getEventType());
         }
+        EasyPostWebhooks webhooks(rest, getLogger());
+        string event_type = getEventType();
+        string secret = DataProvider::WebhookDelivery::makeSecret();
+        started.startWebhook({
+            "method": "POST",
+            "signature_headers": (SignatureHeader,),
+        }, sub (auto request) { handleWebhookEvent(request, secret); },
+            DataProvider::WebhookDelivery::getClientCredentials(rest) + secret,
+            string sub (string url) {
+                return webhooks.registerWebhook({
+                    "url": url,
+                    "webhook_secret": secret,
+                    "custom_headers": (),
+                }, event_type);
+            }, \webhooks.deleteWebhook(), getLogger(), self.className());
     }
 
     #! Stops generating events
@@ -137,120 +121,45 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
         };
     }
 
-    #! Stops the webhook
-    private stopEventsIntern() {
-        if (webhook_id) {
-            try {
-                doDelete(sprintf("webhooks/%s", webhook_id));
-                log(LoggerLevel::INFO, "EasyPostBaseEventDataProvider: deleted EasyPost webhook %y", webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: error deleting EasyPost webhook: %s",
-                    http_get_masked_exception_string(ex));
-            }
-            remove webhook_id;
-        }
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
-    }
-
-    #! Verifies the HMAC-SHA-256 signature on a webhook payload
-    /** @param body the body of the delivery as EasyPost sent it
-        @param sig the value of the signature header; EasyPost writes the algorithm and the encoding before the digest
-
-        @return @ref True if the digest is right
+    #! Stops the webhook and deletes it at EasyPost
+    /** @param last if @ref True, the trigger cannot be started again
     */
-    private bool verifyHmacSignature(data body, string sig) {
-        if (sig.find(SignaturePrefix) == 0) {
-            sig = sig.substr(SignaturePrefix.size());
-        }
-        return DataProvider::WebhookSignature::verify(<DataProvider::WebhookSignatureInfo>{
-            "secret": webhook_secret,
-            "payload": body,
-            "signatures": sig,
-        });
-    }
-
-    #! Returns the raw body bytes of a delivery, if available
-    private *data getRawBody(hash<auto> request) {
-        # the webhook infrastructure may present the unparsed body under either name; a body that arrives already parsed
-        # is not accepted, as its signature cannot be checked
-        foreach string key in (("body_raw", "body-raw", "raw_body", "body")) {
-            auto value = request{key};
-            switch (value.typeCode()) {
-                case NT_STRING:
-                case NT_BINARY:
-                    return value;
-            }
-        }
-    }
-
-    #! Returns the signature header of a delivery, if present
-    private *string getSignatureHeader(hash<auto> request) {
-        *hash<auto> hdr = request.hdr ?? request.headers;
-        foreach hash<auto> i in (hdr.pairIterator()) {
-            if (i.key.lwr() == SignatureHeader) {
-                return i.value.toString();
-            }
-        }
+    private stopEventsIntern(bool last = False) {
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        string trigger_name = self.className();
+        *LoggerInterface webhook_logger = getLogger();
+        stopping.stopWebhook(sub (string id) {
+            new EasyPostWebhooks(client, webhook_logger).deleteWebhook(id);
+        }, last, webhook_logger, trigger_name);
     }
 
     #! Handles an incoming webhook event
-    private handleWebhookEvent(hash<auto> request) {
+    /** @param request the argument of the callback of the webhook
+        @param secret the secret that the webhook was created with; EasyPost signs each delivery with it
+    */
+    private handleWebhookEvent(auto request, string secret) {
         string event_type = getEventType();
-        if (!webhook_secret.val()) {
-            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: dropping a delivery for %s received before the "
-                "webhook was registered; it cannot be verified", event_type);
-            return;
-        }
-
-        *data body = getRawBody(request);
-        if (!exists body) {
-            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: dropping a delivery for %s whose raw body is not "
-                "available; the signature covers the bytes as sent and cannot be checked against a re-serialized body",
-                event_type);
-            return;
-        }
-
-        *string sig = getSignatureHeader(request);
-        if (!sig.val()) {
-            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: missing HMAC signature header for %s; "
-                "ignoring event", event_type);
-            return;
-        }
-        if (!verifyHmacSignature(body, sig)) {
-            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: HMAC signature mismatch for %s; ignoring event",
-                event_type);
-            return;
-        }
-
-        # The webhook body is itself an Event object
-        hash<auto> payload;
-        try {
-            auto parsed = parse_json(body.toString(), json_peer_parse_options());
-            if (parsed.typeCode() == NT_HASH) {
-                payload = parsed;
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            # only a body that is not valid is dropped: a cancelled thread, for example, stops here
-            if (ex.err !~ /^(JSON-PARSE-ERROR|INVALID-ENCODING)$/) {
-                rethrow;
-            }
-            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: cannot parse webhook body: %s",
-                log_get_masked_exception_desc(ex));
-            return;
-        }
+        # EasyPost writes the algorithm and the encoding before the digest
+        *string signature = request.typeCode() == NT_HASH
+            ? DataProvider::WebhookDelivery::getHeader(request, SignatureHeader)
+            : NOTHING;
+        string refusal;
+        # the webhook body is itself an Event object
+        *hash<auto> payload = DataProvider::WebhookDelivery::getSignedJson(request, secret, SignatureHeader, \refusal,
+            "hex", exists signature && signature.equalPartial(SignaturePrefix) ? SignaturePrefix : "");
         if (!payload) {
-            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: cannot parse webhook body");
+            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: dropping a delivery for %s: %s", event_type,
+                refusal);
             return;
         }
 
         # Filter on description matching this provider's webhook type
-        string received_type = payload.description ?? "";
-        if (received_type != getWebhookEventType()) {
+        if (payload.description !== getWebhookEventType()) {
             log(LoggerLevel::DEBUG, "EasyPostBaseEventDataProvider: ignoring event %y (expected %y)",
-                received_type, getWebhookEventType());
+                payload.description, getWebhookEventType());
             return;
         }
 
@@ -259,6 +168,67 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
 
     private *string getUpdateConnectionUnsupportedReasonImpl() {
         return UCUR_WEBHOOK;
+    }
+}
+
+#! Registers and deletes the webhook of a trigger at EasyPost
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still registers the webhook
+*/
+class EasyPostWebhooks inherits EasyPostDataProviderBase {
+    #! Creates the object
+    /** @param rest the REST client
+        @param logger the logger of the trigger
+    */
+    constructor(RestClientIo::RestClientIo rest, *LoggerInterface logger) : EasyPostDataProviderBase(rest) {
+        # not with setLogger(): this object is made for its trigger, also if a sandbox calls the trigger, and
+        # setLogger() allows no logger of the host then
+        self.logger = logger;
+    }
+
+    #! Returns the name of the object
+    string getName() {
+        return "webhooks";
+    }
+
+    #! Returns static provider information
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": getName(),
+            "desc": "The webhooks of the EasyPost triggers",
+        };
+    }
+
+    #! Registers a webhook with EasyPost
+    /** @param webhook the values of the webhook
+        @param event_type the event of the trigger, for the log
+
+        @return the ID of the webhook
+    */
+    string registerWebhook(hash<auto> webhook, string event_type) {
+        # a second request after a lost answer would leave the webhook of the first one
+        string id = DataProvider::WebhookDelivery::getRegistrationId(
+            doRestRequestIntern("POST", "webhooks", {WrapperKeyWebhook: webhook}, False));
+        # raises nothing, as the ID must reach the state of the trigger
+        DataProvider::WebhookDelivery::logRegistration(logger, "EasyPostBaseEventDataProvider", webhook.url, id,
+            event_type);
+        return id;
+    }
+
+    #! Deletes a webhook; an error of the service is only logged
+    /** @param id the ID of the webhook
+    */
+    deleteWebhook(string id) {
+        try {
+            doRestRequestIntern("DELETE", "webhooks/" + encode_url(id, True));
+            log(LoggerLevel::INFO, "EasyPostBaseEventDataProvider: deleted EasyPost webhook %s",
+                DataProvider::WebhookTriggerState::getShownRegistration(id));
+        } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the state of the trigger keeps the webhook for the next stop
+                rethrow;
+            }
+            DataProvider::WebhookDelivery::logDeletionError(logger, "EasyPostBaseEventDataProvider", id, ex);
+        }
     }
 }
 

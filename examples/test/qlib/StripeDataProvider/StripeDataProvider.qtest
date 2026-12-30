@@ -144,6 +144,8 @@ class TestStripeEventProvider inherits StripeDataProvider::StripeChargeSucceeded
     public {
         #! Events the provider reported to its observers
         list<auto> notified = ();
+        #! The signing secret of the webhook
+        *string webhook_secret;
     }
 
     constructor() : StripeChargeSucceededEventDataProvider(NOTHING) {
@@ -174,7 +176,7 @@ class TestStripeEventProvider inherits StripeDataProvider::StripeChargeSucceeded
 
     #! Delivers a raw request as the webhook infrastructure would
     deliverRaw(hash<auto> request) {
-        handleWebhookEvent(request);
+        handleWebhookEvent(request, webhook_secret);
     }
 
     #! Records what would have been reported to observers
@@ -628,21 +630,34 @@ public class StripeDataProviderTest inherits QUnit::Test {
         assertNothing(ep.deliver(body, ep.sign(body, old), old));
 
         # a delivery with no signature header at all is dropped
-        assertNothing(ep.deliverRaw({"body": body, "hdr": {}}));
+        ep.reset();
+        ep.deliverRaw({"body": body, "hdr": {}});
+        assertEq((), ep.notified);
 
         # ... as is one whose header carries no usable values
-        assertNothing(ep.deliverRaw({"body": body, "hdr": {"Stripe-Signature": "garbage"}}));
+        ep.deliverRaw({"body": body, "hdr": {"Stripe-Signature": "garbage"}});
+        assertEq((), ep.notified);
+
+        # ... and one with two headers, as it is not known which of them counts
+        ep.deliverRaw({"body": body, "hdr": {
+            "Stripe-Signature": ep.sign(body, ts),
+            "STRIPE-SIGNATURE": ep.sign(body, ts),
+        }});
+        assertEq((), ep.notified);
 
         # a delivery that arrives already parsed cannot be verified, because the signature covers the
         # bytes as sent; it is dropped rather than accepted unchecked
-        assertNothing(ep.deliverRaw({
+        ep.deliverRaw({
             "body": parse_json(body),
             "hdr": {"Stripe-Signature": ep.sign(body, ts)},
-        }));
+        });
+        assertEq((), ep.notified);
 
         # nothing is accepted before the endpoint has been registered and a secret is known
         TestStripeEventProvider unregistered();
-        assertNothing(unregistered.deliver(body, "t=1,v1=deadbeef", ts));
+        assertThrows("STRIPE-WEBHOOK-ERROR", "before the answer", \unregistered.deliver(),
+            (body, "t=1,v1=deadbeef", ts));
+        assertEq((), unregistered.notified);
 
         # a signed delivery of some other event type is not reported by this provider
         string other = "{\"id\":\"evt_2\",\"type\":\"charge.refunded\"}";
@@ -1021,7 +1036,8 @@ public class StripeDataProviderTest inherits QUnit::Test {
         assertEq("POST", rest.last().method);
         assertEq("/v1/webhook_endpoints", rest.last().path);
         hash<auto> body = rest.last().body;
-        assertEq(("charge.succeeded",), body.enabled_events);
+        # the body can be form-encoded, as the client does it
+        assertRegex("enabled_events%5B0%5D=charge\\.succeeded", mime_get_form_urlencoded_string(body));
         assertEq(StripeSchema::Provenance.api_version, body.api_version);
         assertEq("https://webhooks.example.com/1", body.url);
         assertRegex("charge-succeeded", body.description);

@@ -58,6 +58,11 @@ public:
     //! counts the references to each container in the value; must be called before the value is formatted
     DLLLOCAL void scan(const QoreValue val);
 
+    //! returns true if containers are expanded in each place where they are used, without anchors and aliases
+    DLLLOCAL bool expandsShared() const {
+        return bounds.expand_shared;
+    }
+
     //! called before a container is expanded
     /** renders an anchor for a container referenced more than once, an alias for a container already rendered,
         and the elision string given if the container cannot be expanded due to the bounds
@@ -80,6 +85,26 @@ public:
         @return True if no more elements may be rendered; the elision marker is rendered in this case
     */
     DLLLOCAL bool elideElements(QoreString& str, size_t count, size_t total);
+
+    //! called before a hash key is rendered
+    /** @param str the output
+        @param key the key
+        @param yaml true for the YAML formats, which quote and escape a key
+
+        @return True if the key is longer than the output left: its beginning and the marker are rendered in this case,
+        and no more elements may be rendered
+    */
+    DLLLOCAL bool elideKey(QoreString& str, const char* key, bool yaml);
+
+    //! called before a number is rendered
+    /** A number of a few bytes can have a text of any size, which has no part that says anything without the rest
+
+        @param str the output
+        @param size the most bytes that the text can have
+
+        @return true if the text can be longer than the output left: a note is rendered in its place
+    */
+    DLLLOCAL bool elideNumber(QoreString& str, size_t size);
 
     //! renders a string subject to the byte limit
     /** @param str the output string
@@ -122,6 +147,10 @@ private:
     //! set when any output has been elided
     bool truncated = false;
 
+    //! set when the marker for the end of the output at the byte limit is there: a number or a container that was left
+    //! out before has a note of its own and does not end the output
+    bool ended = false;
+
     DLLLOCAL void scanIntern(const QoreValue val, unsigned depth, unsigned& nodes);
 
     //! counts the value; returns true if the values in it are to be scanned
@@ -150,8 +179,8 @@ private:
         if (remaining(str)) {
             return false;
         }
-        if (!truncated) {
-            truncated = true;
+        if (!ended) {
+            truncated = ended = true;
             str.concat("...<truncated>");
         }
         return true;
@@ -190,10 +219,15 @@ public:
             if (ctx->enterContainer(str, node, elision)) {
                 done = true;
                 ctx = nullptr;
-            } else {
-                entered = true;
+                return;
             }
-        } else if (!graph || graph->output != &str) {
+            entered = true;
+            if (!ctx->expandsShared()) {
+                return;
+            }
+            // containers are expanded in each place, and objects referenced as in the standard formats
+        }
+        if (!graph || graph->output != &str) {
             // The outer container owns the visit table, even if the first object is nested in a list or hash.
             previous = graph;
             graph = this;
@@ -216,6 +250,11 @@ public:
         return ctx ? ctx->elideElements(str, count, total) : false;
     }
 
+    //! returns True if a hash key is longer than the output left, so that no more elements may be rendered
+    DLLLOCAL bool elideKey(QoreString& str, const char* key, bool yaml) {
+        return ctx && ctx->elideKey(str, key, yaml);
+    }
+
 private:
     DLLLOCAL static thread_local constinit QoreFormatBoundsHelper* graph;
     QoreFormatBoundsHelper* previous = nullptr;
@@ -226,5 +265,15 @@ private:
     bool entered = false;
     bool done = false;
 };
+
+//! returns true if a value has more parts than given; a list or hash counts in each place where it is used
+/** the work never exceeds \a parts, except for the copy of a list or hash that a weak reference designates
+
+    @param val the value
+    @param parts the number of parts: 1 for each value and key and 1 for each 256 bytes of a string, key or binary data
+    @param max_depth containers nested deeper are not entered
+    @param xsink the cancellation of the thread and the limits of a sandbox raise an exception here; false is returned
+*/
+DLLLOCAL bool q_value_exceeds(const QoreValue val, int64 parts, unsigned max_depth, ExceptionSink* xsink);
 
 #endif

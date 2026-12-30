@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.39
+%requires SqlUtil >= 3.41
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -36,7 +36,7 @@
 # enable all warnings
 
 module XdbcFirebirdSqlUtilBase {
-    version = "0.6";
+    version = "0.7";
     desc = "user module for working with Firebird DBs using xDBC drivers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -237,6 +237,10 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 */
 /** @page xdbcfirebird_relnotes Release Notes
 
+
+    @section xdbcfirebirdsqlutilbasev_0_7 XdbcFirebirdSqlUtilBase Module v0.7
+    - fixed \c in expressions with more than 1500 values when the first argument contains bound values, and recorded
+      bound arguments for expression aliases (<a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section xdbcfirebirdsqlutilbasev_0_6 XdbcFirebirdSqlUtilBase Module v0.6
     - the default value of a column is a value and not its SQL text
@@ -1865,7 +1869,13 @@ string sql = db.getSqlIdentifier("Order Date");
                             }
                         }
                         if (!argl) {
+                            info.where_col_dropped = True;
                             return "1 != 1";
+                        }
+                        if (argl.size() > 1 && info.where_col_args) {
+                            for (int k = 1; k < argl.size(); ++k) {
+                                info.args += info.where_col_args;
+                            }
                         }
                         return "(" + (foldl $1 + " or " + $2, map sprintf("%s in (%s)", cn, $1), argl) + ")";
                     },
@@ -1921,16 +1931,40 @@ string sql = db.getSqlIdentifier("Order Date");
                         "return_type": AbstractDataProviderTypeMap."any",
                     },
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        int arg_start = info.args.size();
                         string exp = info.table.getExpressionArg(\info, role, args[0],
                             AbstractDataProviderTypeMap."any");
+                        int exp_kind = info.last_expr_kind;
+                        *list<auto> exp_args = info.args.size() > arg_start ? info.args[arg_start..] : NOTHING;
                         string arg = args[1];
                         info.pseudo_column_map{arg} = exp;
+                        if (exp_args) {
+                            info.pseudo_column_args{arg} = exp_args;
+                        } else {
+                            remove info.pseudo_column_args{arg};
+                        }
+                        if (exp_kind != SQL_EXPR_SIMPLE) {
+                            info.pseudo_column_kind{arg} = exp_kind;
+                        } else {
+                            remove info.pseudo_column_kind{arg};
+                        }
                         # an alias given as a delimited identifier (issue #2163) is also known by the name it gives,
                         # which is the key of the result
                         *string name = info.table.getDelimitedAliasName(arg);
                         if (exists name) {
                             info.pseudo_column_map{name} = exp;
+                            if (exp_args) {
+                                info.pseudo_column_args{name} = exp_args;
+                            } else {
+                                remove info.pseudo_column_args{name};
+                            }
+                            if (exp_kind != SQL_EXPR_SIMPLE) {
+                                info.pseudo_column_kind{name} = exp_kind;
+                            } else {
+                                remove info.pseudo_column_kind{name};
+                            }
                         }
+                        info.last_expr_kind = exp_kind;
                         # an alias is always given in double quotes, so the result key has its case, and is escaped,
                         # so it cannot change the SQL
                         return sprintf("%s as %s", exp, info.table.getAliasSqlName(arg));
@@ -2014,21 +2048,21 @@ string sql = db.getSqlIdentifier("Order Date");
                             info.table.getExpressionArg(\copy, role, args[0], AbstractDataProviderTypeMap."any");
                             return "1 != 1";
                         }
-                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                            AbstractDataProviderTypeMap."any");
                         if (typed) {
                             args[1] = map firebird_is_bound_value($1) ? <FirebirdInferredValue>{"value": $1} : $1,
                                 args[1];
                         }
                         while (args[1]) {
                             list<auto> arg_slice = extract args[1], 0, 1500;
+                            string exp0 = info.table.getExpressionArg(\info, role, args[0],
+                                AbstractDataProviderTypeMap."any");
                             *string ins = (foldl $1 + "," + $2, (map info.table.getExpressionArg(\info, role, $1,
                                 AbstractDataProviderTypeMap."any"), arg_slice));
                             if (ins) {
-                                argl += ins;
+                                argl += sprintf("%s in (%s)", exp0, ins);
                             }
                         }
-                        return "(" + (foldl $1 + " or " + $2, map sprintf("%s in (%s)", exp0, $1), argl) + ")";
+                        return "(" + (foldl $1 + " or " + $2, argl) + ")";
                     },
                 },
                 # --- Date/Time functions for Firebird ---
@@ -2556,12 +2590,14 @@ string sql = db.getSqlIdentifier("Order Date");
             }
             if (arg instanceof hash<FirebirdInferredValue>) {
                 push info.args, arg.value;
+                info.last_expr_kind = SQL_EXPR_SIMPLE;
                 return "%v";
             }
             if (firebird_is_bound_value(arg)) {
                 *string type = getBindType(arg);
                 if (type) {
                     push info.args, arg;
+                    info.last_expr_kind = SQL_EXPR_SIMPLE;
                     return sprintf("cast(%%v as %s)", type);
                 }
             }
@@ -3429,7 +3465,7 @@ string str = table.getSqlValue(date);
         #! processes a string for use in SQL select statements when there is an "order by" and "offset" argument
         private doSelectOrderByWithOffsetSqlInternImpl(reference<hash<QueryInfo>> info, reference<string> sql,
                 list<auto> coll) {
-            doSelectOrderBySqlIntern(info, \sql, coll);
+            doSelectOrderBySqlIntern(\info, \sql, coll);
 
             # NOTE: we do not bind the variables by value here, because it doesn't work
             sql += sprintf(" offset %d rows", info.query_hash.offset.toInt());

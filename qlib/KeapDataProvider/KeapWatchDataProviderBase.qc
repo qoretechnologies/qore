@@ -87,15 +87,56 @@ public class KeapWatchDataProviderBase inherits KeapDataProviderBase,
         log(LoggerLevel::INFO, "%s", vsprintf(fmt, argv));
     }
 
-    #! Returns the timestamp from a record for deduplication
-    /** The date of the creation has another name for each type of record and in each version of the API
-    */
+    #! Returns the date of the creation
     private *date getRecordTimestamp(hash<auto> record) {
-        *string ts = record.date_created ?? record.creation_date ?? record.created_at
-            ?? record.create_time ?? record.creation_time ?? record.created_time ?? record.last_updated;
+        *string ts = record.date_created ?? record.creation_date;
         if (ts) {
             return date(ts);
         }
+    }
+
+    #! Returns the records of a list that were created since the given date, the newest first
+    /** Keap could list a record only after a later one was reported; it would never be reported then.  So the records
+        of the last minute are left to the next look, which covers a record that is listed up to a minute late.
+
+        @param list_info the list
+        @param path the path of the list
+        @param date_field the field with the date of the creation
+        @param since the start date
+
+        @since KeapDataProvider 1.7
+    */
+    private list<hash<auto>> fetchCreated(hash<KeapListInfo> list_info, string path, string date_field, date since) {
+        date look = now_us();
+        return select fetchNewest(list_info, path, date_field, since), isOlderThanLook($1, look);
+    }
+
+    #! Returns the records of a list since the given date, the newest first
+    /** The list is read page by page until a page has only older records.  A record that is created or changed
+        meanwhile is the first one, so that it moves the others to a later page; the next look finds it.
+
+        @param list_info the list
+        @param path the path of the list
+        @param date_field the field with the date, which the list can also be ordered by
+        @param since the start date
+        @param filter a filter with the start date, if Keap has one for this field
+
+        @since KeapDataProvider 1.7
+    */
+    private list<hash<auto>> fetchNewest(hash<KeapListInfo> list_info, string path, string date_field, date since,
+            *string filter) {
+        list<hash<auto>> rv = ();
+        readPages(path, list_info.name, {
+            "filter": filter ? filter + "==" + formatDateTime(since) : NOTHING,
+            "order_by": date_field + " desc",
+            "page_size": DefaultPageSize,
+            "fields": list_info.fields ? list_info.fields.join(",") : NOTHING,
+        }, bool sub (list<auto> records) {
+            rv += map KeapRecords::read(list_info.name, $1), records;
+            return !isExampleRequest() && !isStopping()
+                && (select records, $1{date_field} && date($1{date_field}) >= since).val();
+        });
+        return rv;
     }
 
     #! Returns a hash of all supported event types

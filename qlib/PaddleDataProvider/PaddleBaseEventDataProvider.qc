@@ -40,8 +40,11 @@ public namespace PaddleDataProvider {
     A webhook destination is a URL anyone can post to.  Without verification it would accept a fabricated
     \c transaction.completed - enough to make an integration provision a paid plan nobody paid for - or a
     fabricated \c subscription.canceled, enough to cut off a paying customer.  So a delivery whose signature
-    cannot be verified is <b>dropped</b>, and one that arrives before the destination has been created is
-    dropped too; there is no configuration that turns this off.
+    cannot be verified is <b>dropped</b>; there is no configuration that turns this off.
+
+    Paddle gives the secret in its answer to the registration.  A delivery that arrives before this answer is refused
+    with an error, so that Paddle sends it again.  This ends with the registration: if it fails, a delivery is only
+    dropped.
 
     Paddle sends a \c Paddle-Signature header holding the time it signed at and an HMAC-SHA256 signature
     over \c "{timestamp}:{body}", as \c "ts=1671552777;h1=eb4d0d…" - semicolon-separated, where Stripe uses
@@ -93,14 +96,8 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
         #! The REST client used for API calls
         *PaddleRestClient::PaddleRestClientIo rest;
 
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! The ID of the notification destination created in Paddle
-        *string notification_setting_id;
-
-        #! The signing secret Paddle returned when the destination was created
-        *string webhook_secret;
+        #! The webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
     #! Creates the object with a REST client
@@ -110,7 +107,8 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Returns the data provider name
@@ -131,28 +129,30 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
 
     #! Called when all observers have been added to the object
     observersReady() {
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-            "signature_headers": (SignatureHeader,),
-        });
-        # if Paddle will not accept the destination, give the local URL back rather than leaving one
-        # allocated that nothing will ever post to
-        {
-            on_error {
-                try {
-                    DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::WARN, "%s: could not release the webhook URL %y after registration "
-                        "failed: %s", self.className(), DataProviderWebhook::getMaskedUrl(webhook_info.url),
-                        http_get_masked_exception_string(ex));
-                }
-                remove webhook_info;
-            }
-            registerNotificationSetting(webhook_info.url);
+        # the trigger can be deleted during its start, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
+        if (!rest) {
+            throw "PADDLE-WEBHOOK-ERROR", sprintf("cannot register a notification destination for %y: no REST client "
+                "is available", getPaddleEventType());
         }
-        log(LoggerLevel::INFO, "%s: notification destination created at %y for Paddle event %y",
-            self.className(), DataProviderWebhook::getMaskedUrl(webhook_info.url), getPaddleEventType());
+        PaddleWebhooks webhooks(rest, getLogger());
+        hash<auto> body = {
+            "description": sprintf("%s %s", PaddleDataProvider::AppName, getEventId()),
+            "type": NotificationTypeUrl,
+            "subscribed_events": (getPaddleEventType(),),
+        };
+        # Paddle gives the secret in its answer; a delivery that comes before that cannot be verified
+        *string secret;
+        started.startWebhook({
+            "method": "POST",
+            "signature_headers": (SignatureHeader,),
+        }, sub (auto request) { handleWebhookEvent(request, secret); },
+            DataProvider::WebhookDelivery::getClientCredentials(rest),
+            string sub (string url) {
+                hash<auto> webhook = webhooks.registerWebhook(url, body, started);
+                secret = webhook.secret;
+                return webhook.id;
+            }, \webhooks.deleteWebhook(), getLogger(), self.className());
     }
 
     #! Called to stop generating events
@@ -212,51 +212,29 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
         };
     }
 
-    #! Creates the notification destination in Paddle
-    private registerNotificationSetting(string url) {
-        if (!rest) {
-            throw "PADDLE-WEBHOOK-ERROR", sprintf("cannot register a notification destination for %y: no "
-                "REST client is available", getPaddleEventType());
-        }
-        on_error rethrow $1.err, sprintf("%s (while registering a Paddle notification destination for %y)",
-            $1.desc, getPaddleEventType());
-        hash<auto> resp = rest.restPost(NotificationSettingPath, {
-            "description": sprintf("%s %s", PaddleDataProvider::AppName, getEventId()),
-            "type": NotificationTypeUrl,
-            "destination": url,
-            "subscribed_events": (getPaddleEventType(),),
-        });
-        notification_setting_id = resp.body.data.id;
-        webhook_secret = resp.body.data.endpoint_secret_key;
-        if (!webhook_secret.val()) {
-            # without the signing secret nothing that arrives can be verified, and a destination that
-            # cannot verify is worse than no destination at all
-            throw "PADDLE-WEBHOOK-ERROR", sprintf("Paddle returned no signing secret for notification "
-                "destination %y; deliveries could not be verified", notification_setting_id);
-        }
-    }
-
     #! Stops the webhook and removes the notification destination from Paddle
-    private stopEventsIntern() {
-        if (notification_setting_id.val() && rest) {
-            try {
-                rest.restDel(NotificationSettingPath + "/" + notification_setting_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::WARN, "%s: could not delete Paddle notification destination %y: %s",
-                    self.className(), notification_setting_id, http_get_masked_exception_string(ex));
-            }
-            remove notification_setting_id;
-        }
-        remove webhook_secret;
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
+    /** @param last if @ref True, the trigger cannot be started again
+    */
+    private stopEventsIntern(bool last = False) {
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        string trigger_name = self.className();
+        *LoggerInterface webhook_logger = getLogger();
+        stopping.stopWebhook(sub (string id) {
+            new PaddleWebhooks(client, webhook_logger).deleteWebhook(id);
+        }, last, webhook_logger, trigger_name);
     }
 
     #! Handles an incoming webhook delivery
-    private handleWebhookEvent(hash<auto> request) {
-        *hash<auto> event = verifyAndParse(request);
+    /** @param request the argument of the callback of the webhook
+        @param secret the secret that Paddle signs the deliveries of the webhook with, if it is known already
+
+        @throw PADDLE-WEBHOOK-ERROR the secret is not known yet
+    */
+    private handleWebhookEvent(auto request, *string secret) {
+        *hash<auto> event = verifyAndParse(request, secret);
         if (!event) {
             return;
         }
@@ -273,16 +251,18 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
     }
 
     #! Verifies a delivery's signature and returns the parsed event, or nothing if it must be dropped
-    private *hash<auto> verifyAndParse(hash<auto> request) {
-        if (!webhook_secret.val()) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery received before the notification destination "
-                "was registered; it cannot be verified", self.className());
-            return;
+    private *hash<auto> verifyAndParse(auto request, *string secret) {
+        if (!secret.val()) {
+            # an error, so that Paddle sends it again; if the registration fails, no delivery comes here any more
+            log(LoggerLevel::WARN, "%s: refusing a delivery that came before the signing secret of the destination",
+                self.className());
+            throw "PADDLE-WEBHOOK-ERROR", "the delivery came before the answer of Paddle with the signing secret, so "
+                "it cannot be verified yet; it can be sent again";
         }
 
         # the signature covers the exact bytes Paddle sent, so a body that has already been parsed cannot
         # be verified: re-serializing it produces different bytes
-        *data body = getRawBody(request);
+        *data body = request.typeCode() == NT_HASH ? DataProvider::WebhookDelivery::getRawBody(request) : NOTHING;
         if (!exists body) {
             log(LoggerLevel::ERROR, "%s: dropping a delivery whose raw body is not available; the signature "
                 "covers the bytes as sent and cannot be checked against a re-serialized body",
@@ -290,9 +270,9 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
             return;
         }
 
-        *string sig_header = getSignatureHeader(request);
+        *string sig_header = DataProvider::WebhookDelivery::getHeader(request, SignatureHeader);
         if (!sig_header.val()) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery with no %s header", self.className(),
+            log(LoggerLevel::ERROR, "%s: dropping a delivery without one %s header", self.className(),
                 SignatureHeader);
             return;
         }
@@ -310,9 +290,9 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
 
         date signed_at = gmtime(timestamp.toInt());
         if (!DataProvider::WebhookSignature::verify(<DataProvider::WebhookSignatureInfo>{
-            "secret": webhook_secret,
+            "secret": secret,
             # Paddle signs the timestamp and the body joined with a ":"
-            "payload": timestamp + SignaturePayloadSeparator + body.toString(),
+            "payload": binary(timestamp + SignaturePayloadSeparator) + binary(body),
             "signatures": signatures,
             "timestamp": signed_at,
             "tolerance": ReplayTolerance,
@@ -322,48 +302,12 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
             return;
         }
 
-        auto parsed;
-        try {
-            parsed = parse_json(body.toString(), json_peer_parse_options());
-        } catch (hash<ExceptionInfo> ex) {
-            # only a body that is not valid is dropped: a cancelled thread, for example, stops here
-            if (ex.err !~ /^(JSON-PARSE-ERROR|INVALID-ENCODING)$/) {
-                rethrow;
-            }
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose body cannot be read: %s", self.className(),
-                log_get_masked_exception_summary(ex));
-            return;
+        string refusal;
+        *hash<auto> event = DataProvider::WebhookDelivery::getCheckedJson(request, \refusal);
+        if (!event) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery: %s", self.className(), refusal);
         }
-        if (parsed.typeCode() != NT_HASH) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose body is not a JSON object (type %y)",
-                self.className(), parsed.type());
-            return;
-        }
-        return parsed;
-    }
-
-    #! Returns the raw body bytes of a delivery, if available
-    private *data getRawBody(hash<auto> request) {
-        # the webhook infrastructure may present the unparsed body under either name; a body that arrives
-        # already parsed is deliberately not accepted here
-        foreach string key in (("body_raw", "body-raw", "raw_body", "body")) {
-            auto value = request{key};
-            switch (value.typeCode()) {
-                case NT_STRING:
-                case NT_BINARY:
-                    return value;
-            }
-        }
-    }
-
-    #! Returns the signature header of a delivery, if present
-    private *string getSignatureHeader(hash<auto> request) {
-        *hash<auto> hdr = request.hdr ?? request.headers;
-        foreach hash<auto> i in (hdr.pairIterator()) {
-            if (i.key.lwr() == SignatureHeader) {
-                return i.value.toString();
-            }
-        }
+        return event;
     }
 
     #! Sets the logger of the data provider and of its REST client
@@ -385,6 +329,77 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
 
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
         return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+    }
+}
+
+#! Registers and deletes the notification destination of a trigger at Paddle
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still registers the webhook
+*/
+class PaddleWebhooks {
+    private:internal {
+        #! The REST client
+        PaddleRestClient::PaddleRestClientIo rest;
+
+        #! The logger of the trigger
+        *LoggerInterface logger;
+    }
+
+    #! Creates the object
+    constructor(PaddleRestClient::PaddleRestClientIo rest, *LoggerInterface logger) {
+        self.rest = rest;
+        self.logger = logger;
+    }
+
+    #! Registers a notification destination
+    /** @param url the address of the webhook
+        @param body the other values of the request
+        @param state the state of the trigger
+
+        @return \c id, the ID at Paddle, and \c secret, the secret that Paddle signs the deliveries with
+
+        @throw PADDLE-WEBHOOK-ERROR Paddle gave no secret, so deliveries could not be verified; what was registered is
+        deleted again
+    */
+    hash<auto> registerWebhook(string url, hash<auto> body, DataProvider::WebhookTriggerState state) {
+        auto answer = rest.restPost(PaddleBaseEventDataProvider::NotificationSettingPath,
+            body + {"destination": url}).body;
+        # the values are in "data"
+        answer = answer.typeCode() == NT_HASH ? answer.data : NOTHING;
+        string id = DataProvider::WebhookDelivery::getRegistrationId(answer);
+        auto secret = answer.endpoint_secret_key;
+        if (secret.typeCode() != NT_STRING || !secret.val()) {
+            # what cannot verify is worse than no notification destination at all; if this thread is stopped
+            # here, the state of the trigger keeps the ID for the next stop
+            bool deleted = False;
+            state.unregisterWebhook(sub (string left) { deleted = deleteWebhook(left); }, id, logger,
+                "PaddleBaseEventDataProvider");
+            throw "PADDLE-WEBHOOK-ERROR", sprintf("Paddle returned no signing secret for the "
+                "notification destination %s; deliveries could not be verified%s",
+                DataProvider::WebhookTriggerState::getShownRegistration(id), deleted
+                    ? "" : "; it may be left at Paddle: delete it in its settings if it is there");
+        }
+        # raises nothing, as the ID must reach the state of the trigger
+        DataProvider::WebhookDelivery::logRegistration(logger, "PaddleBaseEventDataProvider", url, id,
+            body.description);
+        return {"id": id, "secret": secret};
+    }
+
+    #! Deletes a notification destination; an error of the service is only logged
+    /** @param id the ID at Paddle
+
+        @return @ref True if Paddle deleted it, or does not have it any more
+    */
+    bool deleteWebhook(string id) {
+        try {
+            rest.restDel(PaddleBaseEventDataProvider::NotificationSettingPath + "/" + encode_url(id, True));
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the state of the trigger keeps the webhook for the next stop
+                rethrow;
+            }
+            return DataProvider::WebhookDelivery::logDeletionError(logger, "PaddleBaseEventDataProvider", id, ex);
+        }
     }
 }
 }

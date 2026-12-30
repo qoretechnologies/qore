@@ -86,7 +86,7 @@ module FilePoller {
 %allow-weak-references
 
 %requires Util >= 3.2
-%requires DataProvider >= 3.74
+%requires DataProvider >= 3.75
 
 /** @mainpage FilePoller Module
 

@@ -60,6 +60,8 @@
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/ThreadPool.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreSandboxLimits.h"
+#include "qore/intern/QoreWatchdog.h"
 #include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/SingleValueIterator.h"
@@ -3193,6 +3195,7 @@ QoreSandboxManager::~QoreSandboxManager() {
         std::lock_guard<std::mutex> lck(serials.lck);
         serials.map.erase(this);
     }
+    QoreSandboxInterruptCleanup::reset(*this);
     // an interrupt requested of a manager that is destroyed is no longer pending anywhere
     if (interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED) {
         qore_sandbox_interrupt_count.fetch_sub(1, std::memory_order_seq_cst);
@@ -4220,6 +4223,221 @@ void qore_dbg_sandbox_seen_clear(bool exempt) {
 thread_local constinit void (*qore_sandbox_interrupt_request_hook)(QoreSandboxManager* sm) = nullptr;
 #endif
 
+//! Wakes the waits of all threads at the end of the time of a sandbox's exit blocks after an interrupt
+/** Static, for all sandboxes: their times and the held callbacks are guarded by the watchdog's lock, a leaf that a
+    child process created with fork() can take
+*/
+class QoreInterruptCleanupTimer : public QoreTimedEvent {
+public:
+    //! the time of a sandbox whose exit blocks go on after an interrupt
+    struct Time {
+        //! the end (monotonic)
+        int64 end;
+        //! true until the end: the sandbox is referenced
+        bool referenced;
+    };
+    std::map<QoreSandboxManager*, Time> times;
+    //! the operations that exit blocks of trusted code began, by the context of their cancel callback
+    std::map<void*, size_t> held;
+    //! the number of entries in both, so that no lock is needed while there are none
+    std::atomic<size_t> count{0};
+
+    // static: never freed
+    DLLLOCAL bool tryRefEvent() override {
+        return true;
+    }
+
+    DLLLOCAL void derefEvent() override {
+    }
+
+    DLLLOCAL bool derefEventNotLast() override {
+        return true;
+    }
+
+    DLLLOCAL int64 onEvent(int64 now) override {
+        assert(due.empty());
+        due.reserve(times.size());
+        for (auto& i : times) {
+            if (i.second.referenced && i.second.end <= now) {
+                i.second.referenced = false;
+                due.push_back(i.first);
+            }
+        }
+        return next(now);
+    }
+
+    DLLLOCAL void fireEvent() override {
+        thread_list.wakeAllWaiters();
+        for (QoreSandboxManager* sm : due) {
+            // clearInterrupt() can have ended the request since onEvent(): the operations go on then.  If a new request
+            // came as well, they are cancelled although its time has just begun: rare, and only an earlier cancel
+            if (sm->isInterruptRequested()) {
+                try {
+                    runCallbacks(*sm, true);
+                } catch (std::bad_alloc&) {
+                    // not called: such an operation runs to its own end
+                }
+            }
+            sm->deref(nullptr);
+        }
+        due.clear();
+    }
+
+    //! Calls the cancel callbacks of the operations that run in the sandbox
+    /** @param held true for those of the operations that exit blocks of trusted code began, at the end of their time;
+        false for all others, and for those whose exit blocks have no time left
+    */
+    DLLLOCAL static void runCallbacks(QoreSandboxManager& sm, bool held);
+
+    //! Returns true if the callback of the context is held (see QoreSandboxInterruptCleanup::holdCallback())
+    DLLLOCAL bool isHeld(void* context) {
+        if (!count.load(std::memory_order_acquire)) {
+            return false;
+        }
+        AutoLocker al(qore_watchdog.lck);
+        return held.count(context);
+    }
+
+    //! Returns the end of the time of the sandbox, which starts now if it has none, or 0 if it cannot be started
+    DLLLOCAL int64 start(QoreSandboxManager& sm) {
+        AutoLocker al(qore_watchdog.lck);
+        auto i = times.find(&sm);
+        if (i != times.end()) {
+            return i->second.end;
+        }
+        const int64 now = q_get_monotonic_us();
+        const int64 end = now + QORE_SANDBOX_CLEANUP_TIME_US;
+        try {
+            i = times.emplace(&sm, Time{end, true}).first;
+        } catch (std::bad_alloc&) {
+            return 0;
+        }
+        // without the event that ends a wait, an exit block gets no time
+        if (qore_watchdog.ensureStartedLocked() || qore_watchdog.scheduleLocked(this, next(now))) {
+            times.erase(i);
+            return 0;
+        }
+        // the caller has a reference
+        sm.ref();
+        update();
+        return end;
+    }
+
+    //! Counts the entries; the lock must be held
+    DLLLOCAL void update() {
+        count.store(times.size() + held.size(), std::memory_order_release);
+    }
+
+private:
+    //! the sandboxes whose time ended in onEvent(), for fireEvent(); only used by the watchdog thread
+    std::vector<QoreSandboxManager*> due;
+
+    //! Returns the earliest end after \a now, or 0 if there is none; the lock must be held
+    DLLLOCAL int64 next(int64 now) const {
+        int64 rv = 0;
+        for (const auto& i : times) {
+            if (i.second.end > now && (!rv || i.second.end < rv)) {
+                rv = i.second.end;
+            }
+        }
+        return rv;
+    }
+};
+
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreInterruptCleanupTimer> interrupt_cleanup;
+
+// documented in the header
+bool QoreSandboxInterruptCleanup::timeLeft(QoreSandboxManager& sm) {
+    if (const auto* managers = QoreSandboxComposition::members(sm)) {
+        for (auto* manager : *managers) {
+            if (!timeLeft(*manager)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return !sm.isInterruptRequested() || q_get_monotonic_us() < interrupt_cleanup.value.start(sm);
+}
+
+// documented in the header
+void QoreSandboxInterruptCleanup::holdCallback(void* context) {
+    if (!qore_thread_in_exit_block_cleanup()) {
+        return;
+    }
+    QoreInterruptCleanupTimer& t = interrupt_cleanup.value;
+    AutoLocker al(qore_watchdog.lck);
+    // the same context can be registered more than once; all are removed together
+    ++t.held[context];
+    t.update();
+}
+
+// documented in the header
+void QoreSandboxInterruptCleanup::startHeld(QoreSandboxManager& sm, void* context) {
+    QoreInterruptCleanupTimer& t = interrupt_cleanup.value;
+    if (t.isHeld(context)) {
+        t.start(sm);
+    }
+}
+
+// documented in the header
+void QoreSandboxInterruptCleanup::releaseCallback(void* context) {
+    QoreInterruptCleanupTimer& t = interrupt_cleanup.value;
+    if (!t.count.load(std::memory_order_acquire)) {
+        return;
+    }
+    AutoLocker al(qore_watchdog.lck);
+    t.held.erase(context);
+    t.update();
+}
+
+// documented in the header
+void QoreSandboxInterruptCleanup::reset(QoreSandboxManager& sm) {
+    QoreInterruptCleanupTimer& t = interrupt_cleanup.value;
+    if (!t.count.load(std::memory_order_acquire)) {
+        return;
+    }
+    bool referenced = false;
+    {
+        AutoLocker al(qore_watchdog.lck);
+        auto i = t.times.find(&sm);
+        if (i != t.times.end()) {
+            referenced = i->second.referenced;
+            t.times.erase(i);
+            t.update();
+        }
+    }
+    // the caller has a reference, so this is not the last one
+    if (referenced) {
+        sm.deref(nullptr);
+    }
+}
+
+void QoreInterruptCleanupTimer::runCallbacks(QoreSandboxManager& sm, bool held) {
+    QoreInterruptCleanupTimer& t = interrupt_cleanup.value;
+    // copied under the lock and called without it (a callback may call unregisterCancelCallback(), which needs it)
+    std::vector<QoreSandboxManager::cancel_callback_t> callbacks;
+    {
+        std::lock_guard<std::mutex> lock(sm.cancel_mutex);
+        callbacks.reserve(sm.cancel_callbacks.size());
+        for (const auto& cb : sm.cancel_callbacks) {
+            // start() on purpose, not only a lookup: the time of a held operation starts with the request, as the
+            // operation may make no check that would start it; it returns the end of a time that already runs
+            const bool cleanup = t.isHeld(cb.first) && (held || q_get_monotonic_us() < t.start(sm));
+            if (cleanup == held) {
+                callbacks.push_back(cb.second);
+            }
+        }
+    }
+    for (auto& cb : callbacks) {
+        try {
+            cb();
+        } catch (...) {
+            // ignore exceptions from callbacks
+        }
+    }
+}
+
 void QoreSandboxManager::requestInterrupt() {
     // seq_cst pairs with seq_cst on the waiter side (register waiting_on, then check interrupt) to
     // defeat the lost-wakeup race in QoreCondition::waitWithInterrupt; the count of requested interrupts, which
@@ -4232,6 +4450,10 @@ void QoreSandboxManager::requestInterrupt() {
         qore_sandbox_interrupt_request_hook(this);
     }
 #endif
+    // a check that ran beside the last clearInterrupt() can have started a time for the request before this one
+    if (!(interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED)) {
+        QoreSandboxInterruptCleanup::reset(*this);
+    }
     if (interrupt_flags.fetch_or(QSB_INTR_REQUESTED, std::memory_order_seq_cst) & QSB_INTR_REQUESTED) {
         // the bit was already set and counted
         qore_sandbox_interrupt_count.fetch_sub(1, std::memory_order_seq_cst);
@@ -4243,31 +4465,15 @@ void QoreSandboxManager::requestInterrupt() {
     // their own program's interrupt state, find it not set, and resume waiting.
     thread_list.wakeAllWaiters();
 
-    // Copy callbacks under lock, then invoke outside lock to avoid deadlock
-    // (callbacks may call unregisterCancelCallback() which needs the lock)
-    std::vector<cancel_callback_t> callbacks_copy;
-    {
-        std::lock_guard<std::mutex> lock(cancel_mutex);
-        callbacks_copy.reserve(cancel_callbacks.size());
-        for (const auto& cb : cancel_callbacks) {
-            callbacks_copy.push_back(cb.second);
-        }
-    }
-
-    // Call all registered cancel callbacks without holding the lock
-    for (auto& cb : callbacks_copy) {
-        try {
-            cb();
-        } catch (...) {
-            // Ignore exceptions from callbacks
-        }
-    }
+    // the callbacks of the operations that exit blocks of trusted code began are called at the end of their time
+    QoreInterruptCleanupTimer::runCallbacks(*this, false);
 }
 
 void QoreSandboxManager::clearInterrupt() {
     if (interrupt_flags.fetch_and(~QSB_INTR_REQUESTED, std::memory_order_seq_cst) & QSB_INTR_REQUESTED) {
         qore_sandbox_interrupt_count.fetch_sub(1, std::memory_order_seq_cst);
     }
+    QoreSandboxInterruptCleanup::reset(*this);
 }
 
 bool QoreSandboxManager::isInterruptRequested() const {
@@ -4300,11 +4506,27 @@ static QoreNeverDestroyed<QoreForkStdMutex> enclosing_cancel_callbacks_fork_hand
     enclosing_cancel_callbacks.value.lck, QFLR_SANDBOX_ENCLOSING_CANCEL, "sandbox_enclosing_cancel_callbacks");
 
 void QoreSandboxManager::registerCancelCallback(void* context, cancel_callback_t callback) {
+    // a callback of an operation that an exit block begins is held, before it can be called; the hold is released if
+    // the registration fails
+    struct Hold {
+        void* context;
+        bool registered = false;
+
+        Hold(void* context) : context(context) {
+            QoreSandboxInterruptCleanup::holdCallback(context);
+        }
+        ~Hold() {
+            if (!registered) {
+                QoreSandboxInterruptCleanup::releaseCallback(context);
+            }
+        }
+    } hold(context);
     // an interrupt of a sandbox that encloses the governing one ends the operation as well
     QoreEnclosingSandboxes enclosing;
     qore_get_enclosing_sandboxes(enclosing, this, nullptr, false);
     if (enclosing.empty()) {
         QoreSandboxComposition::addCancelCallback(*this, context, std::move(callback));
+        hold.registered = true;
         return;
     }
     auto invoked = std::make_shared<std::atomic<bool>>(false);
@@ -4330,6 +4552,7 @@ void QoreSandboxManager::registerCancelCallback(void* context, cancel_callback_t
         unregisterCancelCallback(context);
         throw;
     }
+    hold.registered = true;
 }
 
 void QoreSandboxComposition::addCancelCallback(QoreSandboxManager& sm, void* context,
@@ -4355,6 +4578,10 @@ void QoreSandboxComposition::addCancelCallback(QoreSandboxManager& sm, void* con
     }
     std::lock_guard<std::mutex> lock(sm.cancel_mutex);
     sm.cancel_callbacks.emplace_back(context, std::move(callback));
+    // a request that came before has not seen the callback (see requestInterrupt(), which takes the lock after it)
+    if (sm.interrupt_flags.load(std::memory_order_seq_cst) & QoreSandboxManager::QSB_INTR_REQUESTED) {
+        QoreSandboxInterruptCleanup::startHeld(sm, context);
+    }
 }
 
 void QoreSandboxComposition::removeCancelCallback(QoreSandboxManager& sm, void* context) {
@@ -4373,6 +4600,7 @@ void QoreSandboxComposition::removeCancelCallback(QoreSandboxManager& sm, void* 
 
 void QoreSandboxManager::unregisterCancelCallback(void* context) {
     QoreSandboxComposition::removeCancelCallback(*this, context);
+    QoreSandboxInterruptCleanup::releaseCallback(context);
     QoreEnclosingCancelCallbacks& ecc = enclosing_cancel_callbacks.value;
     // the thread that registered the callback removes it, or one that it handed the operation over to
     if (!ecc.count.load(std::memory_order_acquire)) {

@@ -62,17 +62,13 @@ public class Cin7CoreSupplierUpdatedWatchDataProvider inherits Cin7CoreWatchData
         return "Triggers when a supplier is created or updated";
     }
 
-    #! Poll for supplier updates
-    list<hash<auto>> pollOnceImpl() {
-        hash<auto> params = {
-            "ModifiedSince": since,
-            "Page": 1,
-            "Limit": MaxPageSize,
+    #! Returns the request for the list
+    private hash<auto> getListRequest() {
+        return {
+            "path": "/Supplier",
+            "params": {"ModifiedSince": since},
+            "list": "SupplierList",
         };
-
-        @debug(log(LoggerLevel::DEBUG, "pollOnce: polling for supplier updates since %y", since));
-        hash<auto> response = doGet("/Supplier", params);
-        return response.SupplierList ?? ();
     }
 
     #! Get the unique ID from a supplier record

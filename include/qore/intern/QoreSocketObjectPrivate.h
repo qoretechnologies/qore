@@ -45,6 +45,13 @@ class SocketPollOperationBase;
 // an in-memory set of trusted CA certificates (include/qore/intern/QC_SSLTrustStore.h)
 class QoreSSLTrustStore;
 struct QoreTlsExporterArgs;
+class Http2Session;
+
+//! Returns the HTTP/2 session of the socket, or nullptr if it has none
+DLLLOCAL std::shared_ptr<Http2Session> qore_socket_object_get_h2_session(const QoreSocketObject* s);
+
+//! Wakes the asynchronous I/O controller for the socket; does nothing on an asynchronous I/O thread
+DLLLOCAL void qore_socket_object_wake_async_controller(QoreSocketObject* s, ExceptionSink* xsink);
 
 //! The library-internal operations of QoreSocketObject (qore#4380)
 /** These functions were non-inline DLLLOCAL members of the public QoreSocketObject class: they are not part of the
@@ -299,7 +306,7 @@ public:
     DLLLOCAL QoreHashNode* continuePollOnIoThread(SocketPollOperationBase* polled_op,
             bool (*closed)(const SocketPollOperationBase* polled_op), const char* cname, ExceptionSink* xsink);
     //! Writes pending HTTP/2 session output once without blocking on any thread (qore#9816)
-    DLLLOCAL int flushHttp2PendingDataNonBlocking(ExceptionSink* xsink);
+    DLLLOCAL int flushHttp2PendingDataOnClose(ExceptionSink* xsink);
     //! Submits a lightweight flush operation on the current I/O thread when HTTP/2 output remains after a step
     //! completes a request (qore#9967)
     DLLLOCAL void submitHttp2SessionFlushOnIoThread(int initial_events,

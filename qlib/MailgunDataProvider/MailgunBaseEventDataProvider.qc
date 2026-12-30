@@ -29,6 +29,12 @@ public namespace MailgunDataProvider {
 /** This abstract class provides common functionality for all Mailgun webhook-based event providers.
 
     Mailgun webhooks are registered per-domain and deliver events via HTTP POST with HMAC-SHA256 signatures.
+
+    Mailgun signs only a time and a token, and not the event.  A trigger therefore takes a token once: the same
+    delivery is ignored if it comes again, and another event with the same token is refused.  An event whose time is
+    more than @ref SignatureTolerance away from the time here is refused as well.  Each trigger knows only the tokens
+    that came to it, as long as it exists, and up to the last @ref MaxTokens of them: with more events than that within
+    the time, the oldest ones are not known any more.
 */
 public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, DataProvider::DelayedObservable {
     public {
@@ -51,6 +57,18 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
             EVENT_PERMANENT_FAIL: "permanent",
             EVENT_TEMPORARY_FAIL: "temporary",
         };
+
+        #! How far the signed time of an event can be away from the time here
+        /** Mailgun sends a delivery that failed again for 8 hours, and its documentation does not say if the time of a
+            repeated delivery is a new one, so this is one hour more
+        */
+        const SignatureTolerance = 9h;
+
+        #! The number of the tokens of deliveries that a trigger knows at most
+        const MaxTokens = 20000;
+
+        #! The reason for refusing another event with a token that was used
+        const OtherEventText = "its token was used for another event; Mailgun makes a new one for each event";
     }
 
     private {
@@ -62,6 +80,9 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
 
         #! Mailgun webhook name (the event type)
         *string webhook_name;
+
+        #! The tokens of the deliveries that were taken in
+        MailgunWebhookTokens tokens(MaxTokens, 2 * SignatureTolerance);
 
         #! The REST client that registered the webhook
         *MailgunRestClient::MailgunRestClientIo webhook_rest;
@@ -133,6 +154,12 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
             "callback": \handleWebhookEvent(),
+            "delivery_queue": {
+                "accept": \acceptDelivery(),
+                "process": \processDelivery(),
+                "id_path": ("event-data", "id"),
+                "id_retention_secs": get_duration_seconds(2 * SignatureTolerance),
+            },
         });
 
         # Mailgun webhook names are the event types
@@ -240,26 +267,106 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
     }
 
     #! Handle incoming webhook events from Mailgun
-    private handleWebhookEvent(hash<auto> payload) {
+    private handleWebhookEvent(auto payload) {
+        log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event for domain %s", getEventType(), domain);
+
+        if (*string refusal = checkDelivery(payload)) {
+            logRefusal(refusal);
+            return;
+        }
+        hash<auto> event_data = getEventData(payload);
+        string token = payload.signature.token;
+        string digest = getDigest(event_data);
+        # the token is only used up when the event was taken in: after an error, Mailgun can send it again
+        MailgunWebhookTokens used = tokens;
+        switch (used.take(token, digest)) {
+            case MailgunWebhookTokens::Known:
+                log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring an event that came before");
+                return;
+            case MailgunWebhookTokens::Busy:
+                throw "MAILGUN-WEBHOOK-ERROR", "the same event is being processed; it can be sent again later";
+            case MailgunWebhookTokens::Other:
+                logRefusal(OtherEventText);
+                return;
+        }
+        on_error used.release(token);
+        # an event of another type uses up its token as well, or an event of the right type could be made with it
+        if (checkEventType(event_data)) {
+            reportEvent(event_data);
+        }
+        used.confirm(token);
+    }
+
+    #! Checks a delivery before it is stored by an infrastructure that has a queue for deliveries
+    /** Such an infrastructure ignores a delivery whose ID it knows; the same delivery is therefore accepted again if it
+        has an ID, as it was possibly not stored the first time.  Mailgun gives each event an ID; one without it is
+        accepted once, as nothing else would tell that it came before
+
+        @return the reason if it is refused
+    */
+    private *string acceptDelivery(auto payload) {
+        if (*string refusal = checkDelivery(payload)) {
+            return refusal;
+        }
+        string token = payload.signature.token;
+        switch (tokens.take(token, getDigest(getEventData(payload)))) {
+            case MailgunWebhookTokens::Known:
+            case MailgunWebhookTokens::Busy:
+                return hasQueueId(payload) ? NOTHING : "the same event was accepted before";
+            case MailgunWebhookTokens::Other:
+                return OtherEventText;
+        }
+        tokens.confirm(token);
+    }
+
+    #! Returns True if an infrastructure with a queue finds the ID of a delivery, see "id_path" in observersReady()
+    private bool hasQueueId(hash<auto> payload) {
+        auto id = payload."event-data".id;
+        return id.typeCode() == NT_STRING && id != "";
+    }
+
+    #! Reports the event of a delivery that acceptDelivery() accepted
+    private processDelivery(auto payload) {
+        hash<auto> event_data = getEventData(payload);
+        if (checkEventType(event_data)) {
+            reportEvent(event_data);
+        }
+    }
+
+    #! Logs that an event is refused
+    /** It is probably lost, as Mailgun does not send it again after an answer without an error; only an event that was
+        taken in before, and that comes again in another form, is not
+    */
+    private logRefusal(string refusal) {
+        # without a webhook signing key, the connection has to be changed
+        log(has_signing_key && webhook_signing_key.val() ? LoggerLevel::WARN : LoggerLevel::ERROR,
+            "handleWebhookEvent: an event of type %s for the domain %s is refused and probably lost: %s",
+            getEventType(), domain, refusal);
+    }
+
+    #! Returns the event of a delivery that was checked
+    private hash<auto> getEventData(auto payload) {
+        return payload."event-data" ?? payload;
+    }
+
+    #! Returns what tells one event from another
+    private string getDigest(hash<auto> event_data) {
+        return SHA256(make_json(event_data));
+    }
+
+    #! Returns True if the event is of the type that this provider handles, and logs a line for debugging if not
+    private bool checkEventType(hash<auto> event_data) {
+        if (isExpectedEvent(event_data)) {
+            return True;
+        }
+        log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %y with severity %y (expecting %s)",
+            event_data.event, event_data.severity, getEventType());
+        return False;
+    }
+
+    #! Reports an event
+    private reportEvent(hash<auto> event_data) {
         string event_type = getEventType();
-        log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event for domain %s", event_type, domain);
-
-        # Verify webhook signature for security
-        if (!verifyWebhookSignature(payload)) {
-            log(LoggerLevel::ERROR, "handleWebhookEvent: invalid webhook signature, rejecting event");
-            return;
-        }
-
-        # Mailgun webhook payload contains event-data
-        hash<auto> event_data = payload."event-data" ?? payload;
-
-        # Filter by event type if needed
-        if (!isExpectedEvent(event_data)) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %y with severity %y (expecting %s)",
-                event_data.event, event_data.severity, event_type);
-            return;
-        }
-
         # Transform to standard format
         hash<auto> transformed = {
             "event": event_type,
@@ -295,62 +402,64 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
         return severity && event_data.event == FailedEvent && (event_data.severity ?? severity) == severity;
     }
 
-    #! Verifies the Mailgun webhook signature
+    #! Verifies a delivery of Mailgun
     /** Mailgun signs webhooks using HMAC-SHA256 with the webhook signing key of the account, which is another key than
         the API key in most accounts.
         The signature is computed as: HMAC-SHA256(timestamp + token, signing_key)
 
         @param payload the webhook payload containing the signature block
-        @return True if signature is valid, False otherwise
+
+        @return the reason if the delivery is refused, without a value of it
     */
-    private bool verifyWebhookSignature(hash<auto> payload) {
-        # Get the signature block from the payload
-        *hash<auto> sig = payload.signature;
-        if (!sig) {
-            log(LoggerLevel::WARN, "verifyWebhookSignature: no signature block in payload");
-            return False;
+    private *string checkDelivery(auto payload) {
+        if (payload.typeCode() != NT_HASH) {
+            return "it is no JSON object";
         }
-
-        # Extract signature components
-        *string timestamp = string(sig.timestamp);
-        *string token = sig.token;
-        *string signature = sig.signature;
-
-        if (!timestamp || !token || !signature) {
-            log(LoggerLevel::WARN, "verifyWebhookSignature: missing signature components");
-            return False;
+        if (exists payload."event-data" && payload."event-data".typeCode() != NT_HASH) {
+            return "it has no event";
+        }
+        auto sig = payload.signature;
+        if (sig.typeCode() != NT_HASH) {
+            return "it has no signature";
+        }
+        auto time = sig.timestamp;
+        # Mailgun sends the time as a string
+        string timestamp = time.typeCode() == NT_STRING || time.typeCode() == NT_INT ? time.toString() : "";
+        if (sig.token.typeCode() != NT_STRING || !sig.token.val()
+            || sig.signature.typeCode() != NT_STRING || !sig.signature.val()
+            # up to 11 digits: a longer one would not be a time that can be compared
+            || timestamp == "" || timestamp.size() > 11 || trim(timestamp, "0123456789") != "") {
+            return "its signature has no valid time, token or value";
         }
 
         # the key is read once, as a change of the connection can replace it at any time
         *string signing_key = webhook_signing_key;
         if (!signing_key) {
             # only possible if code set an empty key: a connection and a client always have an API key
-            log(LoggerLevel::ERROR, "verifyWebhookSignature: no webhook signing key is set, so no event can be "
-                "verified");
-            return False;
+            return "no webhook signing key is set, so no event can be verified";
         }
 
-        # Compute the expected signature: HMAC-SHA256 over timestamp + token, keyed with the signing key
-        # NOTE: the arguments to hmac() are (algorithm, data, key), and this passed the key as the data and
-        # the data as the key, so the digest never matched and every genuine delivery was rejected
-        if (!DataProvider::WebhookSignature::verify(<DataProvider::WebhookSignatureInfo>{
+        hash<DataProvider::WebhookSignatureInfo> info = <DataProvider::WebhookSignatureInfo>{
             "secret": signing_key,
-            "payload": timestamp + token,
-            "signatures": signature,
-        })) {
-            if (has_signing_key) {
-                log(LoggerLevel::WARN, "verifyWebhookSignature: signature mismatch with the webhook signing key of the "
-                    "connection");
-            } else {
-                log(LoggerLevel::ERROR, "verifyWebhookSignature: signature mismatch with the API key: the webhook "
-                    "signing key is missing in the connection; copy the HTTP webhook signing key from Settings > API "
-                    "Security in Mailgun to the \"webhook_signing_key\" option of the connection");
-            }
-            return False;
+            "payload": timestamp + sig.token,
+            "signatures": sig.signature,
+        };
+        if (!DataProvider::WebhookSignature::verify(info)) {
+            return has_signing_key
+                ? "signature mismatch with the webhook signing key of the connection, which is probably wrong; "
+                    "copy the HTTP webhook signing key from Settings > API Security in Mailgun to the "
+                    "\"webhook_signing_key\" option of the connection"
+                : "signature mismatch with the API key: the webhook signing key is missing in the connection; copy the "
+                    "HTTP webhook signing key from Settings > API Security in Mailgun to the \"webhook_signing_key\" "
+                    "option of the connection";
         }
-
-        log(LoggerLevel::DEBUG, "verifyWebhookSignature: signature verified successfully");
-        return True;
+        info.timestamp = gmtime(timestamp.toInt());
+        info.tolerance = SignatureTolerance;
+        if (!DataProvider::WebhookSignature::verify(info)) {
+            return sprintf("the time of its signature is more than %d hours %s; if this is not an old delivery, the "
+                "clock of this host is probably wrong", get_duration_seconds(SignatureTolerance) / 3600,
+                info.timestamp < now_us() ? "ago" : "in the future");
+        }
     }
 
     #! Returns event-specific fields from the payload
@@ -361,6 +470,80 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
 
     private *string getUpdateConnectionUnsupportedReasonImpl() {
         return UCUR_WEBHOOK;
+    }
+}
+
+#! The tokens of the deliveries that a trigger took in
+/** All methods are short and wait for nothing but each other
+
+    @since %MailgunDataProvider 1.10
+*/
+public class MailgunWebhookTokens {
+    public {
+        #! The token is new and belongs to the caller, who must call confirm() or release()
+        const New = 0;
+
+        #! The same event was taken in with the token
+        const Known = 1;
+
+        #! The same event with the token is being processed
+        const Busy = 2;
+
+        #! The token belongs to another event
+        const Other = 3;
+    }
+
+    private:internal {
+        #! For each token, in the order in which they came: the digest of its event, if it was taken in, and the time
+        hash<string, hash<auto>> tokens();
+
+        #! The number of the tokens that are kept
+        int max;
+
+        #! How long a token is kept
+        date lifetime;
+    }
+
+    #! Creates the object
+    /** @param max the number of the tokens that are kept
+        @param lifetime how long a token is kept
+    */
+    constructor(int max, date lifetime) {
+        self.max = max;
+        self.lifetime = lifetime;
+    }
+
+    #! Checks a token and takes it if it is new
+    /** @param token the token of a delivery whose signature is right
+        @param digest what tells its event from another
+        @param now the time at which the delivery came
+
+        @return @ref New, @ref Known, @ref Busy or @ref Other
+    */
+    synchronized int take(string token, string digest, date now = now_us()) {
+        *hash<auto> known = tokens{token};
+        if (known) {
+            return known.digest != digest ? Other : (known.confirmed ? Known : Busy);
+        }
+        date oldest = now - lifetime;
+        while (tokens && (tokens.size() >= max || tokens.firstValue().time < oldest)) {
+            remove tokens{tokens.firstKey()};
+        }
+        hash<auto> entry = {"digest": digest, "confirmed": False, "time": now};
+        tokens{token} = entry;
+        return New;
+    }
+
+    #! The event of a token was taken in
+    synchronized confirm(string token) {
+        if (tokens{token}) {
+            tokens{token}.confirmed = True;
+        }
+    }
+
+    #! The event of a token was not taken in, so that it can come again
+    synchronized release(string token) {
+        remove tokens{token};
     }
 }
 

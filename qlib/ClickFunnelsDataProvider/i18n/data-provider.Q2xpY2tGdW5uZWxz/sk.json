@@ -3420,8 +3420,8 @@
           "message": "Spustiť pri dokončení objednávky"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.desc": {
-          "source": "Fires when an order is completed in ClickFunnels",
-          "message": "Spustí sa pri dokončení objednávky v ClickFunnels"
+          "source": "Fires once for each order when its service status becomes `completed`: when a one-time order was paid, or when the service period of a subscription order has run out. Orders that were completed before the start of the trigger are not reported",
+          "message": "Spustí sa raz pre každú objednávku, keď sa jej stav služby zmení na `completed`: keď bola jednorazová objednávka zaplatená alebo keď uplynulo obdobie služby pri objednávke predplatného. Objednávky dokončené pred spustením spúšťača sa nehlásia"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.d29ya3NwYWNlX2lk.display_name": {
           "source": "Workspace ID",
@@ -3452,12 +3452,12 @@
           "message": "Dátum začiatku"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Zisťovať iba záznamy vytvorené po tomto dátume"
+          "source": "Only detect orders completed after this date",
+          "message": "Zisťovať iba objednávky dokončené po tomto dátume"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Zisťovať iba záznamy vytvorené po tomto dátume a čase"
+          "source": "Only detect orders completed after this date/time",
+          "message": "Zisťovať iba objednávky dokončené po tomto dátume a čase"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.display_name": {
           "source": "Form submission created",

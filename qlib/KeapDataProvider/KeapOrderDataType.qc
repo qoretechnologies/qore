@@ -97,6 +97,31 @@ public class KeapOrderDataType inherits HashDataType {
                 "short_desc": "When the order was last modified",
                 "desc": "The timestamp when the order was last modified",
             },
+            "currency_code": {
+                "type": StringOrNothingType,
+                "display_name": "Currency code",
+                "short_desc": "The currency of the order",
+                "desc": "The three-letter code of the currency of the amounts (ISO 4217)",
+                "example_value": "USD",
+            },
+            "order_time": {
+                "type": DateOrNothingType,
+                "display_name": "Order time",
+                "short_desc": "When the order was placed",
+                "desc": "The date when the order was placed",
+            },
+            "creation_time": {
+                "type": DateOrNothingType,
+                "display_name": "Creation time",
+                "short_desc": "When the order was created",
+                "desc": "The timestamp when the order was created",
+            },
+            "modification_time": {
+                "type": DateOrNothingType,
+                "display_name": "Modification time",
+                "short_desc": "When the order was last modified",
+                "desc": "The timestamp when the order was last modified",
+            },
         };
     }
 

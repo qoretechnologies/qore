@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.75
 
 %requires RestClientIo >= 1.43
 %requires(reexport) UnleashedRestClient
@@ -42,7 +42,7 @@
 module UnleashedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Unleashed inventory management services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -581,10 +581,17 @@ printf("Created customer: %s\n", new_customer.CustomerCode);
 
     @section unleashedataproviderrelnotes Release Notes
 
-    @subsection unleashedataproviderv1_6 UnleashedDataProvider v1.6
+    @subsection unleashedataproviderv1_7 UnleashedDataProvider v1.7
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
       \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+
+    @subsection unleashedataproviderv1_6 UnleashedDataProvider v1.6
+    - the triggers read all pages of a list, also after an earlier start date has taken a trigger back; before, only the
+      first 1000 changed records between two polls were reported
+    - after a poll in the first minute of a day in UTC, the next one asks for the day before, too, and reports no change
+      twice; before, a change at the end of a day was missed if the clock of the server was ahead of the one of the
+      service
 
     @subsection unleashedataproviderv1_5 UnleashedDataProvider v1.5
     - the event actions declare the options of their events, and the values that are set on an action reach its event

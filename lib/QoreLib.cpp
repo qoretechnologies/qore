@@ -1321,7 +1321,7 @@ QoreFormatBoundsHelper::~QoreFormatBoundsHelper() {
 }
 
 bool QoreFormatBoundsHelper::renderSharedObject(QoreString& str, const QoreObject& obj, int foff) {
-    if (ctx) {
+    if (ctx && !ctx->expandsShared()) {
         return false; // explicitly bounded formatting uses its own anchors and aliases
     }
     assert(graph && graph->output == &str);
@@ -1519,7 +1519,7 @@ int QoreFormatBoundsContext::enterContainer(QoreString& str, const AbstractQoreN
         return 1;
     }
 
-    // a container already expanded is rendered as an alias to its anchor
+    // a container already expanded is rendered as an alias to its anchor; there are no anchors with expand_shared
     nmap_t::const_iterator ai = anchors.find(node);
     if (ai != anchors.end()) {
         str.sprintf("*%u", ai->second);
@@ -1534,11 +1534,13 @@ int QoreFormatBoundsContext::enterContainer(QoreString& str, const AbstractQoreN
 
     // containers referenced only once cannot be referenced again and therefore get no anchor; containers not
     // reached by the scan pass are treated as if they were shared, as they could be referenced recursively
-    nmap_t::const_iterator ci = counts.find(node);
-    if (ci == counts.end() || ci->second > 1) {
-        unsigned id = ++last_anchor;
-        anchors[node] = id;
-        str.sprintf("&%u ", id);
+    if (!bounds.expand_shared) {
+        nmap_t::const_iterator ci = counts.find(node);
+        if (ci == counts.end() || ci->second > 1) {
+            unsigned id = ++last_anchor;
+            anchors[node] = id;
+            str.sprintf("&%u ", id);
+        }
     }
 
     ++depth;
@@ -1552,6 +1554,44 @@ bool QoreFormatBoundsContext::elideElements(QoreString& str, size_t count, size_
         return true;
     }
     return overBudget(str);
+}
+
+bool QoreFormatBoundsContext::elideKey(QoreString& str, const char* key, bool yaml) {
+    const size_t rem = remaining(str);
+    size_t len = strlen(key);
+    if (len <= rem) {
+        return false;
+    }
+    if (rem) {
+        // the beginning of the key, up to the end of a character
+        len = rem;
+        for (int i = 0; i < 3 && len && (static_cast<unsigned char>(key[len]) & 0xc0) == 0x80; ++i) {
+            --len;
+        }
+        if (yaml) {
+            // the YAML formats quote a key with control characters and escape them, also in a part of it
+            q_concat_yaml_key(str, std::string(key, len).c_str());
+        } else {
+            str.concat(key, len);
+        }
+        str.concat("...<truncated>");
+        truncated = ended = true;
+    } else {
+        overBudget(str);
+    }
+    return true;
+}
+
+bool QoreFormatBoundsContext::elideNumber(QoreString& str, size_t size) {
+    // the size is that of the longest text: a number that is not large is always rendered, as the output of any other
+    // value that is not a string can exceed the limit by its size
+    constexpr size_t MinSize = 1024;
+    if (size <= MinSize || size <= remaining(str)) {
+        return false;
+    }
+    str.concat("<number>...<truncated>");
+    truncated = true;
+    return true;
 }
 
 int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode* val, int foff,
@@ -1568,9 +1608,24 @@ int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode*
     // the budget is in bytes and substr() takes characters, so the string rendered here can be longer than the
     // budget in a multi-byte encoding, as can the escapes of the YAML formats (up to 6 bytes for a character); the
     // budget check made before the next value is rendered ends the output in any case
-    SimpleRefHolder<QoreStringNode> sub(val->substr(0, static_cast<qore_offset_t>(rem), xsink));
-    if (*xsink) {
-        return -1;
+    SimpleRefHolder<QoreStringNode> sub;
+    if (val->getEncoding() == QCS_UTF8 && !qore_string_encoding_valid(*val)) {
+        // substr() raises an exception for a string that is not valid; such a string is written as it is when it fits,
+        // so its beginning is written as bytes, which do not end inside of a character that begins there
+        size_t len = rem;
+        for (int i = 0; i < 3 && len && (static_cast<unsigned char>(val->c_str()[len]) & 0xc0) == 0x80; ++i) {
+            --len;
+        }
+        sub = new QoreStringNode(val->c_str(), len, QCS_UTF8);
+    } else {
+        sub = val->substr(0, static_cast<qore_offset_t>(rem), xsink);
+        if (*xsink) {
+            return -1;
+        }
+    }
+    if (sub->size() == val->size()) {
+        // nothing is left out: as many characters as bytes are left, and a character has more than one here
+        return 0;
     }
     // the YAML formats also escape control characters (qore#301)
     if (q_yaml_format(foff)) {
@@ -1586,7 +1641,7 @@ int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode*
         str.concat('"');
     }
     str.concat("...<truncated>");
-    truncated = true;
+    truncated = ended = true;
     return 1;
 }
 
@@ -1648,7 +1703,9 @@ QoreStringNode* q_format_bounded(const QoreValue val, int foff, const QoreFormat
         ExceptionSink* xsink) {
     assert(xsink);
     QoreFormatBoundsContext ctx(bounds);
-    ctx.scan(val);
+    if (!bounds.expand_shared) {
+        ctx.scan(val);
+    }
 
     SimpleRefHolder<QoreStringNode> rv(new QoreStringNode);
     QoreFormatBoundsContextHelper ch(&ctx);
@@ -1752,6 +1809,122 @@ QoreStringNode* q_sprintf_bounded(const QoreListNode* params, int field, int off
     return qore_sprintf_bounded_intern(xsink, **fmt, params, offset + 1, field, bounds);
 }
 
+namespace {
+//! counts the parts of a value until a limit is exceeded; see q_value_exceeds()
+class ValuePartsCounter {
+public:
+    ValuePartsCounter(int64 limit, unsigned max_depth, ExceptionSink* xsink) : left(limit),
+            max_depth(max_depth), xsink(xsink) {
+    }
+
+    //! returns true if the count ends: the limit is exceeded or an exception was raised
+    bool add(const QoreValue v, unsigned depth) {
+        qore_type_t t = v.getType();
+        switch (t) {
+            case NT_STRING: {
+                // also a short string or an enum value, which have no node of their own
+                QoreStringDataHelper str(v);
+                return countParts(str.size());
+            }
+            case NT_BINARY:
+                return countParts(v.get<const BinaryNode>()->size());
+            case NT_NUMBER:
+                // a number of a few bytes can have a text of any size
+                return countParts(qore_number_private::get(*v.get<const QoreNumberNode>())->getMaxTextSize());
+            case NT_LIST:
+            case NT_HASH:
+                return countParts(0) || addContainer(v.getInternalNode(), t, depth);
+            case NT_WEAKREF_LIST:
+            case NT_WEAKREF_HASH: {
+                if (countParts(0)) {
+                    return true;
+                }
+                ReferenceHolder<> n(qore_weak_container_target(v), xsink);
+                return n && addContainer(*n, n->getType(), depth);
+            }
+            default:
+                return countParts(0);
+        }
+    }
+
+private:
+    //! how many bytes of a string or of binary data count as one more part
+    static constexpr size_t PartBytes = 256;
+    //! how many parts are counted until the cancellation of the thread and the limits of a sandbox are looked at
+    static constexpr int64 CheckInterval = 1024;
+
+    int64 left;
+    //! the least parts that the lists and hashes that are being visited still have
+    int64 pending = 0;
+    int64 unchecked = 0;
+    const unsigned max_depth;
+    ExceptionSink* xsink;
+
+    bool countParts(size_t bytes) {
+        const int64 n = 1 + static_cast<int64>(bytes / PartBytes);
+        left -= n;
+        if (left < 0) {
+            return true;
+        }
+        if ((unchecked += n) >= CheckInterval) {
+            unchecked = 0;
+            return qore_check_cancel(xsink, "value_exceeds()");
+        }
+        return false;
+    }
+
+    bool addContainer(const AbstractQoreNode* n, qore_type_t t, unsigned depth) {
+        if (depth >= max_depth) {
+            return false;
+        }
+        // the caller gives the depth, and the code that calls can have used most of its stack
+        if (q_check_stack(xsink)) {
+            return true;
+        }
+        // another thread can change a list or hash that a weak reference designates: a copy of it is read
+        ValueHolder copy(xsink);
+        if (qore_weak_designated_container(n)) {
+            copy = qore_weak_designated_snapshot(n, false, xsink);
+            if (*xsink) {
+                return true;
+            }
+            n = copy->getInternalNode();
+        }
+        // the count ends as soon as what is left cannot be enough: the copies that are held at the same time, such as
+        // those of a list that a weak reference in it designates, have no more elements than the limit in this way
+        pending += t == NT_LIST ? static_cast<const QoreListNode*>(n)->size()
+            : 2 * static_cast<const QoreHashNode*>(n)->size();
+        if (pending > left) {
+            return true;
+        }
+        if (t == NT_LIST) {
+            ConstListIterator it(static_cast<const QoreListNode*>(n));
+            while (it.next()) {
+                --pending;
+                if (add(it.getValue(), depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        ConstHashIterator it(static_cast<const QoreHashNode*>(n));
+        while (it.next()) {
+            pending -= 2;
+            if (countParts(strlen(it.getKey())) || add(it.get(), depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+}
+
+bool q_value_exceeds(const QoreValue val, int64 parts, unsigned max_depth, ExceptionSink* xsink) {
+    assert(xsink);
+    assert(parts >= 0);
+    return ValuePartsCounter(parts, max_depth, xsink).add(val, 0) && !*xsink;
+}
+
 int q_get_format_bounds(QoreFormatBounds& bounds, const QoreHashNode* h, ExceptionSink* xsink) {
     assert(xsink);
     if (!h) {
@@ -1791,6 +1964,7 @@ int q_get_format_bounds(QoreFormatBounds& bounds, const QoreHashNode* h, Excepti
         bounds.max_depth = iv > UINT_MAX ? UINT_MAX : static_cast<unsigned>(iv);
     }
 
+    bounds.expand_shared = h->getKeyValue("expand_shared").getAsBool();
     return 0;
 }
 

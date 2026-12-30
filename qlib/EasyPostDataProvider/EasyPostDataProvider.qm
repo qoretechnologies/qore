@@ -36,7 +36,7 @@
 # do not require child data providers to be present
 %no-child-restrictions
 
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.75
 %requires(reexport) RestClient
 %requires(reexport) RestClientIo >= 1.43
 %requires EasyPostRestClient
@@ -45,7 +45,7 @@
 module EasyPostDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for EasyPost shipping and logistics services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1292,11 +1292,22 @@ module EasyPostDataProvider {
 
     @section easypostdataproviderrelnotes Release Notes
 
-    @subsection easypostdataproviderv1_4 EasyPostDataProvider v1.4
+    @subsection easypostdataproviderv1_5 EasyPostDataProvider v1.5
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
       raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "webhook", as the webhook was registered with the
       client of the start; a renewed token is taken over with
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+
+    @subsection easypostdataproviderv1_4 EasyPostDataProvider v1.4
+    - a trigger that is stopped or deleted during its start deletes its webhook at EasyPost
+    - a delivery that comes while the trigger is stopped has no event, and starting a trigger that is active does
+      nothing
+    - a trigger does not start if the answer to the registration has no ID that can be used; the error has the reason
+      that EasyPost gives, without the address of the webhook and the login
+    - the error of a registration that EasyPost refuses has the code of the REST client, normally
+      \c REST-RESPONSE-ERROR, and no more \c EASYPOST-API-ERROR; a registration whose answer is lost is not made again
+    - a request that is stopped by a cancelled thread, or by a limit of a sandbox, raises that error as it is and no
+      \c EASYPOST-API-ERROR
 
     @subsection easypostdataproviderv1_3 EasyPostDataProvider v1.3
     - the triggers ask for the signature and the body as EasyPost sent it, so that they can verify a delivery; before, a

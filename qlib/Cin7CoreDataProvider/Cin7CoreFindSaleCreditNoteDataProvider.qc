@@ -26,7 +26,7 @@
 public namespace Cin7CoreDataProvider {
 
 #! Cin7Core sale credit notes collection data provider
-public class Cin7CoreFindSaleCreditNoteDataProvider inherits Cin7CoreDataProviderBase {
+public class Cin7CoreFindSaleCreditNoteDataProvider inherits Cin7CoreSalePartsDataProviderBase {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -45,13 +45,7 @@ public class Cin7CoreFindSaleCreditNoteDataProvider inherits Cin7CoreDataProvide
 
         #! Search options
         const SearchOptions = {
-            "SaleID": <DataProviderOptionInfo>{
-                "display_name": "Sale ID",
-                "short_desc": "Filter by sale ID",
-                "type": AbstractDataProviderType::get(StringOrNothingType),
-                "desc": "Return credit notes for a specific sale",
-                "preselected": True,
-            },
+            "SaleID": SaleIdOption,
             "CreditNoteNumber": <DataProviderOptionInfo>{
                 "display_name": "Credit note number",
                 "short_desc": "Filter by credit note number",
@@ -70,24 +64,9 @@ public class Cin7CoreFindSaleCreditNoteDataProvider inherits Cin7CoreDataProvide
                     <AllowedValueInfo>{"value": "Void", "desc": "Voided credit note"},
                 ),
             },
-            "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified since",
-                "short_desc": "Filter by modification date",
-                "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return credit notes modified after this date/time",
-            },
-            "Page": <DataProviderOptionInfo>{
-                "display_name": "Page",
-                "short_desc": "Page number",
-                "type": AbstractDataProviderType::get(IntOrNothingType),
-                "desc": "Page number for pagination (starting at 1)",
-            },
-            "Limit": <DataProviderOptionInfo>{
-                "display_name": "Limit",
-                "short_desc": "Results per page",
-                "type": AbstractDataProviderType::get(IntOrNothingType),
-                "desc": "Number of results per page (default 100, max 1000)",
-            },
+            "ModifiedSince": ModifiedSinceOption,
+            "Page": PageOption,
+            "Limit": LimitOption,
         };
     }
 
@@ -97,15 +76,15 @@ public class Cin7CoreFindSaleCreditNoteDataProvider inherits Cin7CoreDataProvide
     }
 
     #! Creates the object with a REST client
-    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreDataProviderBase(rest) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreSalePartsDataProviderBase(rest) {
     }
 
     #! Creates the object with a connection
-    constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn) : Cin7CoreDataProviderBase(conn) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn) : Cin7CoreSalePartsDataProviderBase(conn) {
     }
 
     #! Creates the object with options
-    constructor(*hash<auto> options) : Cin7CoreDataProviderBase(options) {
+    constructor(*hash<auto> options) : Cin7CoreSalePartsDataProviderBase(options) {
     }
 
     #! Returns the provider name
@@ -123,42 +102,30 @@ public class Cin7CoreFindSaleCreditNoteDataProvider inherits Cin7CoreDataProvide
         return recordType.getFields();
     }
 
-    #! Searches for sale credit notes
-    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
-            *hash<auto> search_options) {
-        hash<auto> params;
+    #! Returns @ref True if a sale of the list has credit notes
+    private bool hasParts(hash<auto> sale) {
+        return inlist(sale.CreditNoteStatus, ("DRAFT", "AUTHORISED", "VOIDED")) || sale.CreditNoteNumber.val();
+    }
 
-        # Build query parameters from search options
-        if (search_options.SaleID) {
-            params.SaleID = search_options.SaleID;
-        }
-        if (search_options.CreditNoteNumber) {
-            params.CreditNoteNumber = search_options.CreditNoteNumber;
-        }
-        if (search_options.Status) {
-            params.Status = search_options.Status;
-        }
-        if (search_options.ModifiedSince) {
-            params.ModifiedSince = search_options.ModifiedSince;
-        }
-        if (search_options.Page) {
-            params.Page = search_options.Page;
-        } else {
-            params.Page = 1;
-        }
-        if (search_options.Limit) {
-            params.Limit = search_options.Limit;
-        } else {
-            params.Limit = DefaultPageSize;
-        }
+    #! Reads the credit notes of a sale
+    private list<hash<auto>> getParts(hash<auto> sale) {
+        return getSaleCreditNotes(sale);
+    }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
+    #! Returns the credit notes that the search asks for
+    private *list<hash<auto>> filterParts(list<hash<auto>> parts, *hash<auto> search_options) {
+        if (search_options.CreditNoteNumber.val()) {
+            parts = select parts, $1.CreditNoteNumber == search_options.CreditNoteNumber;
+        }
+        if (search_options.Status.val()) {
+            parts = select parts, $1.Status == getStatus(search_options.Status);
+        }
+        return parts;
+    }
 
-        hash<auto> response = doGet("/SaleCreditNote", params);
-        list<hash<auto>> records = response.CreditNoteList ?? ();
-
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
-            recordType.getFields());
+    #! Returns the number of the credit note to look for in the list of sales, if the search has one
+    private *string getSearchNumber(*hash<auto> search_options) {
+        return search_options.CreditNoteNumber;
     }
 
     #! Returns static provider info

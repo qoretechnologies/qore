@@ -120,7 +120,7 @@ public class KeapUpdateCompanyDataProvider inherits KeapDataProviderBase {
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string id = remove req.company_id;
-        return doPatch("companies/" + id, req);
+        return KeapRecords::read("companies", doPatch("companies/" + id, req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

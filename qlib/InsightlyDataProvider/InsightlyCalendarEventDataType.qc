@@ -106,14 +106,16 @@ public class InsightlyCreateCalendarEventRequestDataType inherits HashDataType {
             "START_DATE_UTC": {
                 "type": SoftDateType, "display_name": "Start date",
                 "required": True,
-                "short_desc": "Event start date/time (UTC)",
-                "desc": "The UTC start date and time of the event (required)",
+                "short_desc": "Event start date/time",
+                "desc": "The start date and time of the event (required); a time without a time zone is in "
+                    "the server's time zone",
             },
             "END_DATE_UTC": {
                 "type": SoftDateType, "display_name": "End date",
                 "required": True,
-                "short_desc": "Event end date/time (UTC)",
-                "desc": "The UTC end date and time of the event (required)",
+                "short_desc": "Event end date/time",
+                "desc": "The end date and time of the event (required); a time without a time zone is in the "
+                    "server's time zone",
             },
             "ALL_DAY": {
                 "type": SoftBoolOrNothingType, "display_name": "All day",
@@ -127,8 +129,8 @@ public class InsightlyCreateCalendarEventRequestDataType inherits HashDataType {
             },
             "REMINDER_DATE_UTC": {
                 "type": SoftDateOrNothingType, "display_name": "Reminder date",
-                "short_desc": "Reminder timestamp (UTC)",
-                "desc": "The UTC timestamp for the event reminder",
+                "short_desc": "Reminder timestamp",
+                "desc": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
             },
             "OWNER_USER_ID": {
                 "type": SoftIntOrNothingType, "display_name": "Owner user ID",

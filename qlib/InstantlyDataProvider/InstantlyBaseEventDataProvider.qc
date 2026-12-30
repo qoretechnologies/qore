@@ -284,14 +284,14 @@ class InstantlyWebhooks inherits InstantlyDataProviderBase {
     deleteWebhook(string id) {
         try {
             doDelete(sprintf("/webhooks/%s", encode_url(id, True)));
-            log(LoggerLevel::INFO, "InstantlyBaseEventDataProvider: deleted Instantly webhook %s", id);
+            log(LoggerLevel::INFO, "InstantlyBaseEventDataProvider: deleted Instantly webhook %s",
+                DataProvider::WebhookTriggerState::getShownRegistration(id));
         } catch (hash<ExceptionInfo> ex) {
             if (DataProvider::WebhookDelivery::isStop(ex)) {
                 # the state of the trigger keeps the webhook for the next stop
                 rethrow;
             }
-            log(LoggerLevel::ERROR, "InstantlyBaseEventDataProvider: error deleting Instantly webhook %s: %s", id,
-                http_get_masked_exception_string(ex));
+            DataProvider::WebhookDelivery::logDeletionError(logger, "InstantlyBaseEventDataProvider", id, ex);
         }
     }
 }

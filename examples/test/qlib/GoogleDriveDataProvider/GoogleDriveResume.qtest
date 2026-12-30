@@ -27,12 +27,17 @@ class DriveReplyClient inherits GoogleRestClientIo {
         bool lose_reply;
         Queue received();
         bool signal_error;
+        #! the code of the exception that stops the next request
+        *string stop;
     }
 
     constructor(hash<auto> opts) : GoogleRestClientIo(opts) {}
 
     hash<RestClient::RestResponseInfo> restDoRawRequestWithOptions(string method, string path, *data body,
             *hash<auto> hdr, *hash<auto> call_opts) {
+        if (method == "PUT" && (*string err = remove stop)) {
+            throw err, "stopped";
+        }
         try {
             auto resp = RestClientIo::RestClientIo::restDoRawRequestWithOptions(method, path, body, hdr, call_opts);
             if (lose_reply && resp.status_code == 201) {
@@ -152,7 +157,7 @@ public class DriveResumeTest inherits QUnit::Test {
     constructor() : Test("DriveResumeTest", "1.0") {
         foreach string scenario in (("first", "middle", "partial", "lost", "probe", "wait", "behind",
                 "expired", "gone", "excessive", "overflow", "future",
-                "always", "fatal", "lost201", "suppressed", "progress", "cancel")) {
+                "always", "fatal", "lost201", "suppressed", "progress", "cancel", "stop")) {
             addTestCase(scenario, \resumeTest(), (scenario,));
         }
         set_return_value(main());
@@ -218,6 +223,14 @@ public class DriveResumeTest inherits QUnit::Test {
             case "fatal":
                 assertThrows("GOOGLE-DRIVE-ERROR", upload);
                 assertEq(1, handler.ranges.size());
+                break;
+            case "stop":
+                # the errors that end the calling code go out as they are
+                foreach string err in (("PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
+                    rest.stop = err;
+                    assertThrows(err, "stopped", upload);
+                }
+                assertEq((), handler.ranges);
                 break;
             case "cancel": {
                 Queue result();

@@ -53,6 +53,8 @@ class FixedLengthProviderWriter inherits FixedLengthAbstractWriter {
 #! Provides a data provider for writing fixed-length files
 /** File options are checked at construction. The first record or finishCreate() opens the destination
     and reports any open error. Discarding an unused provider leaves existing contents intact.
+
+    Without a path and a stream, the text stays in memory until the provider ends, and nothing returns it.
 */
 public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataProvider {
     public {
@@ -165,6 +167,9 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
 
         #! The path given as an argument, not with the \c path option
         *string file_name;
+
+        #! The writer of the text in memory, without a path and a stream
+        *FixedLengthAbstractWriter memory_writer;
     }
 
     #! Creates the FixedLengthWriteDataProvider with the output path and optionally an option hash
@@ -217,7 +222,8 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
             return;
         }
         # create a dummy stream output object
-        writer = new FixedLengthWriter(new StringOutputStream(), copts.spec, copts{FixedLengthWriteOptionList});
+        writer = memory_writer = new FixedLengthWriter(new StringOutputStream(), copts.spec,
+            copts{FixedLengthWriteOptionList});
     }
 
     #! Returns the description of the record type, if any
@@ -232,7 +238,15 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
         @return the data written to the data provider
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
-        writer.write(rec);
+        if (memory_writer && keep_limited && writer == memory_writer) {
+            # the text stays in memory until the provider ends
+            keepValue("fixed-length-write", rec);
+            on_error cancelKeptRecord();
+            writer.write(rec);
+            acceptKeptRecord();
+        } else {
+            writer.write(rec);
+        }
         return rec;
     }
 

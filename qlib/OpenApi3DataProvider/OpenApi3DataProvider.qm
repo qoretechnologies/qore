@@ -32,7 +32,7 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.75
 %requires RestSchemaValidator >= 2.22
 %requires(reexport) OpenApi3 >= 1.12
 %requires(reexport) RestClientIo >= 1.43
@@ -42,7 +42,7 @@
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.12";
+    version = "1.13";
     desc = "user module providing a data provider API for OpenAPI 3.0 / 3.1 schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -105,10 +105,13 @@ module OpenApi3DataProvider {
 
     @section openapi3dataprovider_relnotes Release Notes
 
-    @subsection openapi3dataprovider_v1_12 OpenApi3DataProvider v1.12
+    @subsection openapi3dataprovider_v1_13 OpenApi3DataProvider v1.13
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
       \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+
+    @subsection openapi3dataprovider_v1_12 OpenApi3DataProvider v1.12
+    - serialize query objects according to the parameter style and validate the original properties (issue #10355).
 
     @subsection openapi3dataprovider_v1_11 OpenApi3DataProvider v1.11
     - the \c path field of a request takes arrays and objects in the \c simple, \c label and \c matrix styles, and a

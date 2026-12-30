@@ -64,6 +64,8 @@ class PineconeTablesTest inherits QUnit::Test {
         addTestCase("all ten tables, types, capabilities and actions", \declarationTest());
         addTestCase("host routing through table and action siblings", \routingTest());
         addTestCase("complete vector scans, native filters and residual limits", \vectorTest());
+        addTestCase("embedding clauses in document searches", \embeddingTest());
+        addTestCase("sparse vector without dense values", \sparseVectorTest());
         addTestCase("document projection, full-record fetches and writes", \documentTest());
         addTestCase("a record under the key of another one", \identityTest());
         addTestCase("scope and identity-specific control-plane writes", \scopeTest());
@@ -133,6 +135,34 @@ class PineconeTablesTest inherits QUnit::Test {
         assertEq(PineconeRestClientBase::ApiVersion,
             PineconeTableClient::log.requests[6].headers."X-Pinecone-Api-Version");
     }
+    private embeddingTest() {
+        foreach string method in ("embed", "sparse_embed") {
+            PineconeDataProvider p = root((
+                {"name": "sample", "host": "sample.svc.pinecone.io"},
+                {"namespace": "sample", "matches": (), "usage": {"read_units": 1}},
+            ));
+            hash<auto> clause = {"type": method, "field": "content", "query": "sample"};
+            p.getChildProviderEx("search-documents").doRequest({
+                "index": "sample", "namespace": "sample", "score_by": (clause,), "top_k": 1,
+            });
+            assertEq((clause,), PineconeTableClient::log.requests[1].body.score_by, method);
+        }
+    }
+
+    # The vendor expresses the requirement for dense or sparse values under two nested "not" schemas.
+    private sparseVectorTest() {
+        PineconeDataProvider p = root((
+            {"name": "sample", "host": "sample.svc.pinecone.io"}, {"upsertedCount": 1},
+        ));
+        AbstractDataProvider t = p.getChildProviderPath("tables/vectors");
+        hash<auto> sparse = {"indices": (2, 7), "values": (0.25, 0.75)};
+        t.createRecord({"id": "sample-row", "sparseValues": sparse}, {"index": "sample"});
+        hash<auto> row = PineconeTableClient::log.requests[1].body.vectors[0];
+        assertEq("sample-row", row.id);
+        assertEq(sparse, row.sparseValues);
+        assertNothing(row.values);
+    }
+
     private vectorTest() {
         PineconeDataProvider p = root((
             {"name": "test", "host": "test.svc.pinecone.io"},

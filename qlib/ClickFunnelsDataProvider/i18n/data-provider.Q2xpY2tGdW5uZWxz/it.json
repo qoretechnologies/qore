@@ -3420,8 +3420,8 @@
           "message": "Si attiva quando un ordine viene completato"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.desc": {
-          "source": "Fires when an order is completed in ClickFunnels",
-          "message": "Si attiva quando un ordine viene completato in ClickFunnels"
+          "source": "Fires once for each order when its service status becomes `completed`: when a one-time order was paid, or when the service period of a subscription order has run out. Orders that were completed before the start of the trigger are not reported",
+          "message": "Si attiva una volta per ogni ordine quando il suo stato del servizio diventa `completed`: quando un ordine una tantum è stato pagato o quando il periodo di servizio di un ordine in abbonamento è terminato. Gli ordini completati prima dell'avvio del trigger non vengono segnalati"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.d29ya3NwYWNlX2lk.display_name": {
           "source": "Workspace ID",
@@ -3452,12 +3452,12 @@
           "message": "Data di inizio"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Rilevare solo i record creati dopo questa data"
+          "source": "Only detect orders completed after this date",
+          "message": "Rilevare solo gli ordini completati dopo questa data"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Rilevare solo i record creati dopo questa data e ora"
+          "source": "Only detect orders completed after this date/time",
+          "message": "Rilevare solo gli ordini completati dopo questa data e ora"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.display_name": {
           "source": "Form submission created",

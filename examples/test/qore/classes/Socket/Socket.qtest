@@ -24,6 +24,15 @@ const u1 = 250;
 const u2 = 60000;
 const u4 = 4000000000;
 
+#! strings of each length around the greatest one that a value holds itself
+enum ResponseBody {
+    Empty = "",
+    One = "a",
+    Six = "sixsix",
+    Seven = "seven77",
+    Long = "a string of many characters",
+}
+
 const http_headers = (
     "Accept"       : "text",
     "Content-Type" : "text",
@@ -178,6 +187,7 @@ class SocketTest inherits QUnit::Test {
 
         addTestCase("Accept poll test", \acceptPollTest());
         addTestCase("HTTP response poll test", \httpResponsePollTest());
+        addTestCase("the body of an HTTP response given by an enumeration", \httpResponseEnumBodyTest());
         addTestCase("HTTP header string test", \httpHeaderStringTest());
         addTestCase("HTTP chunked body trailer test", \httpChunkedBodyTrailerTest());
         addTestCase("HTTP response header test", \httpResponseHeaderTest());
@@ -348,6 +358,31 @@ class SocketTest inherits QUnit::Test {
         s1 = spop.getOutput();
         str0 = s1.recv(str.size());
         assertEq(str, str0);
+    }
+
+    # a member of an enumeration is sent as its string, also one that a value holds itself
+    httpResponseEnumBodyTest() {
+        Socket server();
+        server.bind("localhost:0");
+        server.listen();
+        foreach ResponseBody body in (ResponseBody::Empty, ResponseBody::One, ResponseBody::Six, ResponseBody::Seven,
+                ResponseBody::Long) {
+            # the response fits into the socket's buffers, so that one thread is enough
+            Socket client();
+            client.connect("localhost:" + server.getSocketInfo().port);
+            Socket conn = TestConnectionCount::acceptOwn(server, 5s);
+            SocketPollOperation spop = conn.startPollSendHttpResponse(200, "OK", "1.1", {}, body);
+            while (*hash<SocketPollInfo> info = spop.continuePoll()) {
+                Socket::poll((info,), 100ms);
+            }
+            assertTrue(spop.goalReached());
+            string expected = body;
+            hash<auto> hdr = client.readHTTPHeader(5s);
+            assertEq(expected.size().toString(), hdr."content-length");
+            if (expected) {
+                assertEq(expected, client.recv(expected.size(), 5s));
+            }
+        }
     }
 
     httpResponsePollTest() {

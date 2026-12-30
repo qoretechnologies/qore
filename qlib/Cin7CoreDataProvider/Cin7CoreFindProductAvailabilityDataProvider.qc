@@ -82,7 +82,8 @@ public class Cin7CoreFindProductAvailabilityDataProvider inherits Cin7CoreDataPr
                 "display_name": "Brand",
                 "short_desc": "Filter by brand",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
-                "desc": "Filter availability by brand",
+                "desc": "Filter availability by brand. Cin7 Core has no such filter here, so the step ends with an "
+                    "error if it is filled in",
             },
             "Batch": <DataProviderOptionInfo>{
                 "display_name": "Batch",
@@ -94,7 +95,8 @@ public class Cin7CoreFindProductAvailabilityDataProvider inherits Cin7CoreDataPr
                 "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return records modified after this date/time",
+                "desc": "Return records modified after this date/time. Cin7 Core has no such filter here, so the "
+                    "step ends with an error if it is filled in",
             },
             "Page": <DataProviderOptionInfo>{
                 "display_name": "Page",
@@ -146,49 +148,16 @@ public class Cin7CoreFindProductAvailabilityDataProvider inherits Cin7CoreDataPr
     #! Searches for product availability
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        hash<auto> params;
-
-        # Build query parameters from search options
-        if (search_options.ID) {
-            params.ID = search_options.ID;
-        }
-        if (search_options.SKU) {
-            params.SKU = search_options.SKU;
-        }
-        if (search_options.Name) {
-            params.Name = search_options.Name;
-        }
-        if (search_options.Location) {
-            params.Location = search_options.Location;
-        }
-        if (search_options.Category) {
-            params.Category = search_options.Category;
-        }
-        if (search_options.Brand) {
-            params.Brand = search_options.Brand;
-        }
-        if (search_options.Batch) {
-            params.Batch = search_options.Batch;
-        }
-        if (search_options.ModifiedSince) {
-            params.ModifiedSince = search_options.ModifiedSince;
-        }
-        if (search_options.Page) {
-            params.Page = search_options.Page;
-        } else {
-            params.Page = 1;
-        }
-        if (search_options.Limit) {
-            params.Limit = search_options.Limit;
-        } else {
-            params.Limit = DefaultPageSize;
-        }
-
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
-
-        hash<auto> response = doGet("/ProductAvailability", params);
-        list<hash<auto>> records = response.ProductAvailabilityList ?? ();
-
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: search_options=%y", http_mask_value(search_options)));
+        checkFilters(search_options, ("Brand", "ModifiedSince"));
+        list<hash<auto>> records = doGet("/ref/productavailability", getPageParams(search_options) + getWithValues({
+            "ID": search_options.ID,
+            "Sku": search_options.SKU,
+            "Name": search_options.Name,
+            "Location": search_options.Location,
+            "Category": search_options.Category,
+            "Batch": search_options.Batch,
+        })).ProductAvailabilityList ?? ();
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());
     }

@@ -30,7 +30,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.75
 %requires LinkedInRestClient
 %requires RestClientIo >= 1.43
 

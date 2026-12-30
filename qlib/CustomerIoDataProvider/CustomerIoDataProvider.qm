@@ -30,8 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.74
-
+%requires(reexport) DataProvider >= 3.75
 %requires RestClientIo >= 1.43
 %requires(reexport) CustomerIoRestClient
 # masks the request and response data in debug output
@@ -42,7 +41,7 @@
 module CustomerIoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Customer.io marketing automation services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1406,11 +1405,14 @@ cio.getChildProvider("track-event").doRequest({
 
     @section customeriodataproviderrelnotes Release Notes
 
-    @subsection customeriodataproviderv1_6 CustomerIoDataProvider v1.6
+    @subsection customeriodataproviderv1_7 CustomerIoDataProvider v1.7
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
       raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "webhook", as the webhook was registered with the
       client of the start; a renewed token is taken over with
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+
+    @subsection customeriodataproviderv1_6 CustomerIoDataProvider v1.6
+    - a webhook that Customer.io does not have any more is no error when a trigger stops
 
     @subsection customeriodataproviderv1_5 CustomerIoDataProvider v1.5
     - a trigger that is stopped or deleted during its start deletes its webhook at Customer.io, a delivery that comes

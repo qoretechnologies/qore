@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreFormatBounds.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/ql_string.h"
@@ -994,6 +995,12 @@ hashdecl Qore::FormatBounds {
     int max_depth = 8;
     //! The maximum number of elements expanded in any single container; 0 means unlimited
     int max_elements = 128;
+    //! If @ref True, a container referenced more than once is expanded each time, without YAML anchors and aliases
+    /** The output is then the same as that of the \c "%n", \c "%N", \c "%y" and \c "%Y"
+        @ref string_formatting "format specifications" as long as no bound is reached; \c max_bytes should be set, as
+        it is what bounds the cost of formatting a value that uses its containers in many places
+    */
+    bool expand_shared = False;
 }
 
 //! The byte order of UTF-16 or UTF-32 text found at the start of data, as returned by @ref Qore::get_unicode_byte_order() "get_unicode_byte_order()"
@@ -3283,7 +3290,7 @@ string vsprintf() [flags=NOOP] {
 
     Containers referenced more than once (including recursive references) are expanded only once; they are
     formatted with a YAML anchor (ex: \c "&1 {a: 1}"), and any further reference to the same container is formatted
-    as a YAML alias (ex: \c "*1").
+    as a YAML alias (ex: \c "*1"), unless \c expand_shared is set in the bounds.
 
     Any output elided due to the bounds is marked in the string returned:
     - \c "...<truncated>": the \c max_bytes limit was reached
@@ -3314,6 +3321,50 @@ string format_bounded(auto value, *hash<FormatBounds> bounds) [flags=RET_VALUE_O
         return QoreValue();
     }
     return q_format_bounded(value, FMT_YAML_SHORT, fb, xsink);
+}
+
+//! Returns @ref True if a value has more parts than given, counting a list or hash in each place where it is used
+/** For code that processes a value in Qore code by visiting its lists and hashes recursively, such as code that makes a
+    copy of a value for a log: if a list or hash is used in many places in a value, the work of visiting it in each of
+    them can be very large, although the value needs little memory.  This function counts that work and ends when it
+    exceeds the limit, so that its own work does not depend on the size of the value; only a list or hash that a weak
+    reference designates is copied first.
+
+    Each value counts as one part, also a list or hash, and each key of a hash as another one; a string, a key, binary
+    data or the text of a number counts as one more part for each 256 bytes.  Objects are not entered.
+
+    @param value the value
+    @param parts the number of parts
+    @param max_depth lists and hashes in this number of others are not entered (0 to 250); -1 for no limit
+
+    @return @ref True if the value has more parts than \a parts
+
+    @par Example:
+    @code{.py}
+string str = value_exceeds(v, 10000) ? format_bounded(v) : sprintf("%y", process_value(v));
+    @endcode
+
+    @throw VALUE-EXCEEDS-ERROR \a parts is negative or \a max_depth is not in the range -1 to 250
+    @throw STACK-LIMIT-EXCEEDED the value has more levels than the stack of the thread allows (only with -1 for
+    \a max_depth)
+
+    @see @ref format_bounded()
+
+    @since %Qore 3.0
+*/
+bool value_exceeds(auto value, int parts, int max_depth = 32) [flags=RET_VALUE_ONLY] {
+    if (parts < 0) {
+        xsink->raiseException("VALUE-EXCEEDS-ERROR", "the number of parts cannot be negative (got " QLLD ")",
+            parts);
+        return false;
+    }
+    if (max_depth < -1 || max_depth > 250) {
+        xsink->raiseException("VALUE-EXCEEDS-ERROR", "the depth must be in the range -1 to 250 (got " QLLD ")",
+            max_depth);
+        return false;
+    }
+    // -1 is the greatest number of levels
+    return q_value_exceeds(value, parts, static_cast<unsigned>(max_depth), xsink);
 }
 
 //! Returns a formatted string as with @ref sprintf(), where all value @ref string_formatting "format specifications" are bounded

@@ -32,7 +32,7 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.75
 %requires Logger >= 1.7
 %requires RestSchemaValidator >= 2.14
 %requires(reexport) AsyncApi >= 1.9

@@ -1773,7 +1773,8 @@ conn.checkSandboxAccess(True);
         @ref Qore::get_masked_url() "get_masked_url()" gives it: \c "http://user:<masked>@host" for a URL, as the URL
         of the connection is shown, and \c "<masked>" for a value that it cannot read as one; the strings and hash keys
         of the lists and hashes of an option value are masked in the same way, and a list or hash nested more than 15
-        levels inside an option value is replaced by \c "<masked>", as is a string that cannot be searched because it
+        levels inside an option value is replaced by \c "<masked>", as is an option value of more than 65,536 parts (see
+        @ref Qore::value_exceeds() "value_exceeds()"), a string that cannot be searched because it
         is not valid in its encoding, and a binary value that holds a \c ":" before an \c "@"; other values, objects
         among them, are returned as they are; two keys of a hash that are masked to the same text are both kept (see
         maskUrlHash())
@@ -1820,6 +1821,10 @@ conn.checkSandboxAccess(True);
         @since ConnectionProvider 3.2
     */
     private:internal static auto maskUrlUserInfo(auto v, int depth) {
+        # fail closed: the work has a limit, also for a value with one list or hash in many places
+        if (!depth && value_exceeds(v, SensitiveOptionEntries::MaximumParts)) {
+            return "<masked>";
+        }
         switch (v.typeCode()) {
             case NT_STRING:
                 return AbstractConnection::maskUrlString(v);
@@ -1859,15 +1864,18 @@ conn.checkSandboxAccess(True);
     */
     private:internal static hash<auto> maskUrlHash(hash<auto> h, int depth) {
         hash<auto> rv = {};
+        # the next number to try for each masked key, as all numbers before it are taken: many keys can become the same
+        hash<string, int> next = {};
         foreach hash<auto> i in (h.pairIterator()) {
             string key = AbstractConnection::maskUrlString(i.key);
             # a masked key gives way to a key that the hash has as it is, and to one that the result has already
             if (key != i.key && h.hasKey(key) || rv.hasKey(key)) {
                 string base = key;
-                int n = 2;
+                int n = next{base} ?? 2;
                 do {
                     key = sprintf("%s (%d)", base, n++);
                 } while (h.hasKey(key) || rv.hasKey(key));
+                next{base} = n;
             }
             rv{key} = AbstractConnection::maskUrlUserInfo(i.value, depth);
         }
