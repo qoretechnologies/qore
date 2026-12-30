@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.71
+%requires(reexport) DataProvider >= 3.73
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.23";
+    version = "2.24";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -114,6 +114,11 @@ module RestSchemaValidator {
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
+    @subsection restschemavalidator_2_24 RestSchemaValidator v2.24
+    - more forms of a published schema give their types to every user of the schema
+    - added
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::needsNestedTypeBuild() "AbstractRestSchemaValidator::needsNestedTypeBuild()"
+
     @subsection restschemavalidator_2_23 RestSchemaValidator v2.23
     - query arrays are split at their separators before the items are decoded, so that an escaped separator belongs to
       its item, and an empty array adds no query parameter
@@ -138,8 +143,6 @@ module RestSchemaValidator {
       of published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every caller
     - added
       @ref RestSchemaValidator::AbstractRestSchemaValidator::runCallerBuild() "AbstractRestSchemaValidator::runCallerBuild()"
-      and
-      @ref RestSchemaValidator::AbstractRestSchemaValidator::needsNestedTypeBuild() "AbstractRestSchemaValidator::needsNestedTypeBuild()"
 
     @subsection restschemavalidator_2_21 RestSchemaValidator v2.21
     - the request body defaults of a REST client are checked without a call of a method of them
@@ -6361,7 +6364,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
             @return @ref True if the schema's code must start a nested type build with runTypeBuild()
 
-            @since RestSchemaValidator 2.22
+            @since RestSchemaValidator 2.24
         */
         bool needsNestedTypeBuild() {
             return type_build_private && isTypeBuildActive() && AbstractDataProviderType::needsImmutableTypeBuild();

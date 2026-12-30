@@ -231,7 +231,7 @@ public class HashDataType inherits QoreDataType {
         follower; if @ref False (aborted build), only clear transient build state
 
         @return the followers that only the type build that created them can change (see
-        @ref AbstractDataProviderType::runImmutableTypeBuild(); since DataProvider 3.71), if any: they have the fields,
+        @ref AbstractDataProviderType::runImmutableTypeBuild(); since DataProvider 3.73), if any: they have the fields,
         and the code of the build that calls this method calls @ref syncBuiltDataTo() for each of them, as a call that
         this method made would not be recognized as a call of that code
 
@@ -272,7 +272,7 @@ public class HashDataType inherits QoreDataType {
 
         @param target the type that got the fields
 
-        @since DataProvider 3.71
+        @since DataProvider 3.73
     */
     syncBuiltDataTo(HashDataType target) {
     }
