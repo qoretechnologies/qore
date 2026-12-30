@@ -117,7 +117,7 @@ public class SaasRequestBuildersNarrowedCallerHashTest inherits QUnit::Test {
         addTestCase("Unleashed update customer", \unleashedUpdateCustomerTest());
         addTestCase("WooCommerce delete customer", \wooCommerceDeleteCustomerTest());
         addTestCase("Instantly campaign completed event", \instantlyEventTest());
-        addTestCase("Keap transformContactResponse", \keapTransformTest());
+        addTestCase("Keap contact record", \keapTransformTest());
         addTestCase("PDF.co uploadFileIfNeeded", \pdfCoUploadTest());
         set_return_value(main());
     }
@@ -184,15 +184,12 @@ public class SaasRequestBuildersNarrowedCallerHashTest inherits QUnit::Test {
     }
 
     keapTransformTest() {
-        assertEq("hash<string, list<hash<string, string>>>", mk({
+        hash<auto> lists = {
             "email_addresses": ({"email": "a@example.com", "field": "EMAIL1"},),
             "phone_numbers": ({"number": "555-0100", "field": "PHONE1"},),
-        }).fullType());
-        hash<auto> contact = KeapDataProviderBase::transformContactResponse({
-            "email_addresses": ({"email": "a@example.com", "field": "EMAIL1"},),
-            "phone_numbers": ({"number": "555-0100", "field": "PHONE1"},),
-        });
-        assertEq({"email": "a@example.com", "phone1": "555-0100"}, contact);
+        };
+        assertEq("hash<string, list<hash<string, string>>>", mk(lists).fullType());
+        assertEq(lists + {"email": "a@example.com", "phone1": "555-0100"}, KeapRecords::read("contacts", mk(lists)));
     }
 
     pdfCoUploadTest() {

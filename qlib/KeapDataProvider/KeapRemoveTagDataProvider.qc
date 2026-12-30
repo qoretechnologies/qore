@@ -91,7 +91,7 @@ public class KeapRemoveTagDataProvider inherits KeapDataProviderBase {
                 req.contact_id);
         }
         return doPost("tags/" + req.tag_id + "/contacts:removeTags",
-            {"contact_ids": (req.contact_id.toInt(),)});
+            {"contact_ids": (req.contact_id,)});
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

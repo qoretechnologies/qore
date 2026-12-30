@@ -159,7 +159,7 @@ public class KeapUpdateTaskDataProvider inherits KeapDataProviderBase {
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string id = remove req.task_id;
-        return doPatch("tasks/" + id, req);
+        return KeapRecords::read("tasks", doPatch("tasks/" + id, req));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {
