@@ -209,15 +209,31 @@ public class DataProviderTypeReadView inherits DataProviderTypeCache {
     }
 
     #! Returns a visible type from its path, or @ref nothing (qore#10127)
-    /** Answered the live single-type way (getTypeImpl(): the tenant's own types first, then the process-wide cache's
-        built-in types), not from the visible tree, so a single-type lookup builds no tree.  This matters for
-        AbstractDataProviderType::getFromInfo(), which calls getTypeCache().lookupTypeFromPath() once per field that
-        references a type by path: each would otherwise snapshot both source caches and freeze every visible type.
-        A type is safe to return live (unlike an entry, whose parent and children would lead to hidden types, so
-        lookupTypeEntryFromPath() stays on the visible tree) (qore#10127)
+    /** Looks up exactly the registered path, like the base
+        @ref DataProvider::DataProviderTypeCache::lookupTypeFromPath() "DataProviderTypeCache::lookupTypeFromPath()":
+        an exact entry in the registered-type map, with no descent into a type's fields, so a path that is not a
+        registered type (a path into a type's fields, or a trailing or doubled slash) answers @ref nothing for
+        tenant-isolated code exactly as it does for host code.  Visible only and live: the tenant's own types first
+        (the tenant owns all its types, so each is visible), then a built-in-marked type of the process-wide cache; a
+        host-owned, non-built-in type stays hidden.  No type tree is built, so AbstractDataProviderType::getFromInfo(),
+        which calls getTypeCache().lookupTypeFromPath() once per field that references a type by path, pays no per-read
+        snapshot cost; a descending single-type read is still available through getType()/getTypeImpl() (qore#10127)
     */
     *AbstractDataProviderType lookupTypeFromPath(string path) {
-        return getTypeImpl(path, False, NOTHING);
+        # the tenant's own types first: an exact registered-path lookup like the base, never a descent into fields
+        if (tenant) {
+            *AbstractDataProviderType t = tenant.lookupTypeFromPath(path);
+            if (exists t) {
+                return t;
+            }
+        }
+        # then the process-wide cache, but only a built-in-marked type: a host-owned, non-built-in type stays hidden
+        # from tenant-isolated code; the exact registered entry like the base, with no descent (qore#10127)
+        *DataProviderTypeEntry entry = proc.lookupTypeEntryFromPath(path);
+        if (entry && entry.isBuiltin()) {
+            return entry.getType();
+        }
+        return NOTHING;
     }
 
     #! Returns a visible type entry from its epheremal ID, or @ref nothing (qore#10127)

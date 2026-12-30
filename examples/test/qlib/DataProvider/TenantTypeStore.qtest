@@ -323,6 +323,8 @@ string sub id_lookup(softint id) {
             \callbackCallsSandboxedTest());
         addTestCase("every public read of the view answers from the visible types only",
             \allReadsVisibleOnlyTest());
+        addTestCase("the view lookupTypeFromPath answers exactly like the base, host and tenant alike",
+            \lookupTypeFromPathMatchesBaseTest());
         addTestCase("a not-found error names only the visible children, never a hidden host type",
             \notFoundErrorVisibleOnlyTest());
         addTestCase("a module deferred initializer run as trusted deferred init can mark types built-in",
@@ -432,6 +434,49 @@ string sub id_lookup(softint id) {
     string hostRead(string path) {
         *AbstractDataProviderType t = DataProvider::getType(path);
         return exists t ? "yes" : "no";
+    }
+
+    # host-side (unsandboxed) exact registered-path lookup, mirroring the tenant source lookup_path() (qore#10127)
+    string hostLookupPath(string path) {
+        *AbstractDataProviderType t = DataProvider::getTypeCache().lookupTypeFromPath(path);
+        return exists t ? "yes" : "no";
+    }
+
+    #! qore#10127: the per-tenant view's lookupTypeFromPath() answers exactly like the base
+    #! DataProviderTypeCache::lookupTypeFromPath() -- an exact registered-path lookup with no descent into a type's
+    #! fields -- so tenant-isolated code and host code give the same answer for the same path
+    lookupTypeFromPathMatchesBaseTest() {
+        # BuiltinPath is visible to both the host (process-wide cache) and tenant-isolated code (host-marked
+        # built-in), so it is the shared discriminator.  Its type has a field "b", so these three forms are NOT
+        # registered type paths and the base answers nothing for each: a path into the type's field, a trailing
+        # slash, and a doubled leading slash (qore#10127)
+        hash<string, string> forms = {
+            "field path": BuiltinPath + "/b",
+            "trailing slash": BuiltinPath + "/",
+            "doubled leading slash": "//" + BuiltinPath,
+        };
+
+        # the host (base cache) finds the exact registered path and nothing for the three non-type forms
+        assertEq("yes", hostLookupPath(BuiltinPath), "host: lookupTypeFromPath resolves the exact registered path");
+        foreach hash<auto> f in (forms.pairIterator()) {
+            assertEq("no", hostLookupPath(f.value), sprintf("host: lookupTypeFromPath does not resolve the %s", f.key));
+        }
+        # the host CAN still reach the field through a descending read (getType), proving the difference is only in
+        # lookupTypeFromPath, not in getType
+        assertEq("yes", hostRead(BuiltinPath + "/b"), "host: getType still descends to the field");
+
+        # every tenant view answers identically to the host: the exact registered path resolves, the three non-type
+        # forms do not, and a descending read still reaches the field (qore#10127)
+        foreach string domain in ((DomainA, DomainUnknown)) {
+            Program p = tenantProgram(domain);
+            string who = sprintf("tenant %y", domain);
+            assertEq("yes", p.callFunction("lookup_path", BuiltinPath),
+                who + ": lookupTypeFromPath resolves the exact registered path");
+            foreach hash<auto> f in (forms.pairIterator()) {
+                assertEq("no", p.callFunction("lookup_path", f.value),
+                    sprintf("%s: lookupTypeFromPath does not resolve the %s (same as the base)", who, f.key));
+            }
+        }
     }
 
     unsandboxedTest() {
