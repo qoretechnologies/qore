@@ -38,6 +38,8 @@ class TokenServer inherits AbstractHttpRequestHandler {
         *hash<auto> refused_body;
         #! accepts every request to the API after this number of requests, if set
         *int accept_after;
+        #! a request for "/api/held" gets its answer when there is an element for it
+        Queue release();
     }
 
     private {
@@ -114,6 +116,9 @@ class TokenServer inherits AbstractHttpRequestHandler {
             refresh = "refresh-" + n;
             return makeResponse(200, make_json({"access_token": valid, "token_type": "Bearer",
                 "refresh_token": refresh, "expires_in": 3600}), {"Content-Type": MimeTypeJson});
+        }
+        if (cx.url.path == "api/held") {
+            release.get(30s);
         }
         string token = hdr.authorization ? hdr.authorization.substr(7) : "none";
         AutoLock al(m);
@@ -1319,7 +1324,8 @@ list<auto> sub get_reports() {
                 # nor by the start of another request there
                 RestClient other({"url": url, "data": "json", "token": "token-1"}, True);
                 Queue started();
-                ThenOperation op(other.startPollGet("/api"), sub () {
+                # the answer is held until the controller has the operation, or it could end in this thread
+                ThenOperation op(other.startPollGet("/api/held"), sub () {
                     try {
                         io ? b.restGetAsync("/api") : b.startPollGet("/api");
                     } catch () {
@@ -1335,6 +1341,7 @@ list<auto> sub get_reports() {
                     "to": 30s,
                     "owner": "AsyncLoginRenewalTest",
                 });
+                server.release.push(True);
                 assertTrue(started.get(30s), info);
                 assertEq((), p.callFunction("get_reports"), info);
                 # a poll request gets the refusal of the server, and requests no token
