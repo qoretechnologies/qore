@@ -351,7 +351,8 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
                 checkResponse(response);
                 return response.body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries, method)) {
+                bool read_only = method == "POST" && path == "contacts/search";
+                if (retryRequest(ex, \retries, method, read_only)) {
                     continue;
                 }
                 rethrow;
@@ -364,9 +365,10 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
         @param retries reference to retry counter
         @return True if the request should be retried
     */
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method) {
+    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method,
+            bool read_only = False) {
         if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
-                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex, read_only)) {
             return False;
         }
         # Retry on certain socket errors
