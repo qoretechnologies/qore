@@ -62,6 +62,7 @@ class OpenApi3NotTest inherits QUnit::Test {
     }
 
     constructor() : Test("OpenApi3 not", "1.0", \ARGV) {
+        addTestCase("declared and mixed scalar types in a map with not", \mapNotTest());
         addTestCase("published types with not", \typedNotTest());
         addTestCase("values", \valueTest());
         addTestCase("not in not", \nestedTest());
@@ -115,6 +116,25 @@ class OpenApi3NotTest inherits QUnit::Test {
             }
         });
         assertEq((), wrong);
+    }
+
+    private mapNotTest() {
+        hash<auto> scalar = {"type": "integer", "not": {"enum": (2, "x", False)}};
+        hash<auto> mixed = {"type": ("integer", "string"), "not": {"enum": ("x",)}};
+        hash<auto> array = {"type": "array", "items": mixed, "not": {"minItems": 3}};
+        OpenApi3Schema doc = load({"Map": {"type": "object", "properties": {"n": scalar},
+            "additionalProperties": array}});
+        SchemaObject schema = doc.components.schemas.Map;
+        auto t = schema.getDataType(True);
+        assertEq("int", t.getFields().n.getType().getBaseTypeName());
+        auto variants = t.getDefaultOtherFieldType().getElementType().getUnionTypes();
+        assertEq(("int", "string"), map $1.getBaseTypeName(), variants);
+        foreach bool request in (True, False) {
+            assertEq(NotSchemaRows::Valid, check(schema, request, {"n": 1, "a": (1, "ok")}));
+            assertEq(NotSchemaRows::Invalid, check(schema, request, {"n": 2}));
+            assertEq(NotSchemaRows::Invalid, check(schema, request, {"a": (1, "x")}));
+            assertEq(NotSchemaRows::Invalid, check(schema, request, {"a": (1, "ok", 2)}));
+        }
     }
 
     private typedNotTest() {
