@@ -135,6 +135,21 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
     */
     auto doRequest(auto req, *hash<auto> request_options) {
         if (!disable_request_type_check) {
+            # Swagger advertises request headers as strings. Format native booleans before a soft string
+            # conversion turns them into digits or rejects a list. Leave explicitly supplied text alone.
+            if (req.typeCode() == NT_HASH && req.header.typeCode() == NT_HASH) {
+                foreach auto field in ((pio.parameters + op.parameters).iterator()) {
+                    if (field.inLoc == "header" && field instanceof TypedParameter) {
+                        auto value = req.header{field.name};
+                        if ((field.type == "boolean" && value.typeCode() == NT_BOOLEAN)
+                                || (field.type == "array" && field.items.type == "boolean"
+                                    && value.typeCode() == NT_LIST)) {
+                            field.check(True, True, uri_path, op.method, field.name, \value);
+                            req.header{field.name} = value;
+                        }
+                    }
+                }
+            }
             push sw_raw_req_stack, extractRawParamStrings(req);
             on_exit pop sw_raw_req_stack;
             return AbstractDataProvider::doRequest(req, request_options);

@@ -107,6 +107,9 @@ module OpenApi3DataProvider {
 
     @section openapi3dataprovider_relnotes Release Notes
 
+    @subsection openapi3dataprovider_v1_11 OpenApi3DataProvider v1.11
+    - serialize query objects according to the parameter style and validate the original properties (issue #10355).
+
     @subsection openapi3dataprovider_v1_10 OpenApi3DataProvider v1.10
     - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the
       data providers of published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every

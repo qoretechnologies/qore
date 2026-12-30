@@ -78,6 +78,9 @@ module SwaggerDataProvider {
 
     @section swaggerdataprovider_relnotes Release Notes
 
+    @subsection swaggerdataprovider_v1_15 SwaggerDataProvider v1.15
+    - accept native booleans and lists of booleans for the corresponding request headers (issue #10355).
+
     @subsection swaggerdataprovider_v1_14 SwaggerDataProvider v1.14
     - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the
       data providers of published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every

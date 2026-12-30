@@ -178,6 +178,9 @@ class SwaggerPathParametersTest inherits QUnit::Test {
     }
 
     constructor() : Test("SwaggerPathParametersTest", "1.0", \ARGV) {
+        addTestCase("boolean query spelling", \booleanWireTest());
+        addTestCase("override inherited header", \overrideHeaderTest());
+        addTestCase("list default without items", \listDefaultTest());
         addTestCase("path parameters by type", \scalarTest(), "path");
         addTestCase("query parameters by type", \scalarTest(), "query");
         addTestCase("dates for integers", \integerDateTest());
@@ -507,6 +510,49 @@ class SwaggerPathParametersTest inherits QUnit::Test {
             assertEq(Refused, getError(sub () {
                 checked.restDoRequestTarget("GET", <RestRequestTarget>{"path": path});
             }), "checked " + path);
+        }
+    }
+
+    booleanWireTest() {
+        hash<auto> flag = {"type": "boolean"};
+        hash<auto> flags = {"type": "array", "items": flag};
+        auto scalar = getSchema("query", flag);
+        auto csv = getSchema("query", flags);
+        auto repeated = getSchema("query", flags + {"collectionFormat": "multi"});
+        check(scalar, "/a?v=", {"1": True, "0": False}, (), "numeric boolean input");
+        foreach string wire in ("true", "1", "false", "0") {
+            string word = wire == "true" || wire == "1" ? "true" : "false";
+            assertEq("/a?v=" + word, scalar.processRequest("GET", "/a?v=" + wire).uri_path);
+        }
+        assertEq("/a?v=true", csv.processRequest("GET", "/a?v=1").uri_path);
+        assertEq("/a?v=false&v=true", repeated.processRequest("GET", "/a?v=0&v=1").uri_path);
+        assertEq("/a?v=1", getSchema("query", {"type": "string"}).processRequest("GET", "/a?v=1").uri_path);
+    }
+
+    overrideHeaderTest() {
+        SwaggerSchema schema("", {
+            "swagger": "2.0", "info": {"title": "headers", "version": "1"},
+            "paths": {"/a": {
+                "parameters": ({"name": "X-Limit", "in": "header", "required": True, "type": "integer"},),
+                "get": {
+                    "parameters": ({"name": "x-limit", "in": "header", "required": False, "type": "integer"},),
+                    "responses": {"200": {"description": "ok"}},
+                },
+            }},
+        });
+        hash<auto> hdr = {"headers": {}};
+        schema.parseRequest("GET", "/a", NOTHING, \hdr);
+        schema.processRequest("GET", "/a");
+    }
+
+    listDefaultTest() {
+        foreach string loc in ("query", "header") {
+            foreach auto value in ((), ("a", "b")) {
+                getSchema(loc, {"type": "array", "default": value});
+            }
+            assertEq("INVALID-FIELD-TYPE", getError(sub () {
+                getSchema(loc, {"type": "array", "default": "a"});
+            }));
         }
     }
 }

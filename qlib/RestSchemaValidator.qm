@@ -134,6 +134,10 @@ module RestSchemaValidator {
     - added
       @ref RestSchemaValidator::AbstractRestSchemaValidator::runCallerBuild() "AbstractRestSchemaValidator::runCallerBuild()"
 
+    @subsection restschemavalidator_2_24 RestSchemaValidator v2.24
+    - added shared boolean formatting for query and header parameters and case-insensitive header override checks
+      (issue #10355).
+
     @subsection restschemavalidator_2_21 RestSchemaValidator v2.21
     - the request body defaults of a REST client are checked without a call of a method of them
 
@@ -5545,6 +5549,21 @@ public namespace RestSchemaValidator {
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
     public class AbstractParameterObject inherits DataProvider::PublishedSchemaObject {
+        #! Write boolean query and header values in words, preserving string and numeric values.
+        static auto wireBooleans(auto value, *string separator) {
+            switch (value.typeCode()) {
+                case NT_BOOLEAN:
+                    return value ? "true" : "false";
+                case NT_LIST:
+                    if (!(map True, value, $1.typeCode() == NT_BOOLEAN)) {
+                        return value;
+                    }
+                    list<auto> parts = map $1.typeCode() == NT_BOOLEAN ? ($1 ? "true" : "false") : $1, value;
+                    return exists separator ? join(separator, parts) : parts;
+            }
+            return value;
+        }
+
         public {
             #! The name of the parameter (case sensitive)
             /** - If @ref inLoc is \c "path", the \c name field MUST correspond to the
@@ -5807,6 +5826,21 @@ public namespace RestSchemaValidator {
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
     public class AbstractOperationObject inherits DataProvider::PublishedSchemaObject {
+        #! An operation can override a parameter of the path. Only header names ignore case.
+        private bool overridesParameter(*hash<auto> child, string key, string location) {
+            if (child{key}.inLoc == location) {
+                return True;
+            }
+            if (location == "header" && child) {
+                foreach auto param in (child.iterator()) {
+                    if (param.inLoc == "header" && param.name.lwr() == key.lwr()) {
+                        return True;
+                    }
+                }
+            }
+            return False;
+        }
+
         public {
             #! The URI path for the operation
             string path;

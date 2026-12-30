@@ -41,10 +41,14 @@
 class CaptureHandler inherits AbstractHttpRequestHandler {
     public {
         Queue paths();
+        Queue fields();
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         paths.push(hdr.path);
+        if (hdr.path =~ /^flags/) {
+            fields.push((hdr.headers."x-flag", hdr.headers."x-flags"));
+        }
         return makeResponse(200, "{}", {"Content-Type": "application/json"});
     }
 }
@@ -63,6 +67,7 @@ class RestSchemaDateParamsTest inherits QUnit::Test {
         addTestCase("utc_dates across midnight, arrays, path-level and nullable anyOf", \edgeDateTest());
         addTestCase("unformatted path dates stay compact and string dates stay unchanged under non-UTC TZ + utc_dates",
             \unformattedPathAndStringDateTest());
+        addTestCase("boolean parameters on the wire", \booleanTest());
         set_return_value(main());
     }
 
@@ -100,6 +105,64 @@ class RestSchemaDateParamsTest inherits QUnit::Test {
             "info": {"title": "date params", "version": "1"},
             "paths": paths,
         });
+    }
+
+    private booleanTest() {
+        hash<auto> flag = {"type": "boolean"};
+        hash<auto> flags = {"type": "array", "items": flag};
+        string path = "/flags/{enabled}";
+        hash<auto> req = {"path": {"enabled": True}, "query": {"v": False, "values": (True, False)},
+            "header": {"x-flag": True, "x-flags": (False, True)}};
+        hash<auto> response = {"200": {"description": "ok"}};
+        OpenApi3Schema oa = OpenApi3Loader::fromString(makeOpenApiSchema({path: {
+            "parameters": ({"name": "X-Flag", "in": "header", "required": True, "schema": flag},),
+            "get": {
+            "parameters": (
+                {"name": "enabled", "in": "path", "required": True, "schema": flag},
+                {"name": "v", "in": "query", "schema": flag},
+                {"name": "values", "in": "query", "schema": flags, "explode": False},
+                {"name": "x-flag", "in": "header", "schema": flag},
+                {"name": "x-flags", "in": "header", "schema": flags},
+                {"name": "filter", "in": "query", "schema": {"type": "object", "properties": {
+                    "n": {"type": "integer"}, "note": {"type": "string"},
+                }}},
+            ),
+            "responses": response,
+        }}}));
+        auto op = oa.paths.match("/flags/true");
+        OpenApi3RequestDataProvider oap(oa, rest, path, op, op.getOperation("get", path));
+        SwaggerSchema sw = SwaggerLoader::fromString(makeSwaggerSchema({path: {
+            "parameters": ({"name": "X-Flag", "in": "header", "required": True} + flag,),
+            "get": {
+            "parameters": (
+                {"name": "enabled", "in": "path", "required": True} + flag,
+                {"name": "v", "in": "query"} + flag,
+                {"name": "values", "in": "query"} + flags,
+                {"name": "x-flag", "in": "header"} + flag,
+                {"name": "x-flags", "in": "header"} + flags,
+            ),
+            "responses": response,
+        }}}));
+        auto sp = sw.paths.match("/flags/true");
+        SwaggerRequestDataProvider swp(sw, rest, path, sp, sp.getOperation("get", path));
+        foreach auto provider in (oap, swp) {
+            auto fields = provider.getRequestType().getField("header").getType().getFields();
+            assertFalse(fields.hasKey("X-Flag"));
+            assertTrue(fields.hasKey("x-flag"));
+            if (provider instanceof SwaggerRequestDataProvider) {
+                auto args = req;
+                auto vars = remove args.path;
+                provider.doRequest(args, {"path_vars": vars});
+            } else {
+                provider.doRequest(req);
+            }
+            assertEq("flags/true?v=false&values=true,false", handler.paths.get());
+            assertEq(("true", "false,true"), handler.fields.get());
+        }
+        req.query.filter = {"n": 7, "note": "a,b"};
+        oap.doRequest(req);
+        assertEq("flags/true?v=false&values=true,false&n=7&note=a%2Cb", handler.paths.get());
+        handler.fields.get();
     }
 
     private queryDateTest() {
