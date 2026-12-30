@@ -29,7 +29,7 @@ build_and_run() {
     name=$1
     shift
     echo "-- $name --"
-    $cxx -std=c++17 -g -O1 -fno-omit-frame-pointer "$@" $inc \
+    $cxx -std=c++20 -g -O1 -fno-omit-frame-pointer "$@" $inc \
         "$src/lib/HttpFastRoutes.cpp" "$src/lib/HttpFastRequest.cpp" "$src/test/cpp/http_fast_routes_core_test.cpp" -o "$out/core-$name" -lpthread
     qore_ci_suite "fast routes core under $name" "$out/core-$name"
 }

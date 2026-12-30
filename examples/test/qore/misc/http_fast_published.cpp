@@ -7,7 +7,7 @@
   The primitive uses only the C++ standard library, so the test needs no library and can be built with a thread or
   an address sanitizer:
 
-      g++ -std=c++17 -O1 -g -fsanitize=thread -I include -pthread \
+      g++ -std=c++20 -O1 -g -fsanitize=thread -I include -pthread \
           examples/test/qore/misc/http_fast_published.cpp -o /tmp/hfp-tsan && /tmp/hfp-tsan
 */
 

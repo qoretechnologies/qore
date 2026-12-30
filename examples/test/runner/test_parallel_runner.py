@@ -368,6 +368,25 @@ class ParallelRunnerTest(unittest.TestCase):
         self.assertEqual(5, events.count("end"))
         self.assertLessEqual(events.index("end"), 4)
 
+    def test_memory_of_the_job_after_each_test(self):
+        for i in range(2):
+            self.make_test(f"{i}.qtest", "exit 0\n")
+        line = "Memory of the job after the test: anon "
+        for stat, expected in (("anon 3221225472\nfile 99\n", 2), ("file 99\nanon 3221225472\n", 0), ("anon x\n", 0),
+                               ("", 0), (None, 0)):
+            with self.subTest(stat=stat):
+                path = self.shared / "memory.stat"
+                if stat is None:
+                    path.unlink()
+                else:
+                    path.write_text(stat)
+                result = self.run_runner(2, {"QORE_TEST_CGROUP": str(self.shared)})
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(expected, result.stdout.count(line + "3072 MiB\n"), result.stdout)
+                self.assertEqual(expected, result.stdout.count(line), result.stdout)
+                self.assertNotIn("memory.stat", result.stderr)
+        self.assertNotIn(line, self.run_runner(2).stdout)
+
     def test_tests_run_at_the_same_time_and_print_whole(self):
         # a and b meet: each blocks until the other one runs
         self.fifo("ab")

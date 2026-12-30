@@ -346,7 +346,9 @@ is left without effect for the modules that make it.
   status in `_exit()` too.
 - **What stays:** a child that loads a library or reaches a function-local static object for the first time takes the
   lock of the `atexit()` handlers in `__cxa_atexit()`, and can wait there as before. No code of Qore can prevent this;
-  see "What is not covered".
+  see "What is not covered".  The library's own function-local statics are `QoreNeverDestroyed` objects, whose
+  destructor is `constexpr` so that clang registers no handler for them in a debug build either (gcc leaves it out at
+  `-Og`): `qore_cleanup()` uses one (`url_parse_warning_record()`) that a child can be the first to reach.
   LLVM's `report_fatal_error()` calls `exit(1)` itself: a child in which LLVM finds an error that it cannot handle runs
   the exit-time handlers.
 
