@@ -278,8 +278,8 @@ public class InsightlyCreateTaskRequestDataType inherits HashDataType {
             "REMINDER_DATE_UTC": {
                 "type": SoftDateOrNothingType,
                 "display_name": "Reminder date",
-                "short_desc": "Reminder timestamp (UTC)",
-                "desc": "The UTC timestamp for the task reminder",
+                "short_desc": "Reminder timestamp",
+                "desc": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
             },
             "RECURRENCE": {
                 "type": SoftStringOrNothingType,

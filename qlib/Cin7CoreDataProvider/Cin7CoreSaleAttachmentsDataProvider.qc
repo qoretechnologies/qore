@@ -102,28 +102,10 @@ public class Cin7CoreSaleAttachmentsDataProvider inherits Cin7CoreDataProviderBa
     #! Searches for sale attachments
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        hash<auto> params;
-
-        # Build query parameters from search options
         @assert(search_options.SaleID.val(), "SaleID is required");
-        params.SaleID = search_options.SaleID;
-
-        if (search_options.Page) {
-            params.Page = search_options.Page;
-        } else {
-            params.Page = 1;
-        }
-        if (search_options.Limit) {
-            params.Limit = search_options.Limit;
-        } else {
-            params.Limit = DefaultPageSize;
-        }
-
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
-
-        hash<auto> response = doGet("/SaleAttachment", params);
-        list<hash<auto>> records = response.AttachmentList ?? ();
-
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: search_options=%y", http_mask_value(search_options)));
+        *list<auto> attachments = doGet("/sale/attachment", {"SaleID": search_options.SaleID}).Lines;
+        list<hash<auto>> records = getPage((map $1 + {"SaleID": search_options.SaleID}, attachments), search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());
     }

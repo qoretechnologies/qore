@@ -300,6 +300,14 @@ public class Cin7CoreCreateSaleRequestDataType inherits HashDataType {
                 "short_desc": "Shipping address",
                 "desc": "The shipping address for the sale",
             },
+            "ExternalID": {
+                "type": SoftStringOrNothingType,
+                "display_name": "External ID",
+                "short_desc": "Your own ID for this sale",
+                "desc": "Your own ID for this sale, such as the number of the order in your shop. With it, starting "
+                    "the step again does not make a second sale: a sale that has this ID and no products yet gets its "
+                    "products, and a complete one ends the step with an error that names it",
+            },
             "SaleOrderDate": {
                 "type": SoftDateOrNothingType,
                 "display_name": "Order date",
@@ -310,7 +318,8 @@ public class Cin7CoreCreateSaleRequestDataType inherits HashDataType {
                 "type": SoftDateOrNothingType,
                 "display_name": "Required by",
                 "short_desc": "Required delivery date",
-                "desc": "Date by which the order must be delivered",
+                "desc": "Date by which the order must be delivered. Cin7 Core does not take it here, so it is not "
+                    "sent; use the ship by date",
             },
             "ShipBy": {
                 "type": SoftDateOrNothingType,
@@ -319,22 +328,25 @@ public class Cin7CoreCreateSaleRequestDataType inherits HashDataType {
                 "desc": "Date by which the order must be shipped",
             },
             "Location": {
-                "type": SoftStringOrNothingType,
+                "type": SoftStringType,
                 "display_name": "Location",
                 "short_desc": "Warehouse location",
-                "desc": "The warehouse location for the sale",
+                "desc": "The name of the warehouse location for the sale (required)",
+                "required": True,
+                "ref_data": "locations",
             },
             "Currency": {
                 "type": SoftStringOrNothingType,
                 "display_name": "Currency",
                 "short_desc": "Currency code",
-                "desc": "Three-letter ISO currency code",
+                "desc": "Three-letter ISO currency code. Cin7 Core takes the currency from the customer: if it is "
+                    "another one, the step ends with an error before the products are added",
             },
             "TaxRule": {
                 "type": SoftStringOrNothingType,
                 "display_name": "Tax rule",
                 "short_desc": "Tax rule",
-                "desc": "Tax rule to apply",
+                "desc": "Tax rule to apply; also used for each line without its own tax rule",
             },
             "TaxInclusive": {
                 "type": SoftBoolOrNothingType,
@@ -355,10 +367,19 @@ public class Cin7CoreCreateSaleRequestDataType inherits HashDataType {
                 "desc": "The shipping carrier",
             },
             "Lines": {
-                "type": new ListDataType("Lines", new Cin7CoreSaleLineItemDataType(), True),
+                "type": new ListDataType("Lines", new Cin7CoreOrderLineDataType(), True),
                 "display_name": "Line items",
                 "short_desc": "Order lines",
                 "desc": "List of line items to add to the order",
+            },
+        };
+    }
+
+    public {
+        #! The fields of the form, which marks the required fields of a line
+        const FormFields = Fields + {
+            "Lines": Fields.Lines + {
+                "type": new ListDataType("Lines", new Cin7CoreOrderLineDataType(True), True),
             },
         };
     }
@@ -434,6 +455,40 @@ public class Cin7CoreSaleLineItemDataType inherits HashDataType {
     #! Creates the object
     constructor() : HashDataType("Cin7CoreSaleLineItemDataType") {
         addQoreFields(Fields);
+    }
+}
+
+#! Cin7Core data type for a line of an order that is sent to the service
+/** @since Cin7CoreDataProvider 1.5
+*/
+public class Cin7CoreOrderLineDataType inherits HashDataType {
+    public {
+        #! Field definitions
+        const Fields = Cin7CoreSaleLineItemDataType::Fields + {
+            "Tax": Cin7CoreSaleLineItemDataType::Fields.Tax + {
+                "desc": "Tax amount for this line; enter 0 if there is none",
+            },
+            "TaxRule": {
+                "type": SoftStringOrNothingType,
+                "display_name": "Tax rule",
+                "short_desc": "Tax rule of this line",
+                "desc": "Tax rule to apply to this line; if it is empty, the tax rule of the sale is used",
+            },
+        };
+
+        #! The fields that a line must have
+        const Required = ("ProductID", "SKU", "Name", "Quantity", "Price", "Tax");
+    }
+
+    #! Creates the object
+    /** @param form if @ref True, the type is for a form, which marks the required fields; without it, a missing one is
+        reported by the step, which names its line
+    */
+    constructor(bool form = False) : HashDataType("Cin7CoreOrderLineDataType") {
+        # a form marks a field in a line as required only if its type does not accept an empty value
+        addQoreFields(form ? Fields + (map {$1: Fields{$1} + {
+            "type": AbstractDataProviderType::get(Fields{$1}.type).getMandatoryType(),
+        }}, Required) : Fields);
     }
 }
 

@@ -74,20 +74,19 @@ public class Cin7CoreUpdateSalePaymentDataProvider inherits Cin7CoreDataProvider
         @assert(req.ID.val(), "ID is required");
         @assert(req.SaleID.val(), "SaleID is required");
 
-        hash<auto!> body = {
-            "ID": req.ID,
-            "SaleID": req.SaleID,
-        };
-
-        # Optional fields
-        if (exists req.Amount) body.Amount = req.Amount;
+        logNotTaken(req, "PaymentMethod");
+        # the service wants all values of the payment, so those that are not given are read first
+        *list<auto> payments = doGet("/sale/payment", {"SaleID": req.SaleID});
+        *hash<auto> payment = (select payments, $1.ID == req.ID)[0];
+        if (!payment) {
+            throw "CIN7CORE-NOT-FOUND", sprintf("the sale %y has no payment with the ID %y", req.SaleID, req.ID);
+        }
+        hash<auto> body = getWithValues(payment{"ID", "Reference", "Amount", "DatePaid", "Account", "CurrencyRate"})
+            + getWithValues(req{"Reference", "Amount", "Account"});
         if (exists req.DatePaid) body.DatePaid = Cin7CoreDataProviderBase::formatDate(req.DatePaid);
-        if (exists req.Account) body.Account = req.Account;
-        if (exists req.PaymentMethod) body.PaymentMethod = req.PaymentMethod;
-        if (exists req.Reference) body.Reference = req.Reference;
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: updating payment %y for sale %y", req.ID, req.SaleID));
-        hash<auto> response = doPut("/SalePayment", body);
+        hash<auto> response = doPut("/sale/payment", body);
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: updated payment"));
         return response;
     }
@@ -150,7 +149,8 @@ public class Cin7CoreUpdateSalePaymentRequestDataType inherits HashDataType {
                 "type": StringOrNothingType,
                 "display_name": "Payment method",
                 "short_desc": "Payment method",
-                "desc": "The method of payment (e.g., Cash, Credit Card, Bank Transfer)",
+                "desc": "The method of payment (e.g., Cash, Credit Card, Bank Transfer). Cin7 Core does not take it, "
+                    "so it is not sent; use the reference",
             },
             "Reference": {
                 "type": StringOrNothingType,

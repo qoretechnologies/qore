@@ -25,6 +25,19 @@
 #! Contains all public definitions in the Cin7CoreDataProvider module
 public namespace Cin7CoreDataProvider {
 
+#! Watch constructor options of the trigger for stock levels
+/** @since Cin7CoreDataProvider 1.5
+*/
+public const StockWatchConstructorOptions = WatchConstructorOptions + {
+    "since": <DataProviderOptionInfo>{
+        "display_name": "Since",
+        "short_desc": "Not used: Cin7Core does not tell when a stock level has changed",
+        "type": AbstractDataProviderType::get(DateOrNothingType),
+        "desc": "This value is not used: Cin7Core does not tell when a stock level has changed. The first poll reads "
+            "all stock levels, and each later change is reported.",
+    },
+};
+
 #! Watch provider for stock level updates
 public class Cin7CoreStockLevelUpdateWatchDataProvider inherits Cin7CoreWatchDataProviderBase {
     public {
@@ -34,22 +47,28 @@ public class Cin7CoreStockLevelUpdateWatchDataProvider inherits Cin7CoreWatchDat
             "desc": "Triggers when stock/inventory levels change",
             "type": "Cin7CoreStockLevelUpdateWatchDataProvider",
             "supports_observable": True,
-            "constructor_options": WatchConstructorOptions,
+            "constructor_options": StockWatchConstructorOptions,
         };
+
+        #! The quantities of a line of the list that are compared
+        const Quantities = ("OnHand", "Allocated", "Available", "OnOrder", "InTransit");
     }
 
     #! Creates the object with a REST client
     constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
             : Cin7CoreWatchDataProviderBase(rest, options) {
+        learn_changes = True;
     }
 
     #! Creates the object with a connection
     constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn, *hash<auto> options)
             : Cin7CoreWatchDataProviderBase(conn, options) {
+        learn_changes = True;
     }
 
     #! Creates the object with options
     constructor(*hash<auto> options) : Cin7CoreWatchDataProviderBase(options) {
+        learn_changes = True;
     }
 
     #! Returns the provider name
@@ -62,23 +81,58 @@ public class Cin7CoreStockLevelUpdateWatchDataProvider inherits Cin7CoreWatchDat
         return "Triggers when stock/inventory levels change";
     }
 
-    #! Poll for stock level changes
-    list<hash<auto>> pollOnceImpl() {
-        hash<auto> params = {
-            "ModifiedSince": since,
-            "Page": 1,
-            "Limit": MaxPageSize,
+    #! Returns the request for the list
+    private hash<auto> getListRequest() {
+        return {
+            "path": "/ref/productavailability",
+            # the service does not tell when a quantity has changed: the whole list is read
+            "params": {},
+            "list": "ProductAvailabilityList",
         };
-
-        @debug(log(LoggerLevel::DEBUG, "pollOnce: polling for stock level changes since %y", since));
-        hash<auto> response = doGet("/ProductAvailability", params);
-        return response.ProductAvailabilityList ?? ();
     }
 
     #! Get the unique ID from a product availability record
     string getRecordId(hash<auto> record) {
-        # Create composite ID from product + location
-        return (record.ID ?? record.ProductID ?? "") + "-" + (record.Location ?? "");
+        # the list has a line for each product, location, bin, batch and expiry date; the IDs of all lines are stored in
+        # the position
+        return getRecordDigest({
+            "product": record.ID,
+            "location": record.Location,
+            "bin": record.Bin,
+            "batch": record.Batch,
+            "expiry": record.ExpiryDate,
+        }).substr(0, 20);
+    }
+
+    #! Returns the quantities of a line
+    private string getRecordChange(hash<auto> record) {
+        return (map string(record{$1} ?? 0), Quantities).join("/");
+    }
+
+    #! Reports a line of the list if a quantity has changed
+    /** The first complete reading of the list only learns the quantities: no line of it is a change
+    */
+    private bool reportRecord(hash<auto> record, reference<hash<string, string>> delivered) {
+        if (learn_changes) {
+            delivered{getRecordId(record)} = getRecordChange(record);
+            return True;
+        }
+        return Cin7CoreWatchDataProviderBase::reportRecord(record, \delivered);
+    }
+
+    #! Returns the values that the position has besides those of the base class
+    private hash<auto> getCheckpointValues() {
+        return {"has_quantities": True};
+    }
+
+    #! Restores the position
+    private restoreCheckpoint(hash<auto> checkpoint) {
+        Cin7CoreWatchDataProviderBase::restoreCheckpoint(checkpoint);
+        # an earlier version stored the lines without their quantities
+        if (checkpoint.has_quantities !== True) {
+            seen_ids = {};
+            learn_changes = True;
+        }
     }
 
     #! Get the event name
@@ -100,7 +154,6 @@ public class Cin7CoreStockLevelUpdateWatchDataProvider inherits Cin7CoreWatchDat
     hash<auto> getFakeExampleData() {
         return {
             "ID": "12345678-1234-1234-1234-123456789012",
-            "ProductID": "abcdef12-3456-7890-abcd-ef1234567890",
             "SKU": "WIDGET-001",
             "Name": "Standard Widget",
             "Barcode": "1234567890123",
@@ -111,7 +164,6 @@ public class Cin7CoreStockLevelUpdateWatchDataProvider inherits Cin7CoreWatchDat
             "Available": 125.0,
             "OnOrder": 50.0,
             "InTransit": 10.0,
-            "LastModifiedOn": "2026-01-15T09:15:00Z",
         };
     }
 }

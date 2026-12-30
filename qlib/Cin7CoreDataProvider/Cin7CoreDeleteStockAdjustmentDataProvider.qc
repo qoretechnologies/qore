@@ -75,7 +75,8 @@ public class Cin7CoreDeleteStockAdjustmentDataProvider inherits Cin7CoreDataProv
         @assert(task_id.val(), "TaskID is required");
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleting stock adjustment %y", task_id));
-        doDelete("/StockAdjustment", {"TaskID": task_id});
+        # without "Void", the service undoes the stock adjustment instead of voiding it
+        doDelete("/stockadjustment", {"ID": task_id, "Void": "true"});
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleted stock adjustment"));
         return {"success": True, "TaskID": task_id};
     }
