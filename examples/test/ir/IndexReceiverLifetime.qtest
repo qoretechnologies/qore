@@ -11,6 +11,7 @@ class IndexReceiverLifetime inherits QUnit::Test {
     constructor() : QUnit::Test("IndexReceiverLifetime", "1.0", \ARGV) {
         addTestCase("local receiver copies", \localCopies());
         addTestCase("repeated reads and writes", \reads());
+        addTestCase("assignment and destructor order", \order());
         set_return_value(main());
     }
 
@@ -45,7 +46,29 @@ class IndexReceiverLifetime inherits QUnit::Test {
         }
     }
 
+    order() {
+        OrderLog hashAssignLog();
+        hashAssignLog.hashAssign();
+        assertEq(("~b", "in", "~a", "e"), hashAssignLog.events);
+        OrderLog listAssignLog();
+        listAssignLog.listAssign();
+        assertEq(("~b", "~a", "e"), listAssignLog.events);
+        OrderLog hashCallLog();
+        hashCallLog.hashCall();
+        assertEq(("~b", "m", "e", "~a"), hashCallLog.events);
+        OrderLog listCallLog();
+        listCallLog.listCall();
+        assertEq(("~b", "m", "e", "~a"), listCallLog.events);
+    }
+
+    private int typedListRead(int a) {
+        list<int> l = (a, a);
+        int x = 1;
+        return l[0] + x;
+    }
+
     reads() {
+        assertEq(43, typedListRead(42));
         hash<string, string> h = {"b": "hit"};
         string k = "a";
         for (int i = 0; i < 32; ++i) {
@@ -58,5 +81,66 @@ class IndexReceiverLifetime inherits QUnit::Test {
         assertEq("miss", value);
         assertFalse(exists snapshot{k});
         assertEq("miss", h{k});
+    }
+}
+
+class OrderLog {
+    public { list<string> events; }
+
+    int mark(string name) {
+        push events, name;
+        return 1;
+    }
+
+    auto hashAssign() {
+        hash<auto> h = {"a": new D(self, "a"), "b": new D(self, "b")};
+        string k = "a";
+        auto v = h{k} && (h = {"n": 1}) && mark("in");
+        mark("e");
+        return v;
+    }
+
+    auto listAssign() {
+        list<auto> l = (new D(self, "a"), new D(self, "b"));
+        int i = 0;
+        auto v = l[i] && (l = ()) && mark("in");
+        mark("e");
+        return v;
+    }
+
+    auto hashCall() {
+        hash<auto> h = {"a": new D(self, "a"), "b": new D(self, "b")};
+        string k = "a";
+        auto v = h{k}.m(h = {}) + mark("e");
+        return v;
+    }
+
+    auto listCall() {
+        list<auto> l = (new D(self, "a"), new D(self, "b"));
+        auto v = l[0].m(l = ()) + l[5] + mark("e");
+        return v;
+    }
+}
+
+class D {
+    private {
+        OrderLog log;
+        string name;
+    }
+
+    constructor(OrderLog owner, string label) {
+        log = owner;
+        name = label;
+    }
+
+    int m(auto arg) {
+        if (!exists arg) {
+            throw "EMPTY", "expected an assignment";
+        }
+        return log.mark("m");
+    }
+
+    destructor() {
+        log.mark("~" + name);
     }
 }

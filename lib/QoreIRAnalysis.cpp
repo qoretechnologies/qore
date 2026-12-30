@@ -23283,20 +23283,24 @@ static bool qore_ir_ends_statement(const QoreIRInstruction* inst, uint32_t scope
         && inst->temp_scope_id == scope;
 }
 
-//! returns the local that an instruction writes, or that it can change in place for \a in_place
-static const LocalVar* qore_ir_statement_written_local(const QoreIRInstruction* inst, bool in_place) {
-    return in_place ? qore_ir_get_local_changed_in_place(inst) : qore_ir_get_written_local(inst);
+enum class StatementWrite { Any, ExceptScopeEnd, InPlace };
+
+static const LocalVar* qore_ir_statement_written_local(const QoreIRInstruction* inst, StatementWrite kind) {
+    if (kind == StatementWrite::ExceptScopeEnd && inst->opcode == QoreIROpcode::UninstantiateLocal) {
+        return nullptr;
+    }
+    return kind == StatementWrite::InPlace ? qore_ir_get_local_changed_in_place(inst) : qore_ir_get_written_local(inst);
 }
 
 //! scans the instructions of a block from \a from for a write of \a local in the statement of temp scope \a scope
 /** @return 1 for a write, -1 for the end of the statement, 0 for the end of the block
 */
 static int qore_ir_scan_statement_write(const QoreIRBasicBlock* b, size_t from, const LocalVar* local, uint32_t scope,
-        bool in_place) {
+        StatementWrite kind) {
     for (size_t j = from; j < b->instructions.size(); ++j) {
         qore_ir_release_reads_step();
         const QoreIRInstruction* next = b->instructions[j].get();
-        if (qore_ir_statement_written_local(next, in_place) == local) {
+        if (qore_ir_statement_written_local(next, kind) == local) {
             return 1;
         }
         if (qore_ir_ends_statement(next, scope)) {
@@ -23319,7 +23323,7 @@ static int qore_ir_scan_statement_write(const QoreIRBasicBlock* b, size_t from, 
     @param search the number of this search, different from that of every earlier search with \a stamps
 */
 static bool qore_ir_statement_writes_local_in_successors(const QoreIRBasicBlock* block, size_t start,
-        const LocalVar* local, uint32_t scope, bool in_place, std::vector<const QoreIRBasicBlock*>& work,
+        const LocalVar* local, uint32_t scope, StatementWrite kind, std::vector<const QoreIRBasicBlock*>& work,
         std::unordered_map<const QoreIRBasicBlock*, uint64_t>& stamps, uint64_t search) {
     constexpr size_t Budget = 64;
     assert(work.empty());
@@ -23360,7 +23364,7 @@ static bool qore_ir_statement_writes_local_in_successors(const QoreIRBasicBlock*
         }
         const QoreIRBasicBlock* b = work.back();
         work.pop_back();
-        int rc = qore_ir_scan_statement_write(b, 0, local, scope, in_place);
+        int rc = qore_ir_scan_statement_write(b, 0, local, scope, kind);
         if (rc > 0) {
             work.clear();
             return true;
@@ -23388,10 +23392,9 @@ public:
     /** in \a block or in a block that the statement continues in
 
         @param i the position of a LoadLocal instruction of \a local in \a block whose temp scope is \a scope
-        @param in_place only a write that can change the local's value in place
-        (qore_ir_get_local_changed_in_place()) counts
+        @param kind which writes count for the read
     */
-    bool writesAfter(const QoreIRBasicBlock* block, size_t i, const LocalVar* local, uint32_t scope, bool in_place) {
+    bool writesAfter(const QoreIRBasicBlock* block, size_t i, const LocalVar* local, uint32_t scope, StatementWrite kind) {
         assert(i < block->instructions.size());
         assert(block->instructions[i]->opcode == QoreIROpcode::LoadLocal);
         assert(static_cast<const QoreIRLocalInstruction*>(block->instructions[i].get())->local == local);
@@ -23400,7 +23403,8 @@ public:
         // the number of the debugger's flow requests of the block at or after the instruction after the read
         size_t targets = 0;
         if (const BlockScan* scan = getScan(block)) {
-            rc = in_place ? scan->in_place[i] : scan->write[i];
+            rc = kind == StatementWrite::InPlace ? scan->in_place[i]
+                : kind == StatementWrite::ExceptScopeEnd ? scan->before_end[i] : scan->write[i];
             if (!rc) {
                 targets = scan->flow_target_indexes.end()
                     - std::lower_bound(scan->flow_target_indexes.begin(), scan->flow_target_indexes.end(), i + 1);
@@ -23409,7 +23413,7 @@ public:
             // the first read of the block asked about: a scan from the read, which builds no tables; the backward
             // scan of the block is made when a second read of it is asked about, so that a block is scanned at most
             // twice (once more for each backward scan that an exception interrupts)
-            rc = qore_ir_scan_statement_write(block, i + 1, local, scope, in_place);
+            rc = qore_ir_scan_statement_write(block, i + 1, local, scope, kind);
             if (!rc) {
                 qore_ir_visit_debug_flow_targets(*block, [&targets, i](size_t index, QoreIRBasicBlock*) {
                     if (index >= i + 1) {
@@ -23422,12 +23426,12 @@ public:
             return rc > 0;
         }
         // the successor search depends on the read's position only through the flow targets at or after it
-        SuccessorKey key{block, local, scope, in_place, targets};
+        SuccessorKey key{block, local, scope, kind, targets};
         auto it = successors.find(key);
         if (it != successors.end()) {
             return it->second;
         }
-        bool rv = qore_ir_statement_writes_local_in_successors(block, i + 1, local, scope, in_place, work, stamps,
+        bool rv = qore_ir_statement_writes_local_in_successors(block, i + 1, local, scope, kind, work, stamps,
             ++search);
         successors.emplace(key, rv);
         return rv;
@@ -23439,6 +23443,8 @@ private:
         //! for each read of a local: 1 if the statement writes the local later in the block, -1 if it ends first, 0
         //! if neither happens in the block
         std::vector<int8_t> write;
+        //! the same without the end of the local's lifetime
+        std::vector<int8_t> before_end;
         //! the same for a write that can change the local in place
         std::vector<int8_t> in_place;
         //! the positions of the debugger's flow requests of the block, sorted
@@ -23449,7 +23455,7 @@ private:
     };
 
     //! a search of the blocks that a statement continues in
-    using SuccessorKey = std::tuple<const QoreIRBasicBlock*, const LocalVar*, uint32_t, bool, size_t>;
+    using SuccessorKey = std::tuple<const QoreIRBasicBlock*, const LocalVar*, uint32_t, StatementWrite, size_t>;
 
     std::unordered_map<const QoreIRBasicBlock*, BlockScan> scans;
     std::map<SuccessorKey, bool> successors;
@@ -23475,12 +23481,14 @@ private:
         const size_t n = insts.size();
         scan.flow_target_indexes.clear();
         scan.write.assign(n, 0);
+        scan.before_end.assign(n, 0);
         scan.in_place.assign(n, 0);
         constexpr size_t None = std::numeric_limits<size_t>::max();
         // the first instruction after the current one that ends each statement, writes each local or can change it
         // in place
         std::unordered_map<uint32_t, size_t> next_end;
         std::unordered_map<const LocalVar*, size_t> next_write;
+        std::unordered_map<const LocalVar*, size_t> next_before_end;
         std::unordered_map<const LocalVar*, size_t> next_change;
         auto first = [None](const auto& map, const auto& key) -> size_t {
             auto i = map.find(key);
@@ -23501,12 +23509,16 @@ private:
                 if (const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(inst)->local) {
                     size_t end = first(next_end, inst->temp_scope_id);
                     scan.write[k] = result(first(next_write, local), end);
+                    scan.before_end[k] = result(first(next_before_end, local), end);
                     scan.in_place[k] = result(first(next_change, local), end);
                 }
             }
             // the instruction's own effects, for the reads before it
             if (const LocalVar* local = qore_ir_get_written_local(inst)) {
                 next_write[local] = k;
+                if (inst->opcode != QoreIROpcode::UninstantiateLocal) {
+                    next_before_end[local] = k;
+                }
             }
             if (const LocalVar* local = qore_ir_get_local_changed_in_place(inst)) {
                 next_change[local] = k;
@@ -23548,7 +23560,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
                 const uint32_t scope = inst->temp_scope_id;
                 if (qore_ir_is_plain_local_read(*load) && scope
-                        && !finder.writesAfter(block.get(), i, load->local, scope, false)) {
+                        && !finder.writesAfter(block.get(), i, load->local, scope, StatementWrite::Any)) {
                     elided.insert(inst->result.id);
                 }
             }
@@ -24657,7 +24669,11 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                     || ((forward_phi || forward_cast) && (!in_block || receiver_target))) {
                 continue;
             }
-            if (!in_block && !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
+            // An assignment must release an indexed receiver before the store for destructor order.
+            // Ending its scope in a return needs no release and adding one blocks scalar replacement (#9234).
+            StatementWrite kind = in_place_read ? StatementWrite::InPlace
+                : index_read ? StatementWrite::ExceptScopeEnd : StatementWrite::Any;
+            if (!in_block && !finder.writesAfter(block.get(), i, load->local, scope, kind)) {
                 continue;
             }
             if (forward_cast) {
@@ -24752,7 +24768,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             if (earlier_releases.count(EarlierRelease(release_block, release_pos, first_released))) {
                 continue;
             }
-            if (in_block && !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
+            if (in_block && !finder.writesAfter(block.get(), i, load->local, scope, kind)) {
                 continue;
             }
             // the sole use of a size read is the size query that follows it: neither a Phi nor a cast, so the read
