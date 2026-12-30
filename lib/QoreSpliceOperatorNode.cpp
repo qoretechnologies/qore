@@ -283,7 +283,8 @@ QORE_INTERN_ALWAYS_INLINE int QoreSpliceOperatorNode::spliceOn(LValueHelper& val
                 // an element type that can bind a reference: the values are checked with a probe before the list
                 // is changed (qore#7391)
                 std::optional<QoreReferenceBindProbe> probe;
-                if (qore_list_private::get(*vl)->elementStoreNeedsProbe(ins, true) || val.operandMayRunCode()) [[unlikely]] {
+                if (qore_list_private::get(*vl)->elementStoreNeedsProbe(ins, true)
+                        || val.operandMayRunCode()) [[unlikely]] {
                     LexicalSemanticPolicy policy;
                     if constexpr (Lexical) {
                         policy = getSemanticPolicy();
@@ -292,6 +293,8 @@ QORE_INTERN_ALWAYS_INLINE int QoreSpliceOperatorNode::spliceOn(LValueHelper& val
                     if (qore_container_store_probe(val, ins, true, Lexical ? &policy : nullptr, probe)) {
                         return -1;
                     }
+                    // the values converted with no lock held can hold an object that the values given do not
+                    val.changedScannedValue(ins);
                 }
                 if constexpr (Lexical) {
                     holder = qore_list_private::replace(*vl, offset, length, ins, false,

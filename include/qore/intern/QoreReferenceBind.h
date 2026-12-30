@@ -132,7 +132,10 @@
 
     The elements are converted in their order, and the first error ends the store: an exception of a member initializer,
     of an iterator or of the bind of a reference, or a type error, whichever comes first.  Nothing is stored then, also
-    by an operation that adds several values.
+    by an operation that adds several values.  An exception is += of a hash, or of the members of an object, to a hash:
+    a member that the type refuses before any code is needed is left to the operation, which stores the others and
+    raises the error, as with a store that needs no conversion.  A member that is refused after its code has run ends
+    the store.
 
     A conversion that would run code with that lock held and with no store to make again fails closed with
     CONVERSION-ERROR.
@@ -330,6 +333,8 @@ struct QoreBindRetryState {
     bool has_conversion = false;
     //! true if the conversion read an iterator: the operand is not converted again
     bool iterator_read = false;
+    //! true if the conversion was made from copy_members, false if it was made from the operand of the store
+    bool converts_members = false;
 
     DLLLOCAL explicit QoreBindRetryState(ExceptionSink* xsink) : xsink(xsink) {
     }
@@ -455,6 +460,17 @@ public:
             const TypedHashDecl* context, std::string&& desc, q_lvalue_vts_e type_source,
             const LexicalSemanticPolicy* policy, bool native,
             LValueHelper& lvh);
+
+    //! drops the conversion if it was made from another value than the round takes now
+    /** += of an object adds its members to a hash, and the object, or what it gives as an iterator, to a list: what was
+        converted for one of them is not used for the other if the target was changed meanwhile.  An iterator is read
+        again only if the target is changed back.
+
+        @param operand the operand of the round: the object, or the copy of its members (getOperandCopy())
+        @param is_hash true if the target is a hash
+        @param lvh the helper of the store, which releases the values
+    */
+    DLLLOCAL void checkConversionSource(const QoreValue& operand, bool is_hash, LValueHelper& lvh);
 
     //! returns true if the last round has to be made again with its operand converted (see setConversion())
     DLLLOCAL bool isConversionPending() const {
@@ -653,9 +669,9 @@ private:
 };
 
 //! The probe of a conversion for the code that it runs (qore#9670)
-/** Installed for the current thread by a store: while the store checks its value with a lock held, the probe is told that
-    the conversion needs code, which does not run then; while the operand is converted with no lock held, it is told that
-    an iterator was read.
+/** Installed for the current thread by a store: while the store checks its value with a lock held, the probe is told
+    that the conversion needs code, which does not run then; while the operand is converted with no lock held, it is
+    told that an iterator was read.
 */
 class QoreConversionProbe {
 public:

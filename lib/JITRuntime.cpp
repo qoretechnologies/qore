@@ -26193,6 +26193,8 @@ int qore_rt_list_replace_with_bind_probe(LValueHelper& lvh, QoreListNode& vl, si
         if (qore_container_store_probe(lvh, ins, true, nullptr, probe)) {
             return -1;
         }
+        // the values converted with no lock held can hold an object that the values given do not
+        lvh.changedScannedValue(ins);
     }
     rv = qore_list_private::replace(vl, offset, length, ins, extract, xsink);
     if (probe) [[unlikely]] {

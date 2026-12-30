@@ -266,9 +266,10 @@ void QoreTypeInfo::applyNoNarrowCoercion(const QoreTypeInfo* ti, QoreValue& n,
             QoreHashNode* h = n.get<QoreHashNode>();
             qore_hash_private* hp = qore_hash_private::get(*h);
             if (hp->getHashDecl() || hp->complexTypeInfo != autoHashTypeInfo) {
-                // the count is read once (see q_apply_no_narrow_hash_type())
+                // the weak references are tested before the count (see q_apply_no_narrow_hash_type())
+                const bool designated = qore_hash_private::weakShared(*h);
                 const bool unique = h->is_unique();
-                if (unique && qore_hash_private::weakShared(*h)) [[unlikely]] {
+                if (unique && designated) [[unlikely]] {
                     // other threads can read the hash through its weak references (qore#9670); the old type is
                     // released without the lock
                     ReferenceHolder<QoreHashNode> old_type(new QoreHashNode(autoTypeInfo), xsink);
@@ -309,12 +310,13 @@ void QoreTypeInfo::applyNoNarrowCoercion(const QoreTypeInfo* ti, QoreValue& n,
         if (n.getType() == NT_LIST) {
             QoreListNode* l = n.get<QoreListNode>();
             qore_list_private* lp = qore_list_private::get(*l);
-            // the count is read once (see q_apply_no_narrow_list_type())
+            // the weak references are tested before the count (see q_apply_no_narrow_list_type())
+            const bool designated = qore_list_private::weakShared(*l);
             const bool unique = l->is_unique();
             if (lp->complexTypeInfo == autoListTypeInfo) {
                 // Already no-narrow; no copy is needed just to preserve the
                 // same container type.
-            } else if (unique && qore_list_private::weakShared(*l)) [[unlikely]] {
+            } else if (unique && designated) [[unlikely]] {
                 // as for a hash
                 QoreTypeRefSlot type(autoListTypeInfo);
                 QoreWeakReadGuard guard(true);
@@ -1415,7 +1417,7 @@ int QoreBindRetry::setConversion(QoreValue& operand, QoreStoreConversion::Kind k
     assert(st.pending.empty());
     QoreStoreConversion& c = st.conversion;
     // room for the saves first, and everything that can fail before the operand is taken (qore#8081)
-    lvh.reserveTemp(4);
+    lvh.reserveTemp(5);
     c.desc = std::move(desc);
     c.type_source = type_source;
     c.type_pin.set(type);
@@ -1435,7 +1437,10 @@ int QoreBindRetry::setConversion(QoreValue& operand, QoreStoreConversion::Kind k
     }
     // false if the operand of an earlier round is converted again
     bool take = true;
-    if (st.has_conversion) {
+    if (!st.has_conversion) {
+        // a value that is converted again comes from the same source
+        st.converts_members = st.copy_members && operand.getInternalNode() == st.copy_members;
+    } else {
         // the operand is copied once: it is converted again from that copy, unless its iterators have been read, also
         // if the check of this round was made on a value that was detached for a registered graph
         st.has_conversion = false;
@@ -1467,8 +1472,8 @@ int QoreBindRetry::setConversion(QoreValue& operand, QoreStoreConversion::Kind k
             return -1;
         }
         if (st.original.rawBits() == st.operand.rawBits()) {
-            // not the last reference
-            st.original.discard(nullptr);
+            // not the last reference, but its release can wait for the lock of another thread
+            lvh.saveTemp(st.original);
             st.original = QoreValue();
         }
     }
@@ -1476,6 +1481,30 @@ int QoreBindRetry::setConversion(QoreValue& operand, QoreStoreConversion::Kind k
     st.conversion_pending = true;
     st.is_pending = true;
     return 0;
+}
+
+QORE_INTERN_COLD void QoreBindRetry::checkConversionSource(const QoreValue& operand, bool is_hash, LValueHelper& lvh) {
+    if (!hasConversion()) {
+        return;
+    }
+    QoreBindRetryState& st = *state;
+    // the operand of a round is the object, or the copy of its members for a hash if there is one
+    const bool members = operand.getType() == NT_OBJECT
+        ? is_hash
+        : st.copy_members && operand.getInternalNode() == st.copy_members;
+    if (members == st.converts_members) {
+        return;
+    }
+    // the values are released after the lvalue's locks; room for the saves first (qore#8081)
+    lvh.reserveTemp(3);
+    st.has_conversion = false;
+    st.iterator_read = false;
+    st.designated_copies.clear();
+    for (QoreValue* v : {&st.converted, &st.operand, &st.original}) {
+        QoreValue old = *v;
+        *v = QoreValue();
+        lvh.saveTemp(old);
+    }
 }
 
 //! adds the value \a v to the list \a l, converted for its element type; takes the reference of the value
@@ -1486,6 +1515,41 @@ static int qore_convert_list_operand(QoreListNode& l, QoreValue v, const QoreSto
         qore_list_private::pushCanonicalRaising(l, v, xsink);
     }
     return *xsink ? -1 : 0;
+}
+
+//! converts a value for the member \a key of the hash that += merges it into, as the operation does
+static void qore_convert_hash_operand(const typed_hash_decl_private* hd, const char* key, ValueHolder& value,
+        const QoreStoreConversion& c, ExceptionSink* xsink) {
+    if (hd) {
+        if (c.lexical) {
+            hd->runtimeAssignKey(key, value, xsink, c.policy);
+        } else {
+            hd->runtimeAssignKey(key, value, xsink);
+        }
+        return;
+    }
+    QoreValue n = value.release();
+    if (c.lexical) {
+        QoreTypeInfo::acceptInputKey(c.type, key, n, xsink, c.policy);
+    } else {
+        QoreTypeInfo::acceptInputKey(c.type, key, n, xsink);
+    }
+    value = n;
+}
+
+//! returns true if the operation itself refuses a value for the member \a key of a hash with no code run
+/** Such a value is left as it is: += of a hash stores the other members also when one is refused
+*/
+static bool qore_hash_operand_refused(const typed_hash_decl_private* hd, const char* key, const QoreValue& value,
+        const QoreStoreConversion& c, ExceptionSink* xsink) {
+    QoreConversionProbe code_probe(true);
+    ExceptionSink check_xsink;
+    // what the check leaves is released with the exceptions of the store, not those of the check
+    ValueHolder v(value.refSelf(), xsink);
+    qore_convert_hash_operand(hd, key, v, c, &check_xsink);
+    const bool rv = check_xsink && !code_probe.needsCode();
+    check_xsink.clear();
+    return rv;
 }
 
 QORE_INTERN_COLD int QoreBindRetry::convertOperand() {
@@ -1564,23 +1628,16 @@ QORE_INTERN_COLD int QoreBindRetry::convertOperand() {
                         break;
                     }
                     ValueHolder e(i.getReferenced(), xsink);
-                    if (hd) {
-                        if (c.lexical) {
-                            hd->runtimeAssignKey(i.getKey(), e, xsink, c.policy);
-                        } else {
-                            hd->runtimeAssignKey(i.getKey(), e, xsink);
-                        }
-                    } else {
-                        QoreValue n = e.release();
-                        if (c.lexical) {
-                            QoreTypeInfo::acceptInputKey(c.type, i.getKey(), n, xsink, c.policy);
-                        } else {
-                            QoreTypeInfo::acceptInputKey(c.type, i.getKey(), n, xsink);
-                        }
-                        e = n;
-                    }
+                    qore_convert_hash_operand(hd, i.getKey(), e, c, xsink);
                     if (*xsink) {
-                        break;
+                        if (!qore_hash_operand_refused(hd, i.getKey(), i.get(), c, xsink)) {
+                            break;
+                        }
+                        // the operation raises the error of this value itself, and stores the others
+                        xsink->clear();
+                        e = i.getReferenced();
+                        // the values have no common type then
+                        qore_hash_private::get(**h)->complexTypeInfo = autoHashTypeInfo;
                     }
                     [[maybe_unused]] QoreValue old = qore_hash_private::get(**h)->swapKeyValue(i.getKey(), e.release(),
                         nullptr);
@@ -2100,6 +2157,25 @@ struct WeakDeferredRelease {
 //! the releases that the thread makes when it no longer holds the lock
 static thread_local std::vector<WeakDeferredRelease> weak_deferred_releases;
 
+namespace {
+//! room for releases handed over when there is no memory for weak_deferred_releases (see qore_weak_defer_release())
+struct WeakDeferredReserve {
+    static constexpr unsigned Size = 16;
+
+    WeakDeferredRelease entries[Size];
+    unsigned count;
+};
+static_assert(std::is_trivially_destructible_v<WeakDeferredReserve>);
+}
+
+//! the reserve of the thread; its entries are made after those of weak_deferred_releases
+static thread_local constinit WeakDeferredReserve weak_deferred_reserve {};
+
+//! returns true if the thread has releases to make when it no longer holds the lock
+static inline bool weak_has_deferred_releases() noexcept {
+    return !weak_deferred_releases.empty() || weak_deferred_reserve.count;
+}
+
 //! the helper that makes these releases when it has released its own locks (LValueHelper::releasePending()), or nullptr
 //! if the end of the lock makes them; the outermost one of those that called LValueHelper::ownDeferredReleases()
 static thread_local constinit const LValueHelper* weak_deferred_owner = nullptr;
@@ -2116,14 +2192,17 @@ public:
         if (owner) [[unlikely]] {
             weak_deferred_owner = nullptr;
             kept.swap(weak_deferred_releases);
+            kept_reserve = weak_deferred_reserve;
+            weak_deferred_reserve.count = 0;
         }
     }
 
     ~WeakDeferredOwnerScope() {
         if (owner) [[unlikely]] {
             // what the setter handed over was made at the end of the lock or by a helper of the setter
-            assert(!qore_weak_lock_depth && !weak_deferred_owner && weak_deferred_releases.empty());
+            assert(!qore_weak_lock_depth && !weak_deferred_owner && !weak_has_deferred_releases());
             kept.swap(weak_deferred_releases);
+            weak_deferred_reserve = kept_reserve;
             weak_deferred_owner = owner;
         }
     }
@@ -2134,6 +2213,8 @@ public:
 private:
     const LValueHelper* owner;
     std::vector<WeakDeferredRelease> kept;
+    //! set only with an owner
+    WeakDeferredReserve kept_reserve;
 };
 }
 
@@ -4209,9 +4290,20 @@ thread_local constinit unsigned qore_weak_lock_depth = 0;
 bool qore_weak_defer_release(RObject* obj, bool closure_var, bool real, int fast) noexcept {
     assert(qore_weak_lock_depth);
     try {
+#ifdef DEBUG
+        // counts with the saves of an lvalue helper: both keep a value to release it after the lock
+        if (qore_dbg_lvalue_temp_save_fails()) {
+            throw std::bad_alloc();
+        }
+#endif
         weak_deferred_releases.push_back({obj, fast, closure_var, real});
     } catch (std::bad_alloc&) {
-        return false;
+        // The reserve needs no memory.  What is left: if it is full, too, which takes more releases with no memory in
+        // one hold of the lock than it has entries, the caller makes the release with the lock held
+        if (weak_deferred_reserve.count == WeakDeferredReserve::Size) {
+            return false;
+        }
+        weak_deferred_reserve.entries[weak_deferred_reserve.count++] = {obj, fast, closure_var, real};
     }
     obj->tRef();
     return true;
@@ -4224,13 +4316,21 @@ static __attribute__((cold, noinline)) void weak_make_deferred_releases(Exceptio
     // a release can run code that hands over others, which are made when that code releases the lock
     std::vector<WeakDeferredRelease> l;
     l.swap(weak_deferred_releases);
-    for (const WeakDeferredRelease& i : l) {
+    const WeakDeferredReserve reserve = weak_deferred_reserve;
+    weak_deferred_reserve.count = 0;
+    auto release = [xsink](const WeakDeferredRelease& i) {
         if (i.closure_var) {
             static_cast<ClosureVarValue*>(i.obj)->derefSlow(xsink, i.real, i.fast);
         } else {
             static_cast<qore_object_private*>(i.obj)->customDerefSlow(xsink, i.real, i.fast);
         }
         i.obj->tDeref();
+    };
+    for (const WeakDeferredRelease& i : l) {
+        release(i);
+    }
+    for (unsigned i = 0; i < reserve.count; ++i) {
+        release(reserve.entries[i]);
     }
 }
 
@@ -4243,7 +4343,7 @@ void qore_weak_read_unlock() noexcept {
     --qore_weak_lock_depth;
     qore_weak_write_lock().unlock();
     // with an owner, a helper of this thread can still hold the lock of an lvalue, or scan
-    if (!qore_weak_lock_depth && !weak_deferred_owner && !weak_deferred_releases.empty()) [[unlikely]] {
+    if (!qore_weak_lock_depth && !weak_deferred_owner && weak_has_deferred_releases()) [[unlikely]] {
         ExceptionSink xsink;
         weak_make_deferred_releases(&xsink);
     }
@@ -4326,8 +4426,26 @@ void LValueHelper::releaseWeakWriteLocked() noexcept {
         }
     }
     cold_flags &= ~ColdWeakWriteLocked;
-    if (!qore_weak_lock_depth && !weak_deferred_releases.empty()) {
+    if (!qore_weak_lock_depth && weak_has_deferred_releases()) {
         ownDeferredReleases();
+    }
+}
+
+LValueHelper::CheckReleaseScope::CheckReleaseScope(LValueHelper* lvh) noexcept
+        : lvh(lvh && !lvh->holdsWeakWrite() ? lvh : nullptr) {
+    // the code that this makes the conversions refuse is refused already
+    assert(!lvh || (qore_conversion_probe && qore_conversion_probe->refusesCode()));
+    if (this->lvh) {
+        ++qore_weak_lock_depth;
+    }
+}
+
+LValueHelper::CheckReleaseScope::~CheckReleaseScope() {
+    if (lvh) {
+        --qore_weak_lock_depth;
+        if (!qore_weak_lock_depth && weak_has_deferred_releases()) {
+            lvh->ownDeferredReleases();
+        }
     }
 }
 
@@ -4601,7 +4719,7 @@ __attribute__((cold, noinline)) void LValueHelper::releasePending() {
     }
     if (weak_deferred_owner == this) {
         weak_deferred_owner = nullptr;
-        if (!qore_weak_lock_depth && !weak_deferred_releases.empty()) {
+        if (!qore_weak_lock_depth && weak_has_deferred_releases()) {
             weak_make_deferred_releases(vl.xsink);
         }
     }
@@ -8928,15 +9046,23 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int LValueHelper::checkTypesMayBind(QoreVa
         check();
     } else {
         // the check records the references that it would bind under the lock that this helper holds; if it can need
-        // code, it is made on a value that is held twice, so that the operand stays as it is (qore#9670)
-        ValueHolder operand(vl.xsink);
+        // code, it is made on a value that is held twice, so that the operand stays as it is (qore#9670); the helper
+        // releases the second reference after its locks, as the release can wait for the lock of another thread
+        QoreValue operand;
         std::optional<QoreConversionProbe> code_probe;
         if (may_run_code) {
-            operand = n.refSelf();
+            // room for the save first (qore#8081)
+            reserveTemp();
+            operand = n;
+            saveTemp(operand.refSelf());
             code_probe.emplace(true);
         }
         QoreReferenceBindProbe probe(retry);
-        check();
+        {
+            // the check releases what it has made up to the value that needs code
+            CheckReleaseScope releases(may_run_code ? this : nullptr);
+            check();
+        }
         probe.uninstall();
         const bool needs_code = code_probe && code_probe->needsCode();
         code_probe.reset();
@@ -8956,7 +9082,7 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int LValueHelper::checkTypesMayBind(QoreVa
                 rollbackVivification();
                 return -1;
             }
-            n = operand.release();
+            n = operand.refSelf();
             try {
                 return deferConversion(n, QoreStoreConversion::Kind::Assign, typeInfo,
                     value_type_source == QLVTS_HashDecl ? hash_target.decl : nullptr, desc,
@@ -9265,6 +9391,8 @@ static bool qore_container_store_reads_iterator(const QoreValue& operand, bool m
         if (!merge || operand.getType() != NT_LIST) {
             return QoreTypeInfo::storeReadsIterator(ti, operand);
         }
+        // no other thread changes the operand through a weak reference while it is read (qore#9670)
+        QoreWeakReadGuard guard(qore_list_private::get(*operand.get<const QoreListNode>())->weak_holders);
         ConstListIterator i(operand.get<const QoreListNode>());
         while (i.next()) {
             if (QoreTypeInfo::storeReadsIterator(ti, i.getValue())) {
@@ -9273,6 +9401,7 @@ static bool qore_container_store_reads_iterator(const QoreValue& operand, bool m
         }
         return false;
     }
+    QoreWeakReadGuard guard(qore_hash_private::get(*operand.get<const QoreHashNode>())->weak_holders);
     ConstHashIterator i(operand.get<const QoreHashNode>());
     while (i.next()) {
         const QoreTypeInfo* mti = ti;
@@ -9294,13 +9423,7 @@ int qore_container_store_probe(LValueHelper& lvh, QoreValue& operand, bool merge
         const LexicalSemanticPolicy* policy, std::optional<QoreReferenceBindProbe>& probe) {
     assert(!probe);
     const bool locked = lvh.vl || lvh.holdsWeakWrite();
-    const QoreBindRetry* conversion = lvh.hasConversion() ? lvh.getBindRetry() : nullptr;
-    if (conversion && conversion->getOperandCopy() && operand.getType() == NT_OBJECT) {
-        // the members of the object were converted, but the target is no hash any more: the operation takes the object
-        // (qore_plus_equals_take_operand_copy(), qore#9672)
-        conversion = nullptr;
-    }
-    if (!locked && !conversion) {
+    if (!locked && !lvh.hasConversion()) {
         // no lvalue lock is held, nor that of the changes through weak references (qore#9641): the operation binds the
         // references itself
         return 0;
@@ -9349,6 +9472,15 @@ int qore_container_store_probe(LValueHelper& lvh, QoreValue& operand, bool merge
         default:
             break;
     }
+    if (lvh.hasConversion()) [[unlikely]] {
+        // the members of an object were converted, but the target is no hash any more, or the other way round: the
+        // operation takes the other value (qore_plus_equals_take_operand_copy(), qore#9672)
+        lvh.getBindRetry()->checkConversionSource(operand, is_hash, lvh);
+        if (!locked && !lvh.hasConversion()) {
+            return 0;
+        }
+    }
+    const QoreBindRetry* conversion = lvh.hasConversion() ? lvh.getBindRetry() : nullptr;
     // the type that the values are converted for, and how (qore#9670)
     const QoreTypeInfo* const type = is_list ? list_elem : (hd ? hd->getTypeInfo() : hash_value);
     const QoreStoreConversion::Kind kind = is_list
@@ -9413,6 +9545,8 @@ int qore_container_store_probe(LValueHelper& lvh, QoreValue& operand, bool merge
         return code_probe && code_probe->needsCode();
     };
     if (!converted) {
+        // it releases what it has made up to that value
+        LValueHelper::CheckReleaseScope releases(may_run_code ? &lvh : nullptr);
         // the values are checked as the operation checks them, each on a reference of its own, which is released after
         // the locks of the helper; the exceptions of this check are dropped: the operation raises them itself
         ExceptionSink check_xsink;
@@ -9458,7 +9592,9 @@ int qore_container_store_probe(LValueHelper& lvh, QoreValue& operand, bool merge
                 : lvh.getOperandForRead<qore_hash_private>(operand.get<const QoreHashNode>());
             if (h) {
                 ConstHashIterator i(h);
-                while (!check_xsink && !needs_code() && i.next()) {
+                // the operation goes on after a value that it refuses
+                while (!needs_code() && i.next()) {
+                    check_xsink.clear();
                     const QoreTypeInfo* member_type;
                     if (hd) {
                         const HashDeclMemberInfo* m = typed_hash_decl_private::get(*hd)->findMember(i.getKey());

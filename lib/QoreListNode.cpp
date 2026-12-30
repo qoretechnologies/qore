@@ -564,9 +564,11 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
             return holder.releaseAs<QoreListNode>();
         }
         // try to fold the type
+        // the weak references are tested before the count (see q_apply_no_narrow_list_type())
+        const bool weak = qore_list_private::weakShared(*l);
         if (!l->is_unique()) {
             holder = init = l = l->copy();
-        } else if (qore_list_private::weakShared(*l)) [[unlikely]] {
+        } else if (weak) [[unlikely]] {
             // they can change it while it is converted (see takeConverted())
             designated = holder.releaseAs<QoreListNode>();
             holder = init = l = designated->copy();

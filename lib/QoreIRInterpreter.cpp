@@ -31265,17 +31265,17 @@ static QoreValue evalDivideEquals(const QoreValue& lvalue, const QoreValue& righ
     return v.getReferencedValue();
 }
 
-//! inserts \a operand at the start of the list of the lvalue that \a val holds for evalUnshift(); \a converted is the
+//! inserts \a given at the start of the list of the lvalue that \a val holds for evalUnshift(); \a converted is the
 //! operand with the values that the last round of a retry converted, which \a converted_holder keeps (qore#9672)
 /** @return 0 if the operation was made (\a result holds the value of the expression then), -1 if not
 */
 static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreValue converted,
-        const QoreValue& operand, ValueHolder& converted_holder, QoreValue& result, ExceptionSink* xsink) {
+        const QoreValue& given, ValueHolder& converted_holder, QoreValue& result, ExceptionSink* xsink) {
     if (!converted.isNothing()) [[unlikely]] {
         val.saveTemp(converted_holder.release());
         converted_holder = converted;
     }
-    const QoreValue right = converted_holder->isNothing() ? operand : *converted_holder;
+    const QoreValue right = converted_holder->isNothing() ? given : *converted_holder;
 
     // a weak reference to a list: its list is changed (qore#7297); the helper designates that list before the probe
     // of qore#7391 looks at it

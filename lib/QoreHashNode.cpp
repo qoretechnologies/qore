@@ -1284,11 +1284,13 @@ QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_hash_private::newComplexHashFromHas
         qore_raise_type_limit_error(xsink, "make", "hash", typeInfo);
         return nullptr;
     }
+    // the weak references are tested before the count (see q_apply_no_narrow_hash_type())
+    const bool weak = init && weakShared(**init);
     if (!init) {
         init = new QoreHashNode;
     } else if (!init->is_unique()) {
         init = init->copy();
-    } else if (weakShared(**init)) [[unlikely]] {
+    } else if (weak) [[unlikely]] {
         // they can change it while it is converted (see takeConverted())
         designated = init.release();
         init = designated->copy();

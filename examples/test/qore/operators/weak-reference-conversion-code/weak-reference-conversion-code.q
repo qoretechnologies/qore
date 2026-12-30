@@ -271,6 +271,137 @@ class ChangingIterator inherits CountingIterator {
     }
 }
 
+# another thread changes the operand itself while the value is made from it: the value has the contents of its start
+sub operand_changed_by_other_thread() {
+    hash<string, list<hash<Info>>> h = {};
+    auto w := h;
+    foreach string op in (("=", "+=")) {
+        list<auto> operand = plain(1) + plain(2) + plain(3);
+        auto ow := operand;
+        runs = 0;
+        hook = sub () {
+            if (runs != 1) {
+                return;
+            }
+            Queue q();
+            background sub () {
+                ow[2].a = 99;
+                push ow, plain(4)[0];
+                q.push(True);
+            }();
+            q.get(20s);
+        };
+        if (op == "=") {
+            w.k = operand;
+        } else {
+            w += {"k": operand};
+        }
+        remove hook;
+        printf("operand changed meanwhile %s: %y operand: %y\n", op, (map $1.a, h.k), (map $1.a, operand));
+    }
+}
+
+#! an iterator whose last step cancels the thread
+class CancellingIterator inherits CountingIterator {
+    constructor() : CountingIterator(2, 7) {
+    }
+
+    bool next() {
+        bool rv = CountingIterator::next();
+        if (!rv) {
+            # only another thread can cancel this one; the wait for it is no cancellation point
+            defer_thread_cancel(sub () {
+                int tid = gettid();
+                Queue q();
+                background sub () {
+                    cancel_thread(tid);
+                    q.push(True);
+                }();
+                q.get(20s);
+            });
+        }
+        return rv;
+    }
+}
+
+# the thread is cancelled after the value is made, when the operand is compared with its copy: nothing is stored
+sub cancelled_comparison() {
+    foreach string op in (("=", "+=")) {
+        hash<string, list<list<int>>> h = {"k": ((0,),)};
+        auto w := h;
+        CancellingIterator it();
+        # more elements than are compared without looking for a cancellation; only a list that a weak reference
+        # designates is copied and then compared
+        list<auto> operand = ((map $1, xrange(1500)), it);
+        auto ow := operand[0];
+        try {
+            on_exit clear_thread_cancel();
+            if (op == "=") {
+                w.k = operand;
+            } else {
+                w += {"k": operand};
+            }
+            print("no error\n");
+        } catch (hash<ExceptionInfo> ex) {
+            printf("cancelled comparison %s: %s: %s: %y\n", op, ex.err,
+                ex.desc =~ /conversion of a copied value/ ? "comparison" : ex.desc, h);
+        }
+        # the operand is as before, and the next store works
+        printf("  operand: %d %s\n", operand[0].size(), operand[1].className());
+        operand[1] = new CountingIterator(2, 7);
+        w.k = operand;
+        printf("  next store: %d %y, the weak reference: %d\n", h.k[0].size(), h.k[1], ow.size());
+    }
+}
+
+#! an iterator with one member: += adds the member to a hash, and what the iterator gives to a list of lists
+class MemberIterator inherits AbstractIterator {
+    public {
+        auto m;
+        # not members of the object, which += would add as well
+        static int i = 0;
+        static int nexts = 0;
+    }
+
+    constructor(auto m) {
+        self.m = m;
+        i = nexts = 0;
+    }
+
+    bool next() {
+        ++nexts;
+        return ++i <= 3;
+    }
+
+    auto getValue() {
+        return i;
+    }
+
+    bool valid() {
+        return i > 0 && i <= 3;
+    }
+}
+
+#! the initializer that the conversion of an object's member runs replaces the hash by a list, which takes the object
+sub object_operand() {
+    hash<auto> h = {};
+    h.t = new hash<string, list<hash<Info>>>();
+    auto w := h;
+    MemberIterator it(plain());
+    runs = 0;
+    hook = sub () {
+        w.t = new list<list<int>>();
+    };
+    try {
+        w.t += it;
+        printf("+= of an object, a list meanwhile: %y runs: %d nexts: %d\n", h.t, runs, MemberIterator::nexts);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("+= of an object, a list meanwhile: %s: %s runs: %d nexts: %d\n", ex.err, ex.desc, runs,
+            MemberIterator::nexts);
+    }
+    remove hook;
+}
+
 sub iterators() {
     hash<string, list<int>> h = {};
     auto w := h;
@@ -573,6 +704,17 @@ sub errors() {
             printf("  a store without a weak reference: %s: %s\n", ex.err, ex.desc);
         }
     }
+    # the values of a hash that += adds are converted before any is stored if this runs code, so a member that is
+    # refused then leaves the hash as it was
+    hash<string, list<hash<Info>>> t = {};
+    auto wt := t;
+    runs = 0;
+    try {
+        wt += {"k": plain(), "l": (plain()[0], {"a": "text"}), "m": plain()};
+        printf("no error: %y\n", t);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("+= with a refused member: %s: %s: %y runs: %d\n", ex.err, ex.desc, t, runs);
+    }
 }
 
 stores();
@@ -580,7 +722,10 @@ target_in_code();
 changed_type();
 with_reference();
 designated_operand();
+operand_changed_by_other_thread();
+cancelled_comparison();
 iterators();
+object_operand();
 references();
 kept_lists();
 errors();

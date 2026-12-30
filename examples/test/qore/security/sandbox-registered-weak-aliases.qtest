@@ -686,9 +686,9 @@ string sub pair_own_object() {
         assertEq(1, fn{"get"}().m, "the other change is kept");
         assertFalse(fn{"get"}().hasKey("k2"), "the change is not made");
 
-        # another change of the hash through another weak reference, whose lock this thread does not hold, just before the
-        # change is made, without any wait: it is refused as well, as the contents are compared and changed in one step
-        # (qore#9670)
+        # another change of the hash through another weak reference, whose lock this thread does not hold, just before
+        # the change is made, without any wait: it is refused as well, as the contents are compared and changed in one
+        # step (qore#9670)
         hash<auto> w2 := fn{"get"}();
         call_function("dbg_registered_write_commit_hook", sub () { runInThread(sub () { w2.m = 3; }); });
         on_exit call_function("dbg_registered_write_commit_hook");

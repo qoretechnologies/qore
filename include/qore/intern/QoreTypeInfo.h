@@ -584,7 +584,8 @@ public:
     //! returns true if the check of \a n for a store into an lvalue of type \a ti would read an iterator (qore#9672)
     /** \a n is an object that is an iterator, or a list or hash that is not of the type \a ti and that holds one, and
         the type converts an iterator to a list there; it can also be true for an iterator that the type keeps.  Runs
-        no code and takes no lock.
+        no code, and takes no lock but the one of the changes through weak references, if one designates a container
+        that is looked at (qore#9670).
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n);
 
@@ -597,7 +598,7 @@ public:
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIterator(const QoreTypeInfo* ti, const QoreValue& n);
 
-    //! storeMayReadIterator() for all other types and values
+    //! storeMayReadIterator() for all other types and values; true for a container that a weak reference designates
     /** @param depth the number of levels of containers to look at; true is returned for a value with more
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIteratorIntern(const QoreTypeInfo* ti, const QoreValue& n,

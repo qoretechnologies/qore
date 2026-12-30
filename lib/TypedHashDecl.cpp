@@ -1561,8 +1561,9 @@ QoreHashNode* typed_hash_decl_private::newHashWithOverridesImpl(const QoreHashNo
 
 QoreHashNode* typed_hash_decl_private::newHashFromTemporary(QoreHashNode* init, bool runtime_check,
         ExceptionSink* xsink, bool values_prechecked, bool layout_prechecked) const {
-    // a hash that weak references designate is not given a type in place: they can change it meanwhile (qore#9670)
-    if (!init || !init->is_unique() || qore_hash_private::weakShared(*init)) {
+    // a hash that weak references designate is not given a type in place: they can change it meanwhile (qore#9670);
+    // they are tested before the count (see q_apply_no_narrow_hash_type())
+    if (!init || qore_hash_private::weakShared(*init) || !init->is_unique()) {
         return newHash(init, runtime_check, xsink);
     }
 

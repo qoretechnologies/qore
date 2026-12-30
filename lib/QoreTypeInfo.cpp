@@ -11731,10 +11731,12 @@ bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTy
     // we have to get a new hash
     // The resulting hash carries the selected member type, including when the declaration is a union.
     const QoreTypeInfo* complex_type = qore_get_complex_hash_type(uTi());
-    // the count is read once: a reader in another thread can release its reference at any time, and a container
-    // that is shared at one check and not at the next one would be changed in place while it is designated
+    // the weak references are tested before the count: a holder of one can make a reference from it at any time and
+    // release it then, and a container that no weak reference designates any more has that reference in its count;
+    // each is read once, as a reader in another thread can release its reference at any time
+    const bool designated = qore_hash_private::weakShared(*h);
     const bool unique = h->is_unique();
-    if (unique && qore_hash_private::weakShared(*h)) [[unlikely]] {
+    if (unique && designated) [[unlikely]] {
         // the weak references can change it while it is converted (see qore_list_private::takeConverted())
         if (lvhelper) {
             lvhelper->reserveTemp();
@@ -11855,10 +11857,12 @@ bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTy
     // try to fold values into our type; value types are not identical;
     // we have to get a new list
     qore_list_private* lp;
-    // the count is read once: a reader in another thread can release its reference at any time, and a container
-    // that is shared at one check and not at the next one would be changed in place while it is designated
+    // the weak references are tested before the count: a holder of one can make a reference from it at any time and
+    // release it then, and a container that no weak reference designates any more has that reference in its count;
+    // each is read once, as a reader in another thread can release its reference at any time
+    const bool designated = qore_list_private::weakShared(*l);
     const bool unique = l->is_unique();
-    if (unique && qore_list_private::weakShared(*l)) [[unlikely]] {
+    if (unique && designated) [[unlikely]] {
         // the weak references can change it while it is converted (see qore_list_private::takeConverted())
         if (lvhelper) {
             lvhelper->reserveTemp();
@@ -11952,8 +11956,8 @@ static bool qore_type_materialize_iterator_to_list(ExceptionSink* xsink, QoreVal
 
     QoreObject* iterator_obj = n.get<QoreObject>();
     // no code runs with the lock of the changes through weak references held, and no lock of an object is taken with
-    // it, as the helper below does: a store makes the conversion without it (qore#9670), also one that holds the lock of
-    // an lvalue (qore#9672)
+    // it, as the helper below does: a store makes the conversion without it (qore#9670), also one that holds the lock
+    // of an lvalue (qore#9672)
     if (qore_conversion_code_refused()) [[unlikely]] {
         bool priv;
         if (!iterator_obj->getClass()->getClass(*QC_ABSTRACTITERATOR, priv)) {
@@ -12615,6 +12619,15 @@ bool QoreTypeInfo::storeNeedsProbeIntern(const QoreTypeInfo* ti, const QoreTypeI
     }
 }
 
+//! returns true if weak references designate a container, given its weak_holders word
+/** Another thread can change such a container in place while it is read (see QoreWeakReadGuard), so the functions that
+    only tell if storeReadsIterator() has to be called do not look into it: they return what makes the store call it,
+    and it takes the lock of these changes (qore#9670)
+*/
+static QORE_INTERN_ALWAYS_INLINE bool store_container_is_designated(const std::atomic<unsigned>& holders) {
+    return holders.load(std::memory_order_seq_cst);
+}
+
 //! returns true if an entry of a container is an object: an ordinary value is looked at in place, any other by its tag
 static inline bool store_entry_is_object(const QoreValue& v) {
     return v.isPlainPointer() ? v.getPtr()->getType() == NT_OBJECT : v.isOpaqueObject();
@@ -12652,7 +12665,7 @@ bool QoreTypeInfo::valueMayHoldIterator(const QoreValue& n, unsigned& entries) {
             return true;
         case NT_LIST: {
             const qore_list_private* lp = qore_list_private::get(*reinterpret_cast<const QoreListNode*>(node));
-            if (lp->length > entries) {
+            if (store_container_is_designated(lp->weak_holders) || lp->length > entries) {
                 return true;
             }
             entries -= lp->length;
@@ -12665,6 +12678,9 @@ bool QoreTypeInfo::valueMayHoldIterator(const QoreValue& n, unsigned& entries) {
         }
         case NT_HASH: {
             const qore_hash_private* hp = qore_hash_private::get(*reinterpret_cast<const QoreHashNode*>(node));
+            if (store_container_is_designated(hp->weak_holders)) {
+                return true;
+            }
             for (const HashMember* m : hp->member_list) {
                 if (!entries || store_entry_may_hold_iterator(m->val, --entries)) {
                     return true;
@@ -12684,6 +12700,9 @@ bool QoreTypeInfo::storeMayReadIterator(const QoreTypeInfo* ti, const QoreValue&
         const unsigned char entries = ti->store_entries_cache.load(std::memory_order_relaxed);
         if (node->getType() == NT_HASH) {
             const qore_hash_private* hp = qore_hash_private::get(*reinterpret_cast<const QoreHashNode*>(node));
+            if (store_container_is_designated(hp->weak_holders)) [[unlikely]] {
+                return true;
+            }
             // a value of the type itself is not converted, however many entries it has
             if (hp->complexTypeInfo == ti) {
                 return false;
@@ -12716,6 +12735,9 @@ bool QoreTypeInfo::storeMayReadIterator(const QoreTypeInfo* ti, const QoreValue&
             }
         } else if (node->getType() == NT_LIST) {
             const qore_list_private* lp = qore_list_private::get(*reinterpret_cast<const QoreListNode*>(node));
+            if (store_container_is_designated(lp->weak_holders)) [[unlikely]] {
+                return true;
+            }
             if (lp->complexTypeInfo.get() == ti) {
                 return false;
             }
@@ -12768,11 +12790,13 @@ static QORE_INTERN_ALWAYS_INLINE bool store_member_is_plain(const QoreValue& v) 
             return false;
         case NT_LIST: {
             const qore_list_private* lp = qore_list_private::get(*reinterpret_cast<const QoreListNode*>(node));
-            return lp->length <= max && std::all_of(lp->entry, lp->entry + lp->length, entry_is_plain);
+            return !store_container_is_designated(lp->weak_holders) && lp->length <= max
+                && std::all_of(lp->entry, lp->entry + lp->length, entry_is_plain);
         }
         case NT_HASH: {
             const qore_hash_private* hp = qore_hash_private::get(*reinterpret_cast<const QoreHashNode*>(node));
-            return hp->size() <= max && std::all_of(hp->member_list.begin(), hp->member_list.end(),
+            return !store_container_is_designated(hp->weak_holders) && hp->size() <= max
+                && std::all_of(hp->member_list.begin(), hp->member_list.end(),
                 [&](const HashMember* m) { return entry_is_plain(m->val); });
         }
         default:
@@ -12785,6 +12809,9 @@ bool QoreTypeInfo::storeValueIsPlain(const QoreValue& n) {
 }
 
 bool QoreTypeInfo::storeValuesArePlain(const QoreHashNode& h) {
+    if (store_container_is_designated(qore_hash_private::get(h)->weak_holders)) {
+        return false;
+    }
     for (const HashMember* m : qore_hash_private::get(h)->member_list) {
         if (!store_member_is_plain(m->val)) {
             return false;
@@ -12841,6 +12868,11 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
     const qore_type_t nt = n.getType();
     if (nt != NT_HASH && nt != NT_LIST) {
         return nt == NT_OBJECT || nt == NT_WEAKREF_LIST || nt == NT_WEAKREF_HASH;
+    }
+    if (store_container_is_designated(nt == NT_LIST
+            ? qore_list_private::get(*n.get<const QoreListNode>())->weak_holders
+            : qore_hash_private::get(*n.get<const QoreHashNode>())->weak_holders)) {
+        return true;
     }
     // a value of the type itself is not converted
     const QoreTypeInfo* vt = nt == NT_LIST
@@ -13034,6 +13066,15 @@ bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n
     // not recursive, as a value of a hashdecl that refers to itself can be nested at any depth.  Only the parts of a
     // value whose types can read an iterator are looked at, and only those that the check of the value converts
     std::vector<StoredValue> todo;
+    // the lock of the changes that other threads make through weak references, from the first container that one
+    // designates to the end of the walk, as the values left to look at are only borrowed from their containers; no
+    // code runs meanwhile, and nothing is released (qore#9670)
+    std::optional<QoreWeakReadGuard> guard;
+    auto lock_changes = [&guard](const std::atomic<unsigned>& holders) {
+        if (!guard && store_container_is_designated(holders)) [[unlikely]] {
+            guard.emplace(true);
+        }
+    };
     // returns true for an iterator
     auto look = [&](const QoreTypeInfo* vti, const QoreValue& v, bool to_hashdecl) -> bool {
         signed char c = getStoreCheck(vti);
@@ -13050,9 +13091,11 @@ bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n
                 return v.get<const QoreObject>()->getClass()->getClass(*QC_ABSTRACTITERATOR, priv);
             }
             case NT_LIST:
+                lock_changes(qore_list_private::get(*v.get<const QoreListNode>())->weak_holders);
                 t = v.get<const QoreListNode>()->getTypeInfo();
                 break;
             case NT_HASH:
+                lock_changes(qore_hash_private::get(*v.get<const QoreHashNode>())->weak_holders);
                 t = v.get<const QoreHashNode>()->getTypeInfo();
                 break;
             case NT_WEAKREF_LIST:
@@ -16688,10 +16731,12 @@ void q_apply_no_narrow_hash_type(QoreValue& val, ExceptionSink* xsink) {
     if (!hp->getHashDecl() && hp->complexTypeInfo == autoHashTypeInfo) {
         return;
     }
-    // the count is read once: a reader in another thread can release its reference at any time, and a container
-    // that is shared at one check and not at the next one would be changed in place while it is designated
+    // the weak references are tested before the count: a holder of one can make a reference from it at any time and
+    // release it then, and a container that no weak reference designates any more has that reference in its count;
+    // each is read once, as a reader in another thread can release its reference at any time
+    const bool designated = qore_hash_private::weakShared(*h);
     const bool unique = h->is_unique();
-    if (unique && qore_hash_private::weakShared(*h)) [[unlikely]] {
+    if (unique && designated) [[unlikely]] {
         // other threads can read the hash through its weak references (qore#9670); the old type is released without
         // the lock
         ReferenceHolder<QoreHashNode> old_type(new QoreHashNode(autoTypeInfo), xsink);
@@ -16724,10 +16769,12 @@ void q_apply_no_narrow_list_type(QoreValue& val, ExceptionSink* xsink) {
     if (lp->complexTypeInfo == autoListTypeInfo) {
         return;
     }
-    // the count is read once: a reader in another thread can release its reference at any time, and a container
-    // that is shared at one check and not at the next one would be changed in place while it is designated
+    // the weak references are tested before the count: a holder of one can make a reference from it at any time and
+    // release it then, and a container that no weak reference designates any more has that reference in its count;
+    // each is read once, as a reader in another thread can release its reference at any time
+    const bool designated = qore_list_private::weakShared(*l);
     const bool unique = l->is_unique();
-    if (unique && qore_list_private::weakShared(*l)) [[unlikely]] {
+    if (unique && designated) [[unlikely]] {
         // as for a hash
         QoreTypeRefSlot type(autoListTypeInfo);
         QoreWeakReadGuard guard(true);
@@ -17400,10 +17447,12 @@ bool QoreTypeInfo::retypeValueImpl(QoreValue& v, const QoreTypeInfo* target_ti,
             // leave v unchanged so the caller's type check rejects or preserves it cleanly without creating a hybrid.
             return true;
         }
-        // the count is read once: a reader in another thread can release its reference at any time, and a container
-        // that is shared at one check and not at the next one would be changed in place while it is designated
+        // the weak references are tested before the count: a holder of one can make a reference from it at any time and
+        // release it then, and a container that no weak reference designates any more has that reference in its count;
+        // each is read once, as a reader in another thread can release its reference at any time
+        const bool designated = qore_hash_private::weakShared(*h);
         const bool unique = h->is_unique();
-        if (unique && qore_hash_private::weakShared(*h)) [[unlikely]] {
+        if (unique && designated) [[unlikely]] {
             // the weak references can change it while it is converted (see qore_list_private::takeConverted())
             ValueHolder converted(h->copy(), xsink);
             if (!retypeValueImpl(*converted, target_ti, xsink, policy)) {
@@ -17457,10 +17506,12 @@ bool QoreTypeInfo::retypeValueImpl(QoreValue& v, const QoreTypeInfo* target_ti,
             return true;
         }
         QoreListNode* l = v.get<QoreListNode>();
-        // the count is read once: a reader in another thread can release its reference at any time, and a container
-        // that is shared at one check and not at the next one would be changed in place while it is designated
+        // the weak references are tested before the count: a holder of one can make a reference from it at any time and
+        // release it then, and a container that no weak reference designates any more has that reference in its count;
+        // each is read once, as a reader in another thread can release its reference at any time
+        const bool designated = qore_list_private::weakShared(*l);
         const bool unique = l->is_unique();
-        if (unique && qore_list_private::weakShared(*l)) [[unlikely]] {
+        if (unique && designated) [[unlikely]] {
             // the weak references can change it while it is converted (see qore_list_private::takeConverted())
             ValueHolder converted(l->copy(), xsink);
             if (!retypeValueImpl(*converted, target_ti, xsink, policy)) {

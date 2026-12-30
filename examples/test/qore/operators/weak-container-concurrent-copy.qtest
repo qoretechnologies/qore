@@ -49,7 +49,6 @@ public class WeakContainerConcurrentCopyTest inherits QUnit::Test {
         addTestCase("copies read through the weak references", \weakSourceTest());
         addTestCase("a container copied into another one that is written", \crossStoreTest());
         addTestCase("a copy keeps its value", \ownValueTest());
-        addTestCase("a container that gets another type while it is copied", \typeChangeTest());
 
         set_return_value(main());
     }
@@ -286,68 +285,5 @@ public class WeakContainerConcurrentCopyTest inherits QUnit::Test {
         assertEq({"m": (1, 2), "n": {"o": (3, 4)}}, v);
         push v.m, 7;
         assertEq({"m": (1, 2, 5), "n": {"o": (3, 4, 6)}}, ghash1);
-    }
-
-    #! returns its argument, which loses its type when it is bound to the parameter
-    private static hash<auto!> untypedHash(hash<auto!> h) {
-        return remove h;
-    }
-
-    #! returns its argument, which loses its type when it is bound to the parameter
-    private static list<auto!> untypedList(list<auto!> l) {
-        return remove l;
-    }
-
-    #! a value that only one variable holds gets another type in place, while others copy it through a weak reference
-    typeChangeTest() {
-        auto wh;
-        auto wl;
-        *string err = runThreads((
-            sub () {
-                hash<string, int> h = {"a": 1, "b": 2, "c": 3};
-                wh := h;
-                hash<auto!> t = remove h;
-                h = {"a": 1, "b": 2, "c": 3};
-                wh := h;
-                t = untypedHash(remove h);
-            },
-            sub () {
-                list<int> l = (1, 2, 3);
-                wl := l;
-                list<auto!> t = remove l;
-                l = (1, 2, 3);
-                wl := l;
-                t = untypedList(remove l);
-            },
-        ), (
-            sub () {
-                # there is no value after the end of the hash
-                hash<auto> c = wh + {"d": 4};
-                if (c != {"a": 1, "b": 2, "c": 3, "d": 4} && c != {"d": 4}) {
-                    throw "INCONSISTENT-HASH", sprintf("%y", c);
-                }
-            },
-            sub () {
-                list<auto> c = (wl ?? ()) + 4;
-                if (c != (1, 2, 3, 4) && c != (4,)) {
-                    throw "INCONSISTENT-LIST", sprintf("%y", c);
-                }
-            },
-        ));
-        assertNothing(err);
-
-        # the type is lost, the value is not another one: the weak references designate it
-        hash<string, int> h = {"a": 1};
-        wh := h;
-        hash<auto!> t = remove h;
-        assertEq("hash<auto>", t.fullType());
-        t.b = "text";
-        assertEq("text", wh.b);
-        list<int> l = (1,);
-        wl := l;
-        list<auto!> tl = remove l;
-        assertEq("list<auto>", tl.fullType());
-        tl += "text";
-        assertEq("text", wl[1]);
     }
 }

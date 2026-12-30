@@ -22,11 +22,20 @@ through the reference: 6
 a designated list in the operand: {k: [[{a: 20, n: 1}]]} runs: 1 ["read 9"]
 the operand afterwards: [{a: 20}, {a: 23}] the target: [[{a: 20, n: 1}]]
 the operand changed by the code: [{a: 21}] the target: [[{a: 21, n: 1}, {a: 22, n: 2}]]
+operand changed meanwhile =: [1, 2, 3] operand: [1, 2, 99, 4]
+operand changed meanwhile +=: [1, 2, 3] operand: [1, 2, 99, 4]
+cancelled comparison =: THREAD-CANCELLED: comparison: {k: [[0]]}
+  operand: 1500 CancellingIterator
+  next store: 1500 [7, 7], the weak reference: 1500
+cancelled comparison +=: THREAD-CANCELLED: comparison: {k: [[0]]}
+  operand: 1500 CancellingIterator
+  next store: 1500 [7, 7], the weak reference: 1500
 iterator: {k: [7, 7]} nexts: 3 ["read 9", "read 9", "read 9"]
 iterator as an element: {k: [[8], [1]]} nexts: 2
 iterator and a changed type: [[7.0, 7.0]] nexts: 3
 iterator and a changed type: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'list<string>', but got type 'list<int>' instead (while converting types for list<list<string>> subtype) [] nexts: 3
 iterator with hashes: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Info>', but got type 'hash<string, int>' instead (while converting types for list<hash<Info>> subtype) (while materializing iterator element 0 into type 'list<hash<Info>>') nexts: 1
++= of an object, a list meanwhile: [[1, 2, 3]] runs: 1 nexts: 4
 a typed reference: {k: [{a: 21, n: 1}]} runs: 1 ["read 9"]
 a typed reference again: {k: [{a: 21, n: 1}]} runs: 0 null
 the referenced value changed by the code: 2 {k: [{a: 23, n: 2}, {a: 24, n: 3}]} runs: 3
@@ -52,3 +61,4 @@ type error: RUNTIME-TYPE-ERROR: key 'k' expects type 'hash<Info>', but got type 
   a store without a weak reference: RUNTIME-TYPE-ERROR: key 'k' expects type 'hash<Info>', but got type 'integer' instead (while folding values into type 'list<hash<Info>>')
 type error: HASHDECL-INIT-ERROR: hashdecl 'Info' hash initializer value contains unknown key 'x' (while folding values into type 'list<hash<Info>>'): {} runs: 5
   a store without a weak reference: HASHDECL-INIT-ERROR: hashdecl 'Info' hash initializer value contains unknown key 'x' (while folding values into type 'list<hash<Info>>')
++= with a refused member: RUNTIME-TYPE-ERROR: key 'a' expects type 'int', but got type 'string' instead (while initializing hashdecl 'Info') (while folding values into type 'list<hash<Info>>'): {} runs: 2

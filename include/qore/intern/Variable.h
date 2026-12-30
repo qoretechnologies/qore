@@ -1675,6 +1675,26 @@ private:
     RegisteredCellWrite* registered_cell;
 public:
     struct WeakRegisteredWrite;
+
+    //! while it exists, the check of a value with the lock of the lvalue held hands the releases of objects and of
+    //! captured variables over to the helper, which makes them after its locks (qore_weak_defer_release())
+    /** The check of a conversion that needs code releases what it has made up to there, and such a release can wait for
+        the lock of another thread, which waits for this one.  Only with a QoreConversionProbe that refuses code.
+        Nothing is done if the helper holds the lock of lockWeakWrite(), whose end does the same.
+    */
+    class CheckReleaseScope {
+    public:
+        //! nothing is done if \a lvh is nullptr
+        DLLLOCAL explicit CheckReleaseScope(LValueHelper* lvh) noexcept;
+
+        DLLLOCAL ~CheckReleaseScope();
+
+        CheckReleaseScope(const CheckReleaseScope&) = delete;
+        CheckReleaseScope& operator=(const CheckReleaseScope&) = delete;
+
+    private:
+        LValueHelper* lvh;
+    };
 private:
     //! the bits of cold_flags (qore#7391)
     enum : uint16_t {
@@ -2454,7 +2474,8 @@ public:
 
     //! leaves the store to be made again with its operand \a n converted with no lock held (qore#9670)
     /** For a conversion that runs Qore code, which does not run with the lock of the changes through weak references
-        held, or that reads an iterator with an lvalue lock held (see QoreReferenceBind.h).  Nothing is stored, as in deferBinds(), and the retry of the store takes \a n.
+        held, or that reads an iterator with an lvalue lock held (see QoreReferenceBind.h).  Nothing is stored, as in
+        deferBinds(), and the retry of the store takes \a n.
         See QoreBindRetry::setConversion() for the arguments.
 
         @return -1 in every case: with no exception if the store is made again

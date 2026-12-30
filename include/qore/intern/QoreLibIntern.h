@@ -904,7 +904,9 @@ struct QoreWeakSourceWord {
             // when the count is also while a window is open
             assert((old & ~Marks) != 1 || !(old & Window));
             nv = (old & ~Marks) == 1 ? (old & Pinned) : old - 1;
-        } while (!w.compare_exchange_weak(old, nv, std::memory_order_relaxed));
+            // a thread that sees no count any more sees each reference that the holder of the weak reference has made
+            // from it (see qore_hash_private::weakShared())
+        } while (!w.compare_exchange_weak(old, nv, std::memory_order_release, std::memory_order_relaxed));
     }
 
     //! marks the container as pinned (qore#9670)
@@ -1202,6 +1204,9 @@ DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void qore_weak_read_lock();
 DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void qore_weak_read_unlock() noexcept;
 
 //! how often the calling thread holds the lock of the changes through weak references (qore_weak_write_lock())
+/** Counted as well while the check of a store hands its releases over with the lock of an lvalue alone
+    (LValueHelper::CheckReleaseScope)
+*/
 DLLLOCAL extern thread_local constinit unsigned qore_weak_lock_depth;
 
 class RObject;
@@ -1221,7 +1226,8 @@ class RObject;
     @param real see RObject::tryFastDeref()
     @param fast the result of RObject::tryFastDeref()
 
-    @return false if there is no memory to note it: the caller makes the release
+    @return false if there is no memory to note it, and the reserve of the thread for this case is full: the caller
+    makes the release
 */
 DLLLOCAL __attribute__((cold)) bool qore_weak_defer_release(RObject* obj, bool closure_var, bool real,
         int fast) noexcept;
