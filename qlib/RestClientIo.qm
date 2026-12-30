@@ -28,9 +28,9 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.55
+%requires(reexport) RestClient >= 2.56
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.51
+%requires(reexport) HttpClientIo >= 1.52
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.41";
+    version = "1.42";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -288,6 +288,10 @@ resp = rc.restGet("/api/data");
     it is in the I/O threads for the messages of every asynchronous request.
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_42 Version 1.42
+    - a connect error after a redirected write carries \c request_sent set to @ref True in its argument.
+      A non-hash argument such as an error number is available under \c original_arg (qore#10441).
 
     @subsection restclientio_v1_41 Version 1.41
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
@@ -1503,6 +1507,42 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" is thread-safe.
     */
     public class RestClientIo inherits RestClient::AbstractRestClient {
+        #! Whether a provider may repeat a request after a failure it already considers transient (qore#10441)
+        /** Call before spending the retry budget. The provider still decides which errors to retry and how long
+            to wait. Set replay_safe only for a known read or a write for which the server
+            documents a deduplication key (such as Idempotency-Key) and the caller sends the same key and payload
+            on every attempt. A timeout does not prove that the server left the request unprocessed.
+            A refused first connection, an unsent request, a refused stream and HTTP 429 permit another
+            attempt. A later connection failure after submission and HTTP 503 even with Retry-After do not.
+            A certificate error can appear as a connect error. The caller must filter permanent failures.
+
+            @param method the original HTTP method
+            @param ex the failure of the request
+            @param replay_safe whether repeating this operation is known to be safe
+            @return @ref True if the caller may repeat the operation
+
+            @since %RestClientIo 1.42
+        */
+        static bool canRepeatRequest(string method, hash<ExceptionInfo> ex, bool replay_safe = False) {
+            if (replay_safe || HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
+                return True;
+            }
+            hash<auto!> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+            if (arg.request_sent === True || arg.redirects) {
+                return False;
+            }
+            if (arg.hasKey("status_code")) {
+                return arg.status_code === 429;
+            }
+            if (HttpClientIo::HttpClientConnectionManager::isRefusedRequestErrorStatic(ex.err)) {
+                return True;
+            }
+            if (arg.hasKey("request_sent")) {
+                return HttpClientIo::HttpClientConnectionManager::isUnsentRequestErrorStatic(ex);
+            }
+            return inlist(ex.err, ("SOCKET-CONNECT-ERROR", "HTTPCLIENT-CONNECT-ERROR", "HTTP-CLIENT-CONNECT-ERROR"));
+        }
+
         private:internal {
             #! The proof of the code that created the client, given to the manager that it creates (qore#7262)
             /** Taken when the client is created (see HttpClientIo::HttpClientCreatorProof::forClient()): a client that
@@ -4283,6 +4323,11 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
             hash<auto> prepared;
             # follows redirects; created with the first request as it was sent
             *HttpRedirectFollower rf;
+            on_error {
+                if (rf && rf.getRedirects() && !HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
+                    rethrow $1.err, $1.desc, HttpClientIo::HttpClientConnectionManager::afterSubmission($1.err, $1.arg);
+                }
+            }
             while (True) {
                 bool redirected = rf && rf.getRedirects();
                 if (!redirected) {
@@ -5331,6 +5376,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw_resp.redirects);
             add_note = refused && isRefusedResponse(raw_resp);
+
+            on_error {
+                if (raw_resp.redirects && inlist(toupper(method), ("POST", "PATCH"))) {
+                    rethrow $1.err, $1.desc, HttpClientIo::HttpClientConnectionManager::afterSubmission($1.err, $1.arg);
+                }
+            }
 
             # 3. If 401 and Negotiate is configured, run one SPNEGO challenge retry
             if (!own_auth && raw_resp.status_code == 401 && (!refused || refused.repeat)
@@ -12876,6 +12927,9 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         #! The decisions to send the request again after a transport error; see @ref resendAfter()
         hash<HttpClientIo::HttpClientResendInfo> resend();
 
+        #! An earlier attempt submitted the request before a resend.
+        bool previous_submission = False;
+
         #! Follows redirects; created with the first request as it was sent
         *HttpRedirectFollower rf;
 
@@ -13129,6 +13183,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 return False;
             }
         }
+        previous_submission = previous_submission || pending_stream.isSubmitted();
         cancelPendingStream();
         delete pending_future;
         delete pending_stream;
@@ -13634,6 +13689,10 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         }
         promise_done = True;
         try {
+            if ((previous_submission || isRedirected())
+                    && !HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
+                ex.arg = HttpClientIo::HttpClientConnectionManager::afterSubmission(ex.err, ex.arg);
+            }
             promise.setError(ex.err, addAnsweredNote(ex.desc), ex.arg);
         } catch (hash<ExceptionInfo> ex2) {
             # an error that cannot be stored is replaced by the reason, as the operation ends with an error in any case
@@ -13760,6 +13819,9 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         #! The attempts of the request after a connection that ended refused it (see
         #! RestClientIoAsyncConnector::refused())
         hash<HttpClientIo::HttpClientResendInfo> resend();
+
+        #! An earlier attempt submitted the request before a resend.
+        bool previous_submission = False;
 
         *hash<auto> prepared_attempt;
         *hash<RestClient::RestRequestContext> request_context;
@@ -14061,6 +14123,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 return False;
             }
         }
+        previous_submission = True;
         clearPendingStream();
         acquireAgain();
         return True;
@@ -14355,6 +14418,10 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         });
         # the observers are called without the lock
         if (!ended) {
+            if ((previous_submission || isRedirected())
+                    && !HttpClientIo::HttpClientConnectionManager::isIdempotentMethodStatic(method)) {
+                ex.arg = HttpClientIo::HttpClientConnectionManager::afterSubmission(ex.err, ex.arg);
+            }
             observable.startupFailed(ex, start_id);
         }
     }

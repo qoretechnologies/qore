@@ -348,6 +348,7 @@ public class DropboxDataProviderTest inherits QUnit::Test {
         addTestCase("search", \searchTest());
         addTestCase("get metadata", \getMetadataTest());
         addTestCase("download file", \downloadFileTest());
+        addTestCase("POST retries distinguish reads from writes", \retryPostTest());
         addTestCase("upload file", \uploadFileTest());
         addTestCase("upload session", \uploadSessionTest());
         addTestCase("create text file", \createTextFileTest());
@@ -825,6 +826,30 @@ public class DropboxDataProviderTest inherits QUnit::Test {
         rest.setResponse("plain text", {"dropbox-api-result": make_json({"name": "t.txt"})});
         resp = dp.doRequest({"path": "/t.txt"});
         assertEq("plain text", parse_base64_string(resp.content).toString());
+    }
+
+    retryPostTest() {
+        FakeDropboxRestClientIo rest;
+        DropboxDataProvider::DropboxDataProvider prov = getProvider(\rest);
+        foreach hash<auto> row in ((
+            {"action":"create-folder", "input":{"path":"reports/2026", "autorename":True}, "write":True},
+            {"action":"upload-file", "input":{"file":{"name":"x.txt", "content":make_base64_string(binary("x")),
+                "mime_type":"text/plain"}}, "write":True},
+            {"action":"get-file-link", "input":{"path":"/x.txt"}, "write":False},
+            {"action":"check-job-status", "input":{"job_type":"delete_batch", "async_job_id":"j"}, "write":False},
+            {"action":"get-metadata", "input":{"path":"/x.txt"}, "write":False},
+            {"action":"download-file", "input":{"path":"/x.txt"}, "write":False},
+        )) {
+            AbstractDataProvider dp = prov.getChildProvider(row.action);
+            foreach bool unsent in ((False, True)) {
+                rest.requests = ();
+                rest.throw_error = {"err":"SOCKET-CLOSED", "desc":"closed", "arg":unsent ? {"request_sent":False} : {}};
+                assertThrows("DROPBOX-ERROR", "SOCKET-CLOSED", sub () { dp.doRequest(row.input); });
+                assertEq(row.write && !unsent ? 1 : 1 + DropboxDataProviderBase::MaxIoRetries,
+                    rest.requests.size(), row.action);
+                assertEq("POST", rest.last().method, row.action);
+            }
+        }
     }
 
     uploadFileTest() {

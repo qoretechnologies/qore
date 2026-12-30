@@ -28,7 +28,7 @@
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) AwsRestClient >= 1.5
 %requires(reexport) BedrockRestClient >= 1.7.0
-%requires RestClientIo >= 1.33
+%requires RestClientIo >= 1.42
 %requires RestSchemaActions
 %requires OpenApi3
 %requires json
@@ -37,7 +37,7 @@
 module BedrockDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.10";
+    version = "1.11";
     desc = "typed AWS Bedrock inference, guardrail, model, evaluation, and administration actions";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";

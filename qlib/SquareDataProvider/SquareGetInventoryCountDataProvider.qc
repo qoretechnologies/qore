@@ -109,7 +109,7 @@ public class SquareGetInventoryCountDataProvider inherits SquareDataProviderBase
             body.location_ids = req.location_ids;
         }
 
-        hash<auto> result = doPost("inventory/counts/batch-retrieve", body);
+        hash<auto> result = doPost("inventory/counts/batch-retrieve", body, True);
         return {
             "counts": result.counts ?? (),
         };

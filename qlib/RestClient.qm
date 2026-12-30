@@ -41,7 +41,7 @@
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil >= 1.7
 %requires(reexport) ConnectionProvider >= 3.39
-%requires HttpClientIo >= 1.19
+%requires HttpClientIo >= 1.52
 %requires reflection
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.55";
+    version = "2.56";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -510,6 +510,10 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_56 RestClient v2.56
+    - a connect error after a redirected write carries \c request_sent set to @ref True in its argument.
+      A non-hash argument such as an error number is available under \c original_arg (qore#10441).
 
     @section restclientv2_55 RestClient v2.55
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
@@ -16899,6 +16903,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     hdr = useCurrentLogin(hdr);
                     if (!refused || refused.repeat) {
                         continue;
+                    }
+                }
+                # HTTPClient records a redirect even if connecting to its target fails (qore#10441).
+                if (info.redirects && inlist(toupper(m), ("POST", "PATCH"))) {
+                    ex.arg = HttpClientIo::HttpClientConnectionManager::afterSubmission(ex.err, ex.arg);
+                    if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH
+                            && ex.arg.hasKey("status_code") && ex.arg.status_code == 429) {
+                        ex.arg = {} + ex.arg + {"request_sent": True};
                     }
                 }
                 # the argument of an exception that is not an HTTP error response (a signRequest() override's error, for

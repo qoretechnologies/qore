@@ -1,0 +1,201 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires RestClientIo
+%exec-class RepeatRequestTest
+
+class RepeatRequestTest inherits QUnit::Test {
+    constructor() : Test("RepeatRequest", "1.0", \ARGV) {
+        addTestCase("the peer receives the write and closes without answering", \closed());
+        addTestCase("a refused connection never received the request", \refused());
+        addTestCase("the redirect target refuses the connection after a write", \redirected());
+        addTestCase("redirects preserve the response and the first failure", \evidence());
+        addTestCase("submission evidence and HTTP responses", \decisions());
+        set_return_value(main());
+    }
+
+    private hash<ExceptionInfo> post(Socket listener, string api = "io", string method = "POST",
+            bool limited = False) {
+        if (api == "sync") {
+            RestClient::RestClient sync_client({"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
+                "data":"json", "timeout":10000}, True);
+            try {
+                if (method == "PATCH") {
+                    sync_client.restPatch("create", {"id":42});
+                } else {
+                    sync_client.restPost("create", {"id":42});
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+            fail("expected a synchronous transport failure");
+        }
+        hash<auto> options = {"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
+            "data":"json", "timeout":10000};
+        if (limited) {
+            options.max_response_body_size = 100000;
+        }
+        RestClientIo client(options);
+        on_exit client.getConnectionManager().closeAll();
+        try {
+            if (api == "async") {
+                if (method == "PATCH") {
+                    client.restPatchAsync("create", {"id":42}).get(10s);
+                } else {
+                    client.restPostAsync("create", {"id":42}).get(10s);
+                }
+            } else if (api == "cancellable") {
+                client.restDoRequestCancellableAsync(method, "create", {"id":42}).get(10s);
+            } else if (api == "response-limit") {
+                client.restDoRequestWithResponseLimit(method, "create", {"id":42}, 100000);
+            } else if (method == "PATCH") {
+                client.restPatch("create", {"id":42});
+            } else {
+                client.restPost("create", {"id":42});
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail("expected a transport failure");
+        return <ExceptionInfo>{};
+    }
+
+    closed() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Queue seen();
+        background sub () {
+            Socket peer = listener.accept(10s);
+            on_exit peer.close();
+            hash<auto> hdr = peer.readHTTPHeader(10s);
+            seen.push(parse_json(peer.recvBinary(int(hdr."content-length"), 10s).toString()));
+        }();
+        hash<ExceptionInfo> ex = post(listener);
+        assertEq({"id":42}, seen.get(10s));
+        assertFalse(RestClientIo::canRepeatRequest("POST", ex), ex.err);
+        assertTrue(RestClientIo::canRepeatRequest("POST", ex, True));
+    }
+
+    refused() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        hash<ExceptionInfo> ex = post(listener);
+        assertTrue(RestClientIo::canRepeatRequest("POST", ex), ex.err);
+        hash<ExceptionInfo> sync_ex = post(listener, "sync");
+        assertTrue(RestClientIo::canRepeatRequest("POST", sync_ex), sync_ex.err);
+    }
+
+    redirected() {
+        foreach string method in (("POST", "PATCH")) {
+            foreach string api in (("io", "sync")) {
+                checkRedirect(api, method, False, (301, 302, 303, 307, 308));
+            }
+            foreach string api in (("async", "cancellable", "response-limit")) {
+                foreach bool limited in ((False, True)) {
+                    checkRedirect(api, method, limited, (303, 307));
+                }
+            }
+        }
+    }
+
+    private checkRedirect(string api, string method, bool limited, list<int> statuses) {
+        Socket target();
+        target.bind("127.0.0.1:0");
+        foreach int status in (statuses) {
+            Socket listener();
+            listener.bind("127.0.0.1:0");
+            listener.listen();
+            Queue seen();
+            background sub () {
+                Socket peer = listener.accept(10s);
+                on_exit peer.close();
+                hash<auto> hdr = peer.readHTTPHeader(10s);
+                seen.push(parse_json(peer.recvBinary(int(hdr."content-length"), 10s).toString()));
+                peer.send(binary(sprintf("HTTP/1.1 %d Redirect\r\nLocation: http://127.0.0.1:%d/result\r\n"
+                    "Content-Length: 0\r\nConnection: close\r\n\r\n", status, target.getSocketInfo().port)));
+            }();
+            hash<ExceptionInfo> ex = post(listener, api, method, limited);
+            assertEq({"id":42}, seen.get(10s));
+            string label = sprintf("%s %s limited=%y redirect %d", api, method, limited, status);
+            assertEq(api == "sync" ? "SOCKET-CONNECT-ERROR" : "HTTPCLIENT-CONNECT-ERROR", ex.err, label + ex.desc);
+            assertEq(True, ex.arg.request_sent, label);
+            assertFalse(RestClientIo::canRepeatRequest(method, ex), label);
+        }
+    }
+
+    evidence() {
+        hash<RestClient::RestResponseInfo> response = <RestClient::RestResponseInfo>{
+            "status_code":429, "headers":{}, "body":"slow down",
+            "redirects":(<HttpRedirectInfo>{"status_code":303, "location":"/result",
+                "request_url":"http://localhost/create", "target_url":"http://localhost/result"},),
+        };
+        auto arg = HttpClientIo::HttpClientConnectionManager::afterSubmission("REST-RESPONSE-ERROR", response);
+        assertEq(response.fullType(), arg.fullType());
+        assertEq(response, arg);
+        assertFalse(RestClientIo::canRepeatRequest("POST", <ExceptionInfo>{"err":"REST-RESPONSE-ERROR", "arg":arg}));
+
+        # The target of a 303 is a GET. Close it once after receiving it and refuse the next connection.
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        background sub () {
+            Socket peer = listener.accept(10s);
+            hash<auto> hdr = peer.readHTTPHeader(10s);
+            peer.recvBinary(int(hdr."content-length"), 10s);
+            peer.send(binary("HTTP/1.1 303 See Other\r\nLocation: /result\r\nContent-Length: 0\r\n"
+                "Connection: close\r\n\r\n"));
+            peer.close();
+            Socket target = listener.accept(10s);
+            target.readHTTPHeader(10s);
+            listener.close();
+            target.close();
+        }();
+        hash<ExceptionInfo> ex = post(listener);
+        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, ex.desc);
+        assertEq("SOCKET-CLOSED", ex.arg.last_attempt_error.err);
+        assertEq(True, ex.arg.request_sent);
+        assertFalse(RestClientIo::canRepeatRequest("POST", ex));
+    }
+
+    decisions() {
+        foreach string method in (("POST", "patch")) {
+            hash<ExceptionInfo> ex = <ExceptionInfo>{"err":"SOCKET-CLOSED"};
+            assertFalse(RestClientIo::canRepeatRequest(method, ex));
+            ex.arg = {"request_sent":False};
+            assertTrue(RestClientIo::canRepeatRequest(method, ex));
+            foreach string err in (("SOCKET-CONNECT-ERROR", "HTTPCLIENT-CONNECT-ERROR")) {
+                ex.err = err;
+                ex.arg = {};
+                assertTrue(RestClientIo::canRepeatRequest(method, ex));
+                ex.arg = {"request_sent":True};
+                assertFalse(RestClientIo::canRepeatRequest(method, ex));
+            }
+            foreach string err in (("HTTP2-STREAM-REFUSED", "HTTP3-REQUEST-REJECTED", "SOCKET-TIMEOUT")) {
+                ex.err = err;
+                ex.arg = {};
+                assertEq(err != "SOCKET-TIMEOUT", RestClientIo::canRepeatRequest(method, ex));
+                assertTrue(RestClientIo::canRepeatRequest(method, ex, True));
+            }
+            ex.err = "REST-RESPONSE-ERROR";
+            foreach int status in ((429, 500, 502, 503, 504)) {
+                ex.arg = {"status_code":status};
+                assertEq(status == 429, RestClientIo::canRepeatRequest(method, ex));
+                ex.arg = {"status_code":status, "headers":{"Retry-After":"0"}};
+                assertEq(status == 429, RestClientIo::canRepeatRequest(method, ex));
+            }
+            foreach string value in (("", "later", "Wed, 21 Oct 2015 07:28:00 GMT")) {
+                ex.arg = {"status_code":503, "headers":{"retry-after":value}};
+                assertFalse(RestClientIo::canRepeatRequest(method, ex));
+            }
+        }
+        foreach string method in (("GET", "PUT", "DELETE")) {
+            assertTrue(RestClientIo::canRepeatRequest(method, <ExceptionInfo>{"err":"SOCKET-TIMEOUT"}));
+        }
+    }
+}
