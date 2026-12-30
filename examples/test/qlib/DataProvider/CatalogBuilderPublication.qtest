@@ -1,0 +1,212 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Mime
+%requires DataProvider
+%requires RestClient
+%requires RestClientDataProvider
+%requires CatalogOwnerRollbackFixture
+
+%exec-class CatalogBuilderPublicationTest
+
+#! A module sets the builder of the "make-api-call" actions while another thread publishes an app that waits for one
+/** The initialization of a module cannot wait for a publication: the action of that app is left out, the other apps
+    get theirs, the module is loaded, and the next registration of the app adds the action
+*/
+public class CatalogBuilderPublicationTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+        int seq = 0;
+        list<string> built = ();
+
+        # the longest wait for another thread of the test; a wait that ends by it is a failure
+        const WaitLimit = 60s;
+
+        const Mac = AbstractDataProvider::GenericApiCallActionName;
+    }
+
+    constructor() : Test("CatalogBuilderPublication", "1.0") {
+        addTestCase("the app of the publication is the only one that waits", \publishedTest(), False);
+        addTestCase("other apps wait before and after it", \publishedTest(), True);
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the module with the builder is loaded, so that no application of the test loads it
+        assertTrue(DataProviderActionCatalog::hasGenericApiCallActionBuilder());
+        DataProviderActionCatalog::clearSchemeLookupCallback();
+        DataProviderActionCatalog::setSchemeLookupCallback(*hash<auto> sub (string scheme) {
+            return scheme == "invented-rest" ? {"cls": Class::forName("RestClient::RestConnection")} : NOTHING;
+        });
+    }
+
+    globalTearDown() {
+        DataProviderActionCatalog::clearGenericApiCallActionBuilder();
+        DataProviderActionCatalog::clearSchemeLookupCallback();
+    }
+
+    publishedTest(bool others) {
+%ifdef QoreDebug
+        built = ();
+        DataProviderActionCatalog::clearGenericApiCallActionBuilder();
+        string app = newName("App");
+        list<string> before = others ? (newName("App"),) : ();
+        list<string> after = others ? (newName("App"),) : ();
+        map regApp($1, {"scheme": "invented-rest"}), before + app + after;
+        assertEq((), (map $1, before + app + after, exists DataProviderActionCatalog::getAppAction($1, Mac)),
+            "premise: no app has the action");
+
+        assertEq("OK", publish(app, sub () { regAction(app, "published"); }, sub () {
+            assertNothing(loadModule(makeModule(sub () {
+                assertTrue(DataProviderActionCatalog::setGenericApiCallActionBuilder(\build()));
+            })), "the initialization of the module goes on");
+            assertTrue(DataProviderActionCatalog::hasGenericApiCallActionBuilder());
+            assertEq(before + app + after, built, "every app is processed");
+            map assertEq((Mac,), actions($1)), before + after;
+        }));
+        assertEq(("published",), actions(app), "the action of the published app is left out");
+        assertEq(("SANDBOX-REGISTRATION-BUSY",), failures(app));
+
+        # the next registration of the app
+        regApp(app, {"scheme": "invented-rest"});
+        assertEq((Mac, "published"), actions(app));
+        assertEq(before + app + after + app, built, "the builder is called again for this app only");
+        assertEq((), failures(app));
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    hash<DataProviderActionInfo> build(hash<DataProviderAppInfo> app) {
+        built += app.name;
+        return <DataProviderActionInfo>{
+            "app": app.name,
+            "action": Mac,
+            "display_name": "Make an API Call",
+            "short_desc": "Make an API call",
+            "desc": "Make an API call",
+            "action_code": DPAT_API,
+            "path": "/call",
+        };
+    }
+
+%ifdef QoreDebug
+    #! Registers something of an app in another thread, and runs code while its publication holds the app
+    /** @param app the app
+        @param reg code that publishes something of the app; its first publication is held
+        @param held the code that runs in this thread meanwhile
+        @param go the publication ends when this queue has an entry: after \a held, or when that pushes one
+        @param done gets an entry when \a reg has ended
+        @param wait_hook called in a thread that waits for the publication
+
+        @return "OK", or the error of \a reg
+    */
+    private string publish(string app, code reg, code held, Queue go = new Queue(), *Queue done, *code wait_hook) {
+        Queue reached();
+        Queue result();
+        bool first = True;
+        DataProviderActionCatalog::dbgSetPublicationHooks(wait_hook, sub (list<string> apps, *list<string> reserved) {
+            if (first && inlist(app, apps)) {
+                first = False;
+                reached.push(inlist(app, reserved ?? ()));
+                go.get(WaitLimit);
+            }
+        });
+        on_exit DataProviderActionCatalog::dbgSetPublicationHooks();
+        # the thread ends also if an assertion fails
+        on_exit go.push(True);
+        background sub () {
+            string rv = "OK";
+            try {
+                reg();
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+            if (done) {
+                done.push(True);
+            }
+            result.push(rv);
+        }();
+        assertTrue(reached.get(WaitLimit), "premise: the publication holds the app");
+        held();
+        go.push(True);
+        return result.get(WaitLimit);
+    }
+%endif
+
+    private string newName(string kind) {
+        return sprintf("CatalogBuilderPublication%s%d", kind, ++seq);
+    }
+
+    private regApp(string app, *hash<auto> attributes) {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app",
+            "desc": "Test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+        } + attributes));
+    }
+
+    private regAction(string app, string action, *hash<auto> attributes) {
+        DataProviderActionCatalog::registerAction(cast<hash<DataProviderActionInfo>>({
+            "app": app,
+            "path": "/" + action,
+            "action": action,
+            "display_name": action,
+            "short_desc": "now",
+            "desc": "Test action",
+            "action_code": DPAT_API,
+        } + attributes));
+    }
+
+    #! Makes a module whose initialization runs the given code; returns its name
+    private string makeModule(code init) {
+        string name = newName("Module");
+        CatalogOwnerRollbackFixture::setHook(name, init);
+        File f();
+        f.open2(dir.path + DirSep + name + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n"
+            "%requires CatalogOwnerRollbackFixture\n"
+            "module " + name + " {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";\n"
+            "    init = sub () { CatalogOwnerRollbackFixture::runHook(\"" + name + "\"); };\n"
+            "}\n");
+        f.close();
+        return name;
+    }
+
+    #! Loads a module as the catalog does; returns the error, if any
+    private *string loadModule(string name) {
+        int sp = ImplicitModuleTransaction::savepoint();
+        try {
+            load_module(dir.path + DirSep + name + ".qm");
+        } catch (hash<ExceptionInfo> ex) {
+            ImplicitModuleTransaction::rollback(sp);
+            return ex.err;
+        }
+        ImplicitModuleTransaction::commit(sp);
+        return NOTHING;
+    }
+
+    #! Returns the errors of the failed registrations of an app
+    private list<string> failures(string app) {
+        return map $1.error, DataProviderActionCatalog::getInitializationFailures((app,));
+    }
+
+    private list<string> actions(string app) {
+        return sort(map $1.action, DataProviderActionCatalog::getActions(app) ?? ());
+    }
+}
