@@ -538,6 +538,7 @@ class SecondClientProxyTest inherits QUnit::Test {
         addTestCase("services with a fixed address", \fixedTest());
         addTestCase("AWS STS", \stsTest());
         addTestCase("Google credentials", \googleTest());
+        addTestCase("the log of the request that signs a URL", \signedUrlLogTest());
         addTestCase("Microsoft Entra credentials", \entraTest());
         addTestCase("a token belongs to its proxy", \tokenCacheTest());
         addTestCase("a plain-HTTP endpoint on this host and a proxy on another", \plainEndpointTest());
@@ -893,6 +894,38 @@ class SecondClientProxyTest inherits QUnit::Test {
         assertEq((), (map $1.path, proxy.getRequests(), $1.path =~ /elsewhere/), "redirected signed URL: not followed");
         assertEq((), service.getRequests(), "redirected signed URL: nothing directly");
         assertRegex("^REST-RESPONSE-ERROR: .*HTTP 307 redirect refused", error, "redirected signed URL: the error");
+    }
+
+    #! The logger of the provider gets the messages of the request that signs a URL, without a login or the signature
+    signedUrlLogTest() {
+        checkPki();
+        reset();
+        GcpAuth::clearTokenCache();
+        TextAppender text();
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(text);
+        TestSignedUrlProvider p({"gcp_project_id": "test", "gcp_sa_json_path": serviceAccount(), "restclient_options": {
+            "ssl_ca_file": pki.ca_file,
+            "proxy": sprintf("http://%s:%s@127.0.0.1:%d", ProxyUser, ProxyWord, proxy.port),
+        }});
+        p.setLogger(logger);
+        string signature = binary("found").toHex();
+        hash<auto> signed = p.doRequest({"bucket": "test-bucket", "object": "test.txt"});
+        assertRegex("[?&]X-Goog-Signature=" + signature + "$", signed.url, "the signed URL");
+        assertEq(("Basic " + ProxyBasic,), keys (map {$1."proxy-authorization": True}, proxy.getConnects()),
+            "the proxy got the login");
+        string log = text.get();
+        assertRegex("requestIntern POST /v1/projects/-/serviceAccounts/[^\n]*:signBlob", log,
+            "the message of the request that signs the URL");
+        foreach hash<auto> i in ({
+            "the password for the proxy": ProxyWord,
+            "the login for the proxy": ProxyBasic,
+            "the token": "Bearer found",
+            "the signature": signature,
+            "the signature as received": make_base64_string("found"),
+        }.pairIterator()) {
+            assertEq(-1, log.find(i.value), "the log has not " + i.key);
+        }
     }
 
     #! The token requests for Microsoft Entra client credentials
