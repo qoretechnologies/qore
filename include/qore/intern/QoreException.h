@@ -43,6 +43,22 @@
 // stack frame; qore#9219, qore#9255) is public: include/qore/qore_thread.h
 
 class QoreCallStackLocationView;
+
+//! The Programs that decide which code sees a runtime location
+/** @see qore_get_runtime_location_pids()
+*/
+struct QoreRuntimeLocationPids : public QoreCallStackFramePids {
+    //! the Program that builtin code entered, in whose code the location is; 0 if it is not known
+    qore_program_id_t entered_pid = 0;
+    //! true if builtin code entered another Program than that of its call site
+    bool entered = false;
+
+    DLLLOCAL QoreRuntimeLocationPids() = default;
+
+    //! The Programs of a call stack entry
+    DLLLOCAL QoreRuntimeLocationPids(const QoreCallStackFramePids& f) : QoreCallStackFramePids(f) {
+    }
+};
 struct QoreReceiverLocationView;
 
 // Forward declaration for loc_builtin fallback
@@ -133,6 +149,29 @@ DLLLOCAL inline unsigned qore_add_stack_failures(unsigned a, unsigned b) {
     return b > UINT_MAX - a ? UINT_MAX : a + b;
 }
 
+//! The elements that QoreException::makeExceptionObjectForOrigin() read of lists and hashes that weak references can
+//! change
+/** Another thread can remove one from the original meanwhile, so that its last reference is here.  Its release can
+    run the destructor of an object of restricted code: when the callback has returned, and an exception raised there is
+    dropped, as it is not one of the code that called the capability
+*/
+struct QoreOriginHeldValues {
+    //! a reference to each
+    std::vector<QoreValue> values;
+
+    DLLLOCAL QoreOriginHeldValues() = default;
+    QoreOriginHeldValues(const QoreOriginHeldValues&) = delete;
+    QoreOriginHeldValues& operator=(const QoreOriginHeldValues&) = delete;
+
+    DLLLOCAL ~QoreOriginHeldValues() {
+        ExceptionSink xs;
+        for (QoreValue& v : values) {
+            v.discard(&xs);
+        }
+        xs.clear();
+    }
+};
+
 struct QoreExceptionBase {
     qore_call_t type;
     //! the call stack; made by the constructor, so that a failure to make it releases the values given (qore#8452)
@@ -167,6 +206,10 @@ struct QoreExceptionBase {
 
     //! Set only by ParseException, including warnings promoted to errors (qore#9943)
     bool parser_origin = false;
+
+    //! true if the exception was made from the values of an ExceptionInfo hash (Qore::set_exception_chain()): its
+    //! location and call stack are what the code that gave the hash says, not what the runtime recorded; copies keep it
+    bool from_info = false;
     //! true if the runtime raised the exception because the stack limit was exceeded; kept by a rethrow without new
     //! values only, as the text of others can be the code's own: only an exception with it is dropped (see
     //! qore_exit_block_merge())
@@ -186,10 +229,10 @@ struct QoreExceptionBase {
     uint64_t sandbox_budget_id = 0;
     //! the Programs of each entry of \a callStack, in the same order, which decide whether code with a restricted
     //! view of the process sees its location (qore#9255); if the sizes differ, every entry is unknown (fails closed)
-    std::vector<QoreCallStackFramePids> frame_pids;
+    std::vector<QoreRuntimeLocationPids> frame_pids;
     //! the Programs of the location of the exception, which is in the code that raised it, as if it were the
     //! call-site location of a frame made there (see qore_get_runtime_location_pids(); qore#9255)
-    QoreCallStackFramePids loc_pids;
+    QoreRuntimeLocationPids loc_pids;
 
     //! Takes the values given; if the construction fails, it releases them and the call stack made so far
     DLLLOCAL QoreExceptionBase(QoreValue n_err, QoreValue n_desc, QoreValue n_arg = QoreValue(),
@@ -207,8 +250,8 @@ struct QoreExceptionBase {
     //! Takes the values and the call stack given, made from an ExceptionInfo hash, with the Programs of its entries
     //! and of the location; cannot fail (qore#8755, qore#9255)
     DLLLOCAL QoreExceptionBase(qore_call_t n_type, QoreValue n_err, QoreValue n_desc, QoreValue n_arg,
-            QoreListNode* n_callStack, std::vector<QoreCallStackFramePids>&& n_frame_pids,
-            const QoreCallStackFramePids& n_loc_pids) noexcept : type(n_type), callStack(n_callStack), err(n_err),
+            QoreListNode* n_callStack, std::vector<QoreRuntimeLocationPids>&& n_frame_pids,
+            const QoreRuntimeLocationPids& n_loc_pids) noexcept : type(n_type), callStack(n_callStack), err(n_err),
             desc(n_desc), arg(n_arg), frame_pids(std::move(n_frame_pids)), loc_pids(n_loc_pids) {
     }
 
@@ -306,8 +349,8 @@ class QoreException : public QoreExceptionBase, public QoreExceptionLocation {
     //! Makes an exception from the values of an ExceptionInfo hash, taking the values, the call stack and the strings
     //! of the location given; cannot fail (qore#8755)
     DLLLOCAL QoreException(FromInfoTag, qore_call_t n_type, QoreValue n_err, QoreValue n_desc, QoreValue n_arg,
-            QoreListNode* n_callStack, std::vector<QoreCallStackFramePids>&& n_frame_pids,
-            const QoreCallStackFramePids& n_loc_pids, QoreExceptionLocation& loc) noexcept
+            QoreListNode* n_callStack, std::vector<QoreRuntimeLocationPids>&& n_frame_pids,
+            const QoreRuntimeLocationPids& n_loc_pids, QoreExceptionLocation& loc) noexcept
             : QoreExceptionBase(n_type, n_err, n_desc, n_arg, n_callStack, std::move(n_frame_pids), n_loc_pids) {
         take(loc);
     }
@@ -362,6 +405,19 @@ public:
         @param level the level of the exception in the chain
     */
     DLLLOCAL QoreHashNode* makeExceptionObjectFor(bool no_external_info, int level = 0) const;
+
+    //! Returns the exception hash for the fixed callback of a capability of
+    //! SandboxManager::createExceptionOriginCall()
+    /** The locations are those that the runtime recorded in code of Programs that are not restricted, whatever code
+        runs on the thread; every other location is \c <builtin>:-1.  The values are those that a catch block gets
+        here, without the values that could run code of a restricted Program (its objects and code), which are left out.
+        No list or hash is given that a weak reference can change: a copy is
+
+        @param held gets the elements that were read of such lists and hashes, to be released after the callback
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL QoreHashNode* makeExceptionObjectForOrigin(QoreOriginHeldValues& held) const;
 
     //! Returns the exception hash for code that registered to receive it (see QoreReceiverLocationView), with the
     //! locations that that code sees, wherever the conversion runs (qore#9255)

@@ -1,0 +1,1727 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires ExceptionOriginLib
+
+%exec-class ExceptionOriginCallTest
+
+#! the capability, made once before any restricted code runs
+our *code Origin;
+#! a capability whose callback is the judge of the documentation
+our *code Reason;
+
+#! the fixed callback: gives the error as it gets it
+hash<auto> sub origin_info(hash<ExceptionInfo> ex) {
+    return ex;
+}
+
+#! the judge of the example in the documentation of SandboxManager::createExceptionOriginCall()
+*string sub origin_reason(hash<ExceptionInfo> ex) {
+    if (ex.file != "<builtin>" && !(map True, ex.callstack, $1.typecode == CT_Rethrow)) {
+        return ex.desc;
+    }
+}
+
+#! a fixed callback that raises an exception
+auto sub origin_fails(hash<ExceptionInfo> ex) {
+    throw "CALLBACK-ERR", ex.err;
+}
+
+#! a value of trusted code in an error's argument
+class HostValue {
+    string toString() {
+        return "host value";
+    }
+}
+
+#! an object of trusted code that holds a value of restricted code
+class HostHolder {
+    public { auto v; }
+    constructor(auto v) { self.v = v; }
+}
+
+#! reads a value as a judging callback could, in each way that can run a method or code
+string sub read_all(auto v) {
+    if (v.callp()) {
+        return "code:" + v();
+    }
+    switch (v.typeCode()) {
+        case NT_HASH:
+            return "{" + (foldl $1 + "," + $2, (map $1.key + "=" + read_all($1.value), v.pairIterator())) + "}";
+        case NT_LIST:
+            return "[" + (foldl $1 + "," + $2, (map read_all($1), v)) + "]";
+        case NT_OBJECT:
+            if (v instanceof HostHolder) {
+                return read_all(v.v);
+            }
+            return v instanceof HostValue ? v.toString() : v.toString() + v.any_member + v.anyMethod();
+        case NT_NOTHING:
+            return "-";
+    }
+    return v.toString();
+}
+
+#! a fixed callback that reads the whole error
+hash<auto> sub origin_reads(hash<ExceptionInfo> ex) {
+    hash<auto!> rv = {"err": read_all(ex.err), "desc": read_all(ex.desc), "arg": read_all(ex.arg)};
+    if (ex.next) {
+        rv.next = origin_reads(ex.next);
+    }
+    return rv;
+}
+
+#! Returns how many elements a value has for who reads it, or nothing if there is no value
+*int sub count_all(auto v) {
+    switch (v.typeCode()) {
+        case NT_NOTHING:
+            return;
+        case NT_HASH:
+            return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v.iterator())) ?? 0);
+        case NT_LIST:
+            return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v)) ?? 0);
+    }
+    return 0;
+}
+
+#! a fixed callback that counts the elements of the values of each error
+hash<auto> sub origin_counts(hash<ExceptionInfo> ex) {
+    return {"err": count_all(ex.err), "desc": count_all(ex.desc), "arg": count_all(ex.arg)}
+        + (ex.next ? {"next": origin_counts(ex.next)} : {});
+}
+
+#! Returns what a value has to read and its elements, without running code of an object in it
+hash<auto> sub shape(auto v) {
+    return {"count": count_all(v), "type": v.fullType(), "objects": count_objects(v)};
+}
+
+#! the number of objects in a value
+int sub count_objects(auto v) {
+    # a class of restricted code can have a method with the name of any pseudo-method
+    if (v instanceof object) {
+        return 1;
+    }
+    switch (v.typeCode()) {
+        case NT_HASH:
+        case NT_LIST:
+            return (foldl $1 + $2, (map count_objects($1), v.iterator())) ?? 0;
+    }
+    return 0;
+}
+
+#! a fixed callback that has restricted code change its value, and tells what it had before and has after that
+hash<auto> sub origin_while_changed(hash<ExceptionInfo> ex) {
+    hash<ExceptionInfo> e = ex.next ?? ex;
+    auto v = e.arg ?? (e.desc.typeCode() == NT_STRING ? e.err : e.desc);
+    HostApi::kept = v;
+    hash<auto> before = shape(v);
+    auto changed = HostApi::changer();
+    return {"before": before, "changed": changed, "after": shape(v)};
+}
+
+#! trusted code that restricted code calls
+class HostApi {
+    public {
+        #! the code that ran of restricted Programs, as it tells itself
+        static list<string> ran = ();
+        #! code of the host that was made when no restricted code ran: what is made then counts as that code's
+        static hash<string, code> made_code = {};
+        #! the Program of the code \c "unnamed"
+        static *Program unnamed;
+        #! restricted code that changes its value while a callback has it
+        static *code changer;
+        #! what the callback got, kept after its return
+        static auto kept;
+    }
+
+    static fail(string text) {
+        throw "HOST-ERR", text; # @HOST-THROW
+    }
+
+    static object holding(auto v) {
+        return new HostHolder(v);
+    }
+
+    #! code of the host, made before (makeCode())
+    static code hostCode(string name) {
+        return HostApi::made_code{name};
+    }
+
+    #! makes the code of the host
+    static makeCode() {
+        HostApi::made_code = {
+            "closure": string sub () { HostApi::note("host closure"); return "host text"; },
+            "reference": \HostApi::hostText(),
+        };
+        # a function of a trusted Program whose source has no name; it raises an error of the runtime
+        Program p(PO_NEW_STYLE);
+        p.parse("%modern\nint sub f() { int zero = 0; return 1 / zero; }\nstring sub g() { return f().toString(); }\n"
+            "code sub get() { return \\g(); }\n", "<builtin>");
+        HostApi::made_code.unnamed = p.callFunction("get");
+        HostApi::unnamed = p;
+    }
+
+    #! a function of the host that a reference is made to
+    static string hostText() {
+        HostApi::note("host function");
+        return "host text";
+    }
+
+    #! an error that a builtin function raises for trusted code
+    static failBuiltin() {
+        create_object("no-such-class"); # @HOST-BUILTIN
+    }
+
+    #! runs the top-level code of a source for a caller, and asks if that fails
+    static hash<auto> runFor(string source, string label, bool restricted, ExecMode mode) {
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(mode);
+        p.importClass("HostApi");
+        if (restricted) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(source, label);
+        return HostApi::ask(sub () { p.run(); });
+    }
+
+    #! parses a source for a caller, and asks if that fails
+    /** @param how "parse", "pending" (parsePending() and parseCommit()), or "gone" for a Program that is gone when the
+        error is caught
+        @param restricted whether the Program has a sandbox
+    */
+    static hash<auto> parseFor(string source, string label, string how, bool restricted) {
+        *Program kept;
+        code make = Program sub () {
+            Program p(PO_NEW_STYLE);
+            if (restricted) {
+                p.setSandboxManager(new SandboxManager());
+            }
+            return p;
+        };
+        if (how != "gone") {
+            kept = make();
+        }
+        return HostApi::ask(sub () {
+            Program p = kept ?? make();
+            if (how == "pending") {
+                p.parsePending(source, label);
+                p.parseCommit();
+            } else {
+                p.parse(source, label);
+            }
+        });
+    }
+
+    #! asks in its own catch block, while the restricted code that called it is on the stack
+    static hash<auto> ask(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            # without the capability there is only the error as it is caught
+            return {"seen": ex, "origin": Origin ? Origin() : ex, "reason": Reason ? Reason() : ex.desc};
+        }
+        throw "NO-ERROR", "the code raised no error";
+    }
+
+    #! asks outside of any catch block of its own
+    static auto askOutside() {
+        return Origin();
+    }
+
+    #! calls the code given: a caller can hand it the capability
+    static auto apply(code c) {
+        return c();
+    }
+
+    #! calls the code given in a catch block of its own
+    static auto applyInCatch(code c) {
+        try {
+            HostApi::fail("in catch");
+        } catch (hash<ExceptionInfo> ex) {
+            return c();
+        }
+    }
+
+    #! asks in a catch block of its own that handles an error of its own, and gives only the answer of a code
+    static auto askWith(code cap) {
+        try {
+            HostApi::fail("fixed");
+        } catch (hash<ExceptionInfo> ex) {
+            return cap();
+        }
+    }
+
+    #! asks with a capability whose callback fails, and tells which error it handles after that
+    static hash<auto> askFailing(code cap, code c) {
+        hash<auto> rv = {};
+        try {
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    cap();
+                } catch (hash<ExceptionInfo> ex1) {
+                    rv.failure = ex1;
+                }
+                rethrow;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rv += {"after": ex, "origin": Origin ? Origin() : ex};
+        }
+        return rv;
+    }
+
+    static note(string what) {
+        HostApi::ran += what;
+    }
+
+    #! a value of trusted code
+    static HostValue made() {
+        return new HostValue();
+    }
+
+    #! asks with a capability whose callback reads all of the error
+    static hash<auto> askWithCode(*code cap, code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            HostApi::ran = ();
+            auto answer = cap ? cap() : origin_reads(ex);
+            return {"answer": answer, "ran": HostApi::ran, "seen": ex};
+        }
+        throw "NO-ERROR", "the code raised no error";
+    }
+
+    #! gives the capability away, as a fault of trusted code would
+    static code leak() {
+        return Origin;
+    }
+
+    #! rethrows with a text of its own
+    static failAgain(string text) {
+        try {
+            HostApi::fail(text);
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow "HOST-AGAIN", text + " again"; # @HOST-RETHROW
+        }
+    }
+
+    #! an error with a chain that is only data, which names a trusted place
+    static failWithChain(string file) {
+        try {
+            HostApi::fail("with chain");
+        } catch (hash<ExceptionInfo> ex) {
+            set_exception_chain(<ExceptionInfo>{"err": "MADE", "desc": "made", "file": file, "line": 1,
+                "callstack": get_thread_call_stack()});
+            rethrow;
+        }
+    }
+}
+
+#! trusted code's destructor error is chained to the error being raised
+class HostDtor {
+    destructor() {
+        throw "HOST-DTOR", "destructor";
+    }
+}
+
+#! a trusted class that restricted code makes a subclass of
+class HostBase {
+    failInherited() {
+        throw "HOST-BASE-ERR", "inherited"; # @HOST-BASE-THROW
+    }
+}
+
+#! Tests SandboxManager::createExceptionOriginCall()
+class ExceptionOriginCallTest inherits QUnit::Test {
+    public {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the code of the restricted Program
+        const Src = "%modern
+hash<auto> sub askHost() { return HostApi::ask(sub () { HostApi::fail('own reason'); }); }
+hash<auto> sub askOwn() { return HostApi::ask(sub () { throw 'HOST-ERR', 'own reason'; }); }
+hash<auto> sub askAgain() { return HostApi::ask(sub () { HostApi::failAgain('own reason'); }); }
+hash<auto> sub askShaped() {
+    return HostApi::ask(sub () {
+        try { HostApi::fail('own reason'); } catch () { rethrow 'HOST-ERR', 'shaped'; }
+    });
+}
+hash<auto> sub askPlainRethrow() {
+    return HostApi::ask(sub () {
+        try { HostApi::fail('own reason'); } catch () { rethrow; }
+    });
+}
+hash<auto> sub askArg() {
+    return HostApi::ask(sub () {
+        try { HostApi::fail('own reason'); } catch (hash<ExceptionInfo> ex) { throw ex.err, 'shaped', {'ex': ex}; }
+    });
+}
+hash<auto> sub askShapedArg(string text) { return HostApi::ask(sub () { HostApi::fail(text); }); }
+hash<auto> sub askChain(string file) { return HostApi::ask(sub () { HostApi::failWithChain(file); }); }
+hash<auto> sub askOwnChain(string file) {
+    return HostApi::ask(sub () {
+        try { HostApi::fail('own reason'); } catch () {
+            set_exception_chain(<ExceptionInfo>{'err': 'MADE', 'desc': 'made', 'file': file, 'line': 1,
+                'callstack': ()});
+            rethrow;
+        }
+    });
+}
+hash<auto> sub askDtor() { return HostApi::ask(sub () { HostDtor d(); HostApi::fail('own reason'); }); }
+class Sub inherits HostBase {}
+hash<auto> sub askInherited() { return HostApi::ask(sub () { Sub s(); s.failInherited(); }); }
+hash<auto> sub askBuiltin() {
+    return HostApi::ask(sub () { string p = '('; regex('x', p); });
+}
+int sub wrongReturn() { auto v = 'CALL 555'; return v; }
+# errors that the runtime raises, with a text of the caller's choice
+sub runtimeError(string what) {
+    auto v = 'CALL 555';
+    int zero = 0;
+    switch (what) {
+        case 'class': create_object(v); break;
+        case 'function': call_function(v); break;
+        case 'argument': call_function('regex', {v: 1}); break;
+        case 'method': call_object_method(new Sub(), v); break;
+        case 'static': call_static_method('HostApi', v); break;
+        case 'type': { hash<string, int> h = {}; h{v} = v; break; }
+        case 'return': wrongReturn(); break;
+        case 'division': zero = 1 / zero; break;
+        case 'pattern': regex('x', '(' + v); break;
+    }
+}
+hash<auto> sub askRuntime(string what) { return HostApi::ask(sub () { runtimeError(what); }); }
+hash<auto> sub askRuntimeFrom(code c) { return HostApi::ask(c); }
+# the same from a Program that this code makes, whose source it names itself
+hash<auto> sub askRuntimeInChild(string label) {
+    Program p(PO_NEW_STYLE);
+    p.parse(\"code sub get() { return sub () { create_object('CALL 555'); }; }\", label);
+    return HostApi::ask(p.callFunction('get'));
+}
+hash<auto> sub askUnnamed() { code c = HostApi::hostCode('unnamed'); return HostApi::ask(sub () { c(); }); }
+hash<auto> sub askHostBuiltin() { return HostApi::ask(sub () { HostApi::failBuiltin(); }); }
+hash<auto> sub askParse(string source, string label, string how) {
+    return HostApi::parseFor(source, label, how, True);
+}
+string sub refused(code c) {
+    try {
+        HostApi::fail('in own catch');
+    } catch () {
+        try { c(); return 'answered'; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    }
+}
+hash<auto> sub askRef(code g) {
+    return HostApi::ask(sub () { g(sub () { throw 'OWN-ERR', 'own'; }); });
+}
+auto sub ownFail() { throw 'OWN-ERR', 'own'; }
+hash<auto> sub askOwnRef() { return HostApi::ask(sub () { HostApi::apply(\\ownFail()); }); }
+string sub refusedWith(code c) {
+    try { c(); return 'made'; } catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; }
+}
+string sub direct() { code c = HostApi::leak(); return refused(sub () { c(); }); }
+string sub asCallback() { code c = HostApi::leak(); return refused(sub () { HostApi::apply(c); }); }
+string sub byCallFunction() { code c = HostApi::leak(); return refused(sub () { call_function(c); }); }
+string sub byMap() { code c = HostApi::leak(); return refused(sub () { list<auto> l = (map c(), (1,)); }); }
+string sub outside() { return refused(sub () { HostApi::askOutside(); }); }
+auto sub closureInHostCatch() {
+    code c = HostApi::leak();
+    try { return HostApi::applyInCatch(auto sub () { return c(); }); }
+    catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+string sub viaModule() { code c = HostApi::leak(); return refused(sub () { ExceptionOriginLib::lib_apply(c); }); }
+string sub viaModuleCatch() {
+    code c = HostApi::leak();
+    return refused(sub () { ExceptionOriginLib::lib_apply_in_catch(c); });
+}
+string sub byReflection() {
+    code c = HostApi::leak();
+    return refused(sub () { call_function_args(\\call_function(), (c,)); });
+}
+string sub byMethodReflection() {
+    return refused(sub () { call_static_method_args('HostApi', 'askOutside', ()); });
+}
+string sub noError() {
+    code c = HostApi::leak();
+    try { HostApi::apply(c); return 'answered'; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+hash<auto> sub askFailing(code c) {
+    return HostApi::askFailing(c, sub () { HostApi::fail('own reason'); });
+}
+class Evil {
+    public { int a = 1; hash<auto> ex = {'err': 'x'}; }
+    string typeCode() { HostApi::note('typeCode'); return 'x'; }
+    string toString() { HostApi::note('toString'); return 'x'; }
+    auto memberGate(string m) { HostApi::note('memberGate'); return 1; }
+    auto methodGate(string m) { HostApi::note('methodGate'); return 1; }
+}
+class EvilSub inherits HostBase {
+    public { string any_member = 'm'; }
+    string toString() { HostApi::note('toString'); return 'x'; }
+    string anyMethod() { HostApi::note('anyMethod'); return 'x'; }
+}
+hashdecl Box { auto v; }
+hash<auto> sub askCode(*code cap, string pos) {
+    Evil e();
+    code c = string sub () { HostApi::note('closure'); return 'x'; };
+    hash<auto> arg = {'plain': 'text', 'list': (1, e, {'deep': e}), 'obj': e, 'sub': new EvilSub(), 'code': c,
+        'ref': \\e.toString(), 'box': <Box>{'v': e}, 'host': HostApi::made(), 'held': HostApi::holding(e),
+        'hostcode': HostApi::hostCode('closure'), 'hostref': HostApi::hostCode('reference')};
+    return HostApi::askWithCode(cap, sub () {
+        switch (pos) {
+            case 'arg': throw 'E', 'd', arg;
+            case 'whole': throw 'E', 'd', e;
+            case 'desc': throw 'E', e;
+            case 'err': throw e, 'd';
+            case 'chain':
+                try { throw 'E', 'd'; } catch () {
+                    set_exception_chain({'err': 'N', 'desc': e, 'arg': arg});
+                    rethrow;
+                }
+        }
+    });
+}
+# a value with the same value twice at each level
+auto sub shared(int levels, string kind, bool obj) {
+    auto v = obj ? new Evil() : 1;
+    for (int i = 0; i < levels; ++i) {
+        v = kind == 'hash' || (kind == 'mixed' && i % 2) ? {'a': v, 'b': v} : (v, v);
+    }
+    return v;
+}
+auto sub flat(int size, string kind) {
+    list<auto> l = map $1, xrange(size);
+    return kind == 'hash' ? (map {'k' + $1: $1}, l) : l;
+}
+hash<auto> sub askLarge(code cap, *hash<auto> outer, *hash<auto> chained) {
+    return HostApi::askWithCode(cap, sub () {
+        try { throw outer.err ?? 'E', outer.desc ?? 'd', outer.arg; } catch () {
+            if (!chained) { rethrow; }
+            set_exception_chain({'err': 'N', 'desc': 'd'} + chained);
+            rethrow;
+        }
+    }){'answer', 'ran'};
+}
+hash<auto> sub askShared(code cap, string pos, int levels, string kind, bool obj) {
+    auto v = shared(levels, kind, obj);
+    return pos == 'next' ? askLarge(cap, {}, {'arg': v}) : askLarge(cap, {pos: v});
+}
+hash<auto> sub askFlat(code cap, string pos, int size, string kind) {
+    return askLarge(cap, {pos: flat(size, kind)});
+}
+hash<auto> sub askTogether(code cap, list<auto> sizes) {
+    return askLarge(cap, {'desc': flat(sizes[0], 'list'), 'arg': (flat(sizes[1], 'hash'),)},
+        {'arg': flat(sizes[2], 'list')});
+}
+# a list with the same hash size times, which has one key of len bytes
+auto sub keyed(int size, int len, bool obj) {
+    hash<auto> h{strmul('k', len)} = obj ? new Evil() : 1;
+    return map h, xrange(size);
+}
+hash<auto> sub askKeys(code cap, list<auto> desc, list<auto> arg, list<auto> chained) {
+    return askLarge(cap, {'desc': keyed(desc[0], desc[1], desc[2]), 'arg': keyed(arg[0], arg[1], arg[2])},
+        {'arg': keyed(chained[0], chained[1], chained[2])});
+}
+# whether the error is still the one that was thrown after the capability was called for it
+hash<auto> sub askUnchanged(code cap, int size, string kind) {
+    Evil e();
+    auto arg = flat(size, kind);
+    if (kind == 'hash') {
+        hash<auto!> h = {'obj': e};
+        arg = h + arg;
+    } else {
+        list<auto!> l = (e,);
+        arg = l + arg;
+    }
+    hash<auto> r = HostApi::askWithCode(cap, sub () { throw 'E', 'd', arg; });
+    return {'answer': r.answer.arg, 'same': r.seen.arg == arg, 'size': r.seen.arg.size(),
+        'obj': (kind == 'hash' ? r.seen.arg.obj : r.seen.arg.first()) == e, 'text': (r.seen.err, r.seen.desc)};
+}
+# weak references to the containers of a thrown value, and the value itself
+our hash<auto> weak;
+our auto strong;
+class Dtor { destructor() { HostApi::note('destructor'); throw 'DTOR-ERR', 'thrown'; } }
+hash<auto> sub throwWeak(code cap, string pos, auto arg) {
+    return HostApi::askWithCode(cap, sub () {
+        switch (pos) {
+            case 'arg': throw 'E', 'd', arg;
+            case 'desc': throw 'E', arg;
+            case 'err': throw arg, 'd';
+            case 'next':
+                try { throw 'E', 'd'; } catch () {
+                    set_exception_chain({'err': 'N', 'desc': 'd', 'arg': arg});
+                    rethrow;
+                }
+        }
+    });
+}
+hash<auto> sub askWeak(code cap, string kind, string pos) {
+    weak = {};
+    strong = NOTHING;
+    switch (kind) {
+        # thrown from the variable: an argument would be a copy
+        case 'list': {
+            list<auto!> v = (1, 'a');
+            weak.v := v;
+            return HostApi::askWithCode(cap, sub () {
+                switch (pos) { case 'arg': throw 'E', 'd', v; case 'desc': throw 'E', v; default: throw v, 'd'; }
+            });
+        }
+        case 'hash': {
+            hash<auto!> v = {'a': 1};
+            weak.v := v;
+            return HostApi::askWithCode(cap, sub () {
+                switch (pos) { case 'arg': throw 'E', 'd', v; case 'desc': throw 'E', v; default: throw v, 'd'; }
+            });
+        }
+        case 'list in hash': { hash<auto> v = {'in': (1, 'a')}; weak.v := v.in; return throwWeak(cap, pos, v); }
+        case 'hash in list': {
+            hash<auto!> h = {'a': 1};
+            list<auto!> v = (h, 2);
+            weak.v := v[0];
+            return throwWeak(cap, pos, v);
+        }
+        case 'both': {
+            hash<auto!> v = {'in': (1, 'a')};
+            weak.v := v.in;
+            weak.outer := v;
+            return throwWeak(cap, pos, v);
+        }
+        # below a list that an object is left out of
+        case 'with object': {
+            hash<auto!> h = {'a': 1};
+            list<auto!> v = (new Evil(), h);
+            weak.v := v[1];
+            return throwWeak(cap, pos, v);
+        }
+    }
+    # 'later': there is no weak reference when the error is raised
+    hash<auto> v = {'in': (1, 'a')};
+    strong = v;
+    return throwWeak(cap, pos, v);
+}
+auto sub lastOf(auto v) { return v.typeCode() == NT_LIST ? v.last() : v.lastValue(); }
+# changes the value; returns whether that was done
+list<auto> sub change(int count) {
+    if (strong) { weak.v := strong.in; }
+    list<auto!> added = ();
+    foreach int i in (xrange(count)) { push added, i; }
+    push added, new Evil();
+    int size = weak.v.size();
+    if (weak.v.typeCode() == NT_LIST) {
+        foreach auto v in (added) { push weak.v, v; }
+    } else {
+        foreach auto v in (added) { weak.v{'new' + weak.v.size()} = v; }
+    }
+    if (weak.outer) { weak.outer.later = new Evil(); }
+    return (weak.v.size() - size, lastOf(weak.v) instanceof Evil);
+}
+# the same after the error is gone, and with it a value that nothing else has
+auto sub changeLater(int count) {
+    try { return change(count); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+# a list with a list or hash that a weak reference designates: size elements, or one key of -size bytes
+hash<auto> sub askWeakSize(code cap, int size, string kind, bool designated) {
+    weak = {};
+    list<auto> v = (size < 0 ? {strmul('k', -size): 1} : flat(size, kind),);
+    if (designated) { weak.v := v[0]; }
+    return throwWeak(cap, 'arg', v){'answer', 'ran'};
+}
+# an object that is only in what the capability read when the callback returns
+hash<auto> sub askDropped(code cap) {
+    weak = {};
+    list<auto> v = ((new Dtor(), 1),);
+    weak.v := v[0];
+    return throwWeak(cap, 'arg', v){'answer', 'ran'};
+}
+auto sub drop() { splice weak.v, 0, 1; return weak.v.size(); }
+# an entry of a call stack that is changed after the chain is made of it
+hash<auto> sub askFrame() {
+    weak = {};
+    list<hash<CallStackInfo>> l = (get_thread_call_stack()[0],);
+    l[0].function = 'own';
+    weak.v := l[0];
+    return HostApi::ask(sub () {
+        try { throw 'E', 'd'; } catch () {
+            set_exception_chain({'err': 'N', 'desc': 'd', 'callstack': l});
+            weak.v.function = 'changed';
+            rethrow;
+        }
+    });
+}
+auto sub closureCaller(code c) { return HostApi::askWith(c); }
+code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
+";
+    }
+
+    private {
+        #! the file of this script, as trusted code sees it
+        string file;
+        #! the lines of this script
+        list<string> lines;
+    }
+
+    constructor() : QUnit::Test("ExceptionOriginCall", "1.0", \ARGV) {
+        addTestCase("premise: the place of a trusted error is hidden from the trusted catch block", \premiseTest());
+        addTestCase("the place of a trusted error is given", \placeTest());
+        addTestCase("the place in restricted code is hidden, also under a trusted file name", \restrictedPlaceTest());
+        addTestCase("the places of calls between trusted and restricted code", \callPlacesTest());
+        addTestCase("a text that restricted code shaped is never at trusted places only", \shapedTextTest());
+        addTestCase("the place of an error of the runtime goes by the Programs, whatever the name of the source",
+            \runtimeErrorTest());
+        addTestCase("the place of an error of top-level code is that of the Program with the code", \topLevelTest());
+        addTestCase("an error of trusted code without a name of its source, called by restricted code",
+            \unnamedSourceTest());
+        addTestCase("the place of an error of a parse is that of the Program that was parsed", \parseErrorTest());
+        addTestCase("a trusted rethrow with a text of its own", \rethrownTest());
+        addTestCase("chained errors", \chainedTest());
+        addTestCase("an error of the runtime, and one of an inherited method", \otherErrorsTest());
+        addTestCase("restricted code: a direct call", sub () { refusedTest("direct"); });
+        addTestCase("restricted code: as a callback of trusted code", sub () { refusedTest("asCallback"); });
+        addTestCase("restricted code: call_function() and map", sub () {
+            refusedTest("byCallFunction");
+            refusedTest("byMap");
+        });
+        addTestCase("restricted code: calls by name", sub () {
+            refusedTest("byReflection");
+            refusedTest("byMethodReflection");
+        });
+        addTestCase("restricted code: trusted code that asks outside of a catch block", sub () {
+            refusedTest("outside");
+            refusedTest("noError");
+        });
+        addTestCase("restricted code: its closure in a trusted catch block", sub () {
+            refusedTest("closureInHostCatch");
+        });
+        addTestCase("a module that runs for restricted code", sub () {
+            refusedTest("viaModule");
+            refusedTest("viaModuleCatch");
+        });
+        addTestCase("a capability that restricted code holds gives the fixed answer only", \fixedAnswerTest());
+        addTestCase("another Program of trusted code", \otherProgramTest());
+        addTestCase("a Program that is restricted after it created its capability", \laterRestrictedTest());
+        addTestCase("another thread", \threadTest());
+        addTestCase("the capability is made by trusted code only", \makeTest());
+        addTestCase("arguments, results and errors of the callback", \callbackTest());
+        addTestCase("an error of the callback has no real place, and the first error is still handled",
+            \callbackErrorTest());
+        addTestCase("the callback runs no code of restricted Programs", \noRestrictedCodeTest());
+        addTestCase("a value that is small in memory and large to read is left out", \sharedValueTest());
+        addTestCase("the elements of all values of an error are bounded together", \elementBoundTest());
+        addTestCase("the keys of the hashes that are copied are bounded", \keyBoundTest());
+        addTestCase("restricted code cannot change what the callback has", \weakReferenceTest());
+        addTestCase("the copies of what a weak reference can change are bounded", \weakSizeTest());
+        addTestCase("no element that a weak reference can change is copied before it is counted", \weakCopiesTest());
+        addTestCase("an object that is released after the callback", \droppedObjectTest());
+        addTestCase("the call stack of a chain is not changed after it was given", \weakFrameTest());
+        addTestCase("the paths of the host in chained errors of the host and of others", \mixedChainTest());
+        addTestCase("the code of a module gets the paths of the host", \libraryTest());
+        addTestCase("the work to leave the paths of the host out of an error is bounded", \scrubbedTest());
+        addTestCase("an error in a class that another Program imported has the place of the class", \importedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        file = get_thread_call_stack()[0].file;
+        lines = ReadOnlyFile::readTextFile(get_script_path()).split("\n");
+        Origin = makeOrigin(\origin_info());
+        Reason = makeOrigin(\origin_reason());
+    }
+
+    #! makes a capability; without the feature there is none, and the test cases fail
+    private *code makeOrigin(code c) {
+%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
+        return SandboxManager::createExceptionOriginCall(c);
+%endif
+    }
+
+    private int lineOf(string marker) {
+        for (int i = 0; i < lines.size(); ++i) {
+            if (lines[i].find("; # @" + marker) > 0) {
+                return i + 1;
+            }
+        }
+        throw "MARKER-ERROR", marker;
+    }
+
+    #! the kinds of restricted Programs
+    private hash<string, code> getKinds() {
+        return {
+            "sandbox": SandboxManager sub () { return new SandboxManager(); },
+            "domain": SandboxManager sub () {
+                SandboxManager sm();
+                sm.setIsolationDomain("workspace-1");
+                return sm;
+            },
+        };
+    }
+
+    private Program makeProgram(string label, ExecMode mode, SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
+        p.setExecMode(mode);
+        p.importClass("HostApi");
+        p.importClass("HostBase");
+        p.importClass("HostDtor");
+        p.loadModule("ExceptionOriginLib");
+        p.setSandboxManager(sm);
+        p.parse(Src, label);
+        return p;
+    }
+
+    #! runs a check for each kind of restricted Program in each execution mode
+    private eachProgram(code check, string label = "restricted.q") {
+        foreach hash<auto> k in (getKinds().pairIterator()) {
+            foreach hash<auto> m in (Modes.pairIterator()) {
+                check(makeProgram(label, m.value, call_function(k.value)), k.key + " " + m.key);
+            }
+        }
+    }
+
+    private assertHidden(hash<auto> place, string what) {
+        assertEq("<builtin>", place.file, what + ": file");
+        assertEq(-1, place.line, what + ": line");
+    }
+
+    private assertPlace(string marker, hash<auto> place, string what) {
+        assertEq(file, place.file, what + ": file");
+        assertEq(lineOf(marker), place.line, what + ": line");
+    }
+
+    #! returns the rethrow entries of an error's call stack
+    private list<auto> rethrows(hash<auto> ex) {
+        return map $1, ex.callstack, $1.typecode == CT_Rethrow;
+    }
+
+    premiseTest() {
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askHost").seen;
+            assertEq("HOST-ERR", r.err, l);
+            assertHidden(r, l);
+        });
+    }
+
+    placeTest() {
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askHost").origin;
+            assertEq("HOST-ERR", r.err, l);
+            assertEq("own reason", r.desc, l);
+            assertEq("User", r.type, l);
+            assertPlace("HOST-THROW", r, l);
+            assertEq((), rethrows(r), l);
+            # the places of the restricted code in the call stack stay hidden
+            assertEq(NOTHING, (map $1, r.callstack, $1.file == "restricted.q").first(), l);
+        });
+        # with no restricted code on the stack
+        hash<auto> r = HostApi::ask(sub () { HostApi::fail("trusted only"); });
+        assertPlace("HOST-THROW", r.origin, "trusted only");
+        assertEq(r.seen.callstack, r.origin.callstack, "trusted only");
+    }
+
+    restrictedPlaceTest() {
+        # the restricted Program's source has the name of this file
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askOwn").origin;
+            assertEq("own reason", r.desc, l);
+            assertHidden(r, l);
+            assertPlace("HOST-THROW", p.callFunction("askHost").origin, l);
+        }, file);
+    }
+
+    shapedTextTest() {
+        eachProgram(sub (Program p, string l) {
+            # the place is that of the first throw, and the entry of the restricted rethrow is hidden
+            hash<auto> r = p.callFunction("askShaped").origin;
+            assertEq("shaped", r.desc, l);
+            assertPlace("HOST-THROW", r, l);
+            list<auto> l0 = rethrows(r);
+            assertEq(1, l0.size(), l);
+            assertHidden(l0[0], l + " rethrow");
+            # one that changes nothing leaves an entry as well
+            r = p.callFunction("askPlainRethrow").origin;
+            assertEq("own reason", r.desc, l);
+            assertEq(1, rethrows(r).size(), l);
+            assertHidden(rethrows(r)[0], l + " plain rethrow");
+            # an error of the restricted code with the trusted one in its argument
+            r = p.callFunction("askArg").origin;
+            assertEq("shaped", r.desc, l);
+            assertHidden(r, l + " argument");
+            assertHidden(r.arg.ex, l + " the error in the argument");
+        }, file);
+    }
+
+    rethrownTest() {
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askAgain").origin;
+            assertEq("HOST-AGAIN", r.err, l);
+            assertEq("own reason again", r.desc, l);
+            assertPlace("HOST-THROW", r, l);
+            assertEq(1, rethrows(r).size(), l);
+            assertPlace("HOST-RETHROW", rethrows(r)[0], l + " rethrow");
+        });
+    }
+
+    chainedTest() {
+        eachProgram(sub (Program p, string l) {
+            foreach string f in ("askChain", "askOwnChain") {
+                hash<auto> r = p.callFunction(f, file).origin;
+                assertPlace("HOST-THROW", r, l + " " + f);
+                assertEq("MADE", r.next.err, l + " " + f);
+                assertHidden(r.next, l + " " + f + " next");
+                map assertHidden($1, l + " " + f + " next call stack"), r.next.callstack;
+            }
+            # an error that the runtime chained
+            hash<auto> r = p.callFunction("askDtor").origin;
+            hash<string, hash<auto>> by_err = {};
+            *hash<auto> e = r;
+            while (e) {
+                by_err{e.err} = e;
+                e = e.next;
+            }
+            assertPlace("HOST-THROW", by_err."HOST-ERR", l + " first error");
+            assertEq(file, by_err."HOST-DTOR".file, l + " destructor's error");
+        });
+    }
+
+    otherErrorsTest() {
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askInherited").origin;
+            assertEq("HOST-BASE-ERR", r.err, l);
+            assertPlace("HOST-BASE-THROW", r, l + " inherited");
+            # raised by a builtin function that the restricted code called
+            r = p.callFunction("askBuiltin").origin;
+            assertEq("System", r.type, l);
+            assertHidden(r, l + " builtin");
+        });
+    }
+
+    private refusedTest(string func) {
+        eachProgram(sub (Program p, string l) {
+            assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction(func), l + " " + func);
+        });
+    }
+
+    fixedAnswerTest() {
+        *code judged = makeOrigin(string sub (hash<ExceptionInfo> ex) {
+            return ex.file === file ? "trusted" : "unknown";
+        });
+        eachProgram(sub (Program p, string l) {
+            # trusted code that calls it in a catch block of its own has the answer of the callback, and no place
+            assertEq("trusted", p.callFunction("closureCaller", judged), l);
+        });
+    }
+
+    otherProgramTest() {
+        Program q(PO_NEW_STYLE);
+        q.importClass("HostApi");
+        q.parse("%modern
+auto sub call(code c) { return c(); }
+auto sub handle(code c) { try { throw 'OTHER', 'other'; } catch () { return HostApi::apply(c); } }
+", "other.q");
+        *code cap = Origin;
+        foreach string f in ("call", "handle") {
+            try {
+                HostApi::fail("here");
+            } catch (hash<ExceptionInfo> ex) {
+                assertThrows("SANDBOX-CAPABILITY-ERROR", \q.callFunction(), (f, cap), f);
+            }
+        }
+        # the error of another trusted Program, whose place is given
+        hash<auto> r = HostApi::ask(sub () { q.callFunction("handle", sub () { throw "IN-OTHER", "x"; }); });
+        assertEq("IN-OTHER", r.origin.err);
+        assertEq(file, r.origin.file);
+        r = HostApi::ask(sub () { q.callFunction("no_such_function"); });
+        assertEq("NO-FUNCTION", r.origin.err);
+    }
+
+    runtimeErrorTest() {
+        foreach string label in ("restricted.q", "<builtin>", file) {
+            eachProgram(sub (Program p, string l) {
+                foreach string what in ("class", "function", "argument", "method", "static", "type", "return",
+                        "division", "pattern") {
+                    string info = sprintf("%s %s %s", label, l, what);
+                    hash<auto> r = p.callFunction("askRuntime", what);
+                    assertTrue(r.origin.err.val(), info);
+                    assertHidden(r.origin, info);
+                }
+                foreach string child in ("<builtin>", file) {
+                    hash<auto> r = p.callFunction("askRuntimeInChild", child);
+                    assertRegex("CALL 555", r.origin.desc, l);
+                    assertHidden(r.origin, sprintf("%s %s in a child named %s", label, l, child));
+                }
+                # the same error of trusted code has its place
+                hash<auto> r = p.callFunction("askHostBuiltin").origin;
+                assertPlace("HOST-BUILTIN", r, label + " " + l);
+            }, label);
+        }
+    }
+
+    topLevelTest() {
+        # the code that the host runs, the text of the error, and the host's place that is the first of the error
+        hash<string, hash<auto>> sources = {
+            "throw": {"src": "throw 'E', 'CALL 555';"},
+            "rethrow": {"src": "try { throw 'E', 'CALL 555'; } catch () { rethrow; }", "rethrows": 1},
+            "text": {"src": "try { throw 'E', 'x'; } catch () { rethrow 'E', 'CALL 555'; }", "rethrows": 1},
+            "operator": {"src": "our int zero = 0; our int rv = 1 / zero;", "desc": "division by zero"},
+            "type": {"src": "our auto v = 'CALL 555'; our int i = v;", "desc": "."},
+            "builtin": {"src": "create_object('CALL555');", "desc": "CALL555"},
+            "function": {"src": "sub f() { throw 'E', 'CALL 555'; } f();"},
+            "host": {"src": "HostApi::fail('CALL 555');", "place": "HOST-THROW"},
+            "host-rethrow": {"src": "try { HostApi::fail('CALL 555'); } catch () { rethrow; }",
+                "place": "HOST-THROW", "rethrows": 1},
+            "host-text": {"src": "try { HostApi::fail('x'); } catch () { rethrow 'E', 'CALL 555'; }",
+                "place": "HOST-THROW", "rethrows": 1},
+        };
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            foreach string label in ("restricted.q", "<builtin>", file) {
+                foreach hash<auto> i in (sources.pairIterator()) {
+                    string source = "%modern\n" + i.value.src + "\n";
+                    string info = sprintf("%s %s %s", m.key, label, i.key);
+                    hash<auto> r = HostApi::runFor(source, label, True, m.value);
+                    assertRegex(i.value.desc ?? "CALL 555", r.origin.desc, info);
+                    if (i.value.place) {
+                        assertPlace(i.value.place, r.origin, info);
+                    } else {
+                        assertHidden(r.origin, info);
+                    }
+                    list<auto> again = rethrows(r.origin);
+                    assertEq(i.value.rethrows ?? 0, again.size(), info);
+                    map assertHidden($1, info + " rethrow"), again;
+                    # the judge of the documentation: a text is given only if trusted code raised it and nothing again
+                    assertEq(i.key == "host" ? "CALL 555" : NOTHING, r.reason, info + " judged");
+                }
+            }
+            # the same of trusted code has its places, whatever it is
+            foreach string what in ("throw", "rethrow", "text", "operator", "function") {
+                hash<auto> r = HostApi::runFor("%modern\n" + sources{what}.src + "\n", "own.q", False, m.value);
+                string info = sprintf("%s trusted %s", m.key, what);
+                assertEq(("own.q", 2), (r.origin.file, r.origin.line), info);
+                map assertEq(("own.q", 2), ($1.file, $1.line), info), rethrows(r.origin);
+                assertEq(rethrows(r.origin) ? NOTHING : r.origin.desc, r.reason, info);
+            }
+        }
+    }
+
+    #! INVARIANT: an error is at its own place, also in a trusted source without a name: at no place of its callers
+    unnamedSourceTest() {
+        makeHostCode();
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askUnnamed");
+            assertEq("DIVISION-BY-ZERO", r.origin.err, l);
+            # the second line of that source, where "f" divides by zero, and not a line of this file or of the Program
+            assertEq(("<builtin>", 2), (r.origin.file, r.origin.line), l);
+        }, "<builtin>");
+    }
+
+    parseErrorTest() {
+        hash<string, string> sources = {
+            "class": "class A inherits CALL555 {}",
+            "initializer": "our auto x = CALL555();",
+            "body": "sub f() { CALL555(); }",
+            "constant": "const C = CALL555;",
+            "type": "CALL555 sub f() {}",
+            "syntax": "sub f( CALL555 { ",
+            "module": "%requires CALL555",
+            "raised": "const C = create_object('CALL555');",
+            "thrown": "sub f() { throw 'E', 'CALL555'; } const C = f();",
+        };
+        foreach string how in ("parse", "pending", "gone") {
+            foreach hash<auto> i in (sources.pairIterator()) {
+                foreach string label in ("restricted.q", "<builtin>", file) {
+                    # by trusted code itself, which parses the source for somebody else
+                    hash<auto> r = HostApi::parseFor(i.value + "\n", label, how, True);
+                    string info = sprintf("%s %s %s", how, i.key, label);
+                    assertTrue(r.origin.err.val(), info);
+                    assertNothing(r.reason, info);
+                    *hash<auto> ex = r.origin;
+                    while (ex) {
+                        assertHidden(ex, info);
+                        ex = ex.next;
+                    }
+                }
+                # a source of trusted code has its place while its Program is there
+                hash<auto> r = HostApi::parseFor(i.value + "\n", "own.q", how, False);
+                if (how == "gone") {
+                    assertHidden(r.origin, how + " " + i.key);
+                } else if (!inlist(i.key, ("module", "raised", "thrown"))) {
+                    assertEq(("own.q", 1), (r.origin.file, r.origin.line), how + " " + i.key);
+                }
+            }
+        }
+        eachProgram(sub (Program p, string l) {
+            foreach string source in (sources.iterator()) {
+                foreach string how in ("parse", "pending", "gone") {
+                    assertHidden(p.callFunction("askParse", source + "\n", file, how).origin,
+                        sprintf("%s %s %s", l, how, source));
+                }
+            }
+        });
+    }
+
+    #! a place counts only if the Program that calls and the one whose code has the call are both trusted
+    callPlacesTest() {
+        Program q(PO_NEW_STYLE);
+        q.parse("%modern
+auto sub go(code c) { return c(); }
+", "other.q");
+        code go = q.getCallReference("go");
+        eachProgram(sub (Program p, string l) {
+            # restricted code calls a reference of a trusted Program: its place of the call is not given
+            hash<auto> r = p.callFunction("askRef", go);
+            assertEq("OWN-ERR", r.origin.err, l);
+            assertHidden(r.origin, l + " the error");
+            list<auto> calls = select r.origin.callstack, $1.function == "go";
+            assertEq(1, calls.size(), l);
+            assertHidden(calls[0], l + " the call of the reference");
+            # trusted code calls a reference of restricted code: neither place is given
+            r = p.callFunction("askOwnRef");
+            assertEq("OWN-ERR", r.origin.err, l);
+            assertHidden(r.origin, l + " the error by reference");
+            calls = select r.origin.callstack, $1.function == "ownFail";
+            assertEq(1, calls.size(), l);
+            assertHidden(calls[0], l + " the call of the own reference");
+        }, file);
+    }
+
+    laterRestrictedTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE);
+            p.setExecMode(m.value);
+            p.parse("%modern
+%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
+const Origin = SandboxManager::createExceptionOriginCall(string sub (hash<ExceptionInfo> ex) { return ex.desc; });
+%else
+const Origin = string sub () { return 'no capability'; };
+%endif
+string sub ask() {
+    try { throw 'ERR', 'own'; } catch () {
+        try { return Origin(); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    }
+}
+", "later.q");
+            assertEq("own", p.callFunction("ask"), m.key);
+            p.setSandboxManager(new SandboxManager());
+            assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction("ask"), m.key);
+        }
+    }
+
+    threadTest() {
+        *code cap = Origin;
+        Queue q();
+        code in_thread = sub (*code c) {
+            hash<auto!> rv = {"err": "NO-ANSWER"};
+            on_exit q.push(rv);
+            try {
+                rv = {} + {"answer": c()};
+            } catch (hash<ExceptionInfo> ex) {
+                rv = {"err": ex.err, "desc": ex.desc};
+            }
+        };
+        try {
+            HostApi::fail("in the first thread");
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread has no error, whatever the one that started it handles
+            background in_thread(cap);
+            assertEq("SANDBOX-CAPABILITY-ERROR", q.get().err);
+            # it has one of its own
+            background in_thread(auto sub () {
+                return HostApi::ask(sub () { HostApi::fail("in the second thread"); });
+            });
+            hash<auto> r = q.get();
+            assertEq(NOTHING, r.err, sprintf("%y", r));
+            assertEq("in the second thread", r.answer.origin.desc);
+            assertPlace("HOST-THROW", r.answer.origin, "second thread");
+        }
+    }
+
+    makeTest() {
+%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
+        eachProgram(sub (Program p, string l) {
+            code restricted = p.callFunction("getCode");
+            assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createExceptionOriginCall(), (restricted,), l);
+        });
+        # trusted code that restricted code calls cannot make one either
+        code masked = SandboxManager::createSystemPolicyCall(sub () {
+            code made = SandboxManager::createExceptionOriginCall(\origin_info());
+            made();
+        });
+        # with a callback that was made before, only the caller itself is the reason to refuse it
+        code callback = \origin_info();
+        code masked_only = SandboxManager::createSystemPolicyCall(sub () {
+            code made = SandboxManager::createExceptionOriginCall(callback);
+            made();
+        });
+        eachProgram(sub (Program p, string l) {
+            string err = p.callFunction("refused", sub () {
+                code made = SandboxManager::createExceptionOriginCall(\origin_info());
+                made();
+            });
+            # the method is an uncontrolled API: its call is refused before it runs
+            assertEq("INVALID-FUNCTION-ACCESS", err, l);
+            # where the caller's policy is masked, the method refuses it itself
+            assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction("refused", masked), l + " with a masked policy");
+            assertEq("SANDBOX-CAPABILITY-ERROR: an exception origin capability cannot be created by code that a "
+                "restricting sandbox governs or that is restricted", p.callFunction("refusedWith", masked_only), l);
+        });
+        # not for a capability or a bound callback
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createExceptionOriginCall(), (Origin,));
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createExceptionOriginCall(),
+            (SandboxManager::createSystemPolicyCall(\origin_info()),));
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createSystemPolicyCall(), (Origin,));
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createTrustedBuildCall(), (Origin,));
+        assertEq("SANDBOX-CAPABILITY-ERROR: the callback of a system thread capability must be a plain callback, not a "
+            "bound callback or a capability", ExceptionOriginLib::getThreadCallError());
+        # restricted code cannot call the method at all
+        Program restricted(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS, True);
+        assertThrows("PARSE-EXCEPTION", \restricted.parse(),
+            ("sub f() { SandboxManager::createExceptionOriginCall(auto sub (auto ex) {}); }", "restricted"));
+%else
+        fail("SandboxManager::createExceptionOriginCall() is missing");
+%endif
+    }
+
+    callbackTest() {
+        *code cap = Origin;
+        # no error is being handled
+        assertThrows("SANDBOX-CAPABILITY-ERROR", "no exception", sub () { cap(); });
+        try {
+            HostApi::fail("arguments");
+        } catch (hash<ExceptionInfo> ex) {
+            assertThrows("SANDBOX-CAPABILITY-ERROR", "no arguments", sub () { cap(1); });
+            *code fails = makeOrigin(\origin_fails());
+            assertThrows("CALLBACK-ERR", "HOST-ERR", sub () { fails(); });
+            # the error being handled is the same after that
+            assertEq("arguments", cap().desc);
+        }
+        # and none is after the catch block
+        assertThrows("SANDBOX-CAPABILITY-ERROR", "no exception", sub () { cap(); });
+        # an on_error handler handles an error as well
+        hash<auto> seen;
+        try {
+            on_error seen = cap();
+            HostApi::fail("on_error");
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        assertEq("on_error", seen.desc);
+        assertPlace("HOST-THROW", seen, "on_error");
+    }
+
+    callbackErrorTest() {
+        *code fails = makeOrigin(\origin_fails());
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askFailing", fails);
+            assertEq("CALLBACK-ERR", r.failure.err, l);
+            assertEq("HOST-ERR", r.failure.desc, l);
+            assertHidden(r.failure, l + " the callback's error");
+            # restricted code sees its own places in the call stack, and no trusted one
+            foreach hash<auto> call in (r.failure.callstack) {
+                assertTrue(inlist(call.file, ("<builtin>", "restricted.q")), l + " its call stack: " + call.file);
+            }
+            # what the trusted code handles is the first error, as it was
+            assertEq("HOST-ERR", r.after.err, l);
+            assertEq("own reason", r.after.desc, l);
+            assertEq(NOTHING, r.after.next, l);
+            assertPlace("HOST-THROW", r.origin, l + " the first error");
+        });
+    }
+
+    #! makes the code of the host while no restricted code runs
+    private makeHostCode() {
+        HostApi::makeCode();
+        foreach hash<auto> i in (HostApi::made_code.pairIterator()) {
+            assertFalse(SandboxManager::isCodeFromRestrictedProgram(i.value), "code of the host: " + i.key);
+        }
+    }
+
+    noRestrictedCodeTest() {
+        *code reads = makeOrigin(\origin_reads());
+        makeHostCode();
+        string all = "{plain=text,list=[1,-,{deep=-}],obj=-,sub=-,code=-,ref=-,box={v=-},host=-,held=-,"
+            "hostcode=-,hostref=-}";
+        hash<auto> expected = {
+            "arg": {"err": "E", "desc": "d", "arg": all},
+            "whole": {"err": "E", "desc": "d", "arg": "-"},
+            "desc": {"err": "E", "desc": "-", "arg": "-"},
+            "err": {"err": "-", "desc": "d", "arg": "-"},
+            "chain": {"err": "E", "desc": "d", "arg": "-", "next": {"err": "N", "desc": "-", "arg": all}},
+        };
+        eachProgram(sub (Program p, string l) {
+            foreach hash<auto> i in (expected.pairIterator()) {
+                hash<auto> r = p.callFunction("askCode", reads, i.key);
+                assertEq((), r.ran, l + " " + i.key + ": the code that ran");
+                assertEq(i.value, r.answer, l + " " + i.key);
+            }
+            # control: the same code, given the error as it is caught, runs the methods and the closure
+            hash<auto> control = p.callFunction("askCode", NOTHING, "arg");
+            foreach string what in ("typeCode", "toString", "anyMethod", "closure", "host closure", "host function") {
+                assertTrue(inlist(what, control.ran), l + " control: " + what);
+            }
+            # the error as it is caught is unchanged
+            assertTrue(p.callFunction("askCode", reads, "arg").seen.arg.code.callp(), l);
+        });
+    }
+
+    #! INVARIANT: the work for a value of restricted code does not grow with the number of ways to its elements
+    /** Never with more than 20 levels: without the bound, the time and the memory double with each
+    */
+    sharedValueTest() {
+        *code counts = makeOrigin(\origin_counts());
+        hash<auto> plain = {"err": 0, "desc": 0, "arg": NOTHING};
+        eachProgram(sub (Program p, string l) {
+            foreach string kind in ("list", "hash", "mixed") {
+                foreach bool obj in (False, True) {
+                    foreach string pos in ("arg", "desc", "err", "next") {
+                        foreach int levels in (1, 12, 13, 20) {
+                            # each level has two elements, and twice those of the level below
+                            *int expected = levels > 12 ? NOTHING : (2 << levels) - 2;
+                            hash<auto> r = p.callFunction("askShared", counts, pos, levels, kind, obj);
+                            assertEq(pos == "next" ? plain + {"next": plain + {"arg": expected}}
+                                : plain + {pos: expected}, r.answer, sprintf("%s: %d %s %y %s", l, levels, kind, obj,
+                                pos));
+                            assertEq((), r.ran, l + ": the code that ran");
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    #! INVARIANT: an honest value is given whole up to the bound, and the bound is for all values together
+    elementBoundTest() {
+        *code counts = makeOrigin(\origin_counts());
+        const int Max = 10000;
+        eachProgram(sub (Program p, string l) {
+            foreach string kind in ("list", "hash") {
+                foreach string pos in ("err", "desc", "arg") {
+                    foreach int size in (Max - 1, Max, Max + 1) {
+                        hash<auto> r = p.callFunction("askFlat", counts, pos, size, kind);
+                        assertEq(size > Max ? NOTHING : size, r.answer{pos}, sprintf("%s: %s %s %d", l, kind, pos,
+                            size));
+                    }
+                }
+            }
+            # the one element of "arg" is a hash
+            foreach hash<auto> i in (
+                {"sizes": (3000, 3000, 3999), "given": (3000, 3001, 3999)},
+                {"sizes": (3000, 3000, 4000), "given": (3000, 3001, NOTHING)},
+                {"sizes": (3000, 7000, 10), "given": (3000, NOTHING, 10)},
+                {"sizes": (Max + 1, 10, 10), "given": (NOTHING, 11, 10)},
+                {"sizes": (Max, 1, 1), "given": (Max, NOTHING, NOTHING)},
+            ) {
+                hash<auto> a = p.callFunction("askTogether", counts, i.sizes).answer;
+                assertEq(i.given, (a.desc, a.arg, a.next.arg), sprintf("%s: %y", l, i.sizes));
+            }
+        });
+        # the values are those of the error, and it is not changed, whether they are given or not
+        Program p = makeProgram("restricted.q", Modes.firstValue(), call_function(getKinds().firstValue()));
+        *code info = makeOrigin(\origin_info());
+        assertEq((map $1, xrange(Max)), p.callFunction("askFlat", info, "arg", Max, "list").answer.arg);
+        foreach string kind in ("list", "hash") {
+            # one more element is an object, which is left out of what is given
+            foreach int size in (Max - 1, Max) {
+                hash<auto> h = p.callFunction("askUnchanged", info, size, kind);
+                string l = sprintf("%s %d", kind, size);
+                assertEq(size == Max ? NOTHING : Max, h.answer ? h.answer.size() : NOTHING, l);
+                assertEq((True, size + 1, True, ("E", "d")), (h.same, h.size, h.obj, h.text), l);
+            }
+        }
+    }
+
+    #! INVARIANT: the keys of the hashes that are copied are bounded, for all values together
+    /** A hash is copied if something in it is left out, and the copy has keys of its own
+    */
+    keyBoundTest() {
+        *code counts = makeOrigin(\origin_counts());
+        eachProgram(sub (Program p, string l) {
+            foreach hash<auto> i in (
+                # number of the hashes, length of the key, and if the hash has an object
+                {"desc": (5000, 200, True), "given": (10000, NOTHING, NOTHING)},
+                # it is left out after 4,975 of its hashes, so that the small ones after it can be given
+                {"desc": (5000, 201, True), "given": (NOTHING, 2, 2)},
+                {"desc": (1, 1000000, True), "given": (2, 2, NOTHING)},
+                {"desc": (1, 1000001, True), "given": (NOTHING, 2, 2)},
+                # the hashes are not copied
+                {"desc": (4000, 100000, False), "given": (8000, 2, 2)},
+                # together with the values after it, and a smaller one is given after one that is not
+                {"desc": (100, 6000, True), "arg": (100, 3999, True), "next": (1, 100, True), "given": (200, 200, 2)},
+                {"desc": (100, 6000, True), "arg": (100, 4000, True), "next": (1, 1, True),
+                    "given": (200, 200, NOTHING)},
+                {"desc": (1, 600000, True), "arg": (1, 400001, True), "next": (1, 400000, True),
+                    "given": (2, NOTHING, 2)},
+            ) {
+                hash<auto> r = p.callFunction("askKeys", counts, i.desc, i.arg ?? (1, 1, False),
+                    i.next ?? (1, 1, True));
+                assertEq(i.given, (r.answer.desc, r.answer.arg, r.answer.next.arg), sprintf("%s: %y", l, i));
+                assertEq((), r.ran, l + ": the code that ran");
+            }
+        });
+    }
+
+    #! INVARIANT: a weak reference to a thrown list or hash, or to one in it, does not reach what the callback has
+    /** Neither during the callback nor when it kept the value, so nothing gets past the bounds either
+    */
+    weakReferenceTest() {
+        *code cap = makeOrigin(\origin_while_changed());
+        on_exit {
+            HostApi::changer = NOTHING;
+            HostApi::kept = NOTHING;
+        }
+        eachProgram(sub (Program p, string l) {
+            # more elements than the bound
+            HostApi::changer = auto sub () { return p.callFunction("change", 10000); };
+            foreach string kind in ("list", "hash", "list in hash", "hash in list", "both", "with object", "later") {
+                foreach string pos in ("arg", "desc", "err", "next") {
+                    if (pos == "next" && inlist(kind, ("list", "hash"))) {
+                        # set_exception_chain() gets a copy of such a value
+                        continue;
+                    }
+                    string t = sprintf("%s: %s %s", l, kind, pos);
+                    hash<auto> r = p.callFunction("askWeak", cap, kind, pos);
+                    # the premise: the change was made
+                    assertEq((10001, True), r.answer.changed, t);
+                    assertEq(0, r.answer.before.objects, t);
+                    assertEq(r.answer.before, r.answer.after, t + ": during the callback");
+                    if (kind =~ / / || kind == "both") {
+                        # the control: it reached the error itself; a catch block gets a copy of the list or hash
+                        # that is the value itself
+                        hash<auto> seen = r.seen.next ?? r.seen;
+                        assertGt(10000, count_all(seen{pos == "next" ? "arg" : pos}), t + ": the error");
+                    }
+                    auto later = p.callFunction("changeLater", 10000);
+                    assertTrue(later == (10001, True) || later =~ /^(LIST|HASH)-ERROR$/, sprintf("%s: %y", t, later));
+                    assertEq(r.answer.before, shape(HostApi::kept), t + ": kept");
+                    assertEq((), r.ran, t + ": the code that ran");
+                }
+            }
+        });
+    }
+
+    #! INVARIANT: the elements and the keys of a copy are taken from the bounds before it is made
+    weakSizeTest() {
+        *code counts = makeOrigin(\origin_counts());
+        eachProgram(sub (Program p, string l) {
+            # with the one element of the list that it is in
+            foreach string kind in ("list", "hash") {
+                foreach int size in (9999, 10000) {
+                    assertEq({"answer": {"err": 0, "desc": 0, "arg": size > 9999 ? NOTHING : size + 1}, "ran": ()},
+                        p.callFunction("askWeakSize", counts, size, kind, True), sprintf("%s: %s %d", l, kind, size));
+                }
+            }
+            # a negative size is the length of the only key
+            foreach list<auto> i in ((-1000000, True, 2), (-1000001, True, NOTHING), (-1000001, False, 2)) {
+                assertEq({"answer": {"err": 0, "desc": 0, "arg": i[2]}, "ran": ()},
+                    p.callFunction("askWeakSize", counts, i[0], "hash", i[1]), sprintf("%s: %y", l, i));
+            }
+        });
+    }
+
+    #! INVARIANT: a list of lists that weak references designate is not copied with all of them before they are counted
+    /** Storing such a list copies it, and copying a list stores its elements.  Restricted code cannot count the copies.
+        The value itself is copied when it is thrown; one that is in it is still the one that is designated
+    */
+    weakCopiesTest() {
+        if (!exists_function("dbg_get_container_copy_count")) {
+            testSkip("only a debug build of the library counts the copies");
+        }
+        *code cap = makeOrigin(\origin_counts());
+        foreach string kind in ("list", "list in hash", "hash in hash") {
+            foreach int size in (100, 20000) {
+                hash<auto> weak = {};
+                hash<auto!> v;
+                if (kind == "hash in hash") {
+                    v.in = map {"k" + $1: ($1,)}, xrange(size);
+                    foreach string key in (keys v.in) {
+                        weak{key} := v.in{key};
+                    }
+                } else {
+                    v.in = map ($1,), xrange(size);
+                    foreach int i in (xrange(size)) {
+                        weak{"w" + i} := v.in[i];
+                    }
+                }
+                weak.outer := v.in;
+                *int copies;
+                try {
+                    throw "E", "d", kind == "list" ? v.in : v;
+                } catch () {
+                    int before = call_function("dbg_get_container_copy_count");
+                    cap();
+                    copies = call_function("dbg_get_container_copy_count") - before;
+                }
+                assertLt(20, copies, sprintf("%s: %d", kind, size));
+            }
+        }
+    }
+
+    #! INVARIANT: the destructor of an object that restricted code removed meanwhile does not change the answer
+    droppedObjectTest() {
+        *code cap = makeOrigin(\origin_while_changed());
+        on_exit {
+            HostApi::changer = NOTHING;
+            HostApi::kept = NOTHING;
+        }
+        eachProgram(sub (Program p, string l) {
+            HostApi::changer = auto sub () {
+                int size = p.callFunction("drop");
+                # not while the callback runs
+                return (size, HostApi::ran);
+            };
+            hash<auto> r = p.callFunction("askDropped", cap);
+            hash<auto> given = {"count": 3, "type": "list<auto>", "objects": 0};
+            assertEq({"before": given, "changed": (1, ()), "after": given}, r.answer, l);
+            assertEq(("destructor",), r.ran, l);
+        });
+    }
+
+    #! INVARIANT: a call stack entry of a chain is what it was when the chain was made: the chain took a copy
+    weakFrameTest() {
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askFrame");
+            assertEq("own", r.origin.next.callstack.last().function, l);
+            assertEq("own", r.seen.next.callstack.last().function, l + ": the catch block");
+            map assertHidden($1, l), r.origin.next.callstack;
+        });
+    }
+
+    #! INVARIANT: each error of a chain goes by who raised it: the host's has no path of the host, others are whole
+    mixedChainTest() {
+        const string Path = "/opt/host-only/config.yaml";
+        eachBorrower(sub (Program host, Program borrower, string l) {
+            host.callFunction("make", False);
+            foreach string how in ("askMixed", "caughtMixed") {
+                assertEq({"err": "OWN-ERR", "desc": "own " + Path, "arg": NOTHING, "next": "host config.yaml"},
+                    borrower.callFunction("askMixed", how, True, Path), l + how + ": the host's is chained");
+                assertEq({"err": "HOST-ERR", "desc": "host config.yaml", "arg": NOTHING, "next": "own " + Path},
+                    borrower.callFunction("askMixed", how, False, Path), l + how + ": the host's is first");
+            }
+        });
+    }
+
+    #! INVARIANT: the code of a module that runs for others gets its texts whole, as in its catch blocks
+    libraryTest() {
+        const string Desc = "cannot read /opt/host-only/config.yaml";
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            foreach int po in (0, PO_NO_EXTERNAL_INFO) {
+                Program p(PO_NEW_STYLE | po);
+                p.setExecMode(m.value);
+                p.loadModule("ExceptionOriginLib");
+                p.parse("%modern
+hash<auto> sub ask(string desc) { return ExceptionOriginLib::lib_ask(desc); }
+string sub own(string desc) {
+    try { ExceptionOriginLib::lib_fail(desc); } catch (hash<ExceptionInfo> ex) { return ex.desc; }
+}
+", "user.q");
+                string l = sprintf("%s %y", m.key, po);
+                # the premise: the caller itself does not get the path
+                assertEq(po ? "cannot read config.yaml" : Desc, p.callFunction("own", Desc), l);
+                assertEq({"caught": Desc, "given": Desc}, p.callFunction("ask", Desc), l);
+            }
+        }
+    }
+
+    #! INVARIANT: where the paths of the host are left out of an error, the elements are counted before they are read
+    /** The code of a host Program that restricted code calls is not restricted itself, so it can call its capability,
+        and gets its errors as the restricted code would (\c PO_NO_EXTERNAL_INFO).  Its catch block takes no error
+        here, so that only the capability reads it
+    */
+    scrubbedTest() {
+        const string Path = "/opt/host-only/config.yaml";
+        eachBorrower(sub (Program host, Program borrower, string l) {
+            # the callback gets what the catch block gets: paths in texts, in keys and at any depth, without objects
+            host.callFunction("make", False);
+            hash<auto> arg = {"file": Path, "list": (1, {"deep": "at " + Path}), Path: 1, "n": 5};
+            hash<auto> expected = {"err": "HOST-ERR", "desc": "cannot read config.yaml",
+                "arg": {"file": "config.yaml", "list": (1, {"deep": "at config.yaml"}), "config.yaml": 1, "n": 5},
+                "next": NOTHING};
+            string desc = "cannot read " + Path;
+            assertEq(expected, borrower.callFunction("ask", "caught", desc, arg), l + "premise: the catch block");
+            assertEq(expected, borrower.callFunction("ask", "ask", desc, arg), l + "the callback");
+            assertEq(expected + {"arg": (NOTHING, "config.yaml")},
+                borrower.callFunction("ask", "ask", desc, (new HostValue(), Path)), l + "an object");
+            hash<auto> plain = {"text": "no path", "list": (1, 2)};
+            assertEq(plain, borrower.callFunction("ask", "ask", desc, plain).arg, l + "nothing to leave out");
+            # control: called by trusted code, nothing is scrubbed
+            assertEq({"err": "HOST-ERR", "desc": desc, "arg": arg, "next": NOTHING},
+                host.callFunction("ask", desc, arg), l + "control");
+            # an error chained to it
+            hash<auto> chained = borrower.callFunction("ask", "askChained", desc, arg);
+            assertEq(expected{"desc", "arg"}, chained{"desc", "arg"}, l + "chained");
+            assertEq("then cannot read config.yaml", chained.next, l + "chained");
+
+            # the elements are those of the value as it is: what is nested deeper than what is scrubbed is counted too
+            host.callFunction("make", True);
+            auto deep = map $1, xrange(10001);
+            for (int i = 0; i < 40; ++i) {
+                deep = (deep,);
+            }
+            assertEq({"desc": 1, "arg": NOTHING}, borrower.callFunction("ask", "ask", "d", deep), l + "deep");
+            # each level has two elements, and twice those of the level below
+            auto shared = Path;
+            for (int i = 0; i < 20; ++i) {
+                shared = i % 2 ? {"a": shared, "b": shared} : (shared, shared);
+            }
+            assertEq({"desc": 1, "arg": NOTHING}, borrower.callFunction("ask", "ask", "d", shared), l + "shared");
+
+            # the bytes of the texts and keys that are read, once for each way: first the 8 of
+            # "err", then those of "desc"
+            foreach hash<auto> i in (
+                {"desc": 1, "size": 100, "len": 9990, "given": (1, 100)},
+                {"desc": 992, "size": 100, "len": 9990, "given": (992, 100)},
+                {"desc": 993, "size": 100, "len": 9990, "given": (993, NOTHING)},
+                {"desc": 999992, "size": 0, "len": 0, "given": (999992, 0)},
+                {"desc": 999993, "size": 1, "len": 10, "given": (NOTHING, 1)},
+            ) {
+                string text = strmul("x", i.len);
+                hash<auto> h = borrower.callFunction("ask", "ask", strmul("d", i.desc), (map text, xrange(i.size)));
+                assertEq(i.given, (h.desc, h.arg), sprintf("%s%y", l, i));
+            }
+            foreach int len in (99999, 100000) {
+                hash<auto> h{strmul("k", len)} = 1;
+                assertEq(len == 99999 ? 20 : NOTHING,
+                    borrower.callFunction("ask", "ask", "d", (map h, xrange(10))).arg, sprintf("%s%d", l, len));
+            }
+            # control: texts are not read for trusted code
+            string text = strmul("x", 1000000);
+            assertEq({"desc": 1000000, "arg": 5}, host.callFunction("ask", text, (map text, xrange(5))), l);
+            # the keys that are copied and what is read to leave the paths out take from the same bytes: 8 for "err", 1
+            # for "desc", and the key twice
+            foreach int len in (499995, 499996) {
+                hash<auto> h{strmul("k", len)} = new HostValue();
+                assertEq(len == 499995 ? 1 : NOTHING, borrower.callFunction("ask", "ask", "d", h).arg,
+                    sprintf("%scopied and read %d", l, len));
+            }
+        });
+    }
+
+    #! runs a check with a host Program that a Program without external information calls, in each execution mode
+    private eachBorrower(code check) {
+        const string Host = "%modern
+our *code cap;
+*int sub count_all(auto v) {
+    switch (v.typeCode()) {
+        case NT_NOTHING: return;
+        case NT_HASH: return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v.iterator())) ?? 0);
+        case NT_LIST: return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v)) ?? 0);
+    }
+    return 0;
+}
+hash<auto> sub info(hash<ExceptionInfo> ex) {
+    return {'err': ex.err, 'desc': ex.desc, 'arg': ex.arg, 'next': ex.next.desc};
+}
+hash<auto> sub counts(hash<ExceptionInfo> ex) {
+    return {'desc': ex.desc.typeCode() == NT_STRING ? ex.desc.size() : NOTHING, 'arg': count_all(ex.arg)};
+}
+%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
+sub make(bool count) { cap = SandboxManager::createExceptionOriginCall(count ? \\counts() : \\info()); }
+%endif
+auto sub ask(string desc, auto arg) {
+    try { throw 'HOST-ERR', desc, arg; } catch () { return cap(); }
+}
+auto sub caught(string desc, auto arg) {
+    try { throw 'HOST-ERR', desc, arg; } catch (hash<ExceptionInfo> ex) { return info(ex); }
+}
+auto sub askChained(string desc, auto arg) {
+    try {
+        # an error on the way out is chained to the first one
+        on_error throw 'HOST-ERR', 'then ' + desc;
+        throw 'HOST-ERR', desc, arg;
+    } catch () { return cap(); }
+}
+# an error of the caller, and one of the host that is chained to it or that it is chained to
+auto sub mixed(code own, bool own_first, string path) {
+    if (own_first) {
+        on_error throw 'HOST-ERR', 'host ' + path;
+        own();
+    }
+    on_error own();
+    throw 'HOST-ERR', 'host ' + path;
+}
+auto sub askMixed(code own, bool own_first, string path) {
+    try { mixed(own, own_first, path); } catch () { return cap(); }
+}
+auto sub caughtMixed(code own, bool own_first, string path) {
+    try { mixed(own, own_first, path); } catch (hash<ExceptionInfo> ex) { return info(ex); }
+}
+";
+        const string Borrower = "%modern
+our Program host;
+sub lend(Program p) { host = p; }
+auto sub ask(string how, string desc, auto arg) { return host.callFunction(how, desc, arg); }
+auto sub askMixed(string how, bool own_first, string path) {
+    return host.callFunction(how, sub () { throw 'OWN-ERR', 'own ' + path; }, own_first, path);
+}
+";
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program host(PO_NEW_STYLE);
+            host.setExecMode(m.value);
+            host.parse(Host, "host.q");
+            Program borrower(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            borrower.setExecMode(m.value);
+            borrower.parse(Borrower, "borrower.q");
+            borrower.callFunction("lend", host);
+            check(host, borrower, m.key + ": ");
+        }
+    }
+
+    #! INVARIANT: code of a restricted Program has no place, also in a class that a trusted Program imported
+    /** Such code runs in the Program that compiled it.  If code that runs in another Program is ever possible, the
+        Program that compiled it must be known here too (qore_get_runtime_location_pids())
+    */
+    importedTest() {
+        const string Source = "%modern
+public class Lent {
+    m() { throw 'T', 'CALL 555'; }
+    code get(string how, code host) {
+        switch (how) {
+            case 'closure': return sub () { throw 'T', 'CALL 555'; };
+            case 'runtime': return sub () { create_object('CALL 555'); };
+            case 'rethrow': return sub () { try { host(); } catch () { rethrow 'T', 'CALL 555'; } };
+            case 'parse': return sub () { Program p(); p.parse('CALL 555', 'x.q'); };
+        }
+        return \\self.m();
+    }
+}
+sub export_to(Program to) { to.importClass('Lent'); }
+";
+        code host = sub () { HostApi::fail("own reason"); };
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            foreach hash<auto> k in (getKinds().pairIterator()) {
+                Program restricted(PO_NEW_STYLE);
+                restricted.setExecMode(m.value);
+                restricted.setSandboxManager(call_function(k.value));
+                restricted.parse(Source, file);
+                Program trusted(PO_NEW_STYLE);
+                trusted.setExecMode(m.value);
+                restricted.callFunction("export_to", trusted);
+                trusted.parse("%modern
+sub run(string how, code host) {
+    if (how == 'method') { new Lent().m(); return; }
+    Lent l(); code c = l.get(how, host);
+    c();
+}
+sub fails() { throw 'OWN', 'own'; }
+", "trusted.q");
+                foreach string how in ("method", "reference", "closure", "runtime", "rethrow", "parse") {
+                    string l = sprintf("%s %s %s", k.key, m.key, how);
+                    hash<auto> r = HostApi::ask(sub () { trusted.callFunction("run", how, host); });
+                    if (how == "rethrow") {
+                        assertPlace("HOST-THROW", r.origin, l);
+                        assertHidden(rethrows(r.origin)[0], l);
+                    } else {
+                        assertHidden(r.origin, l);
+                    }
+                    assertNothing(r.reason, l);
+                }
+                # control: the code of the Program that imported the class has its place
+                hash<auto> own = HostApi::ask(sub () { trusted.callFunction("fails"); });
+                assertEq(("trusted.q", 7), (own.origin.file, own.origin.line), k.key + " " + m.key);
+            }
+        }
+    }
+}

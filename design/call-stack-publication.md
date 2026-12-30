@@ -169,6 +169,17 @@ thread's `ThreadData` in place. `QoreThreadList::deleteData()` and its variants 
 list under `lck` before deleting its data; they used to delete it first, which left `getAllCallStacks()` a window in
 which it read freed memory.
 
+The frame tells the Program that compiled its code (`QoreInternalStackLocation::getCodeProgram()`), which decides who
+sees the call sites in it (see below).  AOT-compiled code has no block at runtime, so its frames hold the Program of
+the callee's variant instead (`QoreFrameCode` in lib/JITRuntime.cpp).  For a function of the unit that calls it (the
+compiler names only those frames, `emitPushAotInlineCallFrame()`) and for a closure that the calling function makes
+itself (`defineAOTClosureNativeDispatch()`) they hold `QoreFrameCode::sameAsCaller()`: the owner is the one of the
+calling code's frame.  Both are kept in the member of the block, as compiled code allocates the frame with the size
+that it was compiled with.  A call of a function or closure of another module pushes the frame before it enters that
+module's Program, so the running Program does not tell the owner.  A frame whose code owner is not known gives none, and
+its call sites are redacted for restricted code.  Test:
+examples/test/qore/classes/SandboxManager/exception-origin-compiled.qtest.
+
 ## What restricted code sees of call stacks
 
 Code with a restricted view of the process gets the locations in code that it does not see redacted, with every frame
@@ -198,6 +209,36 @@ Programs, and `makeFromInfo()` for `set_exception_chain()`, which attributes eve
 code that gives it).  The receiving code's view is applied when the hash is made
 (`QoreException::makeExceptionObject()`, the one place that every execution mode, the thread pool and
 `ExceptionSink::getExceptionInfo()` use), so the host catching an exception of restricted code gets every location.
+
+The view is that of the thread, so trusted code that handles an exception while restricted code is on the call stack
+gets `<builtin>:-1` as well.  Trusted code that must know where an exception was raised calls a capability of
+`SandboxManager::createExceptionOriginCall()` in its catch block (`ExceptionOriginCallReference`,
+`lib/CallReferenceNode.cpp`).  It gives its fixed callback the exception as
+`QoreException::makeExceptionObjectForOrigin()` makes it:
+
+- **The view of trusted code** (`QoreCallStackLocationView::TrustedCode`) keeps the locations whose Programs are
+  not restricted (`qore_program_code_is_restricted_or_untrusted()`) and redacts all others, whatever runs on the
+  thread; the file name of a source is the choice of who parses it, so the Program decides and not the name.  A
+  Program that is gone is not seen.
+- **Exceptions made from a hash** (`QoreExceptionBase::from_info`, set by `makeFromInfo()`, kept by copies) have no
+  location in this view, as theirs is only what the hash says.
+- **Only the Programs decide** (`qore_exception_location_for_view()`): the code that raised the exception (`loc_pids`)
+  and each call stack entry up to the one whose location an exception without its own takes must be seen, also an entry
+  whose source is named `<builtin>`.
+- **Code without a frame of its own**: builtin code can run or parse the source of another Program than that of its
+  call site (`Program::run()`, `Program::parse()`, an initializer).  The innermost frame is then that of the builtin
+  code, whose Programs are those of the call site, while the location is in the other Program's source.
+  `qore_get_runtime_location_pids()` records that Program as well (`QoreRuntimeLocationPids::entered_pid`), for the
+  location of an exception, a rethrow and an exception of a parse, and this view must see it.  The view of restricted
+  code does not ask for it, as the Program can be gone when its exception is caught.
+- **The values** (`err`, `desc`, `arg`) are those of the catch block without any object or code value
+  (`qore_without_restricted_code()`), so that the callback cannot run restricted code by reading, converting or
+  releasing one, also one that an object of trusted code holds.
+- **Who may call it**: only the code of the Program that created it, while it is not restricted, for an exception that
+  this Program handles on the thread (`QoreException::handler_pgm`).  The other capabilities refuse it as their
+  callback.
+
+Tests: examples/test/qore/classes/SandboxManager/exception-origin-call.qtest.
 An exception that is handed to code later, on another thread or while other code runs, is converted with the view of
 the code that registered to receive it, captured when it registered (`QoreReceiverLocationView`,
 `QoreException::makeExceptionObjectForReceiver()`): the driver exception of an SQL mutation observer event (captured by
