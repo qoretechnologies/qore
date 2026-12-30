@@ -1,0 +1,432 @@
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%disable-warning module-only
+
+%try-module reflection
+%define NO_PROPERTY_REFLECTION
+%endtry
+
+module PropertyGen {
+    version = "1.0";
+    desc = "Repeatable generators for property tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+/** @mainpage PropertyGen Module
+    @section propertygenintro PropertyGen
+
+    A generator is a closure taking a PropertyGen::Source. Use only that source for choices
+    so a failing example can be replayed and reduced. Each choice is an integer from zero
+    through the requested maximum, inclusive.
+    @code{.py}
+    PropertyGen::Source source(42);
+    code gen = PropertyGen::lists(PropertyGen::ints(-10, 10));
+    auto sample = gen(source);
+    @endcode
+*/
+public namespace PropertyGen {
+
+#! A private Park-Miller stream or a tape of choices for reduction.
+/** Seed 1 starts with 48271. The recurrence is state * 48271 modulo 2147483647.
+    A shorter tape supplies zeros for missing choices. A changed bound clamps the old choice.
+*/
+public class Source {
+    private {
+        int state;
+        *list<int> tape;
+        list<int> used = ();
+    }
+
+    constructor(int seed, *list<int> choices) {
+        if (seed < 1 || seed >= 2147483647) {
+            throw "PROPERTY-SEED-ERROR", "seed must be between 1 and 2147483646";
+        }
+        state = seed;
+        tape = choices;
+    }
+
+    #! Returns the choices consumed so far.
+    list<int> choices() {
+        return used;
+    }
+
+    #! Returns a bounded choice. Large values are assembled from smaller choices.
+    int choose(int maximum) {
+        if (maximum < 0 || maximum > 2147483645) {
+            throw "PROPERTY-RANGE-ERROR", "choice bound outside 0..2147483645";
+        }
+        int value;
+        if (exists tape) {
+            value = min(maximum, max(0, tape[used.size()] ?? 0));
+        } else {
+            state = (state * 48271) % 2147483647;
+            value = (state - 1) % (maximum + 1);
+        }
+        push used, value;
+        return value;
+    }
+}
+
+#! Chooses an element, preferring earlier elements during reduction.
+public code sub pick(list<auto> values) {
+    if (!values) {
+        throw "PROPERTY-GENERATOR-ERROR", "pick needs at least one value";
+    }
+    return auto sub (Source src) { return values[src.choose(values.size() - 1)]; };
+}
+
+#! Generates signed integers including both bounds, zero, -1 and signed powers of two.
+public code sub ints(int low = -9223372036854775807 - 1, int high = 9223372036854775807) {
+    if (low > high) {
+        throw "PROPERTY-GENERATOR-ERROR", "lower bound exceeds upper bound";
+    }
+    return int sub (Source src) {
+        # Number arithmetic keeps the width of the full signed interval exact.
+        number width = high.toNumber() - low.toNumber() + 1n;
+        if (width <= 2147483646n) {
+            return low + src.choose(width.toInt() - 1);
+        }
+        int kind = src.choose(11);
+        switch (kind) {
+            case 0: return min(high, max(low, 0));
+            case 1: return low;
+            case 2: return high;
+            case 3: return min(high, max(low, -1));
+            case 4: {
+                int power = 1 << src.choose(62);
+                return min(high, max(low, src.choose(1) ? -power : power));
+            }
+        }
+        int magnitude = src.choose(2097151);
+        magnitude = (magnitude << 21) | src.choose(2097151);
+        magnitude = (magnitude << 21) | src.choose(2097151);
+        # Do not use integer remainder on a width of 2^64.
+        if (width <= 9223372036854775807n) {
+            return low + magnitude % width.toInt();
+        }
+        int signed_value = src.choose(1) ? -1 - magnitude : magnitude;
+        return min(high, max(low, signed_value));
+    };
+}
+
+#! Generates either boolean.
+public code sub bools() {
+    return pick((False, True));
+}
+
+#! Generates finite binary floating point values, including integral values.
+public code sub floats() {
+    code value = ints();
+    return float sub (Source src) {
+        int i = value(src);
+        return i.toFloat() / (1 << src.choose(52));
+    };
+}
+
+#! Generates arbitrary precision decimal values.
+public code sub numbers() {
+    code value = ints();
+    return number sub (Source src) {
+        int i = value(src);
+        return i.toNumber() / (src.choose(1) ? 100n : 1n);
+    };
+}
+
+#! Generates short strings with whitespace, escaping and all UTF-8 character widths.
+public code sub strings() {
+    code letter = pick(("a", "Z", "0", " ", "\n", "\t", "'", "\"", "\\", "é", "東", "🌳"));
+    return string sub (Source src) {
+        string result = "";
+        int n = src.choose(24);
+        for (int i = 0; i < n; ++i) {
+            result += letter(src);
+        }
+        return result;
+    };
+}
+
+#! Generates up to 32 arbitrary bytes.
+public code sub binaries() {
+    return binary sub (Source src) {
+        string hex = "";
+        int n = src.choose(32);
+        for (int i = 0; i < n; ++i) {
+            hex += sprintf("%02x", src.choose(255));
+        }
+        return n ? parse_hex_string(hex) : binary();
+    };
+}
+
+#! Includes both sides of daylight saving transitions with explicit offsets.
+public code sub dates() {
+    return pick((1970-01-01T00:00:00Z, 2000-02-29T12:00:00Z,
+        2024-03-31T01:59:59+01:00, 2024-03-31T03:00:00+02:00,
+        2024-10-27T02:30:00+02:00, 2024-10-27T02:30:00+01:00));
+}
+
+#! Generates relative dates with separate calendar and time components.
+public code sub relativeDates() {
+    return date sub (Source src) {
+        return months(src.choose(24) - 12) + seconds(src.choose(172800) - 86400);
+    };
+}
+
+#! Generates lists of zero to limit elements.
+public code sub lists(code element, int limit = 16) {
+    if (limit < 0) { throw "PROPERTY-GENERATOR-ERROR", "negative list limit"; }
+    return list<auto> sub (Source src) {
+        list<auto> result = ();
+        int n = src.choose(limit);
+        for (int i = 0; i < n; ++i) {
+            push result, element(src);
+        }
+        return result;
+    };
+}
+
+#! Generates hashes. Later duplicate keys replace earlier entries.
+public code sub hashes(code keygen, code valuegen) {
+    return hash<auto> sub (Source src) {
+        hash<auto> result = {};
+        int n = src.choose(12);
+        for (int i = 0; i < n; ++i) {
+            string key = keygen(src);
+            result{key} = valuegen(src);
+        }
+        return result;
+    };
+}
+
+#! Selects one generator per draw.
+public code sub oneOf(code first_gen, ...) {
+    list<code> generators = ();
+    push generators, first_gen;
+    foreach code gen in (argv) { push generators, gen; }
+    code select_gen = pick(generators);
+    return auto sub (Source src) {
+        code gen = select_gen(src);
+        return gen(src);
+    };
+}
+
+#! Generates NOTHING or a value from the given generator.
+public code sub optional(code gen) {
+    return auto sub (Source src) { return src.choose(1) ? gen(src) : NOTHING; };
+}
+
+#! Maps values through a function. Call as PropertyGen::map() to distinguish the operator.
+public code sub map(code gen, code fn) {
+    return auto sub (Source src) { return fn(gen(src)); };
+}
+
+#! Refuses a predicate that rejects 100 consecutive draws.
+public code sub filter(code gen, code accept) {
+    return auto sub (Source src) {
+        for (int i = 0; i < 100; ++i) {
+            auto value = gen(src);
+            if (accept(value)) { return value; }
+        }
+        throw "PROPERTY-FILTER-ERROR", "filter rejected 100 consecutive values";
+    };
+}
+
+#! Picks a member of a reflection Enum.
+public code sub enums(object enumeration) {
+    list<auto> values = ();
+    foreach object member in (enumeration.getMembers()) {
+        push values, member.getValue();
+    }
+    return pick(values);
+}
+
+#! Selects a generator for a simple type name.
+public code sub typed(string name) {
+    switch (name) {
+        case "int": return ints();
+        case "bool": return bools();
+        case "float": return floats();
+        case "number": return numbers();
+        case "string": return strings();
+        case "binary": return binaries();
+        case "date": return dates();
+    }
+    throw "PROPERTY-GENERATOR-ERROR", sprintf("no simple generator for %y", name);
+}
+
+#! Makes a deterministic seed from two UTF-8 names.
+/** Starting at 1, fold the lowercase hex of each UTF-8 name separated by a dot.
+    For each ASCII character c the new state is (state * 131 + ord(c)) modulo
+    2147483646. Add one to the final state.
+*/
+public int sub seedFor(string id) {
+    int state = 1;
+    for (int i = 0; i < id.size(); ++i) {
+        state = (state * 131 + ord(id, i)) % 2147483646;
+    }
+    return state + 1;
+}
+
+#! Replays edits to the choices, accepting only those for which the callback returns True.
+/** Delete contiguous chunks, then minimize each surviving choice by bisection.
+    Every accepted deletion shortens the list. Every accepted replacement decreases
+    one nonnegative choice. At most budget callbacks run, even for an unstable property.
+*/
+public list<int> sub reduceChoices(list<int> tape, code reproduces, int budget = 512) {
+    for (int width = tape.size(); width > 0 && budget > 0; width >>= 1) {
+        int j = 0;
+        while (j + width <= tape.size() && budget > 0) {
+            list<int> attempt = tape;
+            splice attempt, j, width;
+            --budget;
+            if (reproduces(attempt)) {
+                tape = attempt;
+            } else {
+                ++j;
+            }
+        }
+    }
+    for (int j = 0; j < tape.size() && budget > 0; ++j) {
+        int lo = 0;
+        while (lo < tape[j] && budget > 0) {
+            int mid = lo + ((tape[j] - lo) >> 1);
+            list<int> attempt = tape;
+            attempt[j] = mid;
+            --budget;
+            if (reproduces(attempt)) {
+                tape = attempt;
+            } else {
+                lo = mid + 1;
+            }
+        }
+    }
+    return tape;
+}
+
+# Print a pasteable argument list, preserving singleton lists and embedded quotes.
+string sub propertyLiteral(auto value) {
+    list<string> parts = ();
+    switch (value.typeCode()) {
+        case NT_LIST: {
+            foreach auto item in (value) {
+                push parts, propertyLiteral(item);
+            }
+            return "(" + join(", ", parts) + (parts.size() == 1 ? ",)" : ")");
+        }
+        case NT_HASH: {
+            foreach auto pair in (value.pairIterator()) {
+                push parts, sprintf("%y: %s", pair.key, propertyLiteral(pair.value));
+            }
+            return "{" + join(", ", parts) + "}";
+        }
+        case NT_BINARY: return value.size() ? sprintf("parse_hex_string(%y)", value.toHex()) : "binary()";
+        case NT_DATE: {
+            if (!value.relative()) {
+                return value.format("YYYY-MM-DDTHH:mm:SS.usZ");
+            }
+            return sprintf("years(%d) + months(%d) + days(%d) + hours(%d) + minutes(%d) + seconds(%d)"
+                " + microseconds(%d)", get_years(value), get_months(value), get_days(value),
+                get_hours(value), get_minutes(value), get_seconds(value), get_microseconds(value));
+        }
+        case NT_FLOAT: return sprintf("float(%y)", sprintf("%.17g", value));
+        case NT_NUMBER: return sprintf("%sn", value.toString());
+        case NT_BOOLEAN: return value ? "True" : "False";
+        case NT_NOTHING: return "NOTHING";
+        case NT_NULL: return "NULL";
+    }
+    return sprintf("%y", value);
+}
+
+list<auto> sub propertyInputs(list<code> generators, PropertyGen::Source src) {
+    list<auto> values = ();
+    foreach code gen in (generators) {
+        push values, gen(src);
+    }
+    return values;
+}
+
+#! Runs generation and reduction for a single QUnit assertion.
+public *hash<auto> sub runProperty(string name, string id, code predicate, *list<auto> args,
+        hash<auto> options, code trial) {
+    *string replay = options.property_replay;
+    string prefix = "p1." + id + ".";
+    list<auto> examples = ();
+    list<code> generators = ();
+    foreach auto arg in (args) {
+        if (!$# && arg.typeCode() == NT_LIST) {
+            examples = arg;
+        } else {
+            push generators, arg;
+        }
+    }
+    if (!generators) {
+%ifndef NO_PROPERTY_REFLECTION
+        foreach object param in (Reflection::Type::getType(predicate).getCodeParamTypes()) {
+            push generators, typed(param.getName());
+        }
+%endif
+        if (!generators) {
+            throw "PROPERTY-GENERATOR-ERROR", "supply an explicit generator for each parameter";
+        }
+    }
+    int seed = seedFor(id);
+    int start = -examples.size();
+    int end = (options.property_runs ?? "100").toInt();
+    if (exists replay) {
+        list<string> fields = replay.split(".");
+        seed = fields[3].toInt();
+        start = fields[4].toInt();
+        if (seed < 1 || seed > 2147483646 || start < -examples.size()
+                || replay != prefix + sprintf("%d.%d", seed, start)) {
+            throw "PROPERTY-REPLAY-ERROR", "invalid property seed or example index";
+        }
+        end = start + 1;
+    } else if (options.property_seed == "random") {
+        seed = 1 + hextoint(get_random_bytes(4).toHex()) % 2147483646;
+    } else if (exists options.property_seed) {
+        seed = options.property_seed.toInt();
+    }
+    if (options.property_seed == "random" || options.verbose > 1) {
+        stderr.printf("Property %y seed %d\n", name, seed);
+    }
+    int deadline = exists options.property_ms
+        ? clock_get_monotonic_us() + options.property_ms.toInt() * 1000 : 0;
+    for (int i = start; i < end; ++i) {
+        if (deadline && clock_get_monotonic_us() >= deadline) {
+            throw "PROPERTY-TIMEOUT", sprintf("time limit reached for %y at seed %d", name, seed);
+        }
+        int trial_seed = 1 + ((seed - 1 + i * 48271) % 2147483646 + 2147483646) % 2147483646;
+        Source src(trial_seed);
+        list<auto> original = i < 0 ? examples[i + examples.size()] : propertyInputs(generators, src);
+        *hash<auto> failure = trial(original);
+        if (!failure) { continue; }
+        list<auto> reduced = original;
+        if (i >= 0) {
+            reduceChoices(src.choices(), bool sub (list<int> choices) {
+                if (deadline && clock_get_monotonic_us() >= deadline) { return False; }
+                list<auto> candidate;
+                try {
+                    candidate = propertyInputs(generators, new Source(trial_seed, choices));
+                } catch (hash<ExceptionInfo> e) {
+                    if (e.err == "PROPERTY-FILTER-ERROR") { return False; }
+                    rethrow;
+                }
+                *hash<auto> result = trial(candidate);
+                if (result && result.key === failure.key) {
+                    reduced = candidate;
+                    failure = result;
+                    return True;
+                }
+                return False;
+            });
+        }
+        # A final confirmation is required even if reduction has exhausted its budget.
+        *hash<auto> last = trial(reduced);
+        string warning = last && last.key === failure.key ? "" : "Inconsistent property on rerun. ";
+        return {"message":sprintf("%s%s\nReduced: %s\nOriginal: %s\nSeed: %d\n--property-replay=%s%d.%d",
+            warning, failure.error, propertyLiteral(reduced), propertyLiteral(original), seed, prefix, seed, i),
+            "pos":failure.pos};
+    }
+}
+}

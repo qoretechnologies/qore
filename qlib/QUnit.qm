@@ -41,7 +41,7 @@
 %requires Util
 
 module QUnit {
-    version = "0.5.3";
+    version = "0.6.0";
     desc = "User module for unit testing with dependency injection support";
     author = "Zdenek Behan <zdenek.behan@qoretechnologies.com>";
     url = "http://qore.org";
@@ -215,10 +215,35 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
       operator) is created in the Program that its thread started in, so when that Program may use process control,
       the handler is installed and replaces the host's \c SIGUSR1 handler
 
+    @section propertytesting Property tests
+
+    @ref QUnit::Test::assertProperty() counts once, including when a predicate uses several assertions.
+    A predicate may return False, throw an exception or call testSkip(). Keep predicates and generators
+    deterministic. Assertions on other threads are outside the trial. A generator exception is a test error.
+
+    QUnit loads PropertyGen on the first property check. Use \c %requires PropertyGen in tests
+    that name generators explicitly. Supply examples as a list of argument lists before the generators.
+    Examples run in order before the 100 generated trials.
+    Use --property-runs=N for a longer run. The default seed is computed
+    by \c PropertyGen::seedFor() from the case and assertion names. For zero-based draw i, the
+    generator starts at 1 + ((seed - 1 + 48271 * i) modulo 2147483646).
+    Use --property-seed=random to print a fresh seed or pass the printed integer to repeat the run.
+
+    On failure copy the printed --property-replay option. Version p1 encodes the UTF-8 hex names,
+    seed and trial index separated by dots. Negative indices count examples from the end. Replay
+    requires unchanged examples and generators. Other property assertions are bypassed during replay.
+    Reduction tries at most 512 edits and confirms the result once. Save a reduced case as an example.
+    The optional --property-ms=N checks elapsed time between trials. A stuck predicate needs the suite
+    timeout. Use --property-log to append inputs before invoking the predicate in a new private file
+    in the script directory. The last line identifies the input at interruption.
+
     See @subpage qunit_relnotes "Release Notes" for the changes in each version.
 */
 /** @page qunit_relnotes Release Notes
 
+
+    @section qunit_v0_6_0 Version 0.6.0
+    - added @ref QUnit::Test::assertProperty() and @ref propertytesting "property testing options"
 
     @section qunit_v0_5_3 Version 0.5.3
     - \c * and \c ? in the patterns of the \c --include and \c --exclude options match line breaks, and a pattern matches
@@ -354,6 +379,8 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
 
 #! the main namespace for all public definitions in the %QUnit module
 public namespace QUnit {
+
+thread_local *TestCase property_trial;
 
 namespace Priv {
     #! The environment variable naming the FIFO that \c run_tests.sh reads the test's events from
@@ -1047,6 +1074,11 @@ public class TestReporter {
             "exclude" : "exclude=s@",
             "timestamps" : "T,timestamps",
             "shard" : "shard=s",
+            "property_runs" : "property-runs=s",
+            "property_seed" : "property-seed=s",
+            "property_replay" : "property-replay=s",
+            "property_ms" : "property-ms=s",
+            "property_log" : "property-log",
         };
 
         #! Environment variable for whitelist patterns (comma-separated)
@@ -1083,6 +1115,11 @@ public class TestReporter {
         printOption("-v,--verbose", "shorthand for --format=plain", offset);
         printOption("-q,--quiet", "shorthand for --format=plainquiet", offset);
         printOption("-l,--list", "list all test cases and exit", offset);
+        printOption("   --property-runs=N", "generated inputs per property (default 100)", offset);
+        printOption("   --property-seed=N", "seed 1..2147483646 or random", offset);
+        printOption("   --property-replay=ID", "repeat the identified property input", offset);
+        printOption("   --property-ms=N", "stop starting trials after N milliseconds", offset);
+        printOption("   --property-log", "record inputs in the test directory", offset);
         printOption("   --include=PAT", "only run tests matching PAT (can repeat)", offset);
         printOption("   --exclude=PAT", "skip tests matching PAT (can repeat)", offset);
         printOption("   --shard=i/K", "run only shard i of K (dependency-aware split)", offset);
@@ -1166,6 +1203,18 @@ public class TestReporter {
         m_exclude_patterns = m_options.exclude ?? ();
         if (*string env_exclude = env_allowed ? ENV{ENV_EXCLUDE} : NOTHING) {
             m_exclude_patterns += map trim($1), env_exclude.split(",");
+        }
+
+        foreach string option in (("property_runs", "property_seed", "property_ms")) {
+            *string value = m_options{option};
+            if (!exists value || (option == "property_seed" && value == "random")) { continue; }
+            if (value !~ /\A[1-9][0-9]{0,9}\z/ || value.toInt() > 2147483646) {
+                throw "TEST-OPTION-ERROR", sprintf("invalid --%s value %y", replace(option, "_", "-"), value);
+            }
+        }
+        if (exists m_options.property_replay && m_options.property_replay
+                !~ /\Ap1\.[a-f0-9]*\.[a-f0-9]*\.[1-9][0-9]{0,9}\.-?[0-9]{1,10}\z/) {
+            throw "PROPERTY-REPLAY-ERROR", "invalid or unsupported --property-replay value";
         }
 
         # Handle shard selector "i/K" (command-line takes precedence over env var)
@@ -1977,8 +2026,7 @@ assertRegex("regex string", string_function());
     public assertRegex(string regex_pattern, string actual, *string name) {
         TestCase tc = getTestCase("assertRegex");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (!regex(actual, regex_pattern)) {
             throw "TEST-EXCEPTION", printUnexpectedData(regex_pattern, actual, NOTHING, NOTHING, QUC_RE),
@@ -2001,8 +2049,7 @@ assertNRegex("regex string", string_function());
     public assertNRegex(string regex_pattern, string actual, *string name) {
         TestCase tc = getTestCase("assertNRegex");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (regex(actual, regex_pattern)) {
             throw "TEST-EXCEPTION", printUnexpectedData(regex_pattern, actual, NOTHING, NOTHING, QUC_NRE), ("name": name, "pos": NOTHING);
@@ -2033,8 +2080,7 @@ assertContains("ell", "hello");
     public assertContains(auto element, auto container, *string name) {
         TestCase tc = getTestCase("assertContains");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (!Test::contains(element, container)) {
             throw "TEST-EXCEPTION", sprintf("%y does not contain %y", container, element),
@@ -2061,8 +2107,7 @@ assertNContains("abc", ("x", "y"));
     public assertNContains(auto element, auto container, *string name) {
         TestCase tc = getTestCase("assertNContains");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (Test::contains(element, container)) {
             throw "TEST-EXCEPTION", sprintf("%y contains %y", container, element), ("name": name, "pos": NOTHING);
@@ -2110,8 +2155,7 @@ assertNothing(function_that_should_not_return_a value());
     public assertNothing(auto actual, *string name) {
         TestCase tc = getTestCase("assertNothing");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (exists actual) {
             throw "TEST-EXCEPTION", printUnexpectedData(NOTHING, actual), ("name": name, "pos": NOTHING);
@@ -2133,8 +2177,7 @@ assertEqSoft("5", function_that_should_return_five());
     public assertEqSoft(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertEqSoft");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected != actual) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual, NOTHING, True), ("name": name, "pos": NOTHING);
@@ -2156,8 +2199,7 @@ assertNeqSoft("5", function_that_should_not_return_five());
     public assertNeqSoft(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertNeqSoft");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected == actual) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual, True, True), ("name": name, "pos": NOTHING);
@@ -2179,8 +2221,7 @@ assertEq(5, function_that_should_return_five());
     public assertEq(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertEq");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected !== actual) {
             # enum values wrap a base type; use soft comparison for enum-to-base-type equality
@@ -2207,8 +2248,7 @@ assertNeq(5, function_that_should_return_five());
     public assertNeq(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertNeq");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected === actual) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual, True), ("name": name, "pos": NOTHING);
@@ -2236,8 +2276,7 @@ assertFloatEq(2.5, 2.50001, 0.001);
     public assertFloatEq(float expected, float actual, float epsilon = DEFAULT_EPSILON, *string name) {
         TestCase tc = getTestCase("assertFloatEq");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (abs(expected-actual) >= epsilon) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual), ("name": name, "pos": NOTHING);
@@ -2260,8 +2299,7 @@ assertNumberEq(2.5n, 2.50001n, 0.001n);
     public assertNumberEq(number expected, number actual, number epsilon = DEFAULT_EPSILON, *string name) {
         TestCase tc = getTestCase("assertNumberEq");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (abs(expected-actual) >= epsilon) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual), ("name": name, "pos": NOTHING);
@@ -2283,8 +2321,7 @@ assertGtSoft("5", function_that_should_rturn_a_value_greater_than_five());
     public assertGtSoft(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertGtSoft");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected >= actual) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual, NOTHING, True, QUC_GT), ("name": name, "pos": NOTHING);
@@ -2306,8 +2343,7 @@ assertGt(5, function_that_should_rturn_a_value_greater_than_five());
     public assertGt(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertGt");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected >= actual || expected.typeCode() != actual.typeCode()) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual, NOTHING, NOTHING, QUC_GT), ("name": name, "pos": NOTHING);
@@ -2330,8 +2366,7 @@ assertGeSoft("5", function_that_should_rturn_a_value_greater_than_or_equal_to_fi
     public assertGeSoft(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertGeSoft");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected > actual) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual, NOTHING, True, QUC_GE), ("name": name, "pos": NOTHING);
@@ -2353,8 +2388,7 @@ assertGe(5, function_that_should_rturn_a_value_greater_than_or_equal_to_five());
     public assertGe(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertGe");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected > actual || expected.typeCode() != actual.typeCode()) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual, NOTHING, NOTHING, QUC_GE), ("name": name, "pos": NOTHING);
@@ -2376,8 +2410,7 @@ assertLtSoft("5", function_that_should_rturn_a_value_less_than_five());
     public assertLtSoft(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertLtSoft");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected <= actual) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual, NOTHING, True, QUC_LT), ("name": name, "pos": NOTHING);
@@ -2399,8 +2432,7 @@ assertLt(5, function_that_should_rturn_a_value_less_than_five());
     public assertLt(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertLt");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected <= actual || expected.typeCode() != actual.typeCode()) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual, NOTHING, NOTHING, QUC_LT), ("name": name, "pos": NOTHING);
@@ -2423,8 +2455,7 @@ assertLeSoft("5", function_that_should_rturn_a_value_less_than_or_equal_to_five(
     public assertLeSoft(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertLeSoft");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected < actual) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual, NOTHING, True, QUC_LE), ("name": name, "pos": NOTHING);
@@ -2446,8 +2477,7 @@ assertLe(5, function_that_should_rturn_a_value_less_than_or_equal_to_five());
     public assertLe(auto expected, auto actual, *string name) {
         TestCase tc = getTestCase("assertLe");
         # increment assertion count
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         if (expected < actual || expected.typeCode() != actual.typeCode()) {
             throw "TEST-EXCEPTION", printUnexpectedData(expected, actual, NOTHING, NOTHING, QUC_LE), ("name": name, "pos": NOTHING);
@@ -2456,8 +2486,93 @@ assertLe(5, function_that_should_rturn_a_value_less_than_or_equal_to_five());
         }
     }
 
+    private {
+        bool property_seen;
+        *File property_log;
+    }
+
+    private countAssertion(TestCase tc) {
+        if (property_trial === tc) { return; }
+        tc.incAssertions();
+        ++num_asserts;
+    }
+
+    # Keep trial assertions out of both the reporter and the case. Restore nested suites.
+    private *hash<auto> propertyTrial(TestCase tc, code predicate, list<auto> values) {
+        if (property_log) {
+            property_log.write(sprintf("%y\n", values));
+        }
+        *TestCase prior = property_trial;
+        property_trial = tc;
+        on_exit property_trial = prior;
+        try {
+            if (call_function_args(predicate, values) === False) {
+                return {"key":"false", "error":"returned False"};
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-SKIPPED-EXCEPTION" || ex.err == "THREAD-CANCELLED") { rethrow; }
+            # QUnit assertions share the throw site. Include the first user frame as well.
+            string pos = get_ex_pos(ex);
+            # For a direct throw, the caller can change when reduction invokes the predicate.
+            if (ex.err == "TEST-EXCEPTION") {
+                foreach auto frame in (ex.callstack) {
+                    if (frame.file.val() && frame.file !~ /QUnit\.qm$/ && frame.line > 0) {
+                        pos += sprintf(" at %s:%d", frame.file, frame.line + frame.offset);
+                        break;
+                    }
+                }
+            }
+            return {"key":(ex.err, pos, ex.err == "TEST-EXCEPTION" ? ex.arg.name : NOTHING),
+                "error":sprintf("%s at %s: %s", ex.err, pos, ex.desc), "pos":pos};
+        }
+    }
+
+    #! Checks one property on explicit examples and then on generated inputs.
+    /** @param name unique name of the property in the case
+        @param predicate code returning False or throwing on failure, including a QUnit assertion
+        @param ... optional list of argument lists followed by a generator per argument.
+        Omit the generators for simple parameter types if reflection can read the signature.
+        @code{.py}
+        assertProperty("length", sub (string s) { assertTrue(s.size() >= 0); },
+            (("",),), PropertyGen::strings());
+        @endcode
+        @see propertytesting
+    */
+    public assertProperty(string name, code predicate, ...) {
+        TestCase tc = getTestCase("assertProperty");
+        string id = convert_encoding(tc.getName(), "UTF-8").toBinary().toHex() + "."
+            + convert_encoding(name, "UTF-8").toBinary().toHex();
+        *string replay = m_options.property_replay;
+        string prefix = "p1." + id + ".";
+        if (exists replay && !replay.startsWith(prefix)) { return; }
+        if (exists replay && property_seen) {
+            throw "PROPERTY-REPLAY-ERROR", "duplicate property name in one case";
+        }
+        property_seen = True;
+        load_module("PropertyGen");
+        if (m_options.property_log && SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
+            throw "PROPERTY-LOG-ERROR", "property logging requires filesystem access";
+        }
+        if (m_options.property_log && !property_log) {
+            string path = get_script_dir() + "/property-" + get_random_bytes(8).toHex() + ".log";
+            File out();
+            out.open2(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+            property_log = out;
+            stderr.printf("Property inputs in %s\n", path);
+        }
+        *hash<auto> failure = call_function("PropertyGen::runProperty", name, id, predicate, argv, m_options,
+            *hash<auto> sub (list<auto> values) { return propertyTrial(tc, predicate, values); });
+        if (failure) {
+            countAssertion(tc);
+            throw "TEST-EXCEPTION", failure.message, {"name":name, "pos":failure.pos};
+        }
+        countAssertion(tc);
+        assertionOk(name);
+    }
+
     #! process an ok assertion
     private assertionOk(*string name) {
+        if (exists property_trial && property_trial === get_thread_data("tc")) { return; }
         get_thread_data("tc").incAssertionsOk();
         ++num_asserts_ok;
         if (m_options.verbose > 1) {
@@ -2508,8 +2623,7 @@ assertThrows("DIVISION-BY-ZERO", "division by zero found in integer expression",
     public assertThrows(string expectedErr, *string expectedDesc, *hash<auto> arg, code theCode, *softlist<auto> args,
             *string name) {
         TestCase tc = getTestCase("assertEqThrows");
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         string exp = sprintf("Exception: %s", expectedErr)
             + (expectedDesc ? sprintf(": Detail '%s'", expectedDesc) : "")
@@ -2568,10 +2682,10 @@ assertSkip("assertion name or reason to skip");
         @endcode
      */
     public assertSkip (*string name) {
+        if (exists property_trial && property_trial === get_thread_data("tc")) { return; }
         TestCase tc = getTestCase("assertSkip");
         # increment assertion counters
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
         tc.incAssertionsSkip();
         ++num_asserts_skip;
         # display optional message
@@ -2738,8 +2852,7 @@ fail("Unexpected code executed");
      */
     public auto testAssertion(string name, code condition, *softlist<auto> args, QUnit::AbstractTestResult expectedResult = new QUnit::TestResultSuccess()) {
         TestCase tc = getTestCase("testAssertion");
-        tc.incAssertions();
-        ++num_asserts;
+        countAssertion(tc);
 
         *string pos;
         AbstractTestResult result;
@@ -3019,6 +3132,7 @@ fail("Unexpected code executed");
             return 0;
         }
 
+        property_seen = False;
         printHeader();
 
         # the test cases below set the code that new threads run first (set_thread_init()); when this method
@@ -3130,6 +3244,9 @@ fail("Unexpected code executed");
             }
         }
 
+        if (exists m_options.property_replay && !property_seen) {
+            throw "PROPERTY-REPLAY-ERROR", "no property matched --property-replay";
+        }
         printSummary();
         int count = errors();
         return count > 255 ? 255 : count;
