@@ -202,6 +202,24 @@ class TestConnectProvider inherits CopyStopper, ConnectMethodDataProvider {
     }
 }
 
+#! A debug session without a program that counts its ends
+class TestDebugSession inherits DebugMcpSession {
+    public {
+        int closed = 0;
+    }
+
+    public bool isProgramEnded() {
+        return False;
+    }
+
+    public close() {
+        ++closed;
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data_) {
+    }
+}
+
 class TestDebugServer inherits CopyStopper, DebugMcpServer {
     public {
         StreamCalls c;
@@ -215,6 +233,10 @@ class TestDebugServer inherits CopyStopper, DebugMcpServer {
     endSession() {
         push c.calls, "ended";
         DebugMcpServer::endSession();
+    }
+
+    openSession(DebugMcpSession session) {
+        self.session = session;
     }
 }
 
@@ -329,6 +351,8 @@ public class SharedResourceCopiesTest inherits QUnit::Test {
         addTestCase("an OpenAI action session", \openAiTest());
         addTestCase("a method of a Connect service", \connectTest());
         addTestCase("a debug server", \debugServerTest());
+        addTestCase("a debug server with an open session", \debugSessionTest());
+        addTestCase("a copy in a cancelled thread", \cancelledTest());
         addTestCase("the messages of a WebSocket client", \waitTest());
         addTestCase("a log appender: ElasticSearch", \elasticAppenderTest());
         addTestCase("a log appender: OpenSearch", \openSearchAppenderTest());
@@ -565,6 +589,47 @@ public class SharedResourceCopiesTest inherits QUnit::Test {
         assertEq((), c.calls, "the session goes on");
         delete server;
         assertEq(("ended",), c.calls, "the original ends its session");
+    }
+
+    debugSessionTest() {
+        TestDebugServer server(new StreamCalls());
+        TestDebugSession session();
+        server.openSession(session);
+        tryCopies(server);
+        assertEq(0, session.closed, "the session is open");
+        assertTrue(server.getSession() == session, "the original has its session");
+        delete server;
+        assertEq(1, session.closed, "the original ends its session");
+    }
+
+    #! The destructor of the copy runs in a thread whose cancellation is pending
+    cancelledTest() {
+        TestDebugServer server(new StreamCalls());
+        TestDebugSession session();
+        server.openSession(session);
+        Queue ready();
+        Queue go();
+        Queue errors();
+        foreach bool stop in (False, True) {
+            server.stop_copy = stop;
+            background sub () {
+                ready.push(gettid());
+                defer_thread_cancel(sub () { go.get(Guard); });
+                string err = "none";
+                try {
+                    object c = server.copy();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                defer_thread_cancel(sub () { errors.push(err); });
+            }();
+            cancel_thread(ready.get(Guard), "test");
+            go.push(True);
+            assertEq(stop ? "COPY-STOPPED" : "COPY-ERROR", errors.get(Guard));
+            assertEq(0, session.closed, "the session is open");
+        }
+        delete server;
+        assertEq(1, session.closed, "the original ends its session");
     }
 
     waitTest() {
