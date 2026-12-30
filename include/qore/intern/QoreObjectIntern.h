@@ -1090,6 +1090,8 @@ DLLLOCAL void qore_object_private_data_released(qore_classid_t key, AbstractPriv
 class KeyList {
 private:
     keymap_t keymap;
+    //! the object is deleted without its destructor
+    bool destructor_skipped = false;
 
 public:
     DLLLOCAL AbstractPrivateData* getReferencedPrivateData(qore_classid_t key) const {
@@ -1146,7 +1148,15 @@ public:
             str->sprintf("%d=<%p>, ", i->first, i->second.first);
     }
 
+    //! The object is deleted without its destructor: derefAll() tells the private data that relies on it
+    DLLLOCAL void setDestructorSkipped() {
+        destructor_skipped = true;
+    }
+
     DLLLOCAL void derefAll(ExceptionSink* xsink) const {
+        if (destructor_skipped) [[unlikely]] {
+            releaseWithoutDestructor(xsink);
+        }
         for (keymap_t::const_iterator i = keymap.begin(), e = keymap.end(); i != e; ++i) {
             if (!i->second.second && i->second.first) {
                 qore_object_private_data_released(i->first, i->second.first);
@@ -1154,6 +1164,10 @@ public:
             }
         }
     }
+
+    //! Calls AbstractDestructorPrivateData::objectReleased() for each private data that has it; the destructor of a
+    //! builtin class takes the private data of the class from the list, so what is still there was not told
+    DLLLOCAL void releaseWithoutDestructor(ExceptionSink* xsink) const;
 
     DLLLOCAL AbstractPrivateData* getAndClearPtr(qore_classid_t key) {
         keymap_t::iterator i = keymap.find(key);

@@ -270,8 +270,8 @@ public:
     }
 };
 
-class DatasourcePool : public AbstractThreadResource, public QoreCondition, public QoreThreadLock, public DatasourceStatementHelper,
-        public QoreDbiForkObject {
+class DatasourcePool : public AbstractThreadResource, public AbstractDestructorPrivateData, public QoreCondition,
+        public QoreThreadLock, public DatasourceStatementHelper, public QoreDbiForkObject {
     friend class DatasourcePoolActionHelper;
 protected:
     //! the connections of the pool; the first \c cmax are created, and the destructor deletes them
@@ -527,23 +527,28 @@ public:
 
     using AbstractPrivateData::deref;
     DLLLOCAL virtual void deref(ExceptionSink* xsink) {
-        // if the object is obliterated (due to a constructor error in a child class or a serialization error), make sure
-        // it's destroyed properly
+        // a method that still ran in another thread when the object was deleted can have opened a connection or set a
+        // value since
         if (ROdereference()) {
             // the connections are closed here, where an error closing one can be raised
             closeConnections(xsink);
-            // taken under values_m, which the private-data visitor reads them under, and released after it (qore#6948)
-            DatasourceConfig::visited_values old_config_values;
-            {
-                AutoLocker vl(values_m);
-                config.takeVisitedValues(old_config_values);
-            }
-            old_config_values.del(xsink);
+            releaseValues(xsink);
             delete this;
         }
     }
 
     DLLLOCAL void destructor(ExceptionSink* xsink);
+    //! Does the same as the destructor for an object that is deleted without it, as its constructor failed
+    /** The connections are closed with the last reference (see deref()): another thread can be using one
+    */
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
+    }
+    //! releases the warning callback with its argument and the values of the configuration
+    /** Called when the object is deleted, with or without its destructor, and with the last reference, as a method that
+        still runs in another thread can set them
+    */
+    DLLLOCAL void releaseValues(ExceptionSink* xsink);
     DLLLOCAL virtual void cleanup(ExceptionSink* xsink);
     DLLLOCAL QoreValue select(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* selectRow(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);

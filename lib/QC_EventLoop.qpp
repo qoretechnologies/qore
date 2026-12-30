@@ -59,7 +59,7 @@ extern QoreClass* QC_EVENTNOTIFIER;
 
     A reference is never released with the lock held: the destructor of an object can run any code.
 */
-class EventLoopPriv : public AbstractPrivateData {
+class EventLoopPriv : public AbstractPrivateData, public AbstractDestructorPrivateData {
 public:
     //! An event for the caller of poll(), with its own reference to the object or to the timer's user data
     struct Event {
@@ -279,6 +279,11 @@ public:
         for (auto& i : timers) {
             i.second.discard(xsink);
         }
+    }
+
+    //! Releases the same for an object whose destructor is not run, as its constructor failed
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        clear(xsink);
     }
 
     DLLLOCAL size_t size() const {

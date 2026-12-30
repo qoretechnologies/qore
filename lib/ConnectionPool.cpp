@@ -90,6 +90,7 @@ ConnectionPool::ConnectionPool(QoreObject& obj, int min, int max,
 }
 
 ConnectionPool::~ConnectionPool() {
+    assert(released);
     assert(!warning_callback);
     assert(!warning_arg);
 }
@@ -371,12 +372,22 @@ void ConnectionPool::shutdown(ExceptionSink* xsink) {
 }
 
 void ConnectionPool::destructor(ExceptionSink* xsink) {
+    releaseAll(true, xsink);
+}
+
+void ConnectionPool::objectReleased(ExceptionSink* xsink) {
+    releaseAll(false, xsink);
+}
+
+void ConnectionPool::releaseAll(bool destroy, ExceptionSink* xsink) {
     std::vector<QoreObject*> to_destroy;
     ResolvedCallReferenceNode* cb = nullptr;
     QoreValue cb_arg;
 
     {
         AutoLocker al(this);
+        assert(!released);
+        released = true;
         valid = false;
         broadcast();
 
@@ -398,9 +409,12 @@ void ConnectionPool::destructor(ExceptionSink* xsink) {
     // cleanupIdle()'s behavior), then deref to release the reference
     for (QoreObject* resource : to_destroy) {
         if (resource) {
-            destroyResourceImpl(resource, xsink);
-            if (*xsink) {
-                xsink->clear();
+            // a method of an object that has been deleted cannot be called
+            if (destroy) {
+                destroyResourceImpl(resource, xsink);
+                if (*xsink) {
+                    xsink->clear();
+                }
             }
             resource->deref(xsink);
         }

@@ -46,7 +46,8 @@
     so the pool object IS the thread resource registered via set_thread_resource().
     The QPP class does NOT use vparent=AbstractThreadResource; ATR is internal.
 */
-class ConnectionPool : public AbstractThreadResource, public QoreCondition, public QoreThreadLock {
+class ConnectionPool : public AbstractThreadResource, public AbstractDestructorPrivateData, public QoreCondition,
+        public QoreThreadLock {
 protected:
     QoreObject& obj;
 
@@ -70,6 +71,8 @@ protected:
     int64 timeout_ms;
     int64 idle_timeout_ms;
     bool valid = true;
+    //! the resources, the callback and the weak reference to the object have been released, or are being released
+    bool released = false;
 
     ResolvedCallReferenceNode* warning_callback = nullptr;
     QoreValue warning_arg;
@@ -86,6 +89,12 @@ protected:
 
     //! Returns the resource that the thread has, with a reference for the caller, or nullptr (called under lock)
     DLLLOCAL QoreObject* getOwnResourceIntern(int tid);
+
+    //! Releases the resources, the warning callback and the weak reference to the object
+    /** @param destroy calls destroyResource() for each resource, which must be possible: the object is not deleted yet
+        @param xsink the exception sink
+    */
+    DLLLOCAL void releaseAll(bool destroy, ExceptionSink* xsink);
 
     //! Returns stats snapshot (must be called under lock)
     DLLLOCAL QoreHashNode* getStatsIntern(ExceptionSink* xsink) const;
@@ -118,6 +127,9 @@ public:
 
     //! Destructor cleanup
     DLLLOCAL void destructor(ExceptionSink* xsink);
+
+    //! Destructor cleanup of an object whose destructor is not run, as its constructor failed
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override;
 
     //! Returns pool statistics
     DLLLOCAL QoreHashNode* getStats(ExceptionSink* xsink) const;

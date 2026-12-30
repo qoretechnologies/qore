@@ -1,5 +1,6 @@
 /* -*- mode: c++; indent-tabs-mode: nil -*- */
-/** @file privdtorprobe-module.cpp test binary module for QoreClass::setReleasePrivateDataAfterDestructors()
+/** @file privdtorprobe-module.cpp test binary module for QoreClass::setReleasePrivateDataAfterDestructors() and
+    AbstractDestructorPrivateData
 
     Test scaffolding for the release of the private data of a builtin class after the destructors of the object have
     run (qore#8753): the module \c privdtorprobe is built into the build tree but never installed.  It has, in the
@@ -16,6 +17,11 @@
       of \c Kept stays, as \c Kept is a base class with the flag
     - \c Other: a builtin class without a base class, a destructor or the flag, with private data of its own and a
       method \c other() that returns \c "Other" from it: for a class that inherits both it and \c Kept
+    - \c Told: a subclass of \c Other with a destructor and private data that inherits AbstractDestructorPrivateData.
+      The constructor's argument is the description of an exception that objectReleased() raises, or an empty string for
+      none.  Its destructor and objectReleased() write to the log, the latter with the number of private data objects
+      of the module that exist and whether it is a cancellation point that ends; the static method \c log() writes a
+      string to the log
 
     The static methods of \c DtorBase:
     - \c live(): the number of private data objects of the module that exist
@@ -97,6 +103,53 @@ protected:
 private:
     const char* name;
 };
+
+//! the private data of an object of the class Told
+class ToldData : public ProbeData, public AbstractDestructorPrivateData {
+public:
+    ToldData(const char* error) : ProbeData("Told"), error(error) {
+    }
+
+    virtual void objectReleased(ExceptionSink* xsink) override {
+        std::string event = "Told released, " + std::to_string(live_count.load()) + " live";
+        if (*xsink) {
+            event += ", exception";
+        }
+        // no exception is raised: the result alone is logged
+        if (qore_check_cancel(nullptr, "objectReleased()")) {
+            event += ", canceled";
+        }
+        log_event(std::move(event));
+        if (!error.empty()) {
+            xsink->raiseException("TOLD-ERROR", "%s", error.c_str());
+        }
+    }
+
+private:
+    const std::string error;
+};
+
+//! the constructor of Told
+void told_constructor(const QoreMethod& method, const void* ptr, QoreObject* self, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    HARD_QORE_VALUE_PARAM(error, const QoreStringNode, args, 0);
+    self->setPrivate(method.getClass()->getID(), new ToldData(error->c_str()));
+}
+
+//! the destructor of Told
+void told_destructor(const QoreClass& thisclass, const void* ptr, QoreObject* self, AbstractPrivateData* private_data,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    log_event("Told destructor");
+    private_data->deref(xsink);
+}
+
+//! Told::log(): writes a string to the log
+QoreValue told_log(const QoreMethod& method, const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    HARD_QORE_VALUE_PARAM(event, const QoreStringNode, args, 0);
+    log_event(event->c_str());
+    return QoreValue();
+}
 
 //! the constructor of every class: sets the private data of the class, which holds the name of the class (\a ptr)
 void probe_constructor(const QoreMethod& method, const void* ptr, QoreObject* self, const QoreListNode* args,
@@ -215,6 +268,16 @@ void privdtorprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     other->addConstructor("Other", probe_constructor);
     other->addMethod("Other", "other", probe_name, Public, QCF_NO_FLAGS, QDOM_DEFAULT, stringTypeInfo);
     ProbeNs.addSystemClass(other_holder.release());
+
+    QoreClassHolder told_holder(new QoreClass("Told", "::Qore::PrivDtorProbe::Told"));
+    QoreClass* told = told_holder;
+    told->addBaseClass(other);
+    told->addConstructor(nullptr, told_constructor, Public, QCF_NO_FLAGS, QDOM_DEFAULT, {stringTypeInfo},
+        {QoreValue()}, {"error"});
+    told->setDestructor(nullptr, told_destructor);
+    told->addStaticMethod(nullptr, "log", told_log, Public, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo,
+        {stringTypeInfo}, {QoreValue()}, {"event"});
+    ProbeNs.addSystemClass(told_holder.release());
 }
 
 void privdtorprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

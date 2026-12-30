@@ -66,6 +66,24 @@ class QDeleteOther inherits PrivDtorProbe::Kept {
     }
 }
 
+# writes to the log when it is deleted
+class QMember {
+    destructor() {
+        PrivDtorProbe::Told::log("member deleted");
+    }
+}
+
+# an object with private data that relies on the destructor of its class; the constructor runs the given code at its end
+class QTold inherits PrivDtorProbe::Told {
+    private {
+        QMember member();
+    }
+
+    constructor(code<nothing()> end, string error = "") : PrivDtorProbe::Told(error) {
+        end();
+    }
+}
+
 # a constructor that fails after the constructor of the builtin class has set its private data
 class QCtorThrow inherits PrivDtorProbe::Kept {
     constructor() {
@@ -182,6 +200,10 @@ class PrivateDataDtorTest inherits QUnit::Test {
         addTestCase("negative: an object created without a Program of a class without the flag",
             \systemObjectReleasedTest());
         addTestCase("builtin parents with and without the flag", \mixedParentsTest());
+        addTestCase("private data that relies on the destructor: a constructor that fails", \toldFailedTest());
+        addTestCase("private data that relies on the destructor: a constructor that succeeds", \toldTest());
+        addTestCase("private data that relies on the destructor: exceptions", \toldErrorTest());
+        addTestCase("private data that relies on the destructor: a canceled thread", \toldCancelTest());
         set_return_value(main());
     }
 
@@ -479,6 +501,68 @@ PrivDtorProbe::Kept sub mk() {
         assertEq(3, PrivDtorProbe::DtorBase::live());
         delete r;
         assertEq(("DtorBase destructor: Kept",), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+    }
+
+    toldFailedTest() {
+        assertThrows("QTOLD", sub () {
+            QTold t(sub () { throw "QTOLD"; });
+        });
+        # before all private data of the object (of Told and Other) and its members are released
+        assertEq(("Told released, 2 live", "member deleted"), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+    }
+
+    toldTest() {
+        QTold t(sub () { });
+        assertEq("Other", t.other());
+        assertEq(2, PrivDtorProbe::DtorBase::live());
+        delete t;
+        assertEq(("Told destructor", "member deleted"), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+    }
+
+    toldErrorTest() {
+        *hash<ExceptionInfo> ex;
+        try {
+            QTold t(sub () { throw "QTOLD"; }, "not released");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        # the exception of the constructor comes first, and the release does not see it
+        assertEq(("QTOLD", "TOLD-ERROR", "not released", NOTHING),
+            (ex.err, ex.next.err, ex.next.desc, ex.next.next));
+        assertEq(("Told released, 2 live", "member deleted"), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+    }
+
+    toldCancelTest() {
+        Queue tids();
+        Queue result();
+        background sub () {
+            try {
+                QTold t(sub () {
+                    tids.push(gettid());
+                    # ended by the cancellation
+                    usleep(60s);
+                });
+                result.push("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+            # the thread is still canceled
+            try {
+                usleep(1ms);
+                result.push("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        cancel_thread(tids.get(30s));
+        assertEq("THREAD-CANCELLED", result.get(30s));
+        assertEq("THREAD-CANCELLED", result.get(30s));
+        # as in the destructor, the cancellation is held back
+        assertEq(("Told released, 2 live", "member deleted"), Log::take());
         assertEq(0, PrivDtorProbe::DtorBase::live());
     }
 }
