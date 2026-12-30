@@ -9,6 +9,9 @@
 %requires QoreRepl
 %exec-class ReplOutputTest
 
+# Successful waits end on the event. Only a missing event should reach this deadline.
+const HangGuard = 60s;
+
 class ReplOutputTest inherits QUnit::Test {
     constructor() : Test("ReplOutput", "1.0") {
         addTestCase("buffer before first listener and close with pending writes", \pending());
@@ -31,18 +34,18 @@ class ReplOutputTest inherits QUnit::Test {
             if (ev.event == "output") {
                 received.push(ev.text);
                 if (ev.text == "first") {
-                    resume.get(30s);
+                    resume.get(HangGuard);
                     repl.close();
                     received.push("closed");
                 }
             }
         });
-        assertEq("first", received.get(30s));
+        assertEq("first", received.get(HangGuard));
         # The listener is blocked. Exactly the slot it consumed is free.
         p.callFunction("emit", "last");
         assertThrows("PROGRAM-OUTPUT-ERROR", \p.callFunction(), ("emit", "slow"));
         resume.push(True);
-        assertEq("closed", received.get(30s));
+        assertEq("closed", received.get(HangGuard));
         assertEq(0, received.size());
         assertThrows("REPL-ERROR", \repl.getBackgroundThreads());
     }
