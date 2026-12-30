@@ -1089,14 +1089,13 @@ nothing sub stopOwnServer(HttpServer s, Queue tid_q) {
             SandboxManager sm();
             Program tenant = makeTenant(sm);
             Counter hit(1);
-            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook",
-                sub (HttpServerAsyncIo::HttpAsyncSocketIoController ctl, string phase) {
-                    if (phase == "closing-connections" && hit.getCount()) {
-                        sm.requestInterrupt();
-                        hit.dec();
-                    }
-                });
-            on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook");
+            call_static_method("HttpServer::HttpListener", "dbgSetStopPhaseHook", sub (HttpListener lst, string phase) {
+                if (phase == "closing-connections" && hit.getCount()) {
+                    sm.requestInterrupt();
+                    hit.dec();
+                }
+            });
+            on_exit call_static_method("HttpServer::HttpListener", "dbgSetStopPhaseHook");
 
             Queue cb_res();
             AbstractHttpRequestHandler inline_handler = new InlineCallbackHandler(sub () {
@@ -1124,8 +1123,8 @@ nothing sub stopOwnServer(HttpServer s, Queue tid_q) {
             assertEq("inline-ok", c.get("/trigger"), kind + ": inline callback request returned 200");
             hash<auto> r = cb_res.get(HangGuard);
             assertTrue(r.in_cb, kind + ": ran inside AsyncIoController::inCallback()");
-            assertTrue(r.res == "PROGRAM-INTERRUPTED" || r.res == "returned",
-                kind + ": inline callback stop exited cleanly (got " + r.res + ")");
+            assertEq(0, hit.getCount(), kind + ": the stop was interrupted while it closed the connections");
+            assertEq("PROGRAM-INTERRUPTED", r.res, kind + ": raised the interruption after its teardown");
             assertFalse(srv2.getListeners().hasKey(string(l2a.id)),
                 kind + ": listener 2a is closed (not half-stopped)");
             if (kind == "stop") {
