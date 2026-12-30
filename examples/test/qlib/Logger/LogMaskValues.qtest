@@ -126,15 +126,19 @@ public class LogMaskValuesTest inherits QUnit::Test {
 
     #! the work is linear in the size of the text: a search that goes on at the next character of this text looks at two
     #! million occurrences of 20,000 characters, which takes minutes
+    /** The CPU time of the thread is measured, so that the load of the host does not count
+    */
     periodicTextTest() {
-        date start = now_us();
+        int start = get_thread_cpu_time_ns();
         assertEq("x<masked>y", log_mask_values("x" + strmul("a", 2000000) + "y", strmul("a", 20000)), "one character");
         assertEq("x<masked>y", log_mask_values("x" + strmul("abc", 700000) + "y", strmul("abc", 7000)),
             "a period of 3");
         # each part ends before the value is complete once more
         assertEq(strmul("<masked>-", 1000), log_mask_values(strmul(strmul("ab", 1000) + "-", 1000), strmul("ab", 600)),
             "many parts");
-        assertTrue(now_us() - start < 20s, "the time");
+        int used = get_thread_cpu_time_ns() - start;
+        # 20 seconds
+        assertLt(20000000000, used, "the time");
     }
 
     #! nothing is masked in a text that is not valid: the caller must not use it
