@@ -759,12 +759,14 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
             assertEq((), handler.requests, i.key);
         }
 
-        # HTTPS is required only for a request with an access token
+        # HTTPS is required only for a request with an access token; use a loopback proxy so the unauthenticated
+        # probe fails at the proxy without resolving gateway.example.invalid over DNS
         VertexAiRestClient::VertexAiRestConnection conn({
             "name": "vertex-test", "desc": "test", "url": "http://gateway.example.invalid:1",
             "opts": {
                 "gcp_project_id": "connection-project",
                 "gcp_region": "europe-west4",
+                "proxy": "http://127.0.0.1:1",
             },
         });
         DataProvider::AbstractDataProvider gateway = conn.getDataProvider().getChildProviderEx("get");

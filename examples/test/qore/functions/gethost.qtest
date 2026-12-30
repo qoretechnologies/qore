@@ -9,21 +9,145 @@
 
 %exec-class GetHostTest
 
+#! Minimal local loopback UDP DNS responder answering one A record and its matching PTR record
+class LocalHostDnsServer {
+    private {
+        Socket sock();
+        int port;
+        const Stop = <53544f50>;
+        Counter done(1);
+        Mutex m();
+        int query_count = 0;
+
+        # RFC 1035 record types
+        const TypeA = 1;
+        const TypePtr = 12;
+
+        # Synthetic loopback address (127.0.0.42, RFC 1122) and corresponding domain name
+        # Using 127.0.0.42 keeps even c-ares RFC 6724 address-selection probes on loopback
+        const ForwardName = "host.qore.test";
+        const ForwardAddr = <7f00002a>; # 127.0.0.42
+        const ReverseName = "42.0.0.127.in-addr.arpa";
+        const ForwardWireName = <04686f737404716f7265047465737400>; # host.qore.test.
+    }
+
+    constructor() {
+        sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        port = sock.getSocketInfo(False).port;
+        background run();
+    }
+
+    string getServer() {
+        return sprintf("127.0.0.1:%d", port);
+    }
+
+    int getQueries() {
+        m.lock();
+        on_exit m.unlock();
+        return query_count;
+    }
+
+    stop() {
+        Socket s();
+        s.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        on_exit s.close();
+        drive(s.startPollSendTo("127.0.0.1", port, Stop));
+        done.waitForZero();
+        sock.close();
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (True) {
+            AbstractPollOperation op = sock.startPollRecvFrom();
+            drive(op);
+            hash<auto> dgram = op.getOutput();
+            if (dgram.data == Stop) {
+                return;
+            }
+            *binary reply = answer(dgram.data);
+            if (reply) {
+                drive(sock.startPollSendTo(dgram.address, dgram.port, reply));
+            }
+        }
+    }
+
+    private *binary answer(binary query) {
+        if (query.size() < 17) {
+            return;
+        }
+        int offset = 12;
+        list<string> labels = ();
+        while (offset < query.size()) {
+            int len = query.substr(offset, 1).toHex().toInt(16);
+            if (!len) {
+                break;
+            }
+            labels += query.substr(offset + 1, len).toString().lwr();
+            offset += len + 1;
+        }
+        int question_end = offset + 1 + 4;
+        if (question_end > query.size()) {
+            return;
+        }
+        string qname = labels.join(".");
+        int qtype = query.substr(offset + 1, 2).toHex().toInt(16);
+        {
+            m.lock();
+            on_exit m.unlock();
+            ++query_count;
+        }
+
+        *binary rdata;
+        int rcode = 0; # NOERROR
+        if (qname == ForwardName && qtype == TypeA) {
+            rdata = ForwardAddr;
+        } else if (qname == ReverseName && qtype == TypePtr) {
+            rdata = ForwardWireName;
+        } else if (qname != ForwardName && qname != ReverseName) {
+            rcode = 3; # NXDOMAIN
+        }
+
+        int flags = query.substr(2, 2).toHex().toInt(16);
+        flags = (flags | 0x8080) & 0xfff0 | rcode;
+        binary reply = query.substr(0, 2);
+        reply += parse_hex_string(sprintf("%04x", flags));
+        reply += rdata ? <0001000100000000> : <0001000000000000>;
+        reply += query.substr(12, question_end - 12);
+        if (rdata) {
+            reply += parse_hex_string(sprintf("c00c%04x00010000003c%04x", qtype, rdata.size()));
+            reply += rdata;
+        }
+        return reply;
+    }
+
+    private static drive(AbstractPollOperation op) {
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info) {
+                Socket::poll((info,), 3600s);
+            }
+        }
+    }
+}
+
 public class GetHostTest inherits QUnit::Test {
     constructor() : Test("GetHostBy*Test", "1.0") {
         addTestCase("gethostbyname test", \gethostbynameTest());
         addTestCase("gethostbyaddr test", \gethostbyaddrTest());
-        addTestCase("public reverse DNS", \publicReverseDnsTest());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("local DNS forward and reverse lookup test", \localDnsLookupTest());
+        }
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
     }
 
     gethostbynameTest() {
-        assertTrue(gethostbyname("8.8.8.8") =~ /8.8.8.8/);
-        *hash result = gethostbyname_long("8.8.8.8");
-        #printf("r: %y\n", result);
-        assertTrue(result.name =~ /8.8.8.8/);
+        # Numeric IPv4 literal resolves without any network or DNS lookup
+        assertEq("192.0.2.1", gethostbyname("192.0.2.1"));
+        *hash<auto> result = gethostbyname_long("192.0.2.1");
+        assertEq("192.0.2.1", result.name);
         assertTrue(result.hasKey("aliases"));
         assertEq("ipv4", result.typename);
         assertEq(2, result.type);
@@ -32,18 +156,21 @@ public class GetHostTest inherits QUnit::Test {
         string ipValRgx = "([0-9]|[1-9][0-9]|1[0-9]{2}|2([0-4][0-9]|5[0-5]))";
         string ipRegex = ipValRgx + "\\." + ipValRgx + "\\." + ipValRgx + "\\." + ipValRgx;
         string simpleIp6Regex = "((([0-9]|[abcdef]){1,4}):|:)+(([0-9]|[abcdef]){1,4})";
-        *string ip = gethostbyname("google.com");
-        if (!exists ip) {
-            testSkip("DNS resolution for google.com unavailable in this environment");
-        }
-        assertTrue(ip.regex(ipRegex) || ip.regex(simpleIp6Regex));
+        *string ip = gethostbyname("localhost");
+        assertTrue(exists ip && (ip.regex(ipRegex) || ip.regex(simpleIp6Regex)),
+            sprintf("localhost resolved to %y", ip));
+        *hash<auto> lh = gethostbyname_long("localhost");
+        assertTrue(exists lh && lh.name.val());
+        assertTrue(lh.hasKey("aliases"));
+        assertTrue(inlist(lh.typename, ("ipv4", "ipv6")));
+        assertTrue(lh.addresses.size() > 0);
     }
 
     gethostbyaddrTest() {
         # The loopback entry exercises reverse lookup without requiring network access.
         *string name = gethostbyaddr("127.0.0.1");
         assertTrue(exists name && strlen(name) > 0);
-        *hash result = gethostbyaddr_long("127.0.0.1");
+        *hash<auto> result = gethostbyaddr_long("127.0.0.1");
         assertEq(name, result.name);
         assertTrue(result.hasKey("aliases"));
         assertEq("ipv4", result.typename);
@@ -51,16 +178,29 @@ public class GetHostTest inherits QUnit::Test {
         assertEq(4, result.len);
     }
 
-    publicReverseDnsTest() {
-        if (!gethostbyaddr("8.8.8.8")) {
-            testSkip("Public reverse DNS unavailable in this environment");
-        }
-        assertTrue(gethostbyaddr("8.8.8.8") =~ /google/);
-        *hash result = gethostbyaddr_long("8.8.8.8");
-        assertTrue(result.name =~ /google/);
-        assertTrue(result.hasKey("aliases"));
-        assertEq("ipv4", result.typename);
-        assertEq(2, result.type);
-        assertEq(4, result.len);
+    localDnsLookupTest() {
+        # Exercise full wire forward (A) and reverse (PTR) DNS lookups against a local loopback responder.
+        LocalHostDnsServer dns();
+        on_exit dns.stop();
+        string old = call_function("dbg_cares_set_servers", dns.getServer());
+        on_exit call_function("dbg_cares_set_servers", old);
+
+        assertEq("127.0.0.42", gethostbyname("host.qore.test."));
+        *hash<auto> fwd = gethostbyname_long("host.qore.test.");
+        assertEq("host.qore.test", fwd.name);
+        assertTrue(fwd.hasKey("aliases"));
+        assertEq("ipv4", fwd.typename);
+        assertEq(2, fwd.type);
+        assertEq(4, fwd.len);
+        assertTrue(inlist("127.0.0.42", fwd.addresses));
+
+        assertEq("host.qore.test", gethostbyaddr("127.0.0.42"));
+        *hash<auto> rev = gethostbyaddr_long("127.0.0.42");
+        assertEq("host.qore.test", rev.name);
+        assertTrue(rev.hasKey("aliases"));
+        assertEq("ipv4", rev.typename);
+        assertEq(2, rev.type);
+        assertEq(4, rev.len);
+        assertGt(0, dns.getQueries());
     }
 }

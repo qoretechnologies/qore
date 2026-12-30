@@ -38,9 +38,12 @@ public class DatasourcePoolTest inherits QUnit::Test {
     }
 
     optionTest() {
+        *string oracle_connstr = ENV.QORE_DB_CONNSTR_ORACLE;
+        if (!oracle_connstr.val()) {
+            testSkip("no Oracle DB connection configured (set QORE_DB_CONNSTR_ORACLE)");
+        }
         DatasourcePool dsp;
         try {
-            *string oracle_connstr = ENV.QORE_DB_CONNSTR_ORACLE ?? "oracle:omquser/omquser@xbox";
             if (oracle_connstr =~ /}$/) {
                 oracle_connstr =~ s/{.*}/{timezone=Europe\/Prague}/;
             } else {
@@ -48,9 +51,8 @@ public class DatasourcePoolTest inherits QUnit::Test {
             }
             dsp = new DatasourcePool(oracle_connstr);
         } catch (hash<ExceptionInfo> ex) {
-            # a database outage is not a reason to skip (qore#6934); the error of the default datasource string,
-            # which names its user and database, is not printed
-            if (ENV.QORE_DB_CONNSTR_ORACLE && ex.err != "LOAD-MODULE-ERROR" && ex.err !~ /^TEST-/) {
+            # a database outage is not a reason to skip (qore#6934)
+            if (ex.err != "LOAD-MODULE-ERROR" && ex.err !~ /^TEST-/) {
                 TestRun::failUnreachable(ENV.QORE_DB_CONNSTR_ORACLE, ex);
             }
             testSkip("skipping tests: " + ex.err);
@@ -106,10 +108,9 @@ public class DatasourcePoolTest inherits QUnit::Test {
         assertThrows("DESERIALIZATION-ERROR", \Serializable::deserialize(), h1);
     }
 
-    #! the connections of the tests that need one: the configured connections, or a default one if none is
+    #! the connections of the tests that need one: only configured connections (never a hardcoded remote host)
     private list<hash<DbTestConnection>> getConnections() {
-        return DbTestConnections::get(m_options.connstr)
-            ?: (<DbTestConnection>{"label": "default", "connstr": "oracle:omquser/omquser@xbox", "driver": "oracle"},);
+        return DbTestConnections::get(m_options.connstr);
     }
 
     DatasourcePool getAnyDatasourcePool(string connstr) {

@@ -1138,7 +1138,7 @@ object sub provider_%s() {
 %modern
 object sub call_sf(object p) { return p.exposeApiRest(); }
 object sub call_cio(object p) { return p.getTrackRestClient(); }
-sub call_cio_v2(object p) { p.doTrackV2Post(\"/x\", {}); }
+sub call_cio_v2(object p) { p.doTrackV2Post(\"http://127.0.0.1:1/x\", {}); }
 object sub call_unstr(object p) { return p.getPlatformClient(); }
 object sub call_pdfco(object p) { return p.exposeV2(); }
 ", "lent-lazy-sandbox");
@@ -1224,8 +1224,9 @@ object sub call_pdfco(object p) { return p.exposeV2(); }
                 "CustomerIo lent (app_log only): track client keeps NOTHING when mayGiveLoggerTo() is False");
 
             # doTrackV2Post() builds a fresh Track v2 client via getTrackV2RestClient(); with the guard it skips
-            # setLoggerOf() instead of failing with SANDBOX-OBJECT-ACCESS-ERROR, reaching the sandbox network policy
-            assertThrows("NETWORK-ACCESS-DENIED", \sb.callFunction(), ("call_cio_v2", cio_dp));
+            # setLoggerOf() instead of failing with SANDBOX-OBJECT-ACCESS-ERROR, then fails target validation on the
+            # cross-origin URI without resolving track.customer.io over DNS
+            assertThrows("REST-REQUEST-TARGET-ERROR", \sb.callFunction(), ("call_cio_v2", cio_dp));
             assertTrue(rc.getLogger() === api_log,
                 "CustomerIo lent (app_log only): host App API client still keeps api_log after doTrackV2Post()");
         }

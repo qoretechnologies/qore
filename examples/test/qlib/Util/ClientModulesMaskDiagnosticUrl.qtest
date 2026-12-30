@@ -51,7 +51,7 @@ class ClientModulesMaskDiagnosticUrlTest inherits QUnit::Test {
                 "aws_region": "us-east-1",
                 "aws_keyid": "k",
                 "aws_secret": "s",
-            });
+            }, True);
             assertEq(True, False, "expected AWSRESTCLIENT-ERROR");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("AWSRESTCLIENT-ERROR", ex.err);
