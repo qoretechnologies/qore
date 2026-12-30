@@ -38,7 +38,7 @@
 module ZohoInvoiceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for Zoho Invoice invoicing and billing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1906,6 +1906,9 @@ map printf("Invoice: %s - %s\n", $1.invoice_number, $1.total),
     @endcode
 
     @section zohoinvoicedataproviderrelnotes Release Notes
+
+    @subsection zohoinvoicedataproviderv1_9 ZohoInvoiceDataProvider v1.9
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
 
     @subsection zohoinvoicedataproviderv1_8 ZohoInvoiceDataProvider v1.8
     - the triggers use the poll interval of their form; before, they always used the default interval.  A trigger with

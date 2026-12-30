@@ -252,7 +252,7 @@ public class TavilyLogsDataProvider inherits TavilyDataProviderCommon {
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("POST", "logs", req).body;
+        return doRestCommand("POST", "logs", req, NOTHING, True).body;
     }
 }
 }
