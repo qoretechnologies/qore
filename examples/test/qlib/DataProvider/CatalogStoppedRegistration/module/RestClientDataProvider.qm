@@ -1,0 +1,17 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file RestClientDataProvider.qm an invented module in the place of the module with the builder
+
+/*  RestClientDataProvider.qm Copyright (C) 2026 Qore Technologies, s.r.o. */
+
+%modern
+
+module RestClientDataProvider {
+    version = "1.0";
+    desc = "a module whose initialization raises the error in an environment variable";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        throw ENV.CATALOG_TEST_ERROR, "invented";
+    };
+}

@@ -2621,6 +2621,34 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       only if it is a plain ID or the plain address of a server;
       @ref DataProvider::WebhookTriggerState::getShownRegistration() "WebhookTriggerState::getShownRegistration()"
       gives this text for others
+    - @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction()
+      "DataProviderActionCatalog::registerPendingAppAction()" does not wait for, or fail because of, a registration of
+      the app or of one of its actions in another thread when it defers the initialization; if a module that is loading
+      reads a list then, actions whose initialization has to wait are missing in it and are there after the load,
+      while a read of one application or action raises \c SANDBOX-REGISTRATION-BUSY
+    - actions that a module registered for later are removed when the load of the module fails, also if their app is not
+      registered, is dynamic, or was registered in another thread during the load; they stayed until the next read of
+      the app
+    - added @ref DataProvider::DataProviderActionCatalog::hasOpenRegistrations()
+      "DataProviderActionCatalog::hasOpenRegistrations()", which tells whether a deferred registration of an
+      application is pending or running, without running it
+    - the list of applications and actions that could not be initialized is kept by the code of the host and of
+      modules: the code of a sandboxed %Program that calls
+      @ref DataProvider::DataProviderActionCatalog::reportInitializationFailure() "reportInitializationFailure()" gets
+      \c PERMISSION-DENIED
+    - code that a sandbox governs gets general errors, without the original texts, arguments and module paths, from
+      @ref DataProvider::DataProviderActionCatalog::getInitializationFailures() "getInitializationFailures()" for the
+      applications that it may use, in an \c ACTION-OUTPUT-TYPE-ERROR exception, and in the report of a discovery that
+      it seals, which names every failure in its scope
+    - only the code of the host and of modules changes the catalog's revision:
+      @ref DataProvider::DataProviderActionCatalog::commitDiscoveryCatalogMutation() "commitDiscoveryCatalogMutation()"
+      raises \c PERMISSION-DENIED for the code of a sandboxed %Program
+    - the catalog's lock is not held while code of a restricted or sandboxed caller publishes or changes state; no
+      qualified discovery is published while such a change is made, and
+      @ref DataProvider::DataProviderActionCatalog::publishQualifiedDiscovery() "publishQualifiedDiscovery()" can run
+      such a publisher and then raise \c DATA-PROVIDER-DISCOVERY-STALE, so it must be safe to run again
+    - a thread that is stopped while it registers a REST application gets its error, and the <tt>make-api-call</tt>
+      action of the application is registered when the application is registered again
 
     @section dataprovider_v3_73 DataProvider v3.73
     - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and
