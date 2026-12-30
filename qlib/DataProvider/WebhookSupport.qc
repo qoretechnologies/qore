@@ -486,6 +486,12 @@ private stopTrigger(bool last = False) {
 */
 public class WebhookTriggerState {
     private:internal {
+        #! The characters of a host name
+        const HostCharacters = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-.";
+
+        #! The characters of the ID of a webhook that a text can have as it is
+        const IdCharacters = HostCharacters + "_~=+";
+
         #! The number of the last start or stop
         int number = 0;
 
@@ -738,8 +744,9 @@ public class WebhookTriggerState {
             }
             if (logger) {
                 string text = log_get_masked_exception_string(ex);
+                # the error can have the address in another form as well
                 logger.error("%s: the webhook %s may be left at the service: %s", name ?? "webhook", shown,
-                    shown == id ? text : replace(text, id, "<masked>"));
+                    shown == id ? text : WebhookDelivery::getMaskedText(text, (id,)));
             }
         }
     }
@@ -748,22 +755,49 @@ public class WebhookTriggerState {
     /** The address of a webhook lets anybody send events, so only its origin is given.  This also works when the
         calling code was stopped: a regular expression, as DataProviderWebhook::getMaskedUrl() has, is then refused as
         a request is.
+
+        @param id the ID of the webhook, or its address if the service has no other name for it
+
+        @return the ID as it is, or a text that shows no more than the origin of an address
+
+        @since %DataProvider 3.74
     */
-    private:internal static string getShownRegistration(string id) {
-        if (id.find("/") == -1) {
+    static string getShownRegistration(string id) {
+        # an ID, and not an address or a part of one
+        if (trim(id, IdCharacters) == "") {
             return id;
         }
         string scheme = id.substr(0, 8).lwr();
         int start = scheme == "https://" ? 8 : scheme.substr(0, 7) == "http://" ? 7 : 0;
         int end = start ? id.find("/", start) : -1;
-        string origin = end == -1 ? "" : id.substr(0, end);
         # an address that is not a plain one of HTTP, that has no path, or that can have a login is not given at all
-        if (origin == "" || id.find("@") != -1 || origin.find("?") != -1 || origin.find("#") != -1
-            || origin.find("\\") != -1 || origin.find("%") != -1 || origin.find(" ") != -1 || origin.find("\t") != -1
-            || origin.find("\r") != -1 || origin.find("\n") != -1) {
-            return "<masked: URL of " + id.size() + " bytes>";
+        if (end == -1 || id.find("@") != -1 || id.lwr().find("%40") != -1
+            || !WebhookTriggerState::isPlainHost(id.substr(start, end - start))) {
+            return "<masked: " + (start ? "URL" : "text") + " of " + id.size() + " bytes>";
         }
-        return origin + "/<masked>";
+        return id.substr(0, end) + "/<masked>";
+    }
+
+    #! Returns @ref True if a text is a host name or an address, with or without a port, and nothing else
+    /** No regular expression and no loop is used: see getShownRegistration()
+    */
+    private:internal static bool isPlainHost(string host) {
+        int end = host.substr(0, 1) == "[" ? host.find("]") + 1 : host.find(":");
+        if (end == -1) {
+            end = host.size();
+        }
+        string name = host.substr(0, end);
+        string port = host.substr(end);
+        # trim() leaves nothing of a text that has only the given characters
+        if (name.substr(0, 1) == "[") {
+            name = name.substr(1, name.size() - 2);
+            if (name == "" || trim(name, "0123456789abcdefABCDEF:.") != "") {
+                return False;
+            }
+        } else if (name == "" || trim(name, HostCharacters) != "") {
+            return False;
+        }
+        return port == "" || (port.substr(0, 1) == ":" && port.size() <= 6 && trim(port.substr(1), "0123456789") == "");
     }
 
     #! Keeps a webhook at the service for the next stop
@@ -884,7 +918,9 @@ observersReady() {
         if (*code accept = config.delivery_queue.accept) {
             config.delivery_queue = config.delivery_queue + {
                 "accept": *string sub (auto request) {
-                    return state.isCurrent(start_number) ? accept(request) : "the trigger was stopped";
+                    return state.isCurrent(start_number)
+                        ? accept(request)
+                        : "the trigger was stopped, or its start failed";
                 },
             };
         }
@@ -894,7 +930,8 @@ observersReady() {
                 "callback": auto sub (auto request) {
                     if (!state.isCurrent(start_number)) {
                         if (logger) {
-                            logger.info("%s: dropping a delivery: the trigger was stopped", name ?? "webhook");
+                            logger.info("%s: dropping a delivery: the trigger was stopped, or its start failed",
+                                name ?? "webhook");
                         }
                         return;
                     }
@@ -1322,11 +1359,43 @@ return id;
         }
         try {
             logger.info("%s: registered webhook %y%s for %s", name, DataProviderWebhook::getMaskedUrl(url),
-                exists id ? sprintf(" (ID: %s)", id) : "",
+                exists id ? sprintf(" (ID: %s)", WebhookTriggerState::getShownRegistration(id)) : "",
                 target.typeCode() == NT_STRING ? target : sprintf("%y", target));
         } catch () {
             # a cancellation stays pending, and no other error of a log may lose the webhook
         }
+    }
+
+    #! Logs that a service did not delete a webhook
+    /** If the service does not have the webhook (HTTP status 404 or 410), there is nothing left to delete: this is no
+        error.  A service that also answers so if the login may not see the webhook needs a text of its own.
+
+        @param logger the logger, if there is one
+        @param name the name of the trigger
+        @param id the ID of the webhook at the service; it must not be its address
+        @param ex the exception of the request; one that stops the calling code must be raised again instead: see
+        isStop()
+
+        @return @ref True if the service does not have the webhook any more
+
+        @since %DataProvider 3.74
+    */
+    static bool logDeletionError(*LoggerInterface logger, string name, string id, hash<ExceptionInfo> ex) {
+        *int status = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code")
+            && ex.arg.status_code.typeCode() == NT_INT ? ex.arg.status_code : NOTHING;
+        bool gone = status == 404 || status == 410;
+        if (!logger) {
+            return gone;
+        }
+        string shown = WebhookTriggerState::getShownRegistration(id);
+        if (gone) {
+            logger.info("%s: the service does not have the webhook %s any more", name, shown);
+            return True;
+        }
+        string text = log_get_masked_exception_string(ex);
+        logger.error("%s: error deleting the webhook %s: %s", name, shown,
+            shown == id ? text : WebhookDelivery::getMaskedText(text, (id,)));
+        return False;
     }
 
     #! Returns a text in one line without the given values
@@ -1476,7 +1545,7 @@ try {
         it is
         @throw SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT a limit of a sandbox is used up: the exception is raised as it is
 
-        @since %DataProvider 3.72
+        @since %DataProvider 3.74
     */
     static throwReadError(hash<ExceptionInfo> ex, string desc, *hash<auto> headers) {
         if (WebhookDelivery::isStop(ex) || ex.err == "WEBHOOK-READ-RETRY") {
@@ -1629,7 +1698,7 @@ try {
 
         @return the object, which has at least one key, or @ref nothing if the raw body is missing or is no such object
 
-        @since %DataProvider 3.72
+        @since %DataProvider 3.74
     */
     static *hash<auto> getCheckedJson(auto request, reference<string> refusal) {
         *data body = request.typeCode() == NT_HASH ? WebhookDelivery::getRawBody(request) : NOTHING;

@@ -1054,14 +1054,14 @@ class ShipStationWebhooks inherits Logger::LoggerWrapper {
     deleteWebhook(string id) {
         try {
             checkResponse(rest.restDel("/webhooks/" + encode_url(id, True), NOTHING));
-            log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: deleted ShipStation webhook %s", id);
+            log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: deleted ShipStation webhook %s",
+                DataProvider::WebhookTriggerState::getShownRegistration(id));
         } catch (hash<ExceptionInfo> ex) {
             if (DataProvider::WebhookDelivery::isStop(ex)) {
                 # the state of the trigger keeps the webhook for the next stop
                 rethrow;
             }
-            log(LoggerLevel::ERROR, "ShipStationBaseEventDataProvider: error deleting ShipStation webhook %s: %s",
-                id, http_get_masked_exception_string(ex));
+            DataProvider::WebhookDelivery::logDeletionError(logger, "ShipStationBaseEventDataProvider", id, ex);
         }
     }
 

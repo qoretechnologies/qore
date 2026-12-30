@@ -2615,6 +2615,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than
       @ref DataProvider::SensitiveOptionEntries::MaximumParts "MaximumParts" parts for sensitive as a whole; a list or
       hash counts in each place where it is used
+    - added @ref DataProvider::WebhookDelivery::logDeletionError() "WebhookDelivery::logDeletionError()", which logs
+      that a service did not delete a webhook; one that the service does not have any more is no error
+    - the errors and log lines of @ref DataProvider::WebhookTriggerState "WebhookTriggerState" show an ID or an address
+      only if it is a plain ID or the plain address of a server;
+      @ref DataProvider::WebhookTriggerState::getShownRegistration() "WebhookTriggerState::getShownRegistration()"
+      gives this text for others
 
     @section dataprovider_v3_73 DataProvider v3.73
     - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and
