@@ -238,6 +238,8 @@ public class ResilientKeyProvider inherits AbstractKeyProvider {
     resetCircuits() {
         AutoLock al(lck);
         circuits = {};
+        # a trial call in flight has no slot to release any more
+        trials = {};
     }
 
     #! Default transient error classifier
@@ -379,10 +381,12 @@ public class ResilientKeyProvider inherits AbstractKeyProvider {
         # a failed trial call re-opens immediately; the provider is still down
         bool opened = circuit.state == KEY_PROVIDER_CIRCUIT_HALF_OPEN
             || circuit.consecutive_failures >= opts.failure_threshold;
+        # an injected clock can raise an exception: it is called before the state is
+        # changed, so that a trial call still holds its slot and clearTrial() releases it
+        *date now = opened ? clock() : NOTHING;
         circuit.trial_in_flight = False;
         remove trials{circuit_key};
         if (opened) {
-            date now = clock();
             circuit.state = KEY_PROVIDER_CIRCUIT_OPEN;
             circuit.opened = now;
             circuit.retry_at = now + milliseconds(opts.open_ms);

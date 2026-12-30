@@ -41,12 +41,16 @@ class ResilientKeyProviderTrialTest inherits QUnit::Test {
         HookKeyProvider inner;
         ResilientKeyProvider provider;
         date now;
+        #! the clock raises an exception
+        bool clock_fails;
     }
 
     constructor() : Test("ResilientKeyProviderTrialTest", "1.0") {
         addTestCase("a call that was admitted earlier does not end the trial", \otherCall());
         addTestCase("a trial call that ends late does not end the trial of another call", \lateTrial());
         addTestCase("the trial call releases its own slot", \ownSlot());
+        addTestCase("a trial call releases its slot if the clock fails", \clockFailure());
+        addTestCase("a trial call leaves nothing behind after a reset", \resetInTrial());
 
         set_return_value(main());
     }
@@ -55,12 +59,18 @@ class ResilientKeyProviderTrialTest inherits QUnit::Test {
     setUp() {
         inner = new HookKeyProvider();
         now = 2026-01-01T00:00:00Z;
+        clock_fails = False;
         provider = new ResilientKeyProvider(inner, <KeyProviderResilienceOptions>{
             "max_attempts": 1,
             "failure_threshold": 1,
             "open_ms": 1000,
             "delay_handler": nothing sub (int delay_ms) {},
-            "clock": date sub () { return now; },
+            "clock": date sub () {
+                if (clock_fails) {
+                    throw "CLOCK-ERROR", "test";
+                }
+                return now;
+            },
         });
     }
 
@@ -174,5 +184,33 @@ class ResilientKeyProviderTrialTest inherits QUnit::Test {
         inner.hook = NOTHING;
         assertEq("k1", provider.wrapKey(TestKey, "k1", "next").key_id);
         assertEq(KEY_PROVIDER_CIRCUIT_CLOSED, provider.getCircuitState("k1").state);
+    }
+
+    #! The clock fails while the failure of the trial call is recorded: the circuit stays half-open without a trial call
+    private clockFailure() {
+        openCircuit();
+        inner.hook = nothing sub (string aad) {
+            clock_fails = True;
+            throw "KMS-TIMEOUT", "test";
+        };
+        assertThrows("CLOCK-ERROR", \provider.wrapKey(), (TestKey, "k1", "trial"));
+        clock_fails = False;
+        hash<KeyProviderCircuitState> state = provider.getCircuitState("k1");
+        assertEq(KEY_PROVIDER_CIRCUIT_HALF_OPEN, state.state);
+        assertFalse(state.trial_in_flight);
+        inner.hook = NOTHING;
+        assertEq("k1", provider.wrapKey(TestKey, "k1", "next").key_id);
+        assertEq(KEY_PROVIDER_CIRCUIT_CLOSED, provider.getCircuitState("k1").state);
+    }
+
+    #! The circuits are reset while the trial call runs: its end adds no state
+    private resetInTrial() {
+        openCircuit();
+        inner.hook = nothing sub (string aad) {
+            provider.resetCircuits();
+            throw "QORE-CRYPTO-KEY-ERROR", "test";
+        };
+        assertThrows("QORE-CRYPTO-KEY-ERROR", \provider.wrapKey(), (TestKey, "k1", "trial"));
+        assertEq({}, provider.getCircuits());
     }
 }
