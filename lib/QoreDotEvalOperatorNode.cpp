@@ -46,8 +46,8 @@ void QoreHashCallRefHelper::findDesignated(const AbstractQoreNode* op, const cha
     QoreWeakReadGuard guard(qore_hash_private::get(*reinterpret_cast<const QoreHashNode*>(op))->weak_holders);
     ref = check_call_ref(op, name);
     if (ref && guard.isLocked()) {
-        ref->ref();
-        owned = true;
+        owned = const_cast<AbstractQoreNode*>(ref);
+        owned->ref();
     }
 }
 
