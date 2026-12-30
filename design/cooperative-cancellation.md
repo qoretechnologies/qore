@@ -912,6 +912,11 @@ exception sink either, and an answer at the limit would be a wrong answer.  `Qor
 for each container and element type after 1000 containers, so a container that is in the value more than once is matched
 once with each type.
 
+The look for an iterator in a value that is stored (`QoreTypeInfo::storeReadsIterator()`) runs with the lock of the
+target held and has no exception sink.  It remembers each container with the type that it is stored with, likewise after
+1000 containers, for this one look.  The faster look before it (`storeMayReadIterator()`) gives up after 1000000
+entries inside the value and leaves the answer to it.
+
 A search for a sequence in a text (`qore_string_private::memmem_aligned()`) looks for the first byte
 with `memchr(3)`, compares the first two places that have it, as the setup of `memmem(3)` costs more than the pieces of
 a text that is split, and calls `memmem(3)` after them.

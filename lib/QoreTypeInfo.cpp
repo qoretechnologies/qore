@@ -78,6 +78,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <typeinfo>
 #include <unordered_map>
 
@@ -12757,7 +12758,8 @@ bool QoreTypeInfo::storeMayReadIterator(const QoreTypeInfo* ti, const QoreValue&
             }
         }
     }
-    return storeMayReadIteratorIntern(ti, n, 4);
+    size_t entries = StoreNestedEntriesMax;
+    return storeMayReadIteratorIntern(ti, n, 4, entries);
 }
 
 //! returns true if a member's value is no container, or a small one without an object: no type has to be looked up
@@ -12821,7 +12823,8 @@ const TypedHashDecl* QoreTypeInfo::storeHashDecl(const QoreTypeInfo* ti) {
     return nullptr;
 }
 
-bool QoreTypeInfo::storeMayReadIteratorHashDecl(const TypedHashDecl* hd, const QoreHashNode& h, unsigned depth) {
+bool QoreTypeInfo::storeMayReadIteratorHashDecl(const TypedHashDecl* hd, const QoreHashNode& h, unsigned depth,
+        size_t& nested) {
     const typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
     for (const HashMember* m : qore_hash_private::get(h)->member_list) {
         if (store_member_is_plain(m->val)) {
@@ -12842,14 +12845,28 @@ bool QoreTypeInfo::storeMayReadIteratorHashDecl(const TypedHashDecl* hd, const Q
         }
         // a hash is not converted to the hashdecl of a member's type (see storeReadsIterator())
         if (c != StoreCheckPlain && !(m->val.getType() == NT_HASH && storeHashDecl(mi->getTypeInfo()))
-                && (c < 0 || !depth || storeMayReadIteratorIntern(mi->getTypeInfo(), m->val, depth - 1))) {
+                && (c < 0 || !depth || storeMayReadIteratorNested(mi->getTypeInfo(), m->val, depth - 1, nested))) {
             return true;
         }
     }
     return false;
 }
 
-bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const QoreValue& n, unsigned depth) {
+bool QoreTypeInfo::storeMayReadIteratorNested(const QoreTypeInfo* ti, const QoreValue& n, unsigned depth,
+        size_t& nested) {
+    const qore_type_t nt = n.getType();
+    const size_t size = nt == NT_LIST ? n.get<const QoreListNode>()->size()
+        : (nt == NT_HASH ? n.get<const QoreHashNode>()->size() : 0);
+    // an empty container counts, too
+    if (size >= nested) {
+        return true;
+    }
+    nested -= size + 1;
+    return storeMayReadIteratorIntern(ti, n, depth, nested);
+}
+
+bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const QoreValue& n, unsigned depth,
+        size_t& nested) {
     const qore_type_t nt = n.getType();
     if (nt != NT_HASH && nt != NT_LIST) {
         return nt == NT_OBJECT || nt == NT_WEAKREF_LIST || nt == NT_WEAKREF_HASH;
@@ -12949,7 +12966,7 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
             ti->store_entries_cache.fetch_or(bits, std::memory_order_relaxed);
         }
         note_hash_known();
-        return storeMayReadIteratorHashDecl(hd, *n.get<const QoreHashNode>(), depth);
+        return storeMayReadIteratorHashDecl(hd, *n.get<const QoreHashNode>(), depth, nested);
     }
     const signed char c = getStoreCheck(eti);
     if (c == StoreCheckPlain) {
@@ -12968,7 +12985,7 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
     note_hash_known();
     // a hash that is converted to a hashdecl is looked at with the types of the members, as most need no look
     const bool to_hashdecl = c == StoreCheckNestedIterator && storeHashDecl(eti);
-    auto look = [eti, c, depth, to_hashdecl](const QoreValue& v) -> bool {
+    auto look = [eti, c, depth, to_hashdecl, &nested](const QoreValue& v) -> bool {
         if (!v.hasNode()) {
             return false;
         }
@@ -12986,7 +13003,7 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
         // a small value is looked at faster without the types
         unsigned entries = StoreEntriesMax;
         return (to_hashdecl || valueMayHoldIterator(v, entries))
-            && (!depth || storeMayReadIteratorIntern(eti, v, depth - 1));
+            && (!depth || storeMayReadIteratorNested(eti, v, depth - 1, nested));
     };
     if (nt == NT_LIST) {
         const qore_list_private* lp = qore_list_private::get(*n.get<const QoreListNode>());
@@ -13046,6 +13063,10 @@ bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n
     // not recursive, as a value of a hashdecl that refers to itself can be nested at any depth.  Only the parts of a
     // value whose types can read an iterator are looked at, and only those that the check of the value converts
     std::vector<StoredValue> todo;
+    // the containers that were found already: a value can hold the same list or hash any number of times.  Most values
+    // are small, so the first ones are only counted
+    std::set<std::tuple<const AbstractQoreNode*, const QoreTypeInfo*, bool>> seen;
+    size_t found = 0;
     // returns true for an iterator
     auto look = [&](const QoreTypeInfo* vti, const QoreValue& v, bool to_hashdecl) -> bool {
         signed char c = getStoreCheck(vti);
@@ -13076,7 +13097,9 @@ bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n
                 return false;
         }
         // a value of the type itself is not converted
-        if (c != StoreCheckIterator && t != vti && t != get_or_nothing_base_type(vti)) {
+        if (c != StoreCheckIterator && t != vti && t != get_or_nothing_base_type(vti)
+                && (++found <= StoreContainersCounted || v.getInternalNode()->is_unique()
+                    || seen.emplace(v.getInternalNode(), vti, to_hashdecl).second)) {
             todo.push_back(StoredValue{vti, v, to_hashdecl});
         }
         return false;

@@ -599,13 +599,19 @@ public:
 
     //! storeMayReadIterator() for all other types and values
     /** @param depth the number of levels of containers to look at; true is returned for a value with more
+        @param nested the number of entries to look at in the containers inside the value, reduced by those looked at;
+        true is returned for a value with more: one that holds a container many times counts it each time
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIteratorIntern(const QoreTypeInfo* ti, const QoreValue& n,
-            unsigned depth);
+            unsigned depth, size_t& nested);
+
+    //! storeMayReadIteratorIntern() for a container inside the value
+    DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIteratorNested(const QoreTypeInfo* ti, const QoreValue& n,
+            unsigned depth, size_t& nested);
 
     //! storeMayReadIterator() for a hash whose members are stored into the hashdecl \a hd
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIteratorHashDecl(const TypedHashDecl* hd,
-            const QoreHashNode& h, unsigned depth);
+            const QoreHashNode& h, unsigned depth, size_t& nested);
 
     //! returns the hashdecl of a hashdecl type or of its or-nothing type, else nullptr
     DLLLOCAL QORE_INTERN_NOINLINE static const TypedHashDecl* storeHashDecl(const QoreTypeInfo* ti);
@@ -626,6 +632,12 @@ public:
 
     //! returns true if storeValueIsPlain() is true for each member of the hash
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeValuesArePlain(const QoreHashNode& h);
+
+    //! the number of entries that storeMayReadIterator() looks at in the containers inside a value
+    static constexpr size_t StoreNestedEntriesMax = 1000000;
+
+    //! storeReadsIterator() remembers the containers that it finds in a value after this number
+    static constexpr size_t StoreContainersCounted = 1000;
 
     //! the number of entries that valueMayHoldIterator() looks at for one value
     static constexpr unsigned StoreEntriesMax = 256;
