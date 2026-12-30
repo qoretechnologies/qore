@@ -88,6 +88,26 @@ public class ClickFunnelsOrderDataType inherits HashDataType {
                 "short_desc": "The order status",
                 "desc": "The current status of the order",
             },
+            "order_type": {
+                "type": StringOrNothingType,
+                "display_name": "Order type",
+                "short_desc": "The type of the order",
+                "desc": "The type of the order: `one-time-order` or `subscription-order`",
+            },
+            "billing_status": {
+                "type": StringOrNothingType,
+                "display_name": "Billing status",
+                "short_desc": "The status of the order's invoice",
+                "desc": "The status of the order's invoice, for example `pending`, `paid`, `unpaid`, or `refunded`",
+            },
+            "service_status": {
+                "type": StringOrNothingType,
+                "display_name": "Service status",
+                "short_desc": "What state the order is in",
+                "desc": "What state the order is in, for example `pending`, `active`, `canceled`, or `completed`; a "
+                    "one-time order is `completed` when it was paid, and a subscription order when its service period "
+                    "has run out",
+            },
             "in_trial": {
                 "type": SoftBoolOrNothingType,
                 "display_name": "In trial",

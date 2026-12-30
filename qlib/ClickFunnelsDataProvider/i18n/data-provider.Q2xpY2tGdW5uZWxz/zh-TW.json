@@ -3420,8 +3420,8 @@
           "message": "完成訂單時觸發"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.desc": {
-          "source": "Fires when an order is completed in ClickFunnels",
-          "message": "在 ClickFunnels 中完成訂單時觸發"
+          "source": "Fires once for each order when its service status becomes `completed`: when a one-time order was paid, or when the service period of a subscription order has run out. Orders that were completed before the start of the trigger are not reported",
+          "message": "當訂單的服務狀態變為 `completed` 時，每筆訂單觸發一次：一次性訂單已付款，或訂閱訂單的服務期間已結束。觸發器啟動之前已完成的訂單不會回報"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.d29ya3NwYWNlX2lk.display_name": {
           "source": "Workspace ID",
@@ -3452,12 +3452,12 @@
           "message": "開始日期"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "僅偵測在此日期之後建立的記錄"
+          "source": "Only detect orders completed after this date",
+          "message": "僅偵測在此日期之後完成的訂單"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "僅偵測在此日期/時間之後建立的記錄"
+          "source": "Only detect orders completed after this date/time",
+          "message": "僅偵測在此日期/時間之後完成的訂單"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.display_name": {
           "source": "Form submission created",
