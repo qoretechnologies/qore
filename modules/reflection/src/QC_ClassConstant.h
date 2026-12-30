@@ -37,7 +37,7 @@
 class QoreReflectionClassConstant : public QoreReflectionConstant {
 public:
     const QoreClass* cls;
-    //! the count of \a cls, which references its parent classes
+    //! the count of \a cls (the class only, not the values of its constants), which references its parent classes
     ReflectionClassRef cls_ref;
 
     DLLLOCAL QoreReflectionClassConstant(QoreProgram* pgm, const QoreExternalConstant* ce, const QoreClass* cls) :

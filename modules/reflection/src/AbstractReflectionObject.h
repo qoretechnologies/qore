@@ -338,6 +338,7 @@ public:
     }
 
     //! counts \a c, if not null; only for a reference that is empty
+    /** meant to be called once, by the constructor of the reflection object that holds the reference */
     DLLLOCAL void set(const QoreClass* c) {
         assert(!cls);
         if (c) {
@@ -356,9 +357,9 @@ private:
 //! Holds the Program of a reflection object, if it has one, against its deletion without entering it (qore#8856)
 /** A reflection object of a declaration that no Program owns has no Program: a class of an object that has no
     Program (a system object, such as one that a binary module creates for a class with a source Program), which the
-    reflection object counts (ReflectionClassRef).  There is nothing to hold then, as QoreExternalProgramContextHelper enters no
-    Program for it; QoreExternalProgramHold refuses no Program with \c PROGRAM-ERROR, which would otherwise come before
-    the checks that decide the access (the functional domains of the class, qore#8026)
+    reflection object counts (ReflectionClassRef).  There is nothing to hold then, as QoreExternalProgramContextHelper
+    enters no Program for it; QoreExternalProgramHold refuses no Program with \c PROGRAM-ERROR, which would otherwise
+    come before the checks that decide the access (the functional domains of the class, qore#8026)
 */
 class ReflectionProgramHold {
 public:
