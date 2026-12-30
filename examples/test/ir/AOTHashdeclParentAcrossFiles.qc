@@ -127,7 +127,9 @@ int main(int, char**) {
         addPartCase(3, "a cycle of parents in two objects (-O0)", \testCycle(), 0);
         addPartCase(3, "a cycle of parents met by the compile (-O0)", \testCompileCycle(), 0);
         addPartCase(3, "a member that the parent has as well (-O0)", \testShadowedMember(), 0);
+        addPartCase(3, "a member that the parent's parent has as well (-O0)", \testShadowedGrandparentMember(), 0);
         addPartCase(3, "a generic child (-O0)", \testGenericChild(), 0);
+        addPartCase(3, "the parent's source uses its generic child (-O0)", \testParentUsesGenericChild(), 0);
         addPartCase(4, "three objects in every order (-O3)", \testOrders(), 3);
         addPartCase(4, "an aggregate with the parents later (-O3)", \testAggregate(), 3);
         addPartCase(4, "two objects in both orders (-O3)", \testTwoObjects(), 3);
@@ -138,7 +140,9 @@ int main(int, char**) {
         addPartCase(6, "a cycle of parents in two objects (-O3)", \testCycle(), 3);
         addPartCase(6, "a cycle of parents met by the compile (-O3)", \testCompileCycle(), 3);
         addPartCase(6, "a member that the parent has as well (-O3)", \testShadowedMember(), 3);
+        addPartCase(6, "a member that the parent's parent has as well (-O3)", \testShadowedGrandparentMember(), 3);
         addPartCase(6, "a generic child (-O3)", \testGenericChild(), 3);
+        addPartCase(6, "the parent's source uses its generic child (-O3)", \testParentUsesGenericChild(), 3);
 
         set_return_value(main());
     }
@@ -394,6 +398,63 @@ sub main() {
             assertTrue(r.stderr.find("hashdecl member 'y' in 'C' shadows member in parent hashdecl 'P'") != -1,
                 "the error names the member: " + r.stderr);
         }
+    }
+
+    #! the parent in the source that is compiled gets a parent itself, which has a member of the child
+    testShadowedGrandparentMember(int opt) {
+        FsUtil::TmpDir tmp("qore-aot-hd-parent-");
+        string dir = tmp.path;
+        string obj = compileTwo(opt, dir);
+        unlink(obj + "/p.qo");
+        mkdir(dir + "/new");
+        string source = "hashdecl G {\n    int y = 5;\n}\n\nhashdecl P inherits G {\n    int x = 2;\n}\n";
+        string message = "hashdecl member 'y' in 'C' shadows member in parent hashdecl 'P'";
+
+        # the compile against the child finds it
+        hash<ExecModeHarness::ModeRunResult> r = tryCompile(opt, dir + "/p.qr", source, dir + "/new/p.qo", obj);
+        assertEq(PreloadFailed, r.rc, "exit status of qcc: " + r.out);
+        assertTrue(r.out.find(message) != -1, "the error names the member: " + r.out);
+        assertFalse(is_file(dir + "/new/p.qo"), "no object is made");
+
+        # a compile without the child does not know it; the load finds it
+        compile(opt, dir + "/p.qr", source, dir + "/new/p.qo");
+        foreach list<string> objects in (((dir + "/new/p.qo", obj + "/c.qo"), (obj + "/c.qo", dir + "/new/p.qo"))) {
+            r = checkRefused(opt, dir, objects);
+            assertTrue(r.stderr.find(message) != -1, "the error names the member: " + r.stderr);
+        }
+
+        # another member is no error
+        compile(opt, dir + "/p.qr", replace(source, "int y", "int g"), dir + "/new/p.qo", obj);
+        checkRuns("2 3\n", opt, dir, (obj + "/c.qo", dir + "/new/p.qo"));
+    }
+
+    #! the source of the parent, compiled against the object of its generic child, makes a concrete form of the child
+    testParentUsesGenericChild(int opt) {
+        FsUtil::TmpDir tmp("qore-aot-hd-parent-");
+        string dir = tmp.path;
+        string obj = dir + "/o";
+        mkdir(obj);
+        compile(opt, dir + "/p.qr", RootParentSource, obj + "/p.qo");
+        compile(opt, dir + "/h.qr", "hashdecl H<T> inherits P {
+    T t;
+}
+", obj + "/h.qo", obj);
+        unlink(obj + "/p.qo");
+        compile(opt, dir + "/p.qr", RootParentSource + "
+const PC = new hash<H<int>>({\"t\": 5});
+
+int sub take(hash<H<int>> h) {
+    return h.x + h.t;
+}
+
+sub main() {
+    hash<H<int>> h = new hash<H<int>>({\"t\": 1});
+    hash<P> p = h;
+    printf(\"%d %d %d %d\\n\", h.x, PC.x, take(h), p.x);
+}
+", dir + "/p.qo", obj);
+        checkRuns("2 2 3 2\n", opt, dir, (obj + "/h.qo", dir + "/p.qo"));
+        checkRuns("2 2 3 2\n", opt, dir, (dir + "/p.qo", obj + "/h.qo"));
     }
 
     testGenericChild(int opt) {
