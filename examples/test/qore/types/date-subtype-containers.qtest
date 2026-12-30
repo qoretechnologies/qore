@@ -53,10 +53,28 @@ class DateSubtypeContainersTest inherits QUnit::Test {
             hash<string, date<absolute>> h = new hash<string, date<absolute>>(xr);
         });
 
-        # Positive cases: matching subtype or widening to plain date succeed
+        # Positive cases: matching subtype or widening to plain date / nullable / auto succeed and carry the TARGET type
         hash<string, date> widened = cast<hash<string, date>>(xa);
         assertEq("hash<string, date>", widened.fullType());
         assertEq(a, widened.a);
+
+        hash<string, *date> widened_opt = cast<hash<string, *date>>(xa);
+        assertEq("hash<string, *date>", widened_opt.fullType());
+        assertEq(a, widened_opt.a);
+
+        hash<string, int> hi = {"k": 7};
+        auto xi = hi;
+        auto hi_opt = cast<hash<string, *int>>(xi);
+        assertEq("hash<string, *int>", hi_opt.fullType());
+        assertEq(7, hi_opt.k);
+
+        auto hi_new_opt = new hash<string, *int>(xi);
+        assertEq("hash<string, *int>", hi_new_opt.fullType());
+        assertEq(7, hi_new_opt.k);
+
+        auto hi_new_auto = new hash<auto>(xi);
+        assertEq("hash<auto>", hi_new_auto.fullType());
+        assertEq(7, hi_new_auto.k);
 
         hash<string, date<absolute>> same_abs = cast<hash<string, date<absolute>>>(xa);
         assertEq("hash<string, date<absolute>>", same_abs.fullType());
