@@ -8127,7 +8127,15 @@ ws.setEventQueue();
         }
 
         int tid = startLibraryThread(sub () { doReconnect(token); }, True);
-        logInfo("Disconnected websocket connection; starting reconnect in TID %d", tid);
+        try {
+            logInfo("Disconnected websocket connection; starting reconnect in TID %d", tid);
+        } catch (hash<ExceptionInfo> ex) {
+            # the reconnect runs and keeps its mark: with an error here the caller would remove the mark, and the next
+            # reconnect() would start a second one
+            if (WebSocketClient::isTimeOver()) {
+                rethrow;
+            }
+        }
     }
 
     #! Handles reconnections
