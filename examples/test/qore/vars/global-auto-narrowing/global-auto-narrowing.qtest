@@ -26,6 +26,7 @@ class GlobalAutoNarrowingTest inherits QUnit::Test {
             "ex3-rev: 5 RUNTIME-TYPE-ERROR",
             "tl: \"a1\" 5 [1, 5]",
             "glist: [1, 5]",
+            "glist-eq: True False",
             "toplocal-methods: \"a1\" 5 [1, 5]",
             "toplocal-call: 5",
             "closure-mut: 5",

@@ -392,10 +392,10 @@
     operators use its codepoint, and a codepoint sum takes \c int(); see @ref char.
 
     @par Parse-Time Type Narrowing
-    The element and value types of variables declared as @ref list_type "list<auto>" or
-    @ref hash_type "hash<auto>" are narrowed at parse time, so a later assignment of an incompatible type raises a
-    \c PARSE-TYPE-ERROR; use @ref auto_no_narrow "auto!" or the
-    @ref broken-narrowed-types "%broken-narrowed-types" parse directive to keep the old behavior.
+    Uncaptured, unreferenced function- and method-local @ref list_type "list<auto>" and
+    @ref hash_type "hash<auto>" variables narrow at parse time (global, \c thread_local, top-level,
+    captured, and referenced variables check container types at run time); use @ref auto_no_narrow "auto!" or
+    @ref broken-narrowed-types "%broken-narrowed-types" to keep the old behavior.
 
     @par A Typed List Whose Value Type Does Not Accept NOTHING Cannot Hold NOTHING
     Assigning past the end of such a list (ex: <tt>list&lt;int&gt;</tt>, also held by \c auto) so that a gap would be

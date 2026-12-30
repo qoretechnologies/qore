@@ -232,6 +232,12 @@ hash<auto> sub upd_rtop() { rtop.k = 5; return rtop; }
     return sprintf("%y|%y|%y|%y|%y", r1, r2.k, r3, r4.k, r5.k);
 }
 
+
+# Global list<auto> element equality: AST must not specialize == to integer comparison from earlier int list
+our list<auto> g_eq_list = (3, 4);
+bool sub eq_global_list_elem() { return g_eq_list[0] == 3; }
+sub set_global_list_float() { g_eq_list = (3.5, 4.5); }
+
 # Execute all checks
 Ex1Forward e1f();
 Ex1Reversed e1r();
@@ -253,6 +259,9 @@ printf("tl: %y %y %y\n", tl.runAuto(), tl.runHash().k, tl.runList());
 
 GlobalListCases gl();
 printf("glist: %y\n", gl.run());
+bool eq_before = eq_global_list_elem();
+set_global_list_float();
+printf("glist-eq: %y %y\n", eq_before, eq_global_list_elem());
 
 TopLevelLocalCases tll();
 printf("toplocal-methods: %y %y %y\n", tll.runAuto(), tll.runHash().k, tll.runList());
