@@ -2478,8 +2478,9 @@ static QoreValue f_dbg_quiescent_wait_depth(const QoreListNode* params, RuntimeC
     it reads the epochs of the threads; 5: the hand-off of derived types made immortal after it orphaned them, before
     it records them; 6: the hand-off at its start, before it publishes its epoch; 7: the making of a union type after
     the value types of its members were taken, before the union is made; 8: the making of a concrete declaration
-    of a generic hashdecl before the cache of the generic one gets it; 9: the same, before it is returned.  \a tid 0
-    holds any thread.
+    of a generic hashdecl before the cache of the generic one gets it; 9: the same, before it is returned; 10: the
+    release of a reference to a declaration that can be the last one, before it takes the type lock.  \a tid 0 holds
+    any thread.
     Returns false for an unknown point.
 */
 static QoreValue f_dbg_type_retirement_hold_arm(const QoreListNode* params, RuntimeConfig& rc,
@@ -2524,6 +2525,17 @@ static QoreValue f_dbg_type_retirement_hold_release(const QoreListNode* params, 
         done_timeout_ms);
 #else
     return false;
+#endif
+}
+
+//! Returns how often a thread held at point 10 of dbg_type_retirement_hold_arm() found its declaration decided by
+//! another thread, and sets the number to 0; it is always 0; -1 in a release build
+static QoreValue f_dbg_type_retirement_decided_twice(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_type_dbg_decided_twice());
+#else
+    return -1;
 #endif
 }
 
@@ -68894,6 +68906,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_type_retirement_hold_release", f_dbg_type_retirement_hold_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "done_timeout_ms");
+    qns.addBuiltinVariant("dbg_type_retirement_decided_twice", f_dbg_type_retirement_decided_twice, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_type_retirement_aba_arm", f_dbg_type_retirement_aba_arm, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_type_retirement_aba_count", f_dbg_type_retirement_aba_count, QCF_NO_FLAGS,

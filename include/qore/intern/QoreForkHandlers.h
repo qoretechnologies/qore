@@ -369,10 +369,13 @@ public:
         @param mode how the lock is treated
         @param recursive true if the lock is a QoreRecursiveThreadLock
         @param conds the conditions used with the lock
+        @param attr the attributes of a lock that only its owner can release (an error-checking one), which was created
+        with them: like a recursive lock, it is initialized again in the child
     */
     DLLLOCAL QoreForkThreadLock(QoreThreadLock& l, int rank, const char* name, QoreForkLockMode mode = QFLM_ACQUIRE,
-            bool recursive = false, std::initializer_list<QoreCondition*> conds = {})
-            : QoreForkHandler(rank, name), l(l), mode(mode), recursive(recursive), conds(conds) {
+            bool recursive = false, std::initializer_list<QoreCondition*> conds = {},
+            const pthread_mutexattr_t* attr = nullptr)
+            : QoreForkHandler(rank, name), l(l), mode(mode), recursive(recursive), conds(conds), attr(attr) {
     }
 
     DLLLOCAL void prepare() noexcept override;
@@ -391,6 +394,7 @@ private:
     QoreForkLockMode mode;
     bool recursive;
     std::vector<QoreCondition*> conds;
+    const pthread_mutexattr_t* attr;
     //! true if prepare() acquired the lock; only accessed by the forking thread with the registry lock held
     bool acquired = false;
 };

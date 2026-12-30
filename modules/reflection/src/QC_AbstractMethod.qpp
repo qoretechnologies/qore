@@ -122,6 +122,8 @@ void QoreReflectionMethod::setType(const QoreClass* cls, const char* name, metho
         xsink->raiseException("UNKNOWN-METHOD", "cannot resolve %smethod '%s' in class '%s'", typestr, name, cls->getName());
     } else {
         f = m->getFunction();
+        // the class that holds the method (a parent class for an inherited one)
+        cls_ref.set(f->getClass());
         setType();
     }
 }
