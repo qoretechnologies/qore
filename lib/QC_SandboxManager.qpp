@@ -3003,9 +3003,11 @@ static code SandboxManager::createTrustedBuildCall(code call, bool caller_policy
       in the order \c err, \c desc and \c arg of each error; a value that would exceed the number is left out as a
       whole, so restricted code can use up the number, and a list or hash of a trusted error chained to its error can
       be left out as well.  An element that can be reached in several ways counts each time
-    - where a hash is copied to leave out an object or code in it, the bytes of its keys count, and where the paths of
-      the host are left out of an error (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), those of all its texts
-      and keys, up to 1,000,000 bytes in all, in the same order and with the same rule
+    - a list or hash that a weak reference designates, or did, is given as a copy: whoever has the weak reference cannot
+      change what @p call gets
+    - where a hash is copied, for this or to leave out an object or code in it, the bytes of its keys count, and where
+      the paths of the host are left out of an error (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), those of
+      all its texts and keys, up to 1,000,000 bytes in all, in the same order and with the same rule
     - other texts are not counted, whatever their size: a callback that writes a value as text must limit the length of
       what it writes, as a short list can hold one long text many times
     - a trusted place says who raised the error, not where the words of its text are from: an error of trusted code that

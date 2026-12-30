@@ -149,6 +149,29 @@ DLLLOCAL inline unsigned qore_add_stack_failures(unsigned a, unsigned b) {
     return b > UINT_MAX - a ? UINT_MAX : a + b;
 }
 
+//! The elements that QoreException::makeExceptionObjectForOrigin() read of lists and hashes that weak references can
+//! change
+/** Another thread can remove one from the original meanwhile, so that its last reference is here.  Its release can
+    run the destructor of an object of restricted code: when the callback has returned, and an exception raised there is
+    dropped, as it is not one of the code that called the capability
+*/
+struct QoreOriginHeldValues {
+    //! a reference to each
+    std::vector<QoreValue> values;
+
+    DLLLOCAL QoreOriginHeldValues() = default;
+    QoreOriginHeldValues(const QoreOriginHeldValues&) = delete;
+    QoreOriginHeldValues& operator=(const QoreOriginHeldValues&) = delete;
+
+    DLLLOCAL ~QoreOriginHeldValues() {
+        ExceptionSink xs;
+        for (QoreValue& v : values) {
+            v.discard(&xs);
+        }
+        xs.clear();
+    }
+};
+
 struct QoreExceptionBase {
     qore_call_t type;
     //! the call stack; made by the constructor, so that a failure to make it releases the values given (qore#8452)
@@ -380,11 +403,14 @@ public:
     //! SandboxManager::createExceptionOriginCall()
     /** The locations are those that the runtime recorded in code of Programs that are not restricted, whatever code
         runs on the thread; every other location is \c <builtin>:-1.  The values are those that a catch block gets
-        here, without the values that could run code of a restricted Program (its objects and code), which are left out
+        here, without the values that could run code of a restricted Program (its objects and code), which are left out.
+        No list or hash is given that a weak reference can change: a copy is
+
+        @param held gets the elements that were read of such lists and hashes, to be released after the callback
 
         @throw std::bad_alloc if memory cannot be allocated
     */
-    DLLLOCAL QoreHashNode* makeExceptionObjectForOrigin() const;
+    DLLLOCAL QoreHashNode* makeExceptionObjectForOrigin(QoreOriginHeldValues& held) const;
 
     //! Returns the exception hash for code that registered to receive it (see QoreReceiverLocationView), with the
     //! locations that that code sees, wherever the conversion runs (qore#9255)

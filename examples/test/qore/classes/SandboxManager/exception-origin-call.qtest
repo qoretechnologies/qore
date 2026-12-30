@@ -3,6 +3,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+%allow-weak-references
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
@@ -96,6 +97,35 @@ hash<auto> sub origin_counts(hash<ExceptionInfo> ex) {
         + (ex.next ? {"next": origin_counts(ex.next)} : {});
 }
 
+#! Returns what a value has to read and its elements, without running code of an object in it
+hash<auto> sub shape(auto v) {
+    return {"count": count_all(v), "type": v.fullType(), "objects": count_objects(v)};
+}
+
+#! the number of objects in a value
+int sub count_objects(auto v) {
+    # a class of restricted code can have a method with the name of any pseudo-method
+    if (v instanceof object) {
+        return 1;
+    }
+    switch (v.typeCode()) {
+        case NT_HASH:
+        case NT_LIST:
+            return (foldl $1 + $2, (map count_objects($1), v.iterator())) ?? 0;
+    }
+    return 0;
+}
+
+#! a fixed callback that has restricted code change its value, and tells what it had before and has after that
+hash<auto> sub origin_while_changed(hash<ExceptionInfo> ex) {
+    hash<ExceptionInfo> e = ex.next ?? ex;
+    auto v = e.arg ?? (e.desc.typeCode() == NT_STRING ? e.err : e.desc);
+    HostApi::kept = v;
+    hash<auto> before = shape(v);
+    auto changed = HostApi::changer();
+    return {"before": before, "changed": changed, "after": shape(v)};
+}
+
 #! trusted code that restricted code calls
 class HostApi {
     public {
@@ -105,6 +135,10 @@ class HostApi {
         static hash<string, code> made_code = {};
         #! the Program of the code \c "unnamed"
         static *Program unnamed;
+        #! restricted code that changes its value while a callback has it
+        static *code changer;
+        #! what the callback got, kept after its return
+        static auto kept;
     }
 
     static fail(string text) {
@@ -510,6 +544,118 @@ hash<auto> sub askUnchanged(code cap, int size, string kind) {
     return {'answer': r.answer.arg, 'same': r.seen.arg == arg, 'size': r.seen.arg.size(),
         'obj': (kind == 'hash' ? r.seen.arg.obj : r.seen.arg.first()) == e, 'text': (r.seen.err, r.seen.desc)};
 }
+# weak references to the containers of a thrown value, and the value itself
+our hash<auto> weak;
+our auto strong;
+class Dtor { destructor() { HostApi::note('destructor'); throw 'DTOR-ERR', 'thrown'; } }
+hash<auto> sub throwWeak(code cap, string pos, auto arg) {
+    return HostApi::askWithCode(cap, sub () {
+        switch (pos) {
+            case 'arg': throw 'E', 'd', arg;
+            case 'desc': throw 'E', arg;
+            case 'err': throw arg, 'd';
+            case 'next':
+                try { throw 'E', 'd'; } catch () {
+                    set_exception_chain({'err': 'N', 'desc': 'd', 'arg': arg});
+                    rethrow;
+                }
+        }
+    });
+}
+hash<auto> sub askWeak(code cap, string kind, string pos) {
+    weak = {};
+    strong = NOTHING;
+    switch (kind) {
+        # thrown from the variable: an argument would be a copy
+        case 'list': {
+            list<auto!> v = (1, 'a');
+            weak.v := v;
+            return HostApi::askWithCode(cap, sub () {
+                switch (pos) { case 'arg': throw 'E', 'd', v; case 'desc': throw 'E', v; default: throw v, 'd'; }
+            });
+        }
+        case 'hash': {
+            hash<auto!> v = {'a': 1};
+            weak.v := v;
+            return HostApi::askWithCode(cap, sub () {
+                switch (pos) { case 'arg': throw 'E', 'd', v; case 'desc': throw 'E', v; default: throw v, 'd'; }
+            });
+        }
+        case 'list in hash': { hash<auto> v = {'in': (1, 'a')}; weak.v := v.in; return throwWeak(cap, pos, v); }
+        case 'hash in list': {
+            hash<auto!> h = {'a': 1};
+            list<auto!> v = (h, 2);
+            weak.v := v[0];
+            return throwWeak(cap, pos, v);
+        }
+        case 'both': {
+            hash<auto!> v = {'in': (1, 'a')};
+            weak.v := v.in;
+            weak.outer := v;
+            return throwWeak(cap, pos, v);
+        }
+        # below a list that an object is left out of
+        case 'with object': {
+            hash<auto!> h = {'a': 1};
+            list<auto!> v = (new Evil(), h);
+            weak.v := v[1];
+            return throwWeak(cap, pos, v);
+        }
+    }
+    # 'later': there is no weak reference when the error is raised
+    hash<auto> v = {'in': (1, 'a')};
+    strong = v;
+    return throwWeak(cap, pos, v);
+}
+auto sub lastOf(auto v) { return v.typeCode() == NT_LIST ? v.last() : v.lastValue(); }
+# changes the value; returns whether that was done
+list<auto> sub change(int count) {
+    if (strong) { weak.v := strong.in; }
+    list<auto!> added = ();
+    foreach int i in (xrange(count)) { push added, i; }
+    push added, new Evil();
+    int size = weak.v.size();
+    if (weak.v.typeCode() == NT_LIST) {
+        foreach auto v in (added) { push weak.v, v; }
+    } else {
+        foreach auto v in (added) { weak.v{'new' + weak.v.size()} = v; }
+    }
+    if (weak.outer) { weak.outer.later = new Evil(); }
+    return (weak.v.size() - size, lastOf(weak.v) instanceof Evil);
+}
+# the same after the error is gone, and with it a value that nothing else has
+auto sub changeLater(int count) {
+    try { return change(count); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+# a list with a list or hash that a weak reference designates: size elements, or one key of -size bytes
+hash<auto> sub askWeakSize(code cap, int size, string kind, bool designated) {
+    weak = {};
+    list<auto> v = (size < 0 ? {strmul('k', -size): 1} : flat(size, kind),);
+    if (designated) { weak.v := v[0]; }
+    return throwWeak(cap, 'arg', v){'answer', 'ran'};
+}
+# an object that is only in what the capability read when the callback returns
+hash<auto> sub askDropped(code cap) {
+    weak = {};
+    list<auto> v = ((new Dtor(), 1),);
+    weak.v := v[0];
+    return throwWeak(cap, 'arg', v){'answer', 'ran'};
+}
+auto sub drop() { splice weak.v, 0, 1; return weak.v.size(); }
+# an entry of a call stack that is changed after the chain is made of it
+hash<auto> sub askFrame() {
+    weak = {};
+    list<hash<CallStackInfo>> l = (get_thread_call_stack()[0],);
+    l[0].function = 'own';
+    weak.v := l[0];
+    return HostApi::ask(sub () {
+        try { throw 'E', 'd'; } catch () {
+            set_exception_chain({'err': 'N', 'desc': 'd', 'callstack': l});
+            weak.v.function = 'changed';
+            rethrow;
+        }
+    });
+}
 auto sub closureCaller(code c) { return HostApi::askWith(c); }
 code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
 ";
@@ -570,6 +716,13 @@ code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
         addTestCase("a value that is small in memory and large to read is left out", \sharedValueTest());
         addTestCase("the elements of all values of an error are bounded together", \elementBoundTest());
         addTestCase("the keys of the hashes that are copied are bounded", \keyBoundTest());
+        addTestCase("restricted code cannot change what the callback has", \weakReferenceTest());
+        addTestCase("the copies of what a weak reference can change are bounded", \weakSizeTest());
+        addTestCase("no element that a weak reference can change is copied before it is counted", \weakCopiesTest());
+        addTestCase("an object that is released after the callback", \droppedObjectTest());
+        addTestCase("the call stack of a chain is not changed after it was given", \weakFrameTest());
+        addTestCase("the paths of the host in chained errors of the host and of others", \mixedChainTest());
+        addTestCase("the code of a module gets the paths of the host", \libraryTest());
         addTestCase("the work to leave the paths of the host out of an error is bounded", \scrubbedTest());
         addTestCase("an error in a class that another Program imported has the place of the class", \importedTest());
         set_return_value(main());
@@ -611,7 +764,7 @@ code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
     }
 
     private Program makeProgram(string label, ExecMode mode, SandboxManager sm) {
-        Program p(PO_NEW_STYLE);
+        Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
         p.setExecMode(mode);
         p.importClass("HostApi");
         p.importClass("HostBase");
@@ -1210,6 +1363,157 @@ string sub ask() {
         });
     }
 
+    #! INVARIANT: a weak reference to a thrown list or hash, or to one in it, does not reach what the callback has
+    /** Neither during the callback nor when it kept the value, so nothing gets past the bounds either
+    */
+    weakReferenceTest() {
+        *code cap = makeOrigin(\origin_while_changed());
+        on_exit {
+            HostApi::changer = NOTHING;
+            HostApi::kept = NOTHING;
+        }
+        eachProgram(sub (Program p, string l) {
+            # more elements than the bound
+            HostApi::changer = auto sub () { return p.callFunction("change", 10000); };
+            foreach string kind in ("list", "hash", "list in hash", "hash in list", "both", "with object", "later") {
+                foreach string pos in ("arg", "desc", "err", "next") {
+                    if (pos == "next" && inlist(kind, ("list", "hash"))) {
+                        # set_exception_chain() gets a copy of such a value
+                        continue;
+                    }
+                    string t = sprintf("%s: %s %s", l, kind, pos);
+                    hash<auto> r = p.callFunction("askWeak", cap, kind, pos);
+                    # the premise: the change was made
+                    assertEq((10001, True), r.answer.changed, t);
+                    assertEq(0, r.answer.before.objects, t);
+                    assertEq(r.answer.before, r.answer.after, t + ": during the callback");
+                    if (kind =~ / / || kind == "both") {
+                        # the control: it reached the error itself; a catch block gets a copy of the list or hash
+                        # that is the value itself
+                        hash<auto> seen = r.seen.next ?? r.seen;
+                        assertGt(10000, count_all(seen{pos == "next" ? "arg" : pos}), t + ": the error");
+                    }
+                    auto later = p.callFunction("changeLater", 10000);
+                    assertTrue(later == (10001, True) || later =~ /^(LIST|HASH)-ERROR$/, sprintf("%s: %y", t, later));
+                    assertEq(r.answer.before, shape(HostApi::kept), t + ": kept");
+                    assertEq((), r.ran, t + ": the code that ran");
+                }
+            }
+        });
+    }
+
+    #! INVARIANT: the elements and the keys of a copy are taken from the bounds before it is made
+    weakSizeTest() {
+        *code counts = makeOrigin(\origin_counts());
+        eachProgram(sub (Program p, string l) {
+            # with the one element of the list that it is in
+            foreach string kind in ("list", "hash") {
+                foreach int size in (9999, 10000) {
+                    assertEq({"answer": {"err": 0, "desc": 0, "arg": size > 9999 ? NOTHING : size + 1}, "ran": ()},
+                        p.callFunction("askWeakSize", counts, size, kind, True), sprintf("%s: %s %d", l, kind, size));
+                }
+            }
+            # a negative size is the length of the only key
+            foreach list<auto> i in ((-1000000, True, 2), (-1000001, True, NOTHING), (-1000001, False, 2)) {
+                assertEq({"answer": {"err": 0, "desc": 0, "arg": i[2]}, "ran": ()},
+                    p.callFunction("askWeakSize", counts, i[0], "hash", i[1]), sprintf("%s: %y", l, i));
+            }
+        });
+    }
+
+    #! INVARIANT: a list of lists that weak references designate is not copied with all of them before they are counted
+    /** Storing such a list copies it, and copying a list stores its elements.  Restricted code cannot count the copies
+    */
+    weakCopiesTest() {
+        if (!exists_function("dbg_get_container_copy_count")) {
+            testSkip("only a debug build of the library counts the copies");
+        }
+        *code cap = makeOrigin(\origin_counts());
+        foreach int size in (100, 20000) {
+            hash<auto> weak = {};
+            list<auto!> v = map ($1,), xrange(size);
+            foreach int i in (xrange(size)) {
+                weak{"w" + i} := v[i];
+            }
+            weak.outer := v;
+            *int copies;
+            try {
+                throw "E", "d", v;
+            } catch () {
+                int before = call_function("dbg_get_container_copy_count");
+                cap();
+                copies = call_function("dbg_get_container_copy_count") - before;
+            }
+            assertLt(20, copies, size.toString());
+        }
+    }
+
+    #! INVARIANT: the destructor of an object that restricted code removed meanwhile does not change the answer
+    droppedObjectTest() {
+        *code cap = makeOrigin(\origin_while_changed());
+        on_exit {
+            HostApi::changer = NOTHING;
+            HostApi::kept = NOTHING;
+        }
+        eachProgram(sub (Program p, string l) {
+            HostApi::changer = auto sub () {
+                int size = p.callFunction("drop");
+                # not while the callback runs
+                return (size, HostApi::ran);
+            };
+            hash<auto> r = p.callFunction("askDropped", cap);
+            hash<auto> given = {"count": 3, "type": "list<auto>", "objects": 0};
+            assertEq({"before": given, "changed": (1, ()), "after": given}, r.answer, l);
+            assertEq(("destructor",), r.ran, l);
+        });
+    }
+
+    #! INVARIANT: a call stack entry of a chain is what it was when the chain was made: the chain took a copy
+    weakFrameTest() {
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askFrame");
+            assertEq("own", r.origin.next.callstack.last().function, l);
+            assertEq("own", r.seen.next.callstack.last().function, l + ": the catch block");
+            map assertHidden($1, l), r.origin.next.callstack;
+        });
+    }
+
+    #! INVARIANT: each error of a chain goes by who raised it: the host's has no path of the host, others are whole
+    mixedChainTest() {
+        const string Path = "/opt/host-only/config.yaml";
+        eachBorrower(sub (Program host, Program borrower, string l) {
+            host.callFunction("make", False);
+            foreach string how in ("askMixed", "caughtMixed") {
+                assertEq({"err": "OWN-ERR", "desc": "own " + Path, "arg": NOTHING, "next": "host config.yaml"},
+                    borrower.callFunction("askMixed", how, True, Path), l + how + ": the host's is chained");
+                assertEq({"err": "HOST-ERR", "desc": "host config.yaml", "arg": NOTHING, "next": "own " + Path},
+                    borrower.callFunction("askMixed", how, False, Path), l + how + ": the host's is first");
+            }
+        });
+    }
+
+    #! INVARIANT: the code of a module that runs for others gets its texts whole, as in its catch blocks
+    libraryTest() {
+        const string Desc = "cannot read /opt/host-only/config.yaml";
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            foreach int po in (0, PO_NO_EXTERNAL_INFO) {
+                Program p(PO_NEW_STYLE | po);
+                p.setExecMode(m.value);
+                p.loadModule("ExceptionOriginLib");
+                p.parse("%modern
+hash<auto> sub ask(string desc) { return ExceptionOriginLib::lib_ask(desc); }
+string sub own(string desc) {
+    try { ExceptionOriginLib::lib_fail(desc); } catch (hash<ExceptionInfo> ex) { return ex.desc; }
+}
+", "user.q");
+                string l = sprintf("%s %y", m.key, po);
+                # the premise: the caller itself does not get the path
+                assertEq(po ? "cannot read config.yaml" : Desc, p.callFunction("own", Desc), l);
+                assertEq({"caught": Desc, "given": Desc}, p.callFunction("ask", Desc), l);
+            }
+        }
+    }
+
     #! INVARIANT: where the paths of the host are left out of an error, the elements are counted before they are read
     /** The code of a host Program that restricted code calls is not restricted itself, so it can call its capability,
         and gets its errors as the restricted code would (\c PO_NO_EXTERNAL_INFO).  Its catch block takes no error
@@ -1217,54 +1521,7 @@ string sub ask() {
     */
     scrubbedTest() {
         const string Path = "/opt/host-only/config.yaml";
-        const string Host = "%modern
-our *code cap;
-*int sub count_all(auto v) {
-    switch (v.typeCode()) {
-        case NT_NOTHING: return;
-        case NT_HASH: return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v.iterator())) ?? 0);
-        case NT_LIST: return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v)) ?? 0);
-    }
-    return 0;
-}
-hash<auto> sub info(hash<ExceptionInfo> ex) {
-    return {'err': ex.err, 'desc': ex.desc, 'arg': ex.arg, 'next': ex.next.desc};
-}
-hash<auto> sub counts(hash<ExceptionInfo> ex) {
-    return {'desc': ex.desc.typeCode() == NT_STRING ? ex.desc.size() : NOTHING, 'arg': count_all(ex.arg)};
-}
-%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
-sub make(bool count) { cap = SandboxManager::createExceptionOriginCall(count ? \\counts() : \\info()); }
-%endif
-auto sub ask(string desc, auto arg) {
-    try { throw 'HOST-ERR', desc, arg; } catch () { return cap(); }
-}
-auto sub caught(string desc, auto arg) {
-    try { throw 'HOST-ERR', desc, arg; } catch (hash<ExceptionInfo> ex) { return info(ex); }
-}
-auto sub askChained(string desc, auto arg) {
-    try {
-        # an error on the way out is chained to the first one
-        on_error throw 'HOST-ERR', 'then ' + desc;
-        throw 'HOST-ERR', desc, arg;
-    } catch () { return cap(); }
-}
-";
-        const string Borrower = "%modern
-our Program host;
-sub lend(Program p) { host = p; }
-auto sub ask(string how, string desc, auto arg) { return host.callFunction(how, desc, arg); }
-";
-        foreach hash<auto> m in (Modes.pairIterator()) {
-            Program host(PO_NEW_STYLE);
-            host.setExecMode(m.value);
-            host.parse(Host, "host.q");
-            Program borrower(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
-            borrower.setExecMode(m.value);
-            borrower.parse(Borrower, "borrower.q");
-            borrower.callFunction("lend", host);
-            string l = m.key + ": ";
-
+        eachBorrower(sub (Program host, Program borrower, string l) {
             # the callback gets what the catch block gets: paths in texts, in keys and at any depth, without objects
             host.callFunction("make", False);
             hash<auto> arg = {"file": Path, "list": (1, {"deep": "at " + Path}), Path: 1, "n": 5};
@@ -1321,6 +1578,83 @@ auto sub ask(string how, string desc, auto arg) { return host.callFunction(how, 
             # control: texts are not read for trusted code
             string text = strmul("x", 1000000);
             assertEq({"desc": 1000000, "arg": 5}, host.callFunction("ask", text, (map text, xrange(5))), l);
+            # the keys that are copied and what is read to leave the paths out take from the same bytes: 8 for "err", 1
+            # for "desc", and the key twice
+            foreach int len in (499995, 499996) {
+                hash<auto> h{strmul("k", len)} = new HostValue();
+                assertEq(len == 499995 ? 1 : NOTHING, borrower.callFunction("ask", "ask", "d", h).arg,
+                    sprintf("%scopied and read %d", l, len));
+            }
+        });
+    }
+
+    #! runs a check with a host Program that a Program without external information calls, in each execution mode
+    private eachBorrower(code check) {
+        const string Host = "%modern
+our *code cap;
+*int sub count_all(auto v) {
+    switch (v.typeCode()) {
+        case NT_NOTHING: return;
+        case NT_HASH: return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v.iterator())) ?? 0);
+        case NT_LIST: return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v)) ?? 0);
+    }
+    return 0;
+}
+hash<auto> sub info(hash<ExceptionInfo> ex) {
+    return {'err': ex.err, 'desc': ex.desc, 'arg': ex.arg, 'next': ex.next.desc};
+}
+hash<auto> sub counts(hash<ExceptionInfo> ex) {
+    return {'desc': ex.desc.typeCode() == NT_STRING ? ex.desc.size() : NOTHING, 'arg': count_all(ex.arg)};
+}
+%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
+sub make(bool count) { cap = SandboxManager::createExceptionOriginCall(count ? \\counts() : \\info()); }
+%endif
+auto sub ask(string desc, auto arg) {
+    try { throw 'HOST-ERR', desc, arg; } catch () { return cap(); }
+}
+auto sub caught(string desc, auto arg) {
+    try { throw 'HOST-ERR', desc, arg; } catch (hash<ExceptionInfo> ex) { return info(ex); }
+}
+auto sub askChained(string desc, auto arg) {
+    try {
+        # an error on the way out is chained to the first one
+        on_error throw 'HOST-ERR', 'then ' + desc;
+        throw 'HOST-ERR', desc, arg;
+    } catch () { return cap(); }
+}
+# an error of the caller, and one of the host that is chained to it or that it is chained to
+auto sub mixed(code own, bool own_first, string path) {
+    if (own_first) {
+        on_error throw 'HOST-ERR', 'host ' + path;
+        own();
+    }
+    on_error own();
+    throw 'HOST-ERR', 'host ' + path;
+}
+auto sub askMixed(code own, bool own_first, string path) {
+    try { mixed(own, own_first, path); } catch () { return cap(); }
+}
+auto sub caughtMixed(code own, bool own_first, string path) {
+    try { mixed(own, own_first, path); } catch (hash<ExceptionInfo> ex) { return info(ex); }
+}
+";
+        const string Borrower = "%modern
+our Program host;
+sub lend(Program p) { host = p; }
+auto sub ask(string how, string desc, auto arg) { return host.callFunction(how, desc, arg); }
+auto sub askMixed(string how, bool own_first, string path) {
+    return host.callFunction(how, sub () { throw 'OWN-ERR', 'own ' + path; }, own_first, path);
+}
+";
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program host(PO_NEW_STYLE);
+            host.setExecMode(m.value);
+            host.parse(Host, "host.q");
+            Program borrower(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            borrower.setExecMode(m.value);
+            borrower.parse(Borrower, "borrower.q");
+            borrower.callFunction("lend", host);
+            check(host, borrower, m.key + ": ");
         }
     }
 

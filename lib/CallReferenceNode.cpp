@@ -5217,10 +5217,12 @@ public:
                 "exception that the code of another Program handles");
             return QoreValue();
         }
+        // released after the arguments, when the callback has returned
+        QoreOriginHeldValues held;
         ReferenceHolder<QoreListNode> call_args(xsink);
         try {
             call_args = new QoreListNode(autoTypeInfo);
-            call_args->push(ex->makeExceptionObjectForOrigin(), xsink);
+            call_args->push(ex->makeExceptionObjectForOrigin(held), xsink);
         } catch (std::bad_alloc&) {
             xsink->outOfMemory();
             return QoreValue();
