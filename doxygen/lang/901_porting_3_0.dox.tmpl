@@ -565,6 +565,12 @@
     held and then finds its target again, so it sees what the iterator changed; an operation that adds to an object, or
     to a list or hash that threads can share, reads it before it checks the other values (issue #9672).
 
+    @par Serialized Typed Lists with Missing Elements Widen to Nullable Element Types
+    A typed list (<tt>list&lt;int&gt;</tt>) serialized by %Qore 2.2 with missing elements deserializes as
+    <tt>list&lt;*int&gt;</tt>, so an enclosing hashdecl, class, or typed hash member declared <tt>list&lt;int&gt;</tt>
+    raises \c RUNTIME-TYPE-ERROR naming it (issue #10043).  Declare the member <tt>list&lt;*int&gt;</tt>, or populate
+    the missing elements before upgrading.
+
     @section porting_3_0_strings Strings, Encodings and Formatting
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding

@@ -1,0 +1,165 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class Serialized22TypedListHolesTest
+
+hashdecl H22 {
+    list<int> l;
+}
+
+class C22 inherits Serializable {
+    public {
+        list<int> l;
+    }
+    constructor(list<int> l) {
+        self.l = l;
+    }
+}
+
+#! Verifies deserialization of Qore 2.2 serialized typed lists containing elements without a value (qore#10043)
+/** Fixtures below were generated once with real Qore 2.2.1 (git 38831656b24deb5b6b83b727fac5d0fc8a699be6,
+    container registry.qoretechnologies.com/qorus/qorus/qorus-alpine:7.0-amd64):
+    @code
+    podman run --rm --entrypoint /bin/sh registry.qoretechnologies.com/qorus/qorus/qorus-alpine:7.0-amd64 -c '
+      LD_LIBRARY_PATH=/opt/lib /opt/bin/qore -e "
+        %new-style %require-types %strict-args
+        hashdecl H22 { list<int> l; }
+        class C22 inherits Serializable { public { list<int> l; } constructor(list<int> l) { self.l = l; } }
+        list<int> sparse; sparse[3] = 1;
+        list<int> deleted = (10, 20, 30); delete deleted[1];
+        list<int> dense = (1, 2, 3);
+        # Serializable::serialize() on sparse, deleted, dense, <H22>{l: sparse},
+        # hash<string, list<int>>{k: sparse}, new C22(sparse), hash<auto>{a: sparse, b: sparse, n: 1}
+      "'
+    @endcode
+*/
+class Serialized22TypedListHolesTest inherits QUnit::Test {
+    public {
+        const FixSparse = "UVMAMS4xAAEHF1FvcmU6OlNlcmlhbGl6YXRpb25JbmZvBwIDBwZfaW5kZXgABwEDBwEwAQcbUW9yZTo6TGlzdFNl"
+            "cmlhbGl6YXRpb25JbmZvBwIDBwVfbGlzdAMHA2ludAMHCV9lbGVtZW50cwQHBBEREQcBAwcFX2RhdGEBByRRb3JlOjpJbmRleGVkT2Jq"
+            "ZWN0U2VyaWFsaXphdGlvbkluZm8HAQMHBl9pbmRleAMHATA=";
+
+        const FixDeleted = "UVMAMS4xAAEHF1FvcmU6OlNlcmlhbGl6YXRpb25JbmZvBwIDBwZfaW5kZXgABwEDBwEwAQcbUW9yZTo6TGlzdFN"
+            "lcmlhbGl6YXRpb25JbmZvBwIDBwVfbGlzdAMHA2ludAMHCV9lbGVtZW50cwQHAwcKEQceAwcFX2RhdGEBByRRb3JlOjpJbmRleGVkT2J"
+            "qZWN0U2VyaWFsaXphdGlvbkluZm8HAQMHBl9pbmRleAMHATA=";
+
+        const FixDense = "UVMAMS4xAAEHF1FvcmU6OlNlcmlhbGl6YXRpb25JbmZvBwIDBwZfaW5kZXgABwEDBwEwAQcbUW9yZTo6TGlzdFNlc"
+            "mlhbGl6YXRpb25JbmZvBwIDBwVfbGlzdAMHA2ludAMHCV9lbGVtZW50cwQHAwcBBwIHAwMHBV9kYXRhAQckUW9yZTo6SW5kZXhlZE9ia"
+            "mVjdFNlcmlhbGl6YXRpb25JbmZvBwEDBwZfaW5kZXgDBwEw";
+
+        const FixHashdecl = "UVMAMS4xAAEHF1FvcmU6OlNlcmlhbGl6YXRpb25JbmZvBwIDBwZfaW5kZXgABwIDBwExAQcbUW9yZTo6TGlzdF"
+            "NlcmlhbGl6YXRpb25JbmZvBwIDBwVfbGlzdAMHA2ludAMHCV9lbGVtZW50cwQHBBEREQcBAwcBMAEHG1FvcmU6Okhhc2hTZXJpYWxpem"
+            "F0aW9uSW5mbwcCAwcFX2hhc2gDBwNIMjIDBwhfbWVtYmVycwAHAQMHAWwBByRRb3JlOjpJbmRleGVkT2JqZWN0U2VyaWFsaXphdGlvbk"
+            "luZm8HAQMHBl9pbmRleAMHATEDBwVfZGF0YQEHJFFvcmU6OkluZGV4ZWRPYmplY3RTZXJpYWxpemF0aW9uSW5mbwcBAwcGX2luZGV4Aw"
+            "cBMA==";
+
+        const FixTypedHash = "UVMAMS4xAAEHF1FvcmU6OlNlcmlhbGl6YXRpb25JbmZvBwIDBwZfaW5kZXgABwIDBwExAQcbUW9yZTo6TGlzd"
+            "FNlcmlhbGl6YXRpb25JbmZvBwIDBwVfbGlzdAMHA2ludAMHCV9lbGVtZW50cwQHBBEREQcBAwcBMAEHG1FvcmU6Okhhc2hTZXJpYWxpe"
+            "mF0aW9uSW5mbwcCAwcFX2hhc2gDBwpebGlzdDxpbnQ+AwcIX21lbWJlcnMABwEDBwFrAQckUW9yZTo6SW5kZXhlZE9iamVjdFNlcmlhb"
+            "Gl6YXRpb25JbmZvBwEDBwZfaW5kZXgDBwExAwcFX2RhdGEBByRRb3JlOjpJbmRleGVkT2JqZWN0U2VyaWFsaXphdGlvbkluZm8HAQMH"
+            "Bl9pbmRleAMHATA=";
+
+        const FixClassObj = "UVMAMS4xAAEHF1FvcmU6OlNlcmlhbGl6YXRpb25JbmZvBwIDBwZfaW5kZXgABwIDBwExAQcbUW9yZTo6TGlzdF"
+            "NlcmlhbGl6YXRpb25JbmZvBwIDBwVfbGlzdAMHA2ludAMHCV9lbGVtZW50cwQHBBEREQcBAwcBMAEHHVFvcmU6Ok9iamVjdFNlcmlhbG"
+            "l6YXRpb25JbmZvBwIDBwZfY2xhc3MDBwNDMjIDBwtfY2xhc3NfZGF0YQAHAQMHA0MyMgAHAQMHAWwBByRRb3JlOjpJbmRleGVkT2JqZW"
+            "N0U2VyaWFsaXphdGlvbkluZm8HAQMHBl9pbmRleAMHATEDBwVfZGF0YQEHJFFvcmU6OkluZGV4ZWRPYmplY3RTZXJpYWxpemF0aW9uSW"
+            "5mbwcBAwcGX2luZGV4AwcBMA==";
+
+        const FixSharedAuto = "UVMAMS4xAAEHF1FvcmU6OlNlcmlhbGl6YXRpb25JbmZvBwIDBwZfaW5kZXgABwIDBwExAQcbUW9yZTo6TGlz"
+            "dFNlcmlhbGl6YXRpb25JbmZvBwIDBwVfbGlzdAMHA2ludAMHCV9lbGVtZW50cwQHBBEREQcBAwcBMAEHG1FvcmU6Okhhc2hTZXJpYWxp"
+            "emF0aW9uSW5mbwcCAwcFX2hhc2gDBwVeYXV0bwMHCF9tZW1iZXJzAAcDAwcBYQEHJFFvcmU6OkluZGV4ZWRPYmplY3RTZXJpYWxpemF0"
+            "aW9uSW5mbwcBAwcGX2luZGV4AwcBMQMHAWIBByRRb3JlOjpJbmRleGVkT2JqZWN0U2VyaWFsaXphdGlvbkluZm8HAQMHBl9pbmRleAMH"
+            "ATEDBwFuBwEDBwVfZGF0YQEHJFFvcmU6OkluZGV4ZWRPYmplY3RTZXJpYWxpemF0aW9uSW5mbwcBAwcGX2luZGV4AwcBMA==";
+    }
+
+    constructor() : Test("Qore 2.2 serialized typed lists with holes", "1.0", \ARGV) {
+        addTestCase("sparse and deleted typed lists widen to list<*T>", \sparseAndDeletedTest());
+        addTestCase("dense typed list stays list<T>", \denseStaysNonNullableTest());
+        addTestCase("hashdecl, typed hash, and class members declared list<int> refuse list<*int> naming member",
+            \enclosingContainersRefuseTest());
+        addTestCase("remedy: hashdecl declared list<*int> reads Qore 2.2 fixture", \remedyTest());
+        addTestCase("wrong element type beside missing element is still refused", \wrongTypeStillRefusedTest());
+        set_return_value(main());
+    }
+
+    sparseAndDeletedTest() {
+        auto sparse = Serializable::deserialize(parse_base64_string(FixSparse));
+        assertEq("list<*int>", sparse.fullType());
+        assertEq((NOTHING, NOTHING, NOTHING, 1), sparse);
+
+        auto del = Serializable::deserialize(parse_base64_string(FixDeleted));
+        assertEq("list<*int>", del.fullType());
+        assertEq((10, NOTHING, 30), del);
+
+        auto shared = Serializable::deserialize(parse_base64_string(FixSharedAuto));
+        assertEq("hash<auto>", shared.fullType());
+        assertEq("list<*int>", shared.a.fullType());
+        assertEq("list<*int>", shared.b.fullType());
+        assertEq((NOTHING, NOTHING, NOTHING, 1), shared.a);
+        assertEq((NOTHING, NOTHING, NOTHING, 1), shared.b);
+        assertEq(1, shared.n);
+    }
+
+    denseStaysNonNullableTest() {
+        auto dense = Serializable::deserialize(parse_base64_string(FixDense));
+        assertEq("list<int>", dense.fullType());
+        assertEq((1, 2, 3), dense);
+    }
+
+    enclosingContainersRefuseTest() {
+        # Hashdecl member declared list<int>: error names member 'l', type 'list<int>', and hashdecl 'H22'
+        assertThrows("RUNTIME-TYPE-ERROR", "'l'.*list<int>.*H22",
+            \Serializable::deserialize(), (parse_base64_string(FixHashdecl),));
+
+        # Typed hash declared hash<string, list<int>>: error names key 'k'
+        assertThrows("RUNTIME-TYPE-ERROR", "key 'k'.*list<int>.*list<\\*int>",
+            \Serializable::deserialize(), (parse_base64_string(FixTypedHash),));
+
+        # Class object member declared list<int>: error names class 'C22' and member 'l'
+        assertThrows("RUNTIME-TYPE-ERROR", "list<int>.*member 'l'.*class 'C22'",
+            \Serializable::deserialize(), (parse_base64_string(FixClassObj),));
+    }
+
+    remedyTest() {
+        # When the receiving program declares H22::l as list<*int>, the 2.2 fixture deserializes cleanly
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.parse("
+hashdecl H22 {
+    list<*int> l;
+}
+hash<H22> sub read_it(binary b) {
+    return Serializable::deserialize(b);
+}
+", "remedy-22");
+        hash<auto> h = p.callFunction("read_it", parse_base64_string(FixHashdecl));
+        assertEq("list<*int>", h.l.fullType());
+        assertEq((NOTHING, NOTHING, NOTHING, 1), h.l);
+    }
+
+    wrongTypeStillRefusedTest() {
+        # Construct serialized data for a list<int> containing both NOTHING and a wrong-type element ("bad")
+        list<auto> l1 = (NOTHING, "bad");
+        hash<SerializationInfo> sd = Serializable::serializeToData(l1);
+        # Patch the serialized list type from "auto" to "int"
+        string idx = sd._data._index;
+        sd._index{idx}._list = "int";
+        assertThrows("RUNTIME-TYPE-ERROR", "list<\\*int>|int.*string",
+            \Serializable::deserialize(), (sd,));
+
+        # Wrong type before NOTHING is also refused
+        list<auto> l2 = ("bad", NOTHING);
+        hash<SerializationInfo> sd2 = Serializable::serializeToData(l2);
+        string idx2 = sd2._data._index;
+        sd2._index{idx2}._list = "int";
+        assertThrows("RUNTIME-TYPE-ERROR", "int.*string",
+            \Serializable::deserialize(), (sd2,));
+    }
+}
