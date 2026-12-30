@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.73
+%requires(reexport) DataProvider >= 3.74
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
@@ -115,6 +115,10 @@ module RestSchemaValidator {
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
     @subsection restschemavalidator_2_25 RestSchemaValidator v2.25
+    - numeric enumeration checks, schema cache hashing, and JSON value comparisons preserve full numeric precision
+      beyond 9 digits instead of rounding through string formatting; added
+      @ref RestSchemaValidator::schema_value_sha256() and @ref RestSchemaValidator::equal_json_value()
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - added shared boolean formatting for query and header parameters and case-insensitive header override checks
       (issue #10355).
 
@@ -1416,6 +1420,72 @@ public namespace RestSchemaValidator {
         }
     }
 
+    #! Returns a SHA-256 digest of a schema definition or cache key preserving full numeric precision
+    /** @param value the schema definition or cache key value to hash
+        @return a lowercase hexadecimal SHA-256 digest
+
+        @since RestSchemaValidator 2.25
+    */
+    public string sub schema_value_sha256(auto value) {
+        try {
+            return (new UniqueValueKey(value)).key.toSHA256();
+        } catch () {
+            return sprintf("%y", value).toSHA256();
+        }
+    }
+
+    #! Compares JSON values without 9-digit float truncation or cross-type coercion
+    /** @param left the first value to compare
+        @param right the second value to compare
+        @return @ref True if both values are equal under JSON value semantics
+        @throw SCHEMA-VALIDATION-ERROR nested containers exceed the supported depth limit (128)
+
+        @since RestSchemaValidator 2.25
+    */
+    public bool sub equal_json_value(auto left, auto right) {
+        return equal_json_value_intern(left, right, 0);
+    }
+
+    bool sub equal_json_value_intern(auto left, auto right, int depth) {
+        if (depth > 128) {
+            throw "SCHEMA-VALIDATION-ERROR", "value exceeds the supported nesting depth";
+        }
+        int lt = left.typeCode();
+        int rt = right.typeCode();
+        if ((lt == NT_INT || lt == NT_FLOAT || lt == NT_NUMBER)
+                && (rt == NT_INT || rt == NT_FLOAT || rt == NT_NUMBER)) {
+            *string lk = DataProvider::AbstractDataProviderType::getNumericEnumKey(left);
+            *string rk = DataProvider::AbstractDataProviderType::getNumericEnumKey(right);
+            return exists lk && exists rk && lk == rk;
+        }
+        if (lt != rt) {
+            return False;
+        }
+        if (lt == NT_HASH) {
+            if (left.size() != right.size()) {
+                return False;
+            }
+            foreach hash<auto> entry in (left.pairIterator()) {
+                if (!right.hasKey(entry.key) || !equal_json_value_intern(entry.value, right{entry.key}, depth + 1)) {
+                    return False;
+                }
+            }
+            return True;
+        }
+        if (lt == NT_LIST) {
+            if (left.size() != right.size()) {
+                return False;
+            }
+            for (int i = 0; i < left.size(); ++i) {
+                if (!equal_json_value_intern(left[i], right[i], depth + 1)) {
+                    return False;
+                }
+            }
+            return True;
+        }
+        return left === right;
+    }
+
     # makes the canonical key of a value; see AbstractSchemaBaseValidator::uniqueValueKey()
     /* INVARIANT: the key is written once, in one pass: the key of a list or hash is never quoted again as a string of
        the list or hash that holds it, so the size of the key is linear in the size of the text of the value.  Only the
@@ -1459,12 +1529,7 @@ public namespace RestSchemaValidator {
                 }
                 case NT_FLOAT:
                 case NT_NUMBER: {
-                    number n = number(value);
-                    number a = abs(n);
-                    # the scientific format without rounding: with it, different numbers could have the same text
-                    string str = (a >= HugeNumber || (a && a < TinyNumber))
-                        ? n.toString(NF_Scientific | NF_Raw)
-                        : n.toString();
+                    string str = DataProvider::AbstractDataProviderType::getNumericEnumKey(value) ?? "NaN";
                     # a few characters can give a number with thousands of digits
                     key += "number:" + (str.size() > MaxNumberSize ? "sha256:" + SHA256(str) : str);
                     return;
@@ -1742,7 +1807,8 @@ public namespace RestSchemaValidator {
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the parameter string pattern "
                         "(pattern: %y)", name, pl, path, ml, method, pattern);
-            if ((enumValues || enumValueList) && !enumValues{value}
+            if ((enumValues || enumValueList)
+                && (enumValueList ? !enumValueListAccepts(value) : !enumValues{value})
                 && (unsent_result || !(select enumDates, NotSchemaCheck::isSentDate(value, $1))))
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
@@ -1864,7 +1930,8 @@ public namespace RestSchemaValidator {
                             name, pl, path, ml, method, exclusiveMinValue);
             }
 
-            if ((enumValues || enumValueList) && !enumValues{value})
+            if ((enumValues || enumValueList)
+                && (enumValueList ? !enumValueListAccepts(v) : !enumValues{v.toString()}))
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
                         name, pl, path, ml, method, enumValueList ?? keys enumValues);
@@ -1937,12 +2004,17 @@ public namespace RestSchemaValidator {
                             name, pl, path, ml, method, exclusiveMinValue);
             }
 
-            # the keys of the enumeration are the texts of its values, in which a float is rounded
-            number key = number(v.typeCode() == NT_FLOAT ? v.toString() : v);
-            if ((enumValues || enumValueList) && !enumValues{key}) {
-                throw "SCHEMA-VALIDATION-ERROR",
-                    sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
-                        name, pl, path, ml, method, enumValueList ?? keys enumValues);
+            if (enumValues || enumValueList) {
+                bool ok = enumValueList ? enumValueListAccepts(v) : False;
+                if (!enumValueList) {
+                    *string key = DataProvider::AbstractDataProviderType::getNumericEnumKey(v);
+                    ok = exists key && enumValues{key};
+                }
+                if (!ok) {
+                    throw "SCHEMA-VALIDATION-ERROR",
+                        sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
+                            name, pl, path, ml, method, enumValueList ?? keys enumValues);
+                }
             }
 
             switch (format) {
@@ -2077,7 +2149,8 @@ public namespace RestSchemaValidator {
             if (type != "boolean" && type != "any") {
                 throwInvalidType(name, "boolean", type, v);
             }
-            if ((enumValues || enumValueList) && !enumValues{value.toString()}) {
+            if ((enumValues || enumValueList)
+                && (enumValueList ? !enumValueListAccepts(value) : !enumValues{value.toString()})) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y does not fit the "
                     "enumerated values (enum: %y)", name, getPathLabel(), path, getMethodLabel(),
                     method, enumValueList ?? keys enumValues);
@@ -5162,7 +5235,7 @@ public namespace RestSchemaValidator {
             if (!desc.val() && !exists default_value) {
                 return "n:" + name;
             }
-            return "h:" + sprintf("%y\n%y\n%y", name, desc, default_value).toSHA256();
+            return "h:" + schema_value_sha256((name, desc, default_value));
         }
 
         #! Returns the field a use should see, which is a copy when it differs from the canonical one
@@ -5577,7 +5650,8 @@ public namespace RestSchemaValidator {
                 if (exists candidate) {
                     try {
                         auto value = acceptsValue(candidate);
-                        example_constraints.checkConstraints(value);
+                        example_constraints.checkConstraints(
+                            candidate.typeCode() == NT_FLOAT && value.typeCode() == NT_NUMBER ? candidate : value);
                         return value;
                     } catch (hash<ExceptionInfo> ex) {
                         # An invalid example in a specification must not invalidate its field metadata.
@@ -5588,7 +5662,8 @@ public namespace RestSchemaValidator {
             if (exists candidate) {
                 try {
                     auto value = acceptsValue(candidate);
-                    example_constraints.checkConstraints(value);
+                    example_constraints.checkConstraints(
+                        candidate.typeCode() == NT_FLOAT && value.typeCode() == NT_NUMBER ? candidate : value);
                     return value;
                 } catch (hash<ExceptionInfo> ex) {
                     # Field defaults and choices can have been attached to the original placeholder type.

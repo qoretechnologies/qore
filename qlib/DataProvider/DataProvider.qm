@@ -2612,6 +2612,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_74 DataProvider v3.74
+    - numeric enumeration constraints and allowed-value maps compare values by exact decimal representation instead of
+      truncated string formatting, preserving full precision for numbers with more than 9 digits and integers outside
+      64-bit signed range; added
+      @ref DataProvider::AbstractDataProviderType::getNumericEnumKey() "AbstractDataProviderType::getNumericEnumKey()"
+      and @ref DataProvider::AbstractDataProviderType::getEnumValueKey() "AbstractDataProviderType::getEnumValueKey()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than
       @ref DataProvider::SensitiveOptionEntries::MaximumParts "MaximumParts" parts for sensitive as a whole; a list or
       hash counts in each place where it is used

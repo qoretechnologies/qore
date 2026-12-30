@@ -497,7 +497,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         foreach AbstractDataProviderType type in (types) {
             try {
                 auto rv = type.acceptsValue(value);
-                checkConstraints(rv);
+                checkConstraintsForInput(value, rv);
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
                 if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
@@ -606,7 +606,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             }
             try {
                 auto rv = type.acceptsValue(value);
-                checkConstraints(rv);
+                checkConstraintsForInput(value, rv);
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
                 if (Priv::next_stop < 0 || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
@@ -701,7 +701,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             }
         }
         if (matched.size() == 1) {
-            checkConstraints(rv);
+            checkConstraintsForInput(value, rv);
             return rv;
         }
         string value_type = exists value ? value.type() : "nothing";

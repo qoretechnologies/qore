@@ -656,13 +656,15 @@ public class AbstractDataField inherits Qore::Serializable {
             resolved = map cast<hash<AllowedValueInfo>>($1), allowed_values;
         } else {
             resolved = map <AllowedValueInfo>{
-                "display_name": $1.toString(),
+                "display_name": $1.typeCode() == NT_FLOAT
+                    ? (AbstractDataProviderType::getNumericEnumKey($1) ?? $1.toString())
+                    : $1.toString(),
                 "value": $1,
             }, allowed_values;
         }
         on_error rethrow $1.err, sprintf("%s (allowed_values: %y)", $1.desc, allowed_values);
         # check that the value can be assigned to the type
-        map resolved[$#].value = type.acceptsValue($1.value), resolved.iterator();
+        map resolved[$#].value = DataProviderAllowedValueKeys::acceptChoiceValue(type, $1.value), resolved.iterator();
         if (!allowed_values_creatable) {
             DataProviderAllowedValueKeys::check(resolved);
         }
@@ -672,7 +674,7 @@ public class AbstractDataField inherits Qore::Serializable {
             self.allowed_values_creatable = True;
         } else {
             # NOTE: requires that values can be converted to a string hash key to simulate a set
-            allowed_values_map = map {$1.value: True}, self.allowed_values;
+            allowed_values_map = DataProviderAllowedValueKeys::buildMap(self.allowed_values);
         }
         return self;
     }
@@ -704,14 +706,16 @@ public class AbstractDataField inherits Qore::Serializable {
             resolved = map cast<hash<AllowedValueInfo>>($1), element_allowed_values;
         } else {
             resolved = map <AllowedValueInfo>{
-                "display_name": $1.toString(),
+                "display_name": $1.typeCode() == NT_FLOAT
+                    ? (AbstractDataProviderType::getNumericEnumKey($1) ?? $1.toString())
+                    : $1.toString(),
                 "value": $1,
             }, element_allowed_values;
         }
         on_error rethrow $1.err, sprintf("%s (element_allowed_values: %y)", $1.desc, element_allowed_values);
         if (et) {
             # check that the value can be assigned to the type
-            map resolved[$#].value = et.acceptsValue($1.value), resolved.iterator();
+            map resolved[$#].value = DataProviderAllowedValueKeys::acceptChoiceValue(et, $1.value), resolved.iterator();
         }
         *hash<string, bool> membership;
         if (!element_allowed_values_creatable && resolved) {
@@ -724,7 +728,7 @@ public class AbstractDataField inherits Qore::Serializable {
             }
             if (hashable) {
                 DataProviderAllowedValueKeys::check(resolved);
-                membership = map {$1.value: True}, resolved;
+                membership = DataProviderAllowedValueKeys::buildMap(resolved);
             }
         }
         checkSharedValue(resolved);
@@ -846,18 +850,23 @@ public class AbstractDataField inherits Qore::Serializable {
             return dv;
         }
         try {
+            auto orig = value;
             # first do any value / type filtering / conversions
             value = getType().acceptsValue(value);
+            auto check_value = DataProviderAllowedValueKeys::getCheckValue(orig, value);
             # no value, or null, which the type of an optional field accepts, is not one of its choices
             if (allowed_values && !allowed_values_creatable && exists value && value.typeCode() != NT_NULL) {
-                if (!DataProviderAllowedValueKeys::contains(allowed_values_map, value)) {
+                if (!DataProviderAllowedValueKeys::contains(allowed_values_map, check_value)) {
                     throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %y; allowed values: %y",
                         getName(), value, (map $1.value, allowed_values));
                 }
             }
             if (element_allowed_values_map) {
+                bool pair_orig = orig.typeCode() == NT_LIST && value.typeCode() == NT_LIST
+                    && orig.size() == value.size();
                 foreach auto v in (value) {
-                    if (!DataProviderAllowedValueKeys::contains(element_allowed_values_map, v)) {
+                    auto check_elem = pair_orig ? DataProviderAllowedValueKeys::getCheckValue(orig[$#], v) : v;
+                    if (!DataProviderAllowedValueKeys::contains(element_allowed_values_map, check_elem)) {
                         throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %y; allowed "
                             "values for elements: %y", getName(), v, (map $1.value, element_allowed_values));
                     }
@@ -1698,12 +1707,73 @@ class DataProviderAllowedValueKeys {
         }
     }
 
+    #! Converts a choice value without introducing binary-double noise when widening float to number
+    static auto acceptChoiceValue(AbstractDataProviderType type, auto value) {
+        auto rv = type.acceptsValue(value);
+        if (value.typeCode() == NT_FLOAT && !value.nanp() && !value.infp() && rv.typeCode() == NT_NUMBER) {
+            return type.acceptsValue(number(value.toStringRoundTrip()));
+        }
+        return rv;
+    }
+
+    # returns the value to check against enum/allowed-value/numeric constraints without loss from float->number widening
+    # or int64 overflow saturation
+    static auto getCheckValue(auto orig, auto value) {
+        int otc = orig.typeCode();
+        int vtc = value.typeCode();
+        if (otc == NT_FLOAT && vtc == NT_NUMBER) {
+            return orig;
+        }
+        if (vtc == NT_INT) {
+            # NaN, INF, and signed int64 overflow preserve sign for numeric bounds while never matching enums
+            if (otc == NT_FLOAT || otc == NT_NUMBER) {
+                if (orig.nanp()) {
+                    return @nan@n;
+                }
+                if (orig.infp()) {
+                    return orig < 0 ? -@inf@n : @inf@n;
+                }
+            }
+            if (otc == NT_NUMBER && (orig > 9223372036854775807n || orig < -9223372036854775808n)) {
+                return orig < 0n ? -@inf@n : @inf@n;
+            }
+            if (otc == NT_FLOAT) {
+                number n = number(orig.toStringRoundTrip());
+                if (n > 9223372036854775807n || n < -9223372036854775808n) {
+                    return n < 0n ? -@inf@n : @inf@n;
+                }
+            }
+            if (otc == NT_STRING && orig =~ /^[+-]?[0-9]+\z/) {
+                if (orig =~ /^[+-]?0*[1-9][0-9]{19,}\z/) {
+                    return orig[0] == "-" ? -@inf@n : @inf@n;
+                }
+                number n = number(orig);
+                if (n > 9223372036854775807n || n < -9223372036854775808n) {
+                    return n < 0n ? -@inf@n : @inf@n;
+                }
+            }
+        }
+        return value;
+    }
+
+    # builds a lookup set keyed by canonical scalar keys
+    static hash<string, bool> buildMap(list<hash<AllowedValueInfo>> choices) {
+        hash<string, bool> rv = {};
+        foreach hash<AllowedValueInfo> choice in (choices) {
+            if (exists (*string k = AbstractDataProviderType::getEnumValueKey(choice.value))) {
+                rv{k} = True;
+            }
+        }
+        return rv;
+    }
+
     # returns True if the value is in the set; a string with a NUL character is in none
     static bool contains(*hash<string, bool> set, auto value) {
         if (value.typeCode() == NT_STRING && value.contains(chr(0))) {
             return False;
         }
-        return set{value} ?? False;
+        *string k = AbstractDataProviderType::getEnumValueKey(value);
+        return exists k ? (set{k} ?? False) : False;
     }
 }
 }

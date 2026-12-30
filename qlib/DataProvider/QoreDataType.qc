@@ -377,6 +377,7 @@ public class QoreDataType inherits AbstractDataProviderType {
                     break;
             }
         }
+        auto orig = value;
         try {
             # a call resolved at run time is refused for a sandboxed Program that cannot use reflection (qore#9939); the
             # restrictions are read here and not in a function, as every conversion comes here
@@ -391,16 +392,20 @@ public class QoreDataType inherits AbstractDataProviderType {
             }
             rethrow "TYPE-VALUE-ERROR", ex.desc, ex.arg;
         }
+        auto check_value = DataProviderAllowedValueKeys::getCheckValue(orig, value);
         # no value, or null, which an optional type accepts, is not one of its choices
         if (allowed_values && !allowed_values_creatable && exists value && value.typeCode() != NT_NULL) {
-            if (!DataProviderAllowedValueKeys::contains(allowed_values_map, value)) {
+            if (!DataProviderAllowedValueKeys::contains(allowed_values_map, check_value)) {
                 throw "TYPE-VALUE-ERROR", sprintf("Type %y does not accept value %y; allowed values: %y",
                     getQoreTypeName(), value, (map $1.value, allowed_values));
             }
         }
         if (element_allowed_values_map) {
+            bool pair_orig = orig.typeCode() == NT_LIST && value.typeCode() == NT_LIST
+                && orig.size() == value.size();
             foreach auto v in (value) {
-                if (!DataProviderAllowedValueKeys::contains(element_allowed_values_map, v)) {
+                auto check_elem = pair_orig ? DataProviderAllowedValueKeys::getCheckValue(orig[$#], v) : v;
+                if (!DataProviderAllowedValueKeys::contains(element_allowed_values_map, check_elem)) {
                     throw "TYPE-VALUE-ERROR", sprintf("Type %y does not accept value %y; allowed "
                         "values for elements: %y", getQoreTypeName(), v, (map $1.value, element_allowed_values));
                 }
@@ -413,7 +418,7 @@ public class QoreDataType inherits AbstractDataProviderType {
                 }
             }
         }
-        checkConstraints(value);
+        checkConstraints(check_value);
         return value;
     }
 
@@ -657,14 +662,14 @@ public class QoreDataType inherits AbstractDataProviderType {
         if (info.allowed_values && !info.allowed_values_creatable) {
             # NOTE: requires values that can be converted to a string hash key to simulate a set
             DataProviderAllowedValueKeys::check(allowed_values);
-            allowed_values_map = map {$1.value: True}, allowed_values;
+            allowed_values_map = DataProviderAllowedValueKeys::buildMap(allowed_values);
         }
         element_allowed_values = info.element_allowed_values;
         element_allowed_values_creatable = info.element_allowed_values_creatable;
         if (info.element_allowed_values && !info.element_allowed_values_creatable) {
             # NOTE: requires values that can be converted to a string hash key to simulate a set
             DataProviderAllowedValueKeys::check(element_allowed_values);
-            element_allowed_values_map = map {$1.value: True}, element_allowed_values;
+            element_allowed_values_map = DataProviderAllowedValueKeys::buildMap(element_allowed_values);
         }
     }
 

@@ -34,9 +34,9 @@
 
 %requires(reexport) Mime >= 1.4
 %requires(reexport) Util >= 3.13
-%requires(reexport) RestSchemaValidator >= 2.22
+%requires(reexport) RestSchemaValidator >= 2.25
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.49
+%requires(reexport) DataProvider >= 3.74
 %requires(reexport) Logger
 
 %allow-weak-references
@@ -95,6 +95,9 @@ module AsyncApi {
 
 
     @section asyncapi_1_11 AsyncApi v1.11
+    - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
+      range in schema validation and generated data provider types
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - values retain the conversions made by the matching oneOf or first matching anyOf alternative (issue #10341)
 
     @section asyncapi_1_10 AsyncApi v1.10
@@ -600,8 +603,17 @@ public const MimeContentTypes = keys MimeDataTypes;
 
 #! Type conversion hash for list to hash conversion
 const AsyncApiListToAnySet = {
-    NT_LIST: hash<auto> sub (list<auto> l) {
-        return map {$1: True}, l;
+    NT_LIST: hash<string, bool> sub (list<auto> l) {
+        hash<string, bool> rv = {};
+        foreach auto v in (l) {
+            if (!exists v || inlist(v.typeCode(), (NT_LIST, NT_HASH))) {
+                continue;
+            }
+            if (exists (*string key = DataProvider::AbstractDataProviderType::getEnumValueKey(v))) {
+                rv{key} = True;
+            }
+        }
+        return rv;
     },
 };
 
@@ -738,6 +750,32 @@ public class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidato
         optional_field(obj_type, oh, "minItems", NT_INT, \minItems);
         optional_field(obj_type, oh, "uniqueItems", NT_BOOLEAN, \uniqueItems);
         optional_field(obj_type, oh, "enum", AsyncApiListToAnySet, \enumValues);
+        if (oh."enum".typeCode() == NT_LIST) {
+            bool need_list = False;
+            *string first_kind;
+            foreach auto ev in (oh."enum") {
+                if (!exists ev) {
+                    continue;
+                }
+                int evtc = ev.typeCode();
+                if (evtc == NT_LIST || evtc == NT_HASH) {
+                    need_list = True;
+                    break;
+                }
+                string kind = (evtc == NT_INT || evtc == NT_FLOAT || evtc == NT_NUMBER)
+                    ? "num" : string(evtc);
+                if (!exists first_kind) {
+                    first_kind = kind;
+                } else if (first_kind != kind) {
+                    need_list = True;
+                    break;
+                }
+            }
+            if (need_list) {
+                enumValueList = select oh."enum", exists $1;
+            }
+        }
+        setEnumDates(oh.format, oh."enum");
         optional_field(obj_type, oh, "multipleOf", (NT_FLOAT: True, NT_INT: True), \multipleOf);
     }
 
@@ -747,7 +785,7 @@ public class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidato
             "maximum", "minimum", "exclusiveMax", "exclusiveMin",
             "exclusiveMaxValue", "exclusiveMinValue",
             "maxLength", "minLength", "pattern", "maxItems", "minItems",
-            "uniqueItems", "enumValues", "multipleOf"), exists other.$1;
+            "uniqueItems", "enumValues", "enumValueList", "enumDates", "multipleOf"), exists other.$1;
 
         # the copy compiles its pattern into its own cache (qore#6947)
         checkPattern();
@@ -1650,11 +1688,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         optional_field(obj_type, oh, "format", NT_STRING, \format);
         optional_field(obj_type, oh, "title", NT_STRING, \title);
         optional_field(obj_type, oh, "description", NT_STRING, \desc);
-        optional_field(obj_type, oh, "default", (NT_STRING: True, NT_INT: True, NT_FLOAT: True,
+        optional_field(obj_type, oh, "default", (NT_STRING: True, NT_INT: True, NT_FLOAT: True, NT_NUMBER: True,
             NT_BOOLEAN: True, NT_HASH: True, NT_LIST: True, NT_NULL: True), \defaultVal);
         optional_field(obj_type, oh, "nullable", NT_BOOLEAN, \nullable);
         optional_field(obj_type, oh, "readOnly", NT_BOOLEAN, \readOnly);
-        optional_field(obj_type, oh, "const", (NT_STRING: True, NT_INT: True, NT_FLOAT: True,
+        optional_field(obj_type, oh, "const", (NT_STRING: True, NT_INT: True, NT_FLOAT: True, NT_NUMBER: True,
             NT_BOOLEAN: True, NT_HASH: True, NT_LIST: True, NT_NULL: True), \constValue);
 
         # Parse required fields
@@ -1846,7 +1884,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         foreach hash<auto> i in (value.pairIterator()) {
             *SchemaObject prop = properties{i.key};
             if (prop && exists i.value && (exists prop.constValue
-                ? i.value != prop.constValue
+                ? !RestSchemaValidator::equal_json_value(i.value, prop.constValue)
                 : (prop.enumValues && prop.type == "string" && !prop.format && i.value.typeCode() == NT_STRING
                     && !prop.enumValues{i.value}))) {
                 return True;
@@ -2020,7 +2058,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
 
         # Handle const
-        if (exists constValue && value != constValue) {
+        if (exists constValue && !RestSchemaValidator::equal_json_value(value, constValue)) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must equal %y", pname, constValue);
         }
 

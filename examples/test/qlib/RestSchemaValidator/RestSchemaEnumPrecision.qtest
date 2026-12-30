@@ -1,0 +1,1213 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires yaml
+%requires DataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+%requires AsyncApi
+%requires RestSchemaActions
+
+%exec-class RestSchemaEnumPrecisionTest
+
+public class RestSchemaEnumPrecisionTest inherits QUnit::Test {
+    constructor() : Test("RestSchema enum precision", "1.0") {
+        addTestCase("OpenAPI 3 number, integer, string enums (JSON and YAML)", \openApi3EnumTest());
+        addTestCase("OpenAPI 3.1 const, oneOf, mixed enum, and not", \openApi3CompositionAndConstTest());
+        addTestCase("Swagger 2.0 schema and parameter enums (JSON and YAML)", \swaggerEnumTest());
+        addTestCase("AsyncAPI 3.0 schema enums, const, and not (JSON and YAML)", \asyncApiEnumTest());
+        addTestCase("DataProvider enum constraints and allowed values", \dataProviderEnumTest());
+        set_return_value(main());
+    }
+
+    private assertNumberEnumType(AbstractDataProviderType t, string label) {
+        foreach auto copy in ((t, t.copy(), AbstractDataProviderType::get(t.getInfo()),
+                AbstractDataProviderType::getFromGraph(t.getInfoGraph()),
+                Serializable::deserialize(t.serialize()))) {
+            # Issue #10431 exact case + negative + >9 digits + scientific + >int64
+            foreach auto ok in ((
+                1.23456789012,
+                number("1.23456789012"),
+                "1.23456789012",
+                -1.23456789012,
+                number("-1.23456789012"),
+                "-1.23456789012",
+                5,
+                5.0,
+                5n,
+                "5",
+                -5,
+                -5.0,
+                0.5,
+                -0.5,
+                0,
+                0.0,
+                -0.0,
+                0n,
+                1e20,
+                100000000000000000000n,
+                1e23,
+                -1e23,
+                9223372036854775808n,
+                "9223372036854775808",
+                -9223372036854775809n,
+                "-9223372036854775809",
+                99999999999999999999999999n,
+                -99999999999999999999999999n,
+            )) {
+                auto accepted = copy.acceptsValue(ok);
+                assertTrue(exists accepted, sprintf("%s: accepts %y (%s)", label, ok, ok.type()));
+            }
+            # Must refuse values matching only the first 9 digits, adjacent >int64, etc.
+            foreach auto bad in ((
+                1.23456789,
+                1.23456789099,
+                1.23456789013,
+                -1.23456789,
+                -1.23456789099,
+                number("1.23456789099"),
+                number("1.2345678901200001"),
+                number("5.00000000000000000001"),
+                6,
+                0.51,
+                9223372036854775807,
+                9223372036854775809n,
+                MININT,
+                -9223372036854775810n,
+                99999999999999999999999998n,
+                -99999999999999999999999998n,
+                @nan@,
+                @inf@,
+                -@inf@,
+            )) {
+                assertThrows("TYPE-VALUE-ERROR", \copy.acceptsValue(), (bad,),
+                    sprintf("%s: refuses %y (%s)", label, bad, bad.type()));
+            }
+        }
+    }
+
+    private assertNumberEnumSchema(object schema_obj, string label) {
+        foreach auto ok in ((
+            1.23456789012,
+            number("1.23456789012"),
+            -1.23456789012,
+            number("-1.23456789012"),
+            5,
+            5.0,
+            5n,
+            -5,
+            0.5,
+            -0.5,
+            0,
+            0.0,
+            -0.0,
+            1e20,
+            1e23,
+            -1e23,
+            9223372036854775808n,
+            -9223372036854775809n,
+            99999999999999999999999999n,
+            -99999999999999999999999999n,
+        )) {
+            auto v = ok;
+            schema_obj.check(True, True, "/check", "POST", "val", \v);
+            assertTrue(True, sprintf("%s: check accepts %y (%s)", label, ok, ok.type()));
+        }
+        foreach auto bad in ((
+            1.23456789,
+            1.23456789099,
+            1.23456789013,
+            -1.23456789,
+            -1.23456789099,
+            number("1.23456789099"),
+            number("5.00000000000000000001"),
+            9223372036854775807,
+            9223372036854775809n,
+            -9223372036854775810n,
+            99999999999999999999999998n,
+            @nan@,
+            @inf@,
+        )) {
+            auto v = bad;
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                schema_obj.check(True, True, "/check", "POST", "val", \v);
+            }, NOTHING, sprintf("%s: check refuses %y (%s)", label, bad, bad.type()));
+        }
+    }
+
+    openApi3EnumTest() {
+        # Raw JSON so >int64 and >9-digit floats come directly through parse_json / parse_yaml
+        string json_src = '{
+            "openapi": "3.1.0",
+            "info": {"title": "Enum Precision", "version": "1.0.0"},
+            "paths": {
+                "/check": {
+                    "post": {
+                        "operationId": "checkVal",
+                        "requestBody": {
+                            "required": true,
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/NumEnum"}
+                                }
+                            }
+                        },
+                        "responses": {"200": {"description": "ok"}}
+                    }
+                }
+            },
+            "components": {
+                "schemas": {
+                    "NumEnum": {
+                        "type": "number",
+                        "enum": [
+                            1.23456789012,
+                            -1.23456789012,
+                            5,
+                            -5,
+                            0.5,
+                            -0.5,
+                            0,
+                            1e20,
+                            1e23,
+                            -1e23,
+                            9223372036854775808,
+                            -9223372036854775809,
+                            99999999999999999999999999,
+                            -99999999999999999999999999
+                        ]
+                    },
+                    "IntEnum": {
+                        "type": "integer",
+                        "enum": [
+                            123456789012,
+                            -123456789012,
+                            9223372036854775807,
+                            -9223372036854775808,
+                            0,
+                            -5,
+                            5
+                        ]
+                    },
+                    "StrEnum": {
+                        "type": "string",
+                        "enum": [
+                            "1.23456789012",
+                            "-1.23456789012",
+                            "01",
+                            "1.0",
+                            "-0",
+                            "9223372036854775808",
+                            "-9223372036854775809",
+                            "alpha"
+                        ]
+                    }
+                }
+            }
+        }';
+
+        string yaml_src = "openapi: 3.0.3\n"
+            "info:\n"
+            "  title: Enum Precision YAML\n"
+            "  version: 1.0.0\n"
+            "paths:\n"
+            "  /check:\n"
+            "    post:\n"
+            "      operationId: checkVal\n"
+            "      requestBody:\n"
+            "        required: true\n"
+            "        content:\n"
+            "          application/json:\n"
+            "            schema:\n"
+            "              $ref: '#/components/schemas/NumEnum'\n"
+            "      responses:\n"
+            "        '200':\n"
+            "          description: ok\n"
+            "components:\n"
+            "  schemas:\n"
+            "    NumEnum:\n"
+            "      type: number\n"
+            "      enum:\n"
+            "        - 1.23456789012\n"
+            "        - -1.23456789012\n"
+            "        - 5\n"
+            "        - -5\n"
+            "        - 0.5\n"
+            "        - -0.5\n"
+            "        - 0\n"
+            "        - 1e20\n"
+            "        - 1e23\n"
+            "        - -1e23\n"
+            "        - 9223372036854775808\n"
+            "        - -9223372036854775809\n"
+            "        - 99999999999999999999999999\n"
+            "        - -99999999999999999999999999\n"
+            "    IntEnum:\n"
+            "      type: integer\n"
+            "      enum:\n"
+            "        - 123456789012\n"
+            "        - -123456789012\n"
+            "        - 9223372036854775807\n"
+            "        - -9223372036854775808\n"
+            "        - 0\n"
+            "        - -5\n"
+            "        - 5\n"
+            "    StrEnum:\n"
+            "      type: string\n"
+            "      enum:\n"
+            "        - \"1.23456789012\"\n"
+            "        - \"-1.23456789012\"\n"
+            "        - \"01\"\n"
+            "        - \"1.0\"\n"
+            "        - \"-0\"\n"
+            "        - \"9223372036854775808\"\n"
+            "        - \"-9223372036854775809\"\n"
+            "        - \"alpha\"\n";
+
+        foreach hash<auto> fmt in ((
+            {"name": "OpenAPI 3.1 JSON", "schema": OpenApi3Loader::fromString(json_src)},
+            {"name": "OpenAPI 3.0 YAML", "schema": OpenApi3Loader::fromString(yaml_src)},
+        )) {
+            OpenApi3Schema doc = fmt.schema;
+            OpenApi3::SchemaObject num_schema = doc.components.schemas.NumEnum;
+            assertNumberEnumSchema(num_schema, fmt.name);
+            assertNumberEnumType(num_schema.getDataType(True), fmt.name + " NumEnum type");
+
+            # Field (with allowed_values + constraints) and generated example
+            AbstractDataField num_field = num_schema.getField("val", NOTHING, True);
+            assertTrue(exists num_field.acceptsValue(1.23456789012), fmt.name + " field accepts 1.23456789012");
+            assertTrue(exists num_field.acceptsValue(-1.23456789012), fmt.name + " field accepts -1.23456789012");
+            assertTrue(exists num_field.acceptsValue(1e23), fmt.name + " field accepts 1e23");
+            assertTrue(exists num_field.acceptsValue(9223372036854775808n), fmt.name + " field accepts >int64");
+            assertThrows("TYPE-VALUE-ERROR", \num_field.acceptsValue(), (1.23456789099,),
+                fmt.name + " field refuses 1.23456789099");
+            assertThrows("TYPE-VALUE-ERROR", \num_field.acceptsValue(), (1.23456789,),
+                fmt.name + " field refuses 1.23456789");
+            auto ex = num_field.getExampleValue();
+            assertTrue(exists ex, fmt.name + " example exists");
+            assertTrue(exists num_field.acceptsValue(ex), fmt.name + " example accepted by field");
+
+            # Integer enum (>9 digits, negative, MININT/MAXINT, and rejects >int64)
+            OpenApi3::SchemaObject int_schema = doc.components.schemas.IntEnum;
+            AbstractDataProviderType int_type = int_schema.getDataType(True);
+            AbstractDataField int_field = int_schema.getField("i", NOTHING, True);
+            foreach int ok in ((123456789012, -123456789012, 9223372036854775807, MININT, 0, -5, 5)) {
+                auto v = ok;
+                int_schema.check(True, True, "/check", "POST", "i", \v);
+                assertEq(ok, int_type.acceptsValue(ok), fmt.name + " IntEnum type " + ok);
+                assertEq(ok, int_field.acceptsValue(ok), fmt.name + " IntEnum field " + ok);
+            }
+            foreach auto bad in ((123456789099, -123456789099, 9223372036854775806, 9223372036854775808n,
+                    -9223372036854775809n, "9223372036854775808", "-9223372036854775809")) {
+                assertThrows("TYPE-VALUE-ERROR", \int_type.acceptsValue(), (bad,),
+                    fmt.name + " IntEnum type refuses " + sprintf("%y", bad));
+            }
+            {
+                auto v = 123456789099;
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    int_schema.check(True, True, "/check", "POST", "i", \v);
+                });
+            }
+
+            # String enum (exact text, no numeric canonicalization!)
+            OpenApi3::SchemaObject str_schema = doc.components.schemas.StrEnum;
+            AbstractDataProviderType str_type = str_schema.getDataType(True);
+            AbstractDataField str_field = str_schema.getField("s", NOTHING, True);
+            foreach string ok in (("1.23456789012", "-1.23456789012", "01", "1.0", "-0", "9223372036854775808",
+                    "-9223372036854775809", "alpha")) {
+                auto v = ok;
+                str_schema.check(True, True, "/check", "POST", "s", \v);
+                assertEq(ok, str_type.acceptsValue(ok), fmt.name + " StrEnum type " + ok);
+                assertEq(ok, str_field.acceptsValue(ok), fmt.name + " StrEnum field " + ok);
+            }
+            foreach string bad in (("1.23456789", "1.23456789099", "1", "0", "9223372036854775807",
+                    "9223372036854775809")) {
+                auto v = bad;
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    str_schema.check(True, True, "/check", "POST", "s", \v);
+                }, NOTHING, fmt.name + " StrEnum check refuses " + bad);
+                assertThrows("TYPE-VALUE-ERROR", \str_type.acceptsValue(), (bad,),
+                    fmt.name + " StrEnum type refuses " + bad);
+            }
+        }
+    }
+
+    openApi3CompositionAndConstTest() {
+        string json_src = '{
+            "openapi": "3.1.0",
+            "info": {"title": "Const & OneOf", "version": "1.0.0"},
+            "paths": {},
+            "components": {
+                "schemas": {
+                    "ConstFloat": {"type": "number", "const": 1.23456789012},
+                    "ConstBig": {"type": "number", "const": 9223372036854775808},
+                    "NotEnum": {"type": "number", "not": {"enum": [1.23456789012]}},
+                    "MixedEnum": {
+                        "type": ["number", "string"],
+                        "enum": [1.23456789012, "1.23456789099"]
+                    },
+                    "UntypedListEnum": {
+                        "enum": [1.23456789012, "1.23456789099", [1.23456789012]]
+                    },
+                    "OneOfByFloat": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "tag": {"type": "number", "enum": [1.23456789012]},
+                                    "a": {"type": "string"}
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "tag": {"type": "number", "enum": [1.23456789099]},
+                                    "b": {"type": "string"}
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        }';
+        OpenApi3Schema doc = OpenApi3Loader::fromString(json_src);
+
+        # ConstFloat
+        OpenApi3::SchemaObject cf = doc.components.schemas.ConstFloat;
+        AbstractDataProviderType cft = cf.getDataType(True);
+        assertTrue(exists cft.acceptsValue(1.23456789012));
+        assertTrue(exists cft.acceptsValue(number("1.23456789012")));
+        assertThrows("TYPE-VALUE-ERROR", \cft.acceptsValue(), (1.23456789099,));
+        {
+            auto v = number("1.23456789012");
+            cf.check(True, True, "/c", "POST", "v", \v);
+        }
+        {
+            auto v = 1.23456789099;
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                cf.check(True, True, "/c", "POST", "v", \v);
+            });
+        }
+
+        # ConstBig (>int64)
+        OpenApi3::SchemaObject cb = doc.components.schemas.ConstBig;
+        AbstractDataProviderType cbt = cb.getDataType(True);
+        assertEq(9223372036854775808n, cbt.acceptsValue(9223372036854775808n));
+        assertThrows("TYPE-VALUE-ERROR", \cbt.acceptsValue(), (9223372036854775809n,));
+
+        # NotEnum
+        OpenApi3::SchemaObject ne = doc.components.schemas.NotEnum;
+        {
+            auto v = 1.23456789099;
+            ne.check(True, True, "/n", "POST", "v", \v);
+        }
+        {
+            auto v = 1.23456789012;
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                ne.check(True, True, "/n", "POST", "v", \v);
+            });
+        }
+        {
+            auto v = number("1.23456789012");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                ne.check(True, True, "/n", "POST", "v", \v);
+            });
+        }
+
+        # MixedEnum (type: ["number", "string"])
+        OpenApi3::SchemaObject me = doc.components.schemas.MixedEnum;
+        {
+            auto v = 1.23456789012;
+            me.check(True, True, "/m", "POST", "v", \v);
+            v = number("1.23456789012");
+            me.check(True, True, "/m", "POST", "v", \v);
+            v = "1.23456789099";
+            me.check(True, True, "/m", "POST", "v", \v);
+        }
+        foreach auto bad in ((1.23456789099, "1.23456789012", 1.23456789)) {
+            auto v = bad;
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                me.check(True, True, "/m", "POST", "v", \v);
+            }, NOTHING, "MixedEnum refuses " + sprintf("%y (%s)", bad, bad.type()));
+        }
+        AbstractDataProviderType met = me.getDataType(True);
+        foreach AbstractDataProviderType mt in ((met, met.getOrNothingType())) {
+            assertTrue(exists mt.acceptsValue(1.23456789012));
+            assertEq("1.23456789099", mt.acceptsValue("1.23456789099"));
+            assertThrows("TYPE-VALUE-ERROR", \mt.acceptsValue(), (1.23456789,));
+            assertThrows("TYPE-VALUE-ERROR", \mt.acceptsValue(), (1.23456789099,));
+            assertThrows("TYPE-VALUE-ERROR", \mt.acceptsValue(), ("1.23456789012",));
+        }
+        # getField() on MixedEnum must preserve choices without float-widening mismatch
+        DataProvider::AbstractDataField mef = me.getField("m", NOTHING, True);
+        assertTrue(exists mef.acceptsValue(1.23456789012));
+        assertEq("1.23456789099", mef.acceptsValue("1.23456789099"));
+        assertThrows("TYPE-VALUE-ERROR", \mef.acceptsValue(), (1.23456789,));
+
+        OpenApi3::SchemaObject ule = doc.components.schemas.UntypedListEnum;
+        {
+            auto v = (1.23456789012,);
+            ule.check(True, True, "/u", "POST", "v", \v);
+            v = (number("1.23456789012"),);
+            ule.check(True, True, "/u", "POST", "v", \v);
+            v = 1.23456789012;
+            ule.check(True, True, "/u", "POST", "v", \v);
+        }
+        foreach auto bad in (((1.23456789099,), 1.23456789099, "1.23456789012")) {
+            auto v = bad;
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                ule.check(True, True, "/u", "POST", "v", \v);
+            }, NOTHING, "UntypedListEnum refuses " + sprintf("%y (%s)", bad, bad.type()));
+        }
+
+        # OneOfByFloat discrimination
+        AbstractDataProviderType u = doc.components.schemas.OneOfByFloat.getDataType(True);
+        assertTrue(exists u.acceptsValue({"tag": 1.23456789012, "a": "x"}));
+        assertTrue(exists u.acceptsValue({"tag": 1.23456789099, "b": "y"}));
+        assertThrows("TYPE-VALUE-ERROR", \u.acceptsValue(), ({"tag": 1.23456789055, "a": "x"},));
+    }
+
+    swaggerEnumTest() {
+        string json_src = '{
+            "swagger": "2.0",
+            "info": {"title": "Swagger Enum Precision", "version": "1.0.0"},
+            "paths": {
+                "/check": {
+                    "get": {
+                        "parameters": [
+                            {
+                                "name": "qnum",
+                                "in": "query",
+                                "type": "number",
+                                "enum": [1.23456789012, -1.23456789012, 5, 0.5, 9223372036854775808]
+                            }
+                        ],
+                        "responses": {"200": {"description": "ok"}}
+                    }
+                }
+            },
+            "definitions": {
+                "NumEnum": {
+                    "type": "number",
+                    "enum": [
+                        1.23456789012,
+                        -1.23456789012,
+                        5,
+                        -5,
+                        0.5,
+                        -0.5,
+                        0,
+                        1e20,
+                        1e23,
+                        -1e23,
+                        9223372036854775808,
+                        -9223372036854775809,
+                        99999999999999999999999999,
+                        -99999999999999999999999999
+                    ]
+                },
+                "IntEnum": {
+                    "type": "integer",
+                    "enum": [123456789012, -123456789012, 9223372036854775807, -9223372036854775808, 0, -5, 5]
+                },
+                "StrEnum": {
+                    "type": "string",
+                    "enum": ["1.23456789012", "-1.23456789012", "01", "1.0", "-0", "9223372036854775808", "alpha"]
+                }
+            }
+        }';
+
+        string yaml_src = "swagger: '2.0'\n"
+            "info:\n"
+            "  title: Swagger Enum Precision YAML\n"
+            "  version: 1.0.0\n"
+            "paths:\n"
+            "  /check:\n"
+            "    get:\n"
+            "      parameters:\n"
+            "        - name: qnum\n"
+            "          in: query\n"
+            "          type: number\n"
+            "          enum:\n"
+            "            - 1.23456789012\n"
+            "            - -1.23456789012\n"
+            "            - 5\n"
+            "            - 0.5\n"
+            "            - 9223372036854775808\n"
+            "      responses:\n"
+            "        '200':\n"
+            "          description: ok\n"
+            "definitions:\n"
+            "  NumEnum:\n"
+            "    type: number\n"
+            "    enum:\n"
+            "      - 1.23456789012\n"
+            "      - -1.23456789012\n"
+            "      - 5\n"
+            "      - -5\n"
+            "      - 0.5\n"
+            "      - -0.5\n"
+            "      - 0\n"
+            "      - 1e20\n"
+            "      - 1e23\n"
+            "      - -1e23\n"
+            "      - 9223372036854775808\n"
+            "      - -9223372036854775809\n"
+            "      - 99999999999999999999999999\n"
+            "      - -99999999999999999999999999\n"
+            "  IntEnum:\n"
+            "    type: integer\n"
+            "    enum:\n"
+            "      - 123456789012\n"
+            "      - -123456789012\n"
+            "      - 9223372036854775807\n"
+            "      - -9223372036854775808\n"
+            "      - 0\n"
+            "      - -5\n"
+            "      - 5\n"
+            "  StrEnum:\n"
+            "    type: string\n"
+            "    enum:\n"
+            "      - \"1.23456789012\"\n"
+            "      - \"-1.23456789012\"\n"
+            "      - \"01\"\n"
+            "      - \"1.0\"\n"
+            "      - \"-0\"\n"
+            "      - \"9223372036854775808\"\n"
+            "      - \"alpha\"\n";
+
+        foreach hash<auto> fmt in ((
+            {"name": "Swagger JSON", "schema": SwaggerLoader::fromString(json_src)},
+            {"name": "Swagger YAML", "schema": SwaggerLoader::fromString(yaml_src)},
+        )) {
+            SwaggerSchema doc = fmt.schema;
+            Swagger::SchemaObject num_schema = doc.definitions.NumEnum;
+            assertNumberEnumSchema(num_schema, fmt.name);
+            assertNumberEnumType(num_schema.getDataType(True), fmt.name + " NumEnum type");
+
+            AbstractDataField num_field = num_schema.getField("val", NOTHING, True);
+            assertTrue(exists num_field.acceptsValue(1.23456789012));
+            assertTrue(exists num_field.acceptsValue(9223372036854775808n));
+            assertThrows("TYPE-VALUE-ERROR", \num_field.acceptsValue(), (1.23456789099,));
+
+            # Query TypedParameter
+            Swagger::AbstractSwaggerParameterObject qparam = doc.paths.match("/check", "get").getOperation("get", "/check").parameters.qnum;
+            foreach auto ok in (("1.23456789012", "-1.23456789012", "5", "0.5", "9223372036854775808", 1.23456789012)) {
+                auto v = ok;
+                qparam.check(False, True, "/check", "GET", "qnum", \v);
+            }
+            foreach auto bad in (("1.23456789", "1.23456789099", "9223372036854775809", 1.23456789099)) {
+                auto v = bad;
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    qparam.check(False, True, "/check", "GET", "qnum", \v);
+                }, NOTHING, fmt.name + " query param refuses " + sprintf("%y", bad));
+            }
+
+            # IntEnum & StrEnum
+            Swagger::SchemaObject int_schema = doc.definitions.IntEnum;
+            AbstractDataProviderType int_type = int_schema.getDataType(True);
+            assertEq(123456789012, int_type.acceptsValue(123456789012));
+            assertEq(-123456789012, int_type.acceptsValue(-123456789012));
+            assertEq(MININT, int_type.acceptsValue(MININT));
+            assertThrows("TYPE-VALUE-ERROR", \int_type.acceptsValue(), (123456789099,));
+            assertThrows("TYPE-VALUE-ERROR", \int_type.acceptsValue(), (9223372036854775808n,));
+            assertThrows("TYPE-VALUE-ERROR", \int_type.acceptsValue(), ("9223372036854775808",));
+
+            Swagger::SchemaObject str_schema = doc.definitions.StrEnum;
+            AbstractDataProviderType str_type = str_schema.getDataType(True);
+            assertEq("01", str_type.acceptsValue("01"));
+            assertEq("1.0", str_type.acceptsValue("1.0"));
+            assertEq("-0", str_type.acceptsValue("-0"));
+            assertThrows("TYPE-VALUE-ERROR", \str_type.acceptsValue(), ("1",));
+            assertThrows("TYPE-VALUE-ERROR", \str_type.acceptsValue(), ("0",));
+            assertThrows("TYPE-VALUE-ERROR", \str_type.acceptsValue(), ("1.23456789",));
+        }
+    }
+
+    asyncApiEnumTest() {
+        string json_src = '{
+            "asyncapi": "3.0.0",
+            "info": {"title": "AsyncAPI Enum Precision", "version": "1.0.0"},
+            "channels": {
+                "metrics": {
+                    "address": "metrics",
+                    "messages": {
+                        "numMsg": {
+                            "payload": {"$ref": "#/components/schemas/NumEnum"}
+                        }
+                    }
+                }
+            },
+            "components": {
+                "schemas": {
+                    "NumEnum": {
+                        "type": "number",
+                        "enum": [
+                            1.23456789012,
+                            -1.23456789012,
+                            5,
+                            -5,
+                            0.5,
+                            -0.5,
+                            0,
+                            1e20,
+                            1e23,
+                            -1e23,
+                            9223372036854775808,
+                            -9223372036854775809,
+                            99999999999999999999999999,
+                            -99999999999999999999999999
+                        ]
+                    },
+                    "IntEnum": {
+                        "type": "integer",
+                        "enum": [123456789012, -123456789012, 9223372036854775807, -9223372036854775808, 0, -5, 5]
+                    },
+                    "StrEnum": {
+                        "type": "string",
+                        "enum": ["1.23456789012", "-1.23456789012", "01", "1.0", "-0", "9223372036854775808", "alpha"]
+                    },
+                    "ConstFloat": {"type": "number", "const": 1.23456789012},
+                    "ConstBig": {"type": "number", "const": 9223372036854775808},
+                    "NotEnum": {"type": "number", "not": {"enum": [1.23456789012]}}
+                }
+            }
+        }';
+
+        string yaml_src = "asyncapi: 3.0.0\n"
+            "info:\n"
+            "  title: AsyncAPI Enum Precision YAML\n"
+            "  version: 1.0.0\n"
+            "components:\n"
+            "  schemas:\n"
+            "    NumEnum:\n"
+            "      type: number\n"
+            "      enum:\n"
+            "        - 1.23456789012\n"
+            "        - -1.23456789012\n"
+            "        - 5\n"
+            "        - -5\n"
+            "        - 0.5\n"
+            "        - -0.5\n"
+            "        - 0\n"
+            "        - 1e20\n"
+            "        - 1e23\n"
+            "        - -1e23\n"
+            "        - 9223372036854775808\n"
+            "        - -9223372036854775809\n"
+            "        - 99999999999999999999999999\n"
+            "        - -99999999999999999999999999\n"
+            "    IntEnum:\n"
+            "      type: integer\n"
+            "      enum:\n"
+            "        - 123456789012\n"
+            "        - -123456789012\n"
+            "        - 9223372036854775807\n"
+            "        - -9223372036854775808\n"
+            "        - 0\n"
+            "        - -5\n"
+            "        - 5\n"
+            "    StrEnum:\n"
+            "      type: string\n"
+            "      enum:\n"
+            "        - \"1.23456789012\"\n"
+            "        - \"-1.23456789012\"\n"
+            "        - \"01\"\n"
+            "        - \"1.0\"\n"
+            "        - \"-0\"\n"
+            "        - \"9223372036854775808\"\n"
+            "        - \"alpha\"\n"
+            "    ConstFloat:\n"
+            "      type: number\n"
+            "      const: 1.23456789012\n"
+            "    ConstBig:\n"
+            "      type: number\n"
+            "      const: 9223372036854775808\n"
+            "    NotEnum:\n"
+            "      type: number\n"
+            "      not:\n"
+            "        enum:\n"
+            "          - 1.23456789012\n";
+
+        foreach hash<auto> fmt in ((
+            {"name": "AsyncAPI JSON", "schema": AsyncApi3Loader::fromString(json_src)},
+            {"name": "AsyncAPI YAML", "schema": AsyncApi3Loader::fromString(yaml_src)},
+        )) {
+            AsyncApi3Schema doc = fmt.schema;
+            AsyncApi::SchemaObject num_schema = doc.components.schemas.NumEnum;
+            assertNumberEnumSchema(num_schema, fmt.name);
+            AbstractDataProviderType num_type = AbstractDataProviderType::get("softnumber")
+                .copyWithConstraints(num_schema.getConstraintInfo());
+            assertNumberEnumType(num_type, fmt.name + " NumEnum constraint type");
+
+            # IntEnum
+            AsyncApi::SchemaObject int_schema = doc.components.schemas.IntEnum;
+            AbstractDataProviderType int_type = AbstractDataProviderType::get("softint")
+                .copyWithConstraints(int_schema.getConstraintInfo());
+            foreach int ok in ((123456789012, -123456789012, 9223372036854775807, MININT, 0, -5, 5)) {
+                auto v = ok;
+                int_schema.check(True, True, "metrics", "send", "i", \v);
+                assertEq(ok, int_type.acceptsValue(ok));
+            }
+            {
+                auto v = 123456789099;
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    int_schema.check(True, True, "metrics", "send", "i", \v);
+                });
+            }
+            assertThrows("TYPE-VALUE-ERROR", \int_type.acceptsValue(), (9223372036854775808n,));
+
+            # StrEnum
+            AsyncApi::SchemaObject str_schema = doc.components.schemas.StrEnum;
+            AbstractDataProviderType str_type = AbstractDataProviderType::get("softstring")
+                .copyWithConstraints(str_schema.getConstraintInfo());
+            foreach string ok in (("1.23456789012", "-1.23456789012", "01", "1.0", "-0", "9223372036854775808")) {
+                auto v = ok;
+                str_schema.check(True, True, "metrics", "send", "s", \v);
+                assertEq(ok, str_type.acceptsValue(ok));
+            }
+            foreach string bad in (("1.23456789", "1.23456789099", "1", "0")) {
+                auto v = bad;
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    str_schema.check(True, True, "metrics", "send", "s", \v);
+                });
+                assertThrows("TYPE-VALUE-ERROR", \str_type.acceptsValue(), (bad,));
+            }
+
+            # ConstFloat and ConstBig
+            AsyncApi::SchemaObject cf = doc.components.schemas.ConstFloat;
+            {
+                auto v = 1.23456789012;
+                cf.check(True, True, "metrics", "send", "v", \v);
+                v = number("1.23456789012");
+                cf.check(True, True, "metrics", "send", "v", \v);
+            }
+            {
+                auto v = 1.23456789099;
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    cf.check(True, True, "metrics", "send", "v", \v);
+                });
+            }
+            AsyncApi::SchemaObject cb = doc.components.schemas.ConstBig;
+            {
+                auto v = 9223372036854775808n;
+                cb.check(True, True, "metrics", "send", "v", \v);
+            }
+            {
+                auto v = 9223372036854775809n;
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    cb.check(True, True, "metrics", "send", "v", \v);
+                });
+            }
+
+            # NotEnum
+            AsyncApi::SchemaObject ne = doc.components.schemas.NotEnum;
+            {
+                auto v = 1.23456789099;
+                ne.check(True, True, "metrics", "send", "v", \v);
+            }
+            {
+                auto v = 1.23456789012;
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    ne.check(True, True, "metrics", "send", "v", \v);
+                });
+            }
+        }
+    }
+
+    dataProviderEnumTest() {
+        # Direct DataTypeConstraintInfo with non-canonical numeric strings and high-precision numbers
+        AbstractDataProviderType nt = AbstractDataProviderType::get("number").copyWithConstraints(
+            <DataTypeConstraintInfo>{
+                "enum_values": ("1.0", "-0.0", "1e20", "1.23456789012", "1.00000000000000000001", "1e500", "1e-500"),
+            });
+        assertEq(1n, nt.acceptsValue(1n));
+        assertEq(0n, nt.acceptsValue(0n));
+        assertEq(100000000000000000000n, nt.acceptsValue(100000000000000000000n));
+        assertEq(number("1.23456789012"), nt.acceptsValue(number("1.23456789012")));
+        assertEq(number("1.00000000000000000001"), nt.acceptsValue(number("1.00000000000000000001")));
+        assertEq(1e500n, nt.acceptsValue(1e500n));
+        assertEq(1e-500n, nt.acceptsValue(1e-500n));
+        assertThrows("TYPE-VALUE-ERROR", \nt.acceptsValue(), (number("1.00000000000000000002"),));
+        assertThrows("TYPE-VALUE-ERROR", \nt.acceptsValue(), (1.23456789099n,));
+
+        # Float type with >9-digit enum_values
+        AbstractDataProviderType ft = AbstractDataProviderType::get("float").copyWithConstraints(
+            <DataTypeConstraintInfo>{"enum_values": ("1.23456789012", "-1.23456789012", "5")});
+        assertEq(1.23456789012, ft.acceptsValue(1.23456789012));
+        assertEq(-1.23456789012, ft.acceptsValue(-1.23456789012));
+        assertEq(5.0, ft.acceptsValue(5.0));
+        assertThrows("TYPE-VALUE-ERROR", \ft.acceptsValue(), (1.23456789099,));
+        assertThrows("TYPE-VALUE-ERROR", \ft.acceptsValue(), (1.23456789,));
+
+        # QoreDataField allowed_values on float and softnumber
+        QoreDataField f_float({
+            "name": "f",
+            "type": FloatType,
+            "allowed_values": (1.23456789012, -1.23456789012, 5.0),
+        });
+        assertEq(1.23456789012, f_float.acceptsValue(1.23456789012));
+        assertThrows("FIELD-VALUE-ERROR", \f_float.acceptsValue(), (1.23456789099,));
+        assertThrows("FIELD-VALUE-ERROR", \f_float.acceptsValue(), (1.23456789,));
+
+        QoreDataField f_snum({
+            "name": "n",
+            "type": SoftNumberType,
+            "allowed_values": (number("1.23456789012"), 1e23n, number("1.00000000000000000001")),
+        });
+        assertTrue(exists f_snum.acceptsValue(1.23456789012));
+        assertTrue(exists f_snum.acceptsValue(1e23));
+        assertTrue(exists f_snum.acceptsValue(number("1.00000000000000000001")));
+        assertThrows("FIELD-VALUE-ERROR", \f_snum.acceptsValue(), (1.23456789099,));
+        assertThrows("FIELD-VALUE-ERROR", \f_snum.acceptsValue(), (1n,));
+
+        # Extreme exponents in enum_values must not underflow to 0 or overflow to INF
+        AbstractDataProviderType extreme = AbstractDataProviderType::get("number").copyWithConstraints(
+            <DataTypeConstraintInfo>{"enum_values": ("1e-999999999", "1e999999999", "5")});
+        assertEq(5n, extreme.acceptsValue(5n));
+        assertThrows("TYPE-VALUE-ERROR", \extreme.acceptsValue(), (0n,));
+        assertThrows("TYPE-VALUE-ERROR", \extreme.acceptsValue(), (@inf@n,));
+        assertThrows("TYPE-VALUE-ERROR", \extreme.acceptsValue(), (-@inf@n,));
+
+        # copyWithConstraints cache invalidation, getOrNothingType, getSoftType, and shared deserialized object
+        AbstractDataProviderType base = AbstractDataProviderType::get("number").copyWithConstraints(
+            <DataTypeConstraintInfo>{"enum_values": ("1.23456789012",)});
+        assertEq(number("1.23456789012"), base.acceptsValue(number("1.23456789012")));
+        AbstractDataProviderType updated = base.copyWithConstraints(
+            <DataTypeConstraintInfo>{"enum_values": ("1.23456789099",)});
+        assertEq(number("1.23456789099"), updated.acceptsValue(number("1.23456789099")));
+        assertThrows("TYPE-VALUE-ERROR", \updated.acceptsValue(), (number("1.23456789012"),));
+        assertEq(number("1.23456789012"), base.acceptsValue(number("1.23456789012")));
+        assertEq(number("9.9"), base.copyWithConstraints(NOTHING).acceptsValue(number("9.9")));
+
+        AbstractDataProviderType opt = base.getOrNothingType();
+        assertEq(NOTHING, opt.acceptsValue(NOTHING));
+        assertEq(number("1.23456789012"), opt.acceptsValue(number("1.23456789012")));
+        assertThrows("TYPE-VALUE-ERROR", \opt.acceptsValue(), (number("1.23456789099"),));
+
+        AbstractDataProviderType soft = base.getSoftType();
+        assertTrue(exists soft.acceptsValue(1.23456789012));
+        assertEq(number("1.23456789012"), soft.acceptsValue("1.23456789012"));
+        assertThrows("TYPE-VALUE-ERROR", \soft.acceptsValue(), (1.23456789099,));
+
+        AbstractDataProviderType shared_deser = Serializable::deserialize(soft.serialize());
+        SandboxManager::shareObject(shared_deser);
+        assertTrue(exists shared_deser.acceptsValue(1.23456789012));
+        assertThrows("TYPE-VALUE-ERROR", \shared_deser.acceptsValue(), (1.23456789099,));
+
+        # Giant integer string overflow on softint with MAXINT enum must be refused
+        AbstractDataProviderType max_int = AbstractDataProviderType::get("softint").copyWithConstraints(
+            <DataTypeConstraintInfo>{"enum_values": ("9223372036854775807",)});
+        assertEq(9223372036854775807, max_int.acceptsValue(9223372036854775807));
+        assertThrows("TYPE-VALUE-ERROR", \max_int.acceptsValue(), ("99999999999999999999999999999999999999",));
+        assertThrows("TYPE-VALUE-ERROR", \max_int.acceptsValue(), (1e20,));
+
+        # OpenApi3 setEnumDisplayNames and x-enumNames with >9-digit numeric enums
+        {
+            OpenApi3::OpenApi3Schema dn_doc = OpenApi3::OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.3",
+                "info": {"title": "EnumDisplayNames", "version": "1.0.0"},
+                "paths": {},
+                "components": {
+                    "schemas": {
+                        "Precision": {
+                            "type": "number",
+                            "enum": (1.23456789012, 1.23456789099),
+                        },
+                    },
+                },
+            }));
+            OpenApi3::SchemaObject pso = dn_doc.components.schemas.Precision;
+            pso.setEnumDisplayNames({
+                "1.23456789012": "Alpha",
+                "1.23456789099": "Beta",
+            });
+            DataProvider::AbstractDataField pf = pso.getField("p", NOTHING, True);
+            *list<hash<AllowedValueInfo>> av = pf.getAllowedValues();
+            assertEq(2, av.size(), "distinct allowed_values preserved for >9-digit display names");
+            assertEq(("Alpha", "Beta"), (map $1.display_name, av),
+                "display names attached to distinct >9-digit numeric enum values");
+            assertThrows("SCHEMA-ENUM-ERROR", sub () {
+                OpenApi3::OpenApi3Schema dn_doc2 = OpenApi3::OpenApi3Loader::fromString(make_json({
+                    "openapi": "3.0.3",
+                    "info": {"title": "EnumDisplayNamesBad", "version": "1.0.0"},
+                    "paths": {},
+                    "components": {
+                        "schemas": {
+                            "Precision": {
+                                "type": "number",
+                                "enum": (1.23456789012,),
+                            },
+                        },
+                    },
+                }));
+                dn_doc2.components.schemas.Precision.setEnumDisplayNames({"1.23456789": "Truncated"});
+            });
+        }
+
+        # RestSchemaActions drift comparison on union of >9-digit numeric enums
+        {
+            auto make_drift_doc = OpenApi3::OpenApi3Schema sub (hash<auto> opt_schema) {
+                return new OpenApi3::OpenApi3Schema("drift-precision", {
+                    "openapi": "3.0.3",
+                    "info": {"title": "DriftPrecision", "version": "1.0.0"},
+                    "paths": {
+                        "/items": {
+                            "post": {
+                                "operationId": "createItem",
+                                "requestBody": {
+                                    "content": {
+                                        "application/json": {
+                                            "schema": {
+                                                "type": "object",
+                                                "properties": {"opt": opt_schema},
+                                            },
+                                        },
+                                    },
+                                },
+                                "responses": {"200": {"description": "ok"}},
+                            },
+                        },
+                    },
+                });
+            };
+            OpenApi3::OpenApi3Schema d_old = make_drift_doc({
+                "oneOf": (
+                    {"type": "number", "enum": (number("1.00000000000000000001"),)},
+                    {"type": "number", "enum": (1n,)},
+                ),
+            });
+            OpenApi3::OpenApi3Schema d_new = make_drift_doc({
+                "type": "number",
+                "enum": (1n,),
+            });
+            list<hash<RestSchemaActions::RestSchemaActionInfo>> manifest = (
+                <RestSchemaActions::RestSchemaActionInfo>{
+                    "action": "create_item",
+                    "method": "POST",
+                    "path": "/items",
+                    "display_name": "Create Item",
+                    "short_desc": "Creates an item",
+                    "desc": "Creates an item",
+                },
+            );
+            RestSchemaActions::RestSchemaActionSet aset(d_old, manifest);
+            list<hash<RestSchemaActions::RestSchemaDriftInfo>> val_drift =
+                select RestSchemaActions::RestSchemaDrift::compare(aset, d_new),
+                    $1.kind == "option-values-changed";
+            assertEq(1, val_drift.size(), "drift detects removal of second >9-digit numeric enum alternative");
+            assertFalse(val_drift[0].compatible);
+            assertEq(2, val_drift[0].old_value.size(), "old union enum keeps both >9-digit values distinct");
+            assertEq(1, val_drift[0].new_value.size(), "new enum has 1 value");
+        }
+
+        # QoreDataField with bare float choices on SoftNumberType / NumberType (allowed_values and element_allowed_values)
+        {
+            QoreDataField f_float_on_snum({
+                "name": "n",
+                "type": SoftNumberType,
+                "allowed_values": (1.23456789012, 1e23),
+            });
+            assertEq("1.23456789012", f_float_on_snum.getAllowedValues()[0].display_name);
+            assertTrue(exists f_float_on_snum.acceptsValue(1.23456789012));
+            assertEq(number("1.23456789012"), f_float_on_snum.acceptsValue(number("1.23456789012")));
+            assertEq(number("1.23456789012"), f_float_on_snum.acceptsValue("1.23456789012"));
+            assertTrue(exists f_float_on_snum.acceptsValue(1e23));
+            assertThrows("FIELD-VALUE-ERROR", \f_float_on_snum.acceptsValue(), (1.23456789099,));
+            assertThrows("FIELD-VALUE-ERROR", \f_float_on_snum.acceptsValue(), (1.23456789,));
+
+            QoreDataField f_list_snum({
+                "name": "nums",
+                "type": new SoftListDataType(SoftNumberType),
+                "element_allowed_values": (1.23456789012, -1.23456789012),
+            });
+            assertEq("1.23456789012", f_list_snum.getElementAllowedValues()[0].display_name);
+            assertEq(2, f_list_snum.acceptsValue((1.23456789012, number("-1.23456789012"))).size());
+            assertThrows("FIELD-VALUE-ERROR", \f_list_snum.acceptsValue(), ((1.23456789099,),));
+        }
+
+        # NaN / INF / -INF and >=20-digit string / newline must be rejected by softint enums and allowed_values
+        {
+            AbstractDataProviderType sint_enum = AbstractDataProviderType::get("softint").copyWithConstraints(
+                <DataTypeConstraintInfo>{
+                    "enum_values": ("0", "9223372036854775807", "-9223372036854775808"),
+                });
+            assertEq(0, sint_enum.acceptsValue(0));
+            foreach auto bad in ((@nan@, @nan@n, @inf@, -@inf@, @inf@n, -@inf@n,
+                    "999999999999999999999999999999")) {
+                assertThrows("TYPE-VALUE-ERROR", \sint_enum.acceptsValue(), (bad,),
+                    "softint enum refuses " + sprintf("%y (%s)", bad, bad.type()));
+            }
+            # Sentinel collision and trailing-newline check on QoreSoftIntDataType (QoreIntDataTypeBase)
+            AbstractDataProviderType sint_base = new QoreSoftIntDataType().copyWithConstraints(
+                <DataTypeConstraintInfo>{"enum_values": ("0", "9223372036854775808")});
+            assertEq(0, sint_base.acceptsValue("0"));
+            assertThrows("TYPE-VALUE-ERROR", \sint_base.acceptsValue(), ("0\n",));
+            assertThrows("TYPE-VALUE-ERROR", \sint_base.acceptsValue(), ("999999999999999999999999999999",));
+            assertThrows("TYPE-VALUE-ERROR", \sint_base.acceptsValue(), ("9223372036854775808\n",));
+
+            QoreDataField f_sint({
+                "name": "i",
+                "type": SoftIntType,
+                "allowed_values": (0, MAXINT, MININT),
+            });
+            foreach auto bad in ((@nan@, @nan@n, @inf@, -@inf@, @inf@n, -@inf@n)) {
+                assertThrows("FIELD-VALUE-ERROR", \f_sint.acceptsValue(), (bad,));
+            }
+        }
+
+        # Nullable union with NULL and formatted union (date-time) with enum, plus declared float example
+        {
+            OpenApi3::OpenApi3Schema union_doc = OpenApi3::OpenApi3Loader::fromString(make_json({
+                "openapi": "3.1.0",
+                "info": {"title": "UnionAndExample", "version": "1.0.0"},
+                "paths": {},
+                "components": {
+                    "schemas": {
+                        "NullableEnum": {
+                            "type": ("string", "integer", "null"),
+                            "enum": ("a", 1, NULL),
+                        },
+                        "DateTimeUnion": {
+                            "anyOf": ({"type": "string", "format": "date-time"}, {"type": "integer"}),
+                            "enum": ("2026-01-01T00:00:00Z", 42),
+                        },
+                        "ExampleFloat": {
+                            "type": "number",
+                            "enum": (1.23456789012, 1.23456789099),
+                            "example": 1.23456789012,
+                        },
+                    },
+                },
+            }));
+            AbstractDataProviderType ne_t = union_doc.components.schemas.NullableEnum.getDataType(False);
+            assertEq("a", ne_t.acceptsValue("a"));
+            assertEq(1, ne_t.acceptsValue(1));
+            assertEq(NOTHING, ne_t.acceptsValue(NOTHING));
+            assertThrows("TYPE-VALUE-ERROR", \ne_t.acceptsValue(), ("b",));
+            # Direct NT_NULL test against a constrained nullable union
+            AbstractDataProviderType null_union = new QoreUnionDataType(("string", "null")).copyWithConstraints(
+                <DataTypeConstraintInfo>{"enum_values": ("a",)});
+            assertEq("a", null_union.acceptsValue("a"));
+            assertEq(NULL, null_union.acceptsValue(NULL));
+            assertThrows("TYPE-VALUE-ERROR", \null_union.acceptsValue(), ("b",));
+
+            AbstractDataProviderType dtu_t = union_doc.components.schemas.DateTimeUnion.getDataType(False);
+            assertTrue(exists dtu_t.acceptsValue("2026-01-01T00:00:00Z"));
+            assertThrows("TYPE-VALUE-ERROR", \dtu_t.acceptsValue(), ("2026-01-02T00:00:00Z",));
+
+            DataProvider::AbstractDataField exf = union_doc.components.schemas.ExampleFloat.getField("ex", NOTHING, True);
+            auto exv = exf.getExampleValue();
+            assertEq("1.23456789012", DataProvider::AbstractDataProviderType::getNumericEnumKey(exv),
+                "declared >9-digit float example preserved by RestSchemaExampleDataField");
+        }
+
+        # AsyncAPI untyped mixed scalar enum must distinguish number from string
+        {
+            AsyncApi::AsyncApi3Schema amix = AsyncApi::AsyncApi3Loader::fromString(make_json({
+                "asyncapi": "3.0.0",
+                "info": {"title": "AsyncMix", "version": "1.0.0"},
+                "components": {
+                    "schemas": {
+                        "MixedScalar": {
+                            "enum": (1.23456789012, "1.23456789099"),
+                        },
+                    },
+                },
+            }));
+            AsyncApi::SchemaObject ms = amix.components.schemas.MixedScalar;
+            {
+                auto v = 1.23456789012;
+                ms.check(True, True, "ch", "publish", "v", \v);
+                v = "1.23456789099";
+                ms.check(True, True, "ch", "publish", "v", \v);
+            }
+            foreach auto bad in (("1.23456789012", 1.23456789099, 1.23456789)) {
+                auto v = bad;
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    ms.check(True, True, "ch", "publish", "v", \v);
+                });
+            }
+        }
+
+        # unique_items must distinguish >9-digit floats
+        {
+            AbstractDataProviderType ul = new ListDataType(FloatType).copyWithConstraints(
+                <DataTypeConstraintInfo>{"unique_items": True});
+            assertEq((1.23456789012, 1.23456789099), ul.acceptsValue((1.23456789012, 1.23456789099)));
+            assertThrows("TYPE-VALUE-ERROR", \ul.acceptsValue(), ((1.23456789012, 1.23456789012),));
+        }
+
+        # Direct unit tests for RestSchemaValidator::equal_json_value() and schema_value_sha256()
+        {
+            assertTrue(RestSchemaValidator::equal_json_value(1.23456789012, number("1.23456789012")));
+            assertTrue(RestSchemaValidator::equal_json_value(1, 1.0));
+            assertTrue(RestSchemaValidator::equal_json_value(0, -0.0));
+            assertFalse(RestSchemaValidator::equal_json_value(1.23456789012, 1.23456789099));
+            assertFalse(RestSchemaValidator::equal_json_value(True, 1));
+            assertFalse(RestSchemaValidator::equal_json_value("1", 1));
+            assertFalse(RestSchemaValidator::equal_json_value(@nan@, @nan@));
+            assertFalse(RestSchemaValidator::equal_json_value(@inf@, @inf@));
+            assertTrue(RestSchemaValidator::equal_json_value(
+                {"a": (1.23456789012, "x")}, {"a": (number("1.23456789012"), "x")}));
+            assertFalse(RestSchemaValidator::equal_json_value(
+                {"a": (1.23456789012, "x")}, {"a": (1.23456789099, "x")}));
+            assertEq(RestSchemaValidator::schema_value_sha256({"enum": (1.23456789012,)}),
+                RestSchemaValidator::schema_value_sha256({"enum": (number("1.23456789012"),)}));
+            assertNeq(RestSchemaValidator::schema_value_sha256({"enum": (1.23456789012,)}),
+                RestSchemaValidator::schema_value_sha256({"enum": (1.23456789099,)}));
+            # Depth guard on equal_json_value
+            list<auto> deep = (1,);
+            for (int i = 0; i < 135; ++i) {
+                deep = (deep,);
+            }
+            assertThrows("SCHEMA-VALIDATION-ERROR", \RestSchemaValidator::equal_json_value(), (deep, deep));
+        }
+
+        # Round-2 regression tests: softint numeric bounds on overflow/NaN, union float choices, impossible type_list branch
+        {
+            AbstractDataProviderType bounded_sint = AbstractDataProviderType::get("softint").copyWithConstraints(
+                <DataTypeConstraintInfo>{"minimum": 0, "maximum": 100});
+            assertEq(50, bounded_sint.acceptsValue(50));
+            foreach auto bad in ((9223372036854775808n, -9223372036854775809n, 1e20, -1e20,
+                    "99999999999999999999999999", "-99999999999999999999999999", @nan@, @nan@n, @inf@, -@inf@)) {
+                assertThrows("TYPE-VALUE-ERROR", \bounded_sint.acceptsValue(), (bad,),
+                    "bounded softint refuses " + sprintf("%y (%s)", bad, bad.type()));
+            }
+
+            QoreDataField f_union_float({
+                "name": "u",
+                "type": new QoreUnionDataType(("softnumber", "string")),
+                "allowed_values": (1.23456789012, "alpha"),
+            });
+            assertTrue(exists f_union_float.acceptsValue(1.23456789012));
+            assertEq("alpha", f_union_float.acceptsValue("alpha"));
+            assertThrows("FIELD-VALUE-ERROR", \f_union_float.acceptsValue(), (1.23456789099,));
+
+            OpenApi3::OpenApi3Schema imp_doc = OpenApi3::OpenApi3Loader::fromString(make_json({
+                "openapi": "3.1.0",
+                "info": {"title": "ImpossibleBranch", "version": "1.0.0"},
+                "paths": {},
+                "components": {
+                    "schemas": {
+                        "NumOnlyInMixedType": {
+                            "type": ("number", "string"),
+                            "enum": (1.23456789012,),
+                        },
+                    },
+                },
+            }));
+            AbstractDataProviderType imp_t = imp_doc.components.schemas.NumOnlyInMixedType.getDataType(True);
+            assertTrue(exists imp_t.acceptsValue(1.23456789012));
+            assertThrows("TYPE-VALUE-ERROR", \imp_t.acceptsValue(), ("1.23456789012",));
+            assertThrows("TYPE-VALUE-ERROR", \imp_t.acceptsValue(), (1.23456789099,));
+        }
+    }
+}

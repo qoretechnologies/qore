@@ -531,6 +531,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         #! Decimal comparison bounds, rebuilt on first use after deserialization
         transient *hash<string, number> decimal_limits;
 
+        #! Enum lookup sets (exact strings and canonical numeric keys), rebuilt on first use after deserialization
+        transient *hash<auto> enum_cache;
+
         #! The compiled pattern of the constraints (\c src: the pattern, \c re: its Regex), if any (qore#6603)
         transient *hash<auto> pattern_cache;
 
@@ -751,10 +754,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         if (!constraints) {
             return;
         }
-        if (constraints.enum_values && exists value && value.typeCode() != NT_LIST && value.typeCode() != NT_HASH
-                && !inlist(value.toString(), constraints.enum_values)) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %y; accepted values: %y", getName(),
-                value, constraints.enum_values);
+        if (constraints.enum_values && exists value && value.typeCode() != NT_NULL
+                && value.typeCode() != NT_LIST && value.typeCode() != NT_HASH) {
+            checkEnumConstraint(value);
         }
         switch (value.typeCode()) {
             case NT_INT:
@@ -788,7 +790,10 @@ public class AbstractDataProviderType inherits Qore::Serializable {
                 if (constraints.unique_items) {
                     hash<string, bool> seen;
                     foreach auto element in (value) {
-                        string key = sprintf("%s:%y", element.type(), element);
+                        int etc = element.typeCode();
+                        string key = (etc == NT_INT || etc == NT_FLOAT || etc == NT_NUMBER)
+                            ? "num:" + (getNumericEnumKey(element) ?? sprintf("%y", element))
+                            : sprintf("%s:%y", element.type(), element);
                         if (seen{key}) {
                             throw "TYPE-VALUE-ERROR", sprintf("type %y requires unique elements; %y is repeated",
                                 getName(), element);
@@ -814,6 +819,144 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     private setTypeConstraints(*hash<DataTypeConstraintInfo> data) {
         constraints = data;
         decimal_limits = makeDecimalLimits(data);
+        enum_cache = makeEnumCache(data);
+    }
+
+    private:internal {
+        #! Magnitude limits for plain decimal enum keys; beyond this scientific notation keeps keys bounded
+        const EnumKeyHugeNumber = 1e400n;
+        const EnumKeyTinyNumber = 1e-400n;
+    }
+
+    #! Returns the canonical decimal key for a numeric value, comparing all digits without 9-digit float truncation
+    /** Integers, floats, and arbitrary-precision numbers with the same decimal value map to the same key
+        (for example, @c 1, @c 1.0, and @c 1n all map to @c "1", @c -0.0 maps to @c "0", and
+        @c 1.23456789012 maps to @c "1.23456789012").  @c NaN and non-numeric values return @ref nothing.
+
+        @param value the value to canonicalize
+
+        @return the canonical decimal string, or @ref nothing for @c NaN or non-numeric values
+
+        @since DataProvider 3.74
+    */
+    static *string getNumericEnumKey(auto value) {
+        switch (value.typeCode()) {
+            case NT_INT:
+                return value.toString();
+            case NT_FLOAT:
+            case NT_NUMBER: {
+                if (value.nanp() || value.infp()) {
+                    return NOTHING;
+                }
+                number n = decimalOperand(value);
+                if (!n) {
+                    return "0";
+                }
+                number a = abs(n);
+                return (a >= EnumKeyHugeNumber || a < EnumKeyTinyNumber)
+                    ? n.toStringRoundTrip(True)
+                    : n.toStringRoundTrip();
+            }
+        }
+    }
+
+    #! Returns the canonical lookup key for a scalar enum or allowed value
+    /** Strings are returned verbatim so distinct texts such as @c "01", @c "1.0", and @c "1" never collide;
+        numeric values use @ref getNumericEnumKey(); other stringifiable scalar values use @c toString().
+
+        @param value the scalar value to key
+
+        @return the canonical key string, or @ref nothing for @ref nothing, @c NaN, or non-stringifiable values
+
+        @since DataProvider 3.74
+    */
+    static *string getEnumValueKey(auto value) {
+        if (!exists value) {
+            return NOTHING;
+        }
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return value;
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                return getNumericEnumKey(value);
+        }
+        return value.strp() ? value.toString() : NOTHING;
+    }
+
+    private static hash<auto> makeEnumCache(*hash<DataTypeConstraintInfo> data) {
+        if (!data.enum_values) {
+            return {};
+        }
+        hash<string, bool> strings = {};
+        hash<string, bool> numbers = {};
+        bool has_nul = False;
+        foreach string s in (data.enum_values) {
+            if (s.contains(chr(0))) {
+                has_nul = True;
+            } else {
+                strings{s} = True;
+            }
+            if (s =~ /^[+-]?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z/) {
+                try {
+                    number n = number(s);
+                    # Reject overflow to INF or underflow of a non-zero literal to 0
+                    if (!n.infp() && !n.nanp()
+                            && (n || s =~ /^[+-]?0(?:\.0+)?(?:[eE][+-]?[0-9]+)?\z/)) {
+                        *string nk = getNumericEnumKey(n);
+                        if (exists nk) {
+                            numbers{nk} = True;
+                        }
+                    }
+                } catch () {
+                    # ignore unparseable out-of-range exponents
+                }
+            }
+        }
+        return {
+            "strings": strings,
+            "numbers": numbers,
+            "has_nul": has_nul,
+        };
+    }
+
+    #! Checks type constraints using the pre-widening numeric or wire-string input when applicable
+    private checkConstraintsForInput(auto orig, auto value) {
+        if (orig.typeCode() == NT_STRING && (value.typeCode() == NT_DATE || value.typeCode() == NT_BINARY)) {
+            checkConstraints(orig);
+            return;
+        }
+        checkConstraints(DataProviderAllowedValueKeys::getCheckValue(orig, value));
+    }
+
+    private:internal checkEnumConstraint(auto value) {
+        *hash<auto> cache = enum_cache;
+        if (!exists cache) {
+            cache = makeEnumCache(constraints);
+            if (SandboxManager::isSharedObject(self)) {
+                SandboxManager::updateSharedObject(self, sub () { enum_cache = cache; });
+            } else {
+                Priv::write_unshared_cache(self, sub () { enum_cache = cache; });
+            }
+        }
+        int tc = value.typeCode();
+        if (tc == NT_INT || tc == NT_FLOAT || tc == NT_NUMBER) {
+            *string num_key = getNumericEnumKey(value);
+            if (!exists num_key || !cache.numbers{num_key}) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %y; accepted values: %y", getName(),
+                    value, constraints.enum_values);
+            }
+            return;
+        }
+        string str = value.toString();
+        bool ok = (cache.has_nul || str.contains(chr(0)))
+            ? inlist(str, constraints.enum_values)
+            : (cache.strings{str} ?? False);
+        if (!ok) {
+            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %y; accepted values: %y", getName(),
+                value, constraints.enum_values);
+        }
     }
 
     private static hash<string, number> makeDecimalLimits(*hash<DataTypeConstraintInfo> data) {
@@ -841,6 +984,10 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         if (limits) {
             number n = decimalOperand(value);
+            if (n.nanp()) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a finite numeric value; got %y", getName(),
+                    value);
+            }
             if (exists limits.minimum && n < limits.minimum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
                     constraints.minimum.toString(), n.toString());

@@ -100,11 +100,18 @@ public class QoreIntDataTypeBase inherits QoreDataType {
                         : parse_int(value, options."number.format");
                 } else {
                     # check for valid integer values
-                    if (value !~ /^([-+])?[0-9]+$/) {
+                    if (value !~ /^([-+])?[0-9]+\z/) {
                         throw "TYPE-VALUE-ERROR", sprintf("value %y cannot by parsed by type %y; the input data contains "
                             "non-integer text", value, getName());
                     }
-                    value = int(value);
+                    int iv = int(value);
+                    bool overflow = (value =~ /^[+-]?0*[1-9][0-9]{19,}\z/)
+                        || (number(value) != iv);
+                    if (overflow && (constraints.enum_values || allowed_values_map)) {
+                        throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept out-of-range integer value %y",
+                            getName(), value);
+                    }
+                    value = iv;
                 }
             }
         }

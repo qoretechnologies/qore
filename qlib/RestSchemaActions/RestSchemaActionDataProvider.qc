@@ -531,7 +531,7 @@ public class RestSchemaActionDataProvider inherits AbstractDataProvider {
             if (!exists value) {
                 continue;
             }
-            string key = sprintf("%y", value);
+            string key = RestSchemaValidator::schema_value_sha256(value);
             if (seen{key}) {
                 continue;
             }
