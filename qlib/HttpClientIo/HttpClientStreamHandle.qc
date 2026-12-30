@@ -2109,6 +2109,9 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         @throw HTTPCLIENT-TIMEOUT if connection establishment timed out
         @throw HTTPCLIENT-CANCELLED if the stream was cancelled during connection setup
         @throw QUIC-DATAGRAM-NOT-SUPPORTED if the protocol does not support datagrams
+        @throw QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the connection; the request is
+        given up as well
+        @throw QUIC-STREAM-CLOSED if the connection is closed
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
@@ -2992,6 +2995,10 @@ while (exists (auto item = q.get())) {
 
         @throw QUIC-DATAGRAM-NOT-SUPPORTED if the protocol does not support QUIC datagrams
         (e.g., HTTP/2)
+        @throw QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the connection (see
+        @ref Qore::Socket::submitQuicDatagram() "Socket::submitQuicDatagram()"); the datagram is not sent, and
+        the sender leaves it out, as a datagram can be lost anyway
+        @throw QUIC-STREAM-CLOSED if the connection is closed
     */
     sendDatagram(binary data) {
         throw "QUIC-DATAGRAM-NOT-SUPPORTED",

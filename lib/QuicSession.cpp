@@ -3562,11 +3562,11 @@ int QuicSession::writePacketsLocked(QuicPacketBatch& packets, ExceptionSink* xsi
                         break;
                     }
                     // Non-fatal datagram write error — skip this datagram
-                    pending_datagrams_.pop_front();
+                    popPendingDatagramLocked();
                     continue;
                 }
                 if (accepted) {
-                    pending_datagrams_.pop_front();
+                    popPendingDatagramLocked();
                 }
                 if (dg_nwrite > 0) {
                     addWrittenPacketLocked(packets, static_cast<size_t>(dg_nwrite), ps.path);
@@ -7133,6 +7133,15 @@ void QuicSession::markClosed() {
 }
 
 void QuicSession::endDatagrams() {
+    // nothing more is sent on a closed connection, but the session stays while a handler uses it.  submitDatagram()
+    // checks for the close with mtx_ held, so no datagram is added after this
+    {
+        decltype(pending_datagrams_) unsent;
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
+        unsent.swap(pending_datagrams_);
+        pending_datagram_bytes_ = 0;
+    }
+
     // Wake handler threads blocked in Queue::get() on registered datagram queues
     // by pushing a NOTHING sentinel to each.  Consistent with the ChannelAction
     // / SseAction close semantics: sentinel = end-of-stream.  The registrations end with it, so that each gets one
@@ -7608,6 +7617,8 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() {
     set("streaming_body_data", streaming_body_data_.size());
     set("stream_input_streams", stream_input_streams_.size());
     set("bound_bodies", bound_bodies_.size());
+    set("pending_datagrams", pending_datagrams_.size());
+    set("pending_datagram_bytes", pending_datagram_bytes_);
     {
         std::lock_guard<std::mutex> lg(datagram_mutex_);
         set("datagram_queues", datagram_queues_.size());
@@ -11146,11 +11157,12 @@ int QuicSession::submitDatagram(int64_t stream_id, const uint8_t* data, size_t l
             (int64)stream_id);
         return -1;
     }
+    // nothing more is sent on a closed connection: a datagram would stay until the session ends
+    if (closed_.load(std::memory_order_acquire) || isClosed()) {
+        return sendOnClosedConnection(stream_id, xsink);
+    }
     // nothing more is sent on a tunnel that this side cancelled, as for its data (sendStreamData())
     if (isCancelledServerTunnelLocked(stream_id)) {
-        if (closed_.load(std::memory_order_acquire) || isClosed()) {
-            return sendOnClosedConnection(stream_id, xsink);
-        }
         xsink->raiseException("QUIC-STREAM-CLOSED", "cannot send a datagram on stream " QLLD ": the stream is closed",
             (int64)stream_id);
         return -1;
@@ -11179,6 +11191,17 @@ int QuicSession::submitDatagram(int64_t stream_id, const uint8_t* data, size_t l
         return -1;
     }
 
+    // datagrams have no flow control: those that cannot be sent yet are limited
+    if (pending_datagrams_.size() >= QUIC_MAX_PENDING_DATAGRAMS
+            || pending_datagram_bytes_ + total_len > QUIC_MAX_PENDING_DATAGRAM_BYTES) {
+        xsink->raiseException("QUIC-DATAGRAM-BUFFER-FULL",
+            "cannot send a datagram of %zu bytes on stream " QLLD ": %zu datagrams with %zu bytes wait to be sent on the "
+            "connection (the limits are %zu datagrams and %zu bytes); the datagram was not sent",
+            total_len, (int64)stream_id, pending_datagrams_.size(), pending_datagram_bytes_,
+            QUIC_MAX_PENDING_DATAGRAMS, QUIC_MAX_PENDING_DATAGRAM_BYTES);
+        return -1;
+    }
+
     // Build the framed datagram: quarter-stream-ID + payload
     std::vector<uint8_t> framed(total_len);
     encodeVarInt(framed.data(), quarter_stream_id);
@@ -11191,6 +11214,7 @@ int QuicSession::submitDatagram(int64_t stream_id, const uint8_t* data, size_t l
     uint64_t dgram_id = next_dgram_id.fetch_add(1, std::memory_order_relaxed);
 
     pending_datagrams_.emplace_back(dgram_id, std::move(framed));
+    pending_datagram_bytes_ += total_len;
     pending_write_.store(true, std::memory_order_release);
 
     return 0;

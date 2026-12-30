@@ -29,7 +29,7 @@
 %requires Mime >= 1.9
 %requires HttpServerUtil >= 1.20
 %requires(reexport) DataProvider
-%requires HttpClientIo >= 1.47
+%requires HttpClientIo >= 1.54
 %requires AsyncSocketIo >= 3.3
 
 %requires json >= 3.0.0
@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.26";
+    version = "1.27";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -502,6 +502,15 @@ handler.registerDatagramBidi("Sensor", "Exchange",
     \c CONNECT_FLAG_DATAGRAM_ERROR flag, and \c CONNECT_FLAG_DATAGRAM_ACK_REQ requests an application-level
     acknowledgement.  The RPC types are \c CONNECT_RPC_DATAGRAM_FIRE_AND_FORGET and \c CONNECT_RPC_DATAGRAM_BIDI.
 
+    A datagram can be lost at any time, so a sender does not rely on the arrival of a single one. Only a limited number
+    of datagrams can wait to be sent on a connection (see
+    @ref Qore::Socket::submitQuicDatagram() "Socket::submitQuicDatagram()"):
+    - \c QUIC-DATAGRAM-BUFFER-FULL: the connection cannot send as fast as the messages are given to it; the message is
+      not sent. The sender leaves it out and goes on with a later one; it does not try again at once
+    - \c QUIC-STREAM-CLOSED: the connection is closed, and nothing more can be sent. The sender ends
+
+    A server handler that does not catch these exceptions ends the channel.
+
     @note Datagram support requires HTTP/3 (QUIC). Attempting to use datagrams
     over HTTP/2 or HTTP/1.1 will throw \c CONNECT-DATAGRAM-NOT-SUPPORTED.
 
@@ -564,6 +573,10 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_27 Connect Module Version 1.27
+    - sending a datagram raises \c QUIC-DATAGRAM-BUFFER-FULL if too many wait to be sent on the connection, and
+      \c QUIC-STREAM-CLOSED if the connection is closed (see @ref connecttransport_datagram)
 
     @section connect_v1_26 Connect Module Version 1.26
     - @ref Connect::ConnectHandler now returns HTTP 415 for requests with an unsupported or missing

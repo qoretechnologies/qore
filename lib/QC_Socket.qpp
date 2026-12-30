@@ -12700,8 +12700,11 @@ nothing Socket::setQuicStreamSendLimit(int session_id, int stream_id, int limit)
     @throw QUIC-ERROR if no QUIC session with the given ID is active or parameters are invalid
     @throw QUIC-DATAGRAM-NOT-SUPPORTED if the remote peer does not support QUIC datagrams
     @throw QUIC-DATAGRAM-SIZE-ERROR if the payload exceeds the maximum datagram size
-    @throw QUIC-STREAM-CLOSED if the stream is an extended CONNECT stream that this server cancelled with
-    @ref cancelQuicStream()
+    @throw QUIC-DATAGRAM-BUFFER-FULL if 4096 datagrams or 4 MiB already wait to be sent on the connection, as when the
+    peer acknowledges nothing; the datagram is not sent, and the others and the connection are not affected. The sender
+    leaves it out, as a datagram can be lost anyway, and goes on with a later one
+    @throw QUIC-STREAM-CLOSED if the connection is closed, or if the stream is an extended CONNECT stream that this
+    server cancelled with @ref cancelQuicStream()
 
     @since %Qore 3.0
 

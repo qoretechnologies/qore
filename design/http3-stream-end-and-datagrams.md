@@ -87,6 +87,12 @@ none. The consumer of a Queue does not need the I/O thread and is about 10 times
 The limits are a member of the session (`datagram_limits_`), so that a test of a debug build reaches them with a few
 datagrams (`dbg_quic_set_datagram_limits()`); nothing else changes them.
 
+Datagrams that wait to be sent, because the congestion window is closed, are limited for each connection to 4096 and
+4 MiB, here with the stream ID in front of the payload (`pending_datagrams_`). The sender gets an error above the limit
+(`QUIC-DATAGRAM-BUFFER-FULL`) and not a silent drop, so that a loop that only sends learns of it; the call does not wait,
+as a datagram that waits is late. On a closed connection the error is `QUIC-STREAM-CLOSED`, as for the data of a stream,
+and `endDatagrams()` releases the ones that wait, as the session stays while a handler uses it.
+
 A Queue that is registered late takes the datagrams kept for its stream as far as it has room; the rest is dropped.
 
 A datagram for a stream that the peer cannot have, or that has ended or been released, is dropped at once

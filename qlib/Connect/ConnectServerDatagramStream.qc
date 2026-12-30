@@ -104,6 +104,10 @@ public class ConnectServerDatagramStream {
 
         @throw CONNECT-DATAGRAM-SIZE-ERROR if the serialized message exceeds
         the maximum datagram size
+        @throw QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the connection (see
+        @ref Qore::Socket::submitQuicDatagram() "Socket::submitQuicDatagram()"); the message is not sent, and the
+        sender leaves it out (see @ref connecttransport_datagram)
+        @throw QUIC-STREAM-CLOSED if the client's connection is closed; the sender ends
     */
     nothing send(auto message) {
         checkRestrictedSend();
@@ -126,6 +130,9 @@ public class ConnectServerDatagramStream {
 
     #! Send an error datagram
     /** @param error the error info to send
+
+        @throw QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the connection; the error is not sent
+        @throw QUIC-STREAM-CLOSED if the client's connection is closed
     */
     nothing sendError(hash<ConnectErrorInfo> error) {
         checkRestrictedSend();

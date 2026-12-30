@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.50";
+    version = "1.54";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,10 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_54 Version 1.54
+    - sending a QUIC datagram raises \c QUIC-DATAGRAM-BUFFER-FULL if too many wait to be sent on the connection, and
+      \c QUIC-STREAM-CLOSED if the connection is closed
 
     @subsection httpclientio_v1_50 Version 1.50
     - the cancellation of a request resets its HTTP/2 or HTTP/3 stream also if the calling thread is cancelled or a
