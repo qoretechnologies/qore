@@ -19,7 +19,7 @@
 %requires FtpClientDataProvider >= 2.4
 %requires FtpClientIo
 %requires FtpPoller
-%requires UrlDownloader >= 1.8
+%requires UrlDownloader >= 1.9
 %requires ../../TestConnectionCount.qm
 %requires ../../CaTrustOptionsFixture.qm
 %requires ../../ServiceTlsTestPki.qm
@@ -876,6 +876,57 @@ class FtpsCaTrustOptionsTest inherits QUnit::Test {
             download("good", {"ssl_pinned_cert": pkis.good.localhost_cert, "ca_file": pkis.good_file});
         });
         assertRegex("^DOWNLOAD-ERROR: .*ssl_pinned_cert", err);
+
+        # client certificate and key options cannot be used on FTPS (FtpClient has no client-certificate API):
+        # each must be refused with DOWNLOAD-ERROR naming the option rather than silently ignored
+        string cert_file = pkis.dir + "/client-cert.pem";
+        string key_file = pkis.dir + "/client-key.pem";
+        string combined_cert_file = pkis.dir + "/client-combined.pem";
+        pkis.write(cert_file, pkis.good.localhost_cert);
+        pkis.write(key_file, pkis.good.localhost_key);
+        pkis.write(combined_cert_file, pkis.good.localhost_cert + "\n" + pkis.good.localhost_key);
+        foreach hash<auto> row in (
+            {"opts": {"client_cert": cert_file, "client_key": key_file, "ca_file": pkis.good_file},
+                "pat": "client_cert"},
+            {"opts": {"client_cert": combined_cert_file, "ca_file": pkis.good_file}, "pat": "client_cert"},
+            {"opts": {"client_cert": combined_cert_file, "verify": False}, "pat": "client_cert"},
+            {"opts": {"ssl_cert_path": cert_file, "ssl_key_path": key_file, "ca_file": pkis.good_file},
+                "pat": "ssl_cert_path"},
+            {"opts": {"ssl_cert_data": pkis.good.localhost_cert, "ssl_key_data": pkis.good.localhost_key,
+                "ca_file": pkis.good_file}, "pat": "ssl_cert_data"},
+            {"opts": {"ssl_key_path": key_file, "ca_file": pkis.good_file}, "pat": "ssl_key_path"},
+            {"opts": {"ssl_key_data": pkis.good.localhost_key, "ca_file": pkis.good_file}, "pat": "ssl_key_data"},
+            {"opts": {"ssl_key_password": "secret", "ca_file": pkis.good_file}, "pat": "ssl_key_password"},
+            {"opts": {"ssl_cert_der": True, "ca_file": pkis.good_file}, "pat": "ssl_cert_der"},
+            {"opts": {"ssl_key_der": True, "ca_file": pkis.good_file}, "pat": "ssl_key_der"},
+        ) {
+            err = try_call(sub () { download("good", row.opts); });
+            assertRegex("^DOWNLOAD-ERROR: .*" + row.pat, err, sprintf("refused: %y", keys row.opts));
+        }
+
+        # OpenSSL ignores server-only flags in client mode and verifies whenever ssl_verify_mode != SSL_VERIFY_NONE:
+        # each non-zero mode accepts the good server and refuses an unknown CA, matching HTTPS
+        foreach int mode in (
+            SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+            SSL_VERIFY_PEER | SSL_VERIFY_CLIENT_ONCE,
+            SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+        ) {
+            assertEq(FileContent, download("good", {"ssl_verify_mode": mode, "ca_file": pkis.good_file}),
+                sprintf("ssl_verify_mode %d accepts good CA", mode));
+            assertDownloadRefused(sub () {
+                download("other_ca", {"ssl_verify_mode": mode, "ca_file": pkis.good_file});
+            }, sprintf("ssl_verify_mode %d refuses unknown CA", mode));
+        }
+
+        # explicit default values of the options above must not be refused
+        foreach hash<auto> opts in (
+            {"ca_file": pkis.good_file, "verify": True, "accept_all_certs": False,
+                "ssl_verify_mode": SSL_VERIFY_PEER, "ssl_cert_der": False, "ssl_key_der": False,
+                "ssl_cert_path": "", "ssl_key_path": "", "ssl_key_password": ""},
+            {"ssl_verify_mode": SSL_VERIFY_NONE, "ssl_cert_der": False, "ssl_key_der": False},
+        ) {
+            assertEq(FileContent, download("good", opts), sprintf("defaults pass: %y", keys opts));
+        }
 
         hash<auto> store = {"ssl_trust_store": getStore(pkis.good.ca_pem)};
         foreach hash<auto> opts in ({"ca_file": pkis.good_file, "ca_path": pkis.dir},
