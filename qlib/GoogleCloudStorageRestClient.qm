@@ -482,7 +482,8 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
         hash<auto> supported = Class::forName("GoogleCloudStorageDataProvider::GoogleCloudStorageDataProviderBase")
             .getConstant("ConstructorOptions").getValue();
         return create_object("GoogleCloudStorageDataProvider",
-            (constructor_options ?? {}) + src.getConnectionOptions(){keys supported});
+            (constructor_options ?? {}) + src.getConnectionOptions(){keys supported}
+                + {"restclient": getAsync(False)});
     }
 
     #! Returns a GCP access token for this connection's credential and access level
@@ -505,9 +506,12 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
             return src.opts.gcp_access_token;
         }
         # the token exchange takes the trust options and a setting that turns verification on, which a pinned
-        # connection always has (qore#8723)
+        # connection always has (qore#8723); getClientCreationOptions() carries resolved ssl_trust_store for
+        # ssl_ca_cert_data and FileLocationHandler ssl_ca_file locations as well as plain ssl_ca_file paths; like the
+        # credential file, they are taken from the object that is used for the calling code
         return GcpAuth::getAccessToken(src.opts.gcp_sa_json_path, gcsScopes(src.opts.gcp_storage_access), NOTHING,
-            RestClient::rest_credential_tls_options(src.opts));
+            RestClient::rest_credential_tls_options(
+                cast<RestClient::AbstractRestConnection>(src).getClientCreationOptions()));
     }
 
     #! Verifies the connection with an authenticated Google Cloud Storage metadata request

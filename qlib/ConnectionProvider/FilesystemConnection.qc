@@ -346,6 +346,14 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         }
     }
 
+    #! Normalizes the parsed filesystem URL after deserialization
+    private:internal deserializeMembers(hash<auto> members) {
+        remove path_given;
+        if (urlh.host.val() || urlh.path.val()) {
+            setupFsOpts();
+        }
+    }
+
     #! Common constructor initialization
     private setupFsOpts() {
         # the URL hash is parsed with parse_url() which will put a string in the
