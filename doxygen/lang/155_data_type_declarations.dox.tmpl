@@ -338,7 +338,7 @@ hash<MyHash> h2(("foo": "string", "x": 10));
 hash<MyHash> h3 = new hash<MyHash>(("foo": "string", "x": 10));
 
 # example of a function with a typed hash return type and parameter type
-hash<MyHash> sub foo(hash<MyHash> h = new hash<MyHash>("foo": "bar", "x": 2)) {
+hash<MyHash> sub foo(hash<MyHash> h = new hash<MyHash>(("foo": "bar", "x": 2))) {
     return h;
 }
 
@@ -906,7 +906,7 @@ int inferred_value = inferred.get();
     @code{.py}
 InferredBox<int> typed_target = new InferredBox(12);
 
-InferredBox<int> make_box() {
+InferredBox<int> sub make_box() {
     return new InferredBox(13);
 }
 
@@ -1411,7 +1411,9 @@ process(lengthFunc, "test");
 
 # Class member with typed callable
 class Calculator {
-    private code<int(int, int)> operation = int sub (int a, int b) { return a + b; };
+    private {
+        code<int(int, int)> operation = int sub (int a, int b) { return a + b; };
+    }
 
     int calculate(int x, int y) {
         return operation(x, y);
@@ -1759,7 +1761,7 @@ sub foo(*code c) {
 # Declare or-nothing typed callable
 *code<int(string)> maybeFunc;
 # Initially NOTHING
-assert(maybeFunc == NOTHING);
+@assert(maybeFunc == NOTHING);
 
 # Assign compatible closure
 maybeFunc = int sub (string s) { return s.length(); };
@@ -2059,7 +2061,9 @@ sub processData(hash<auto!> data) {
     Class members can also use \c auto! to prevent type narrowing:
     @code{.py}
 class FlexibleContainer {
-    public hash<auto!> data;
+    public {
+        hash<auto!> data;
+    }
 
     constructor() {
         data = {"initial": 1};
