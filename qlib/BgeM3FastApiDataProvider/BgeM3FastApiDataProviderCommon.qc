@@ -146,7 +146,7 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
                         return rest.restDoRequest(method, path, body, hdr);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(ex, \retries, method)) {
                     continue;
                 }
                 rethrow ex.err, sprintf("%s (request path: %y)", ex.desc,
@@ -156,13 +156,14 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
     }
 
     #! Returns @ref True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retry(hash<ExceptionInfo> ex, reference<int> retries, string method) {
         # nothing is retried while retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
         if (DataProviderRetryUtil::retriesSuppressed()) {
             return False;
         }
         # retry on I/O errors
-        if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
+        if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                && RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             if (++retries == MaxIoRetries) {
                 LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
