@@ -1422,29 +1422,40 @@ string sub ask() {
     }
 
     #! INVARIANT: a list of lists that weak references designate is not copied with all of them before they are counted
-    /** Storing such a list copies it, and copying a list stores its elements.  Restricted code cannot count the copies
+    /** Storing such a list copies it, and copying a list stores its elements.  Restricted code cannot count the copies.
+        The value itself is copied when it is thrown; one that is in it is still the one that is designated
     */
     weakCopiesTest() {
         if (!exists_function("dbg_get_container_copy_count")) {
             testSkip("only a debug build of the library counts the copies");
         }
         *code cap = makeOrigin(\origin_counts());
-        foreach int size in (100, 20000) {
-            hash<auto> weak = {};
-            list<auto!> v = map ($1,), xrange(size);
-            foreach int i in (xrange(size)) {
-                weak{"w" + i} := v[i];
+        foreach string kind in ("list", "list in hash", "hash in hash") {
+            foreach int size in (100, 20000) {
+                hash<auto> weak = {};
+                hash<auto!> v;
+                if (kind == "hash in hash") {
+                    v.in = map {"k" + $1: ($1,)}, xrange(size);
+                    foreach string key in (keys v.in) {
+                        weak{key} := v.in{key};
+                    }
+                } else {
+                    v.in = map ($1,), xrange(size);
+                    foreach int i in (xrange(size)) {
+                        weak{"w" + i} := v.in[i];
+                    }
+                }
+                weak.outer := v.in;
+                *int copies;
+                try {
+                    throw "E", "d", kind == "list" ? v.in : v;
+                } catch () {
+                    int before = call_function("dbg_get_container_copy_count");
+                    cap();
+                    copies = call_function("dbg_get_container_copy_count") - before;
+                }
+                assertLt(20, copies, sprintf("%s: %d", kind, size));
             }
-            weak.outer := v;
-            *int copies;
-            try {
-                throw "E", "d", v;
-            } catch () {
-                int before = call_function("dbg_get_container_copy_count");
-                cap();
-                copies = call_function("dbg_get_container_copy_count") - before;
-            }
-            assertLt(20, copies, size.toString());
         }
     }
 
