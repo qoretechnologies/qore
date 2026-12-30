@@ -30,6 +30,13 @@ class InDestructor {
     destructor() { usleep(1ms); c(); }
 }
 sub in_destructor(code c) { InDestructor o(c); while (True) {} }
+# the destructor of the builtin class calls cleanup() in the Program of the class
+class Resource inherits AbstractThreadResource {
+    private { code c; }
+    constructor(code c) { self.c = c; set_thread_resource(self); }
+    cleanup() { c(); }
+}
+sub in_resource(code c) { Resource o(c); delete o; }
 sub in_late_exit(code c) { on_exit { usleep(300ms); c(); } }
 sub in_exit_memory(code exceed, code note) {
     on_exit { list<auto> l = map strmul('y', 10000), xrange(50); note(l.size() + ' strings'); }
@@ -307,6 +314,40 @@ class DeepHolder {
     }
 }
 
+#! a trusted class with a thread, whose end its destructor waits for
+class ThreadOwner {
+    private {
+        Queue stop();
+        WaitGroup running();
+        Row r;
+    }
+
+    #! starts the thread, which works for this many milliseconds more when it is told to stop
+    constructor(Row r, int work) {
+        self.r = r;
+        running.add();
+        on_error running.done();
+        # the thread has no reference to the object, or the destructor would not run
+        background sub (Queue stop, WaitGroup running) {
+            on_exit running.done();
+            # nothing is reported from the thread if a limit ends it
+            try {
+                stop.get();
+                if (work) {
+                    spin(work);
+                    r.note("ended");
+                }
+            } catch (hash<ExceptionInfo> ex) {}
+        }(stop, running);
+    }
+
+    destructor() {
+        stop.push(True);
+        running.wait();
+        r.note("cleaned");
+    }
+}
+
 # the forms of a cleanup in the host's code; "over" is what ends the body of the block
 
 sub on_exit_exception(Row r, string kind) {
@@ -556,6 +597,13 @@ sub add_open(string kind) {
             r.setLimit(kind);
             string err = r.call(sub () { r.note("begun"); r.exceed(kind); }, 0, "in_destructor");
             return sprintf("%s; %s; %s", err, r.left(), r.took(2 * Limit, 3000));
+        });
+    add(kind + ", open sandbox: its method that a builtin class's destructor calls ends with the second budget",
+        string sub (Row r) {
+            r.open();
+            r.setLimit(kind);
+            string err = r.call(sub () { r.note("begun"); r.exceed(kind); }, 0, "in_resource");
+            return sprintf("%s; %s; %s", err, r.left(), r.took(Limit, 3000));
         });
     foreach string form in ("destructor", "exit block") {
         add(sprintf("%s, open sandbox: the host's %s below the sandbox's destructor finishes", kind, form),
@@ -848,6 +896,79 @@ add("interrupt: the sandbox's own exit block gets nothing", string sub (Row r) {
     done.waitForZero();
     return sprintf("%s; %s; %s", err, r.left(), r.took(0, 2000));
 });
+
+# what the cleanups of Qore's own modules do: a loop with work, a wait, a lock and the wait for the end of a thread
+sub add_work(string kind, string name, code<auto(Row)> prepare, int held = 0) {
+    add(kind + ": " + name, string sub (Row r) {
+        r.setLimit(kind);
+        # what is needed is made before the call, so that the limit does not govern it
+        code c = prepare(r);
+        string err = kind == "interrupt" ? interrupt(r, c, held) : r.call(c, held);
+        return sprintf("%s; %s; %s", err, r.left(), r.took(0, 4000));
+    });
+}
+
+#! calls the cleanup from an exit block or a destructor after the limit
+sub end_with(Row r, string kind, string form, code cleanup) {
+    if (form == "destructor") {
+        Holder h(cleanup);
+        r.exceed(kind);
+    }
+    on_exit cleanup();
+    r.exceed(kind);
+}
+
+foreach string kind in ("wall", "cpu", "interrupt") {
+    foreach string form in ("exit block", "destructor") {
+        add_work(kind, "a loop with work in the " + form, code sub (Row r) {
+            return sub () {
+                end_with(r, kind, form, sub () {
+                    int sum = 0;
+                    foreach int i in (xrange(1, 1000)) {
+                        sum += i;
+                    }
+                    spin(300);
+                    r.note(sum == 499500 ? "cleaned" : sprintf("sum %d", sum));
+                });
+            };
+        });
+        add_work(kind, "Counter::waitForZero() in the " + form, code sub (Row r) {
+            Counter c(1);
+            background sub () { usleep(Held * 1000); r.note("ended"); c.dec(); }();
+            return sub () {
+                end_with(r, kind, form, sub () { c.waitForZero(); r.note("cleaned"); });
+            };
+        });
+        # the second half of a change of shared data is made in the cleanup
+        add_work(kind, "AutoLock in the " + form, code sub (Row r) {
+            hash<string, int> shared = {"first": 0, "second": 0};
+            return sub () {
+                shared.first = 1;
+                end_with(r, kind, form, sub () {
+                    {
+                        AutoLock al(r.getLock());
+                        shared.second = shared.first;
+                    }
+                    r.note(shared.second == 1 ? "both changed" : "HALF CHANGED");
+                });
+            };
+        }, Held);
+    }
+    add_work(kind, "a destructor that waits for a thread of the host", code sub (Row r) {
+        # the call has the only reference
+        r.getQueue().push(new ThreadOwner(r, 300));
+        return sub () {
+            ThreadOwner o = r.getQueue().get();
+            r.exceed(kind);
+        };
+    });
+    add_work(kind, "a destructor that waits for a thread of the call", code sub (Row r) {
+        return sub () {
+            ThreadOwner o(r, 0);
+            r.exceed(kind);
+        };
+    });
+}
 
 # the time is over where the stack is used up as well: the destructors run with what they have beyond both limits
 sub add_deep(string kind, int size) {

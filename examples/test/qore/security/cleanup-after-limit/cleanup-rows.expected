@@ -51,6 +51,7 @@ the sandbox's own destructor gets nothing: SANDBOX-TIMEOUT; nothing, lock free; 
 code of the sandbox that the host's exit block calls gets nothing: SANDBOX-TIMEOUT; SANDBOX-TIMEOUT cleaned, lock free; in time
 code of the sandbox that the host's destructor calls gets nothing: SANDBOX-TIMEOUT; SANDBOX-TIMEOUT cleaned, lock free; in time
 wall, open sandbox: a loop of the host that the sandbox's destructor calls ends with the second budget: SANDBOX-TIMEOUT; begun, lock free; in time
+wall, open sandbox: its method that a builtin class's destructor calls ends with the second budget: SANDBOX-TIMEOUT; begun, lock free; in time
 wall, open sandbox: the host's destructor below the sandbox's destructor finishes: SANDBOX-TIMEOUT; cleaned, lock free; in time
 wall, open sandbox: the host's exit block below the sandbox's destructor finishes: SANDBOX-TIMEOUT; cleaned, lock free; in time
 wall, open sandbox: its own exit block gets nothing (in_exit): SANDBOX-TIMEOUT; nothing, lock free; in time
@@ -58,6 +59,7 @@ wall, open sandbox: its own exit block gets nothing (in_exit_loop): SANDBOX-TIME
 wall, open sandbox: the host's cleanup has its time: SANDBOX-TIMEOUT; cleaned, lock free; in time
 wall, open sandbox: its code that the host's cleanup calls ends with the second budget: SANDBOX-TIMEOUT; SANDBOX-TIMEOUT cleaned, lock free; in time
 cpu, open sandbox: a loop of the host that the sandbox's destructor calls ends with the second budget: SANDBOX-TIMEOUT; begun, lock free; in time
+cpu, open sandbox: its method that a builtin class's destructor calls ends with the second budget: SANDBOX-TIMEOUT; begun, lock free; in time
 cpu, open sandbox: the host's destructor below the sandbox's destructor finishes: SANDBOX-TIMEOUT; cleaned, lock free; in time
 cpu, open sandbox: the host's exit block below the sandbox's destructor finishes: SANDBOX-TIMEOUT; cleaned, lock free; in time
 cpu, open sandbox: its own exit block gets nothing (in_exit): SANDBOX-TIMEOUT; nothing, lock free; in time
@@ -100,6 +102,30 @@ interrupt: on_exit in on_exit, lock held: returned; outer cleaned, lock free; in
 interrupt: lock never given back: PROGRAM-INTERRUPTED; nothing, lock free; in time
 interrupt: the next one gives the time again: PROGRAM-INTERRUPTED PROGRAM-INTERRUPTED; cleaned, lock free; in time
 interrupt: the sandbox's own exit block gets nothing: PROGRAM-INTERRUPTED; nothing, lock free; in time
+wall: a loop with work in the exit block: SANDBOX-TIMEOUT; cleaned, lock free; in time
+wall: Counter::waitForZero() in the exit block: SANDBOX-TIMEOUT; ended cleaned, lock free; in time
+wall: AutoLock in the exit block: SANDBOX-TIMEOUT; both changed, lock free; in time
+wall: a loop with work in the destructor: SANDBOX-TIMEOUT; cleaned, lock free; in time
+wall: Counter::waitForZero() in the destructor: SANDBOX-TIMEOUT; ended cleaned, lock free; in time
+wall: AutoLock in the destructor: SANDBOX-TIMEOUT; both changed, lock free; in time
+wall: a destructor that waits for a thread of the host: SANDBOX-TIMEOUT; ended cleaned, lock free; in time
+wall: a destructor that waits for a thread of the call: SANDBOX-TIMEOUT; cleaned, lock free; in time
+cpu: a loop with work in the exit block: SANDBOX-TIMEOUT; cleaned, lock free; in time
+cpu: Counter::waitForZero() in the exit block: SANDBOX-TIMEOUT; ended cleaned, lock free; in time
+cpu: AutoLock in the exit block: SANDBOX-TIMEOUT; both changed, lock free; in time
+cpu: a loop with work in the destructor: SANDBOX-TIMEOUT; cleaned, lock free; in time
+cpu: Counter::waitForZero() in the destructor: SANDBOX-TIMEOUT; ended cleaned, lock free; in time
+cpu: AutoLock in the destructor: SANDBOX-TIMEOUT; both changed, lock free; in time
+cpu: a destructor that waits for a thread of the host: SANDBOX-TIMEOUT; ended cleaned, lock free; in time
+cpu: a destructor that waits for a thread of the call: SANDBOX-TIMEOUT; cleaned, lock free; in time
+interrupt: a loop with work in the exit block: PROGRAM-INTERRUPTED; cleaned, lock free; in time
+interrupt: Counter::waitForZero() in the exit block: PROGRAM-INTERRUPTED; ended cleaned, lock free; in time
+interrupt: AutoLock in the exit block: PROGRAM-INTERRUPTED; both changed, lock free; in time
+interrupt: a loop with work in the destructor: PROGRAM-INTERRUPTED; cleaned, lock free; in time
+interrupt: Counter::waitForZero() in the destructor: PROGRAM-INTERRUPTED; ended cleaned, lock free; in time
+interrupt: AutoLock in the destructor: PROGRAM-INTERRUPTED; both changed, lock free; in time
+interrupt: a destructor that waits for a thread of the host: PROGRAM-INTERRUPTED; ended cleaned, lock free; in time
+interrupt: a destructor that waits for a thread of the call: PROGRAM-INTERRUPTED; cleaned, lock free; in time
 wall: destructors up to a stack limit of 256 KB: SANDBOX-TIMEOUT; all, lock free; in time
 wall: destructors up to a stack limit of 260 KB: SANDBOX-TIMEOUT; all, lock free; in time
 wall: destructors up to a stack limit of 300 KB: SANDBOX-TIMEOUT; all, lock free; in time

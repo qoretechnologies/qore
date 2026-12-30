@@ -572,6 +572,9 @@ asks every expired budget of the thread for its time (`QoreSandboxCallBudget::cl
 - At the end of the time, the event sets the bits of the call's threads and wakes their waits, as the limit did.
 - With several expired budgets, the first time that ends counts.  A budget that could not be recorded has no time, and
   if the event cannot be scheduled there is none either.
+- The longest way: under an open sandbox, whose call gets a second budget (qore#9788), the host's cleanups have the time
+  after each of the two.  They end after twice the limit and twice the 5 seconds at the latest, however many calls and
+  sandboxes they make.
 
 ### Memory
 
