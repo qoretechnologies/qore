@@ -251,6 +251,9 @@ list<hash<auto>> docs = users.aggregate((
     - \c GSSAPI authentication (which uses process Kerberos credentials and contacts KDCs directly) is refused with
       \c NETWORK-ACCESS-DENIED whenever sandboxed code creates the client (including under an unrestricted network
       policy); a client created by unsandboxed host code and lent to sandboxed code may still use \c GSSAPI when the
-      borrowing sandbox's network policy is unrestricted, and is refused with \c NETWORK-ACCESS-DENIED otherwise
+      borrowing sandbox's network policy is unrestricted, and is refused with \c NETWORK-ACCESS-DENIED otherwise. A
+      connection object that the host lends makes its client in the borrower's call, so \c GSSAPI is refused there as
+      well (and the same applies to a call through \c callWithSystemPolicy()); to let sandboxed code use a server with
+      \c GSSAPI, the host lends the client itself
 
 */
