@@ -82,6 +82,15 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "required": True,
                 "default_value": 5,
             },
+            "max_records": <DataProviderOptionInfo>{
+                "display_name": "Max records",
+                "short_desc": "Maximum number of records to rank together",
+                "desc": "The maximum number of records that are kept and ranked together. A record that exceeds it "
+                    "raises an error; the records before it stay kept until the next flush. The rows of a block count "
+                    "as well. The value must be at least 1 and not less than `top_k`. The default is 10,000, or "
+                    "`top_k` if that is larger.",
+                "type": AbstractDataProviderTypeMap."int",
+            },
             "reranker_mode": <DataProviderOptionInfo>{
                 "display_name": "Reranker mode",
                 "short_desc": "How to connect to the reranker",
@@ -197,6 +206,11 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": ("logits",),
             },
         } + AbstractDataProviderMLProcessor::ModelRegistryConstructorOptions;
+
+        #! The default for the \c max_records option, unless \c top_k is larger
+        /** @since %DataProviderML 1.5
+        */
+        const DefaultMaxRecords = 10000;
     }
 
     private {
@@ -208,6 +222,9 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
 
         #! Number of top results to return
         int top_k;
+
+        #! Maximum number of records to rank together
+        int max_records;
 
         #! The reranker instance
         QoreTokenizerUtils::CrossEncoderReranker reranker;
@@ -231,6 +248,13 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
         bool configured = False;
     }
 
+    private checkMaxRecords(int count) {
+        if (count > max_records) {
+            throw "PROCESSOR-ERROR", sprintf("QoreRerankerProcessor: more than %d records to rank together; flush the "
+                "processor more often or raise the \"max_records\" option (%d)", max_records, max_records);
+        }
+    }
+
     private discardWindowImpl() {
         buffer = ();
         releaseAllKept();
@@ -247,6 +271,14 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
         query_field = copts.query_field;
         passage_field = copts.passage_field;
         top_k = copts.top_k ?? 5;
+        max_records = copts.max_records ?? max(DefaultMaxRecords, top_k);
+        if (max_records < 1) {
+            throw "CONSTRUCTOR-ERROR", sprintf("max_records must be at least 1; got %d", max_records);
+        }
+        if (max_records < top_k) {
+            throw "CONSTRUCTOR-ERROR", sprintf("max_records (%d) must not be less than top_k (%d)", max_records,
+                top_k);
+        }
 
         if (!query_field.val()) {
             throw "CONSTRUCTOR-ERROR", "query_field option is required";
@@ -381,6 +413,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
             throw "PROCESSOR-ERROR",
                 "QoreRerankerProcessor: not configured; provide constructor options";
         }
+        checkMaxRecords(buffer.lsize() + 1);
         if (hasKeepLimit()) {
             keepValue("reranker", record);
             on_error cancelKeptRecord();
@@ -452,7 +485,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
         bool old_shape_set = pending_output_shape_set;
         int old_size = buffer.lsize();
         # data of which nothing is accepted has no effect on the output
-        on_error if (hasKeepLimit() && buffer.lsize() == old_size) {
+        on_error if (buffer.lsize() == old_size) {
             pending_output_shape = cast<enum<DataProvider::DataProviderShape>>(old_shape);
             pending_output_shape_set = old_shape_set;
         }
@@ -470,6 +503,7 @@ public class QoreRerankerProcessor inherits AbstractDataProviderMLProcessor {
         if (!count) {
             return;
         }
+        checkMaxRecords(count);
 
         *list<string> queries = stringColumnFromShape(records, shape, count, query_field);
         *list<string> passages = stringColumnFromShape(records, shape, count, passage_field);
