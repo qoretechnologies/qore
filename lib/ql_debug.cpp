@@ -37742,6 +37742,43 @@ static QoreValue f_dbg_http_client_release_after_reserve(const QoreListNode* par
     return QoreValue();
 }
 
+//! Debug-only: fails the next \a n requests right after they are submitted on a stream, so a test can make an
+//! opportunistic HTTP/3 upgrade fail with the request already on the wire (qore#7247)
+static QoreValue f_dbg_http_client_fail_after_submit(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64_t n = get_param_value(params, 0).getAsBigInt();
+    if (n < 0 || n > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_fail_after_submit(): invalid count %lld",
+            (long long)n);
+        return QoreValue();
+    }
+    QoreHttpClientDrainDebug::get().fail_after_submit.store(static_cast<int>(n), std::memory_order_release);
+    return QoreValue();
+}
+
+//! Debug-only: turns the next request's submit, once it has reached a stream, into a failure with a sandbox
+//! limit's error raised and the thread cancel-raise count bumped but nothing left pending (\a mode 1),
+//! optionally with the connection also found closed (\a mode 2), to reproduce a non-pending limit raised during
+//! the hand-off to the I/O thread (qore#7247)
+static QoreValue f_dbg_http_client_raise_after_submit(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64_t mode = get_param_value(params, 0).getAsBigInt();
+    if (mode < 0 || mode > 2) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_raise_after_submit(): invalid mode %lld",
+            (long long)mode);
+        return QoreValue();
+    }
+    QoreHttpClientDrainDebug::get().raise_after_submit.store(static_cast<int>(mode), std::memory_order_release);
+    return QoreValue();
+}
+
+//! Debug-only: the number of opportunistic HTTP/3 upgrades (Alt-Svc) that HTTP clients have attempted in the process
+//! so far; a test compares it before and after a request to confirm the request took the upgrade path (qore#7247)
+static QoreValue f_dbg_http_client_alt_svc_upgrades(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return QoreHttpClientDrainDebug::get().alt_svc_upgrades.load(std::memory_order_acquire);
+}
+
 //! Debug-only: sets the number of streaming streams whose buffered data an HTTP/2 client delivers in one pass; 0: the
 //! default
 static QoreValue f_dbg_http2_client_streaming_batch(const QoreListNode* params, RuntimeConfig& rc,
@@ -69737,6 +69774,14 @@ void init_debug_functions(QoreNamespace& qns) {
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_http_client_release_after_reserve", f_dbg_http_client_release_after_reserve,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_http_client_fail_after_submit", f_dbg_http_client_fail_after_submit,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_http_client_raise_after_submit", f_dbg_http_client_raise_after_submit,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode");
+    qns.addBuiltinVariant("dbg_http_client_alt_svc_upgrades", f_dbg_http_client_alt_svc_upgrades,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_http2_client_streaming_batch", f_dbg_http2_client_streaming_batch,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "batch");

@@ -132,6 +132,34 @@ public:
     //! The read passes that returned with responses left and no immediate re-poll requested for them
     std::atomic<int64_t> stranded_passes{0};
 
+    //! Debug-only: the number of requests to fail right after they are submitted on a stream, so a test can make an
+    //! opportunistic HTTP/3 upgrade fail with the request already on the wire (qore#7247)
+    std::atomic<int> fail_after_submit{0};
+
+    //! Debug-only: turns the next request's submit, once it has reached a stream, into a failure with a sandbox
+    //! limit's error raised and the thread cancel-raise count bumped but nothing left pending (1), optionally
+    //! with the connection also found closed (2), so a test reproduces a non-pending limit raised during the
+    //! hand-off to the I/O thread with no clock or network race (qore#7247)
+    std::atomic<int> raise_after_submit{0};
+
+    //! Debug-only: the number of opportunistic HTTP/3 upgrades (Alt-Svc) attempted, so a test can confirm a request
+    //! took the upgrade path (qore#7247)
+    std::atomic<int64_t> alt_svc_upgrades{0};
+
+    //! Debug-only: returns true (consuming one) if the calling request should be failed right after its submit
+    DLLLOCAL bool takeFailAfterSubmit() {
+        int n = fail_after_submit.load(std::memory_order_acquire);
+        while (n > 0 && !fail_after_submit.compare_exchange_weak(n, n - 1, std::memory_order_acq_rel)) {
+        }
+        return n > 0;
+    }
+
+    //! Debug-only: returns the raise-after-submit mode (0 none, 1 raise a non-pending limit, 2 raise + the
+    //! connection found closed), consuming it so it fires once
+    DLLLOCAL int takeRaiseAfterSubmit() {
+        return raise_after_submit.exchange(0, std::memory_order_acq_rel);
+    }
+
     //! Returns the state, which is never destroyed
     DLLLOCAL static QoreHttpClientDrainDebug& get() {
         static QoreHttpClientDrainDebug* state = new QoreHttpClientDrainDebug;
