@@ -303,7 +303,9 @@ class FtpTest inherits QUnit::Test {
             f.open2(serv.getLocalDir() + DirSep + "readme.txt", O_CREAT | O_WRONLY | O_TRUNC);
             f.write(text);
         }
-        assertEq(0, mkdir(serv.getLocalDir() + DirSep + "pub"));
+        # a directory with quotes in its name, where the platform allows them
+        string dir = PlatformOS =~ /Windows/i ? "/pub" : "/pub \"new\" files";
+        assertEq(0, mkdir(serv.getLocalDir() + dir));
 
         FtpClient fc(url: "ftp://user:pass@127.0.0.1:" + serv.getPort());
         assertNothing(fc.connect());
@@ -335,12 +337,14 @@ class FtpTest inherits QUnit::Test {
         fc.disconnect();
         assertEq("pasv", fc.getMode());
 
-        # issue #1295: the name of the directory has no quotes; a refused change keeps the directory
-        assertNothing(fc.connect());
-        fc.cwd(path: "/pub");
-        assertEq("/pub", fc.pwd());
+        # issue #1295: the server quotes the name of the directory in its reply, and the client returns the name
+        # itself; the client connects by itself for a call without a connection
+        assertEq("/", fc.pwd());
+        fc.cwd(path: dir);
+        assertEq(dir, fc.pwd());
+        # a refused change keeps the directory
         assertThrows("FTP-CWD-ERROR", \fc.cwd(), "/missing");
-        assertEq("/pub", fc.pwd());
+        assertEq(dir, fc.pwd());
         fc.disconnect();
     }
 
