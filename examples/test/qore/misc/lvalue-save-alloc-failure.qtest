@@ -255,7 +255,7 @@ hashdecl MadeOuter {
     list<hash<Made>> infos;
 }
 
-# the store makes these members: a and n of the hashdecl in the attempt with the lock held, which ends where the
+# the store makes these members: a and r of the hashdecl in the attempt with the lock held, which ends where the
 # initializer would run, then those of the exception that ends it (their number depends on the call stack; one that is
 # refused changes nothing, as the exception is dropped), then all three of the hashdecl in the conversion with no lock
 # held and, for += of a hash, one in the converted operand and one in the hash that is changed
