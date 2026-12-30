@@ -62,6 +62,10 @@ public class PollingConnectionMonitorSandboxedStopTest inherits QUnit::Test {
                 return probe.submitFromTimerVia(cb);
             }
 
+            hash<auto> sub probeFromTimerModuleElevated(CallbackPoolProbe probe) {
+                return probe.submitFromTimerModuleElevated();
+            }
+
             code sub makeSubmitter(CallbackPoolProbe probe) {
                 return hash<auto> sub () {
                     return probe.submitDirect();
@@ -91,6 +95,10 @@ public class PollingConnectionMonitorSandboxedStopTest inherits QUnit::Test {
             \otherTenantInTimerTest());
         addTestCase("a task that elevated host code submits in a tenant's timer does not run for the timer's tenant",
             \hostElevatedInTimerTest());
+        addTestCase("module-initiated elevation where only callback app is recorded acts for the host",
+            \moduleElevatedCallbackAppOnlyTest());
+        addTestCase("module-initiated elevation where module call recorded the workspace keeps the workspace as owner",
+            \moduleElevatedModuleCallAppTest());
         int rv = main();
         if (Pending) {
             exit(rv);
@@ -98,7 +106,7 @@ public class PollingConnectionMonitorSandboxedStopTest inherits QUnit::Test {
         set_return_value(rv);
     }
 
-    private Program makeProgram(int po, *SandboxManager sm, string label) {
+    private Program makeProgram(int po, *SandboxManager sm, string label, *string extra_src) {
         Program p(po);
         if (sm) {
             p.setSandboxManager(sm);
@@ -106,7 +114,7 @@ public class PollingConnectionMonitorSandboxedStopTest inherits QUnit::Test {
         p.loadModule("Logger");
         p.loadModule("ConnectionProvider");
         p.loadModule("PollingMonitorStopFixture");
-        p.parse("%modern\n" + MonitorSource, label);
+        p.parse("%modern\n" + MonitorSource + (extra_src ?? ""), label);
         return p;
     }
 
@@ -272,6 +280,56 @@ public class PollingConnectionMonitorSandboxedStopTest inherits QUnit::Test {
             "the timer's tenant cannot cancel the timer of the task that elevated host code submitted");
         assertTrue(AsyncIoController::cancelTimer(r.timer_id),
             "the timer of the task that elevated host code submitted is pending, and the host cancels it");
+    }
+
+    moduleElevatedCallbackAppOnlyTest() {
+        SandboxManager sma();
+        sma.setIsolationDomain("tenant-pool-mod-elev-cb");
+        Program pa = makeProgram(PO_NEW_STYLE, sma, "pool-mod-elev-cb", "
+            hash<auto> sub probeFromDirectTimer(code cb, Queue q) {
+                Queue r();
+                background sub () {
+                    AsyncIoController::addTimerDelay(0, cb);
+                    r.push(q.get(10s));
+                }();
+                return r.get(10s);
+            }
+        ");
+        ThreadPool pool = makePool();
+        on_exit pool.stopWait();
+        CallbackPoolProbe probe(pool);
+        list<hash<auto>> results = ();
+        on_exit cancelProbeTimers(results);
+
+        # the workspace adds the timer directly (no module call on the stack), so only aio_callback_app_set records
+        # the workspace in the callback: module-initiated elevation acts for the host
+        Queue q();
+        code cb = probe.getModuleElevatedTimerCb(q);
+        hash<auto> r = pa.callFunction("probeFromDirectTimer", cb, q);
+        results += r;
+        assertFalse(pa.callFunction("probeCancel", probe, r.timer_id),
+            "the tenant cannot cancel a timer added by module-initiated elevation when only callback app is recorded");
+        assertTrue(AsyncIoController::cancelTimer(r.timer_id),
+            "the timer added by module-initiated elevation is pending, and the host cancels it");
+    }
+
+    moduleElevatedModuleCallAppTest() {
+        SandboxManager sma();
+        sma.setIsolationDomain("tenant-pool-mod-elev-mc");
+        Program pa = makeProgram(PO_NEW_STYLE, sma, "pool-mod-elev-mc");
+        ThreadPool pool = makePool();
+        on_exit pool.stopWait();
+        CallbackPoolProbe probe(pool);
+        list<hash<auto>> results = ();
+        on_exit cancelProbeTimers(results);
+
+        # directly inside the tenant's timer callback, the module call itself recorded the workspace in
+        # runtime_po_state: module-initiated elevation keeps the workspace as owner
+        hash<auto> r = pa.callFunction("probeFromTimerModuleElevated", probe);
+        results += r;
+        assertTrue(pa.callFunction("probeCancel", probe, r.timer_id),
+            "the tenant keeps ownership and cancels a timer added by module-initiated elevation when module call "
+            "recorded the workspace");
     }
 
     #! Starts a monitor of the connection in the program, stops it there and checks that the stop was prompt

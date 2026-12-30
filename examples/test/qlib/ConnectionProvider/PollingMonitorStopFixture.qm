@@ -130,11 +130,18 @@ public class CallbackPoolProbe {
     private {
         ThreadPool pool;
         Queue results();
+        #! Capability raised by this module itself to test module-initiated elevation (qore#9225)
+        *code module_elevated_timer;
     }
 
     #! @param pool the pool that runs the tasks
     constructor(ThreadPool pool) {
         self.pool = pool;
+        if (!SandboxManager::isGoverned()) {
+            module_elevated_timer = SandboxManager::createSystemPolicyCall(hash<auto> sub () {
+                return {"tid": gettid(), "timer_id": AsyncIoController::addTimerDelay(1h, sub () {})};
+            });
+        }
     }
 
     #! Submits the task from the code of a timer that this call adds, and returns the task's result
@@ -161,6 +168,32 @@ public class CallbackPoolProbe {
             }
         });
         return getResult(via_results);
+    }
+
+    #! Runs module-initiated elevation directly inside a tenant's timer callback (where the module call recorded
+    #! the workspace's application in runtime_po_state)
+    hash<auto> submitFromTimerModuleElevated() {
+        Queue via_results();
+        AsyncIoController::addTimerDelay(0, sub () {
+            try {
+                via_results.push(module_elevated_timer());
+            } catch (hash<ExceptionInfo> ex) {
+                via_results.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        });
+        return getResult(via_results);
+    }
+
+    #! Returns a module timer callback that runs module-initiated elevation directly (for when the workspace adds the
+    #! timer itself, so only aio_callback_app_set records the workspace with no module-call app in runtime_po_state)
+    code getModuleElevatedTimerCb(Queue q) {
+        return sub () {
+            try {
+                q.push(module_elevated_timer());
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        };
     }
 
     #! Submits the task directly, and returns its result
