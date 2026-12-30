@@ -51,6 +51,15 @@ class RepeatRequestTest inherits QUnit::Test {
         listener.bind("127.0.0.1:0");
         hash<ExceptionInfo> ex = post(listener);
         assertTrue(RestClientIo::canRepeatRequest("POST", ex), ex.err);
+        try {
+            RestClient::RestClient sync_client({"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
+                "data":"json", "timeout":10000}, True);
+            sync_client.restPost("create", {"id":42});
+        } catch (hash<ExceptionInfo> sync_ex) {
+            assertTrue(RestClientIo::canRepeatRequest("POST", sync_ex), sync_ex.err);
+            return;
+        }
+        fail("expected a refused synchronous connection");
     }
 
     decisions() {
