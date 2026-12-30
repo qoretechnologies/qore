@@ -11664,7 +11664,8 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             # the client that is judged is also the one that is replaced
             WebSocketClientWithSerialization old_client = client;
             *code<nothing()> stop_old = stop_call;
-            # decided before anything is changed, and not in a closure that another function calls: that has another caller
+            # decided before anything is changed, and not in a closure that another function calls, which has another
+            # caller
             code replace = getReplaceCall(old_client, new_client);
             *code<nothing()> stop_new = getStopCallFor(new_client);
             # the logger, read once, is passed on only to a client that may get it; any other one keeps its own

@@ -224,6 +224,11 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
         assertEq(!changed, provider.current() === first);
         assertEq(changed ? 1 : 0, first.disconnects);
         assertEq(0, second.disconnects);
+        # the provider starts the client that it has
+        int connects = first.connects;
+        provider.observersReady();
+        assertEq(!changed, first.connects > connects);
+        assertEq(changed, second.connects > 0);
         delete provider;
         assertEq(1, first.disconnects);
         assertEq(changed ? 1 : 0, second.disconnects);
