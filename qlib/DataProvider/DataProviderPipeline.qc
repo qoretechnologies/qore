@@ -3082,7 +3082,8 @@ public class DataProviderPipeline {
         cnt.wait();
         # the queue threads have ended their work, but each can still hold its queue: the processors and the other
         # objects of the pipeline's user are released when this method returns, not later in such a thread, when the
-        # user's Program can have been deleted (issue #10454)
+        # user's Program can have been deleted (issue #10454); if this thread is cancelled while it waits, the queue
+        # threads still work with the processors, and the last one releases them
         list<auto> held;
         on_exit held = map $1.releaseAll(!in_queue_thread), pmap.iterator();
         if (locked) {

@@ -391,7 +391,9 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             started = False;
             wg.done();
         }
-        background pollThread();
+        Queue job();
+        job.push(self);
+        background AbstractWatchDataProviderBase::runPollThread(job, wg);
     }
 
     #! Called to stop generating events
@@ -408,6 +410,9 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     #! Stops event generation and waits for the polling thread to exit
     /** A provider whose polling never started is only marked stopped: it has no polling operation to cancel and no
         thread to wait for (also a copy, which does not share the original's polling, see copy())
+
+        The polling thread itself does not wait: an observer can stop the events in it, and the thread can hold the last
+        reference to the provider, whose destructor stops the events in it then; it ends once this has returned.
     */
     private stopEventsIntern() {
         {
@@ -425,7 +430,9 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             # Ignore cancel errors to ensure wg.wait() always runs
         }
         cancelPollThread();
-        wg.wait();
+        if (AbstractWatchDataProviderPriv::polling_wg !== wg) {
+            wg.wait();
+        }
     }
 
     #! Cancels the polling thread, so that a blocking operation in it, such as an HTTP request, ends at once
@@ -441,9 +448,31 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         }
     }
 
+    #! Runs the polling thread, which gives up the provider before it reports its end
+    /** The code that has stopped the events can release the provider, and delete the Program of its class, as soon as
+        the thread has reported its end: the thread must not hold the last reference then (issue #10454)
+
+        @param job holds the provider; the thread takes it out in a call of its own, as the code of a method can keep
+        an object that it has called until it returns
+        @param wg counts the thread
+    */
+    private static runPollThread(Queue job, WaitGroup wg) {
+        on_exit wg.done();
+        # the provider is still there if the thread was cancelled before it took it
+        on_exit job.clear();
+        # the provider can end in this thread, which must not wait for its own report then
+        AbstractWatchDataProviderPriv::polling_wg = wg;
+        AbstractWatchDataProviderBase::pollProvider(job);
+    }
+
+    #! Polls with the provider in the queue; no reference to the provider is left when it returns
+    private static pollProvider(Queue job) {
+        AbstractWatchDataProviderBase provider = job.get();
+        provider.pollThread();
+    }
+
     #! Polling thread main loop
     private pollThread() {
-        on_exit wg.done();
         *CancellationScope scope;
         try {
             scope = new CancellationScope(NOTHING, "event polling stopped");
@@ -865,4 +894,10 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     }
 }
 
+}
+
+#! private namespace
+namespace AbstractWatchDataProviderPriv {
+#! the group that counts the polling thread that the current thread is (see runPollThread())
+thread_local *WaitGroup polling_wg;
 }
