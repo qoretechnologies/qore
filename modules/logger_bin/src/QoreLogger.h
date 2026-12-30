@@ -114,7 +114,7 @@ private:
     AppenderCallInfo& operator=(const AppenderCallInfo&) = delete;
 };
 
-class QoreLogger : public QoreLoggerInterface {
+class QoreLogger : public QoreLoggerInterface, public AbstractDestructorPrivateData {
 public:
     //! Logger additivity
     /** If set to true then child loggers will inherit the appenders of their ancestors by default
@@ -182,6 +182,11 @@ public:
         private data can be referenced longer (by a child logger) and keeps using the appenders
     */
     DLLLOCAL void destructor(ExceptionSink* xsink);
+
+    //! Does the same for an object that is deleted without its destructor, as its constructor failed
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
+    }
 
     DLLLOCAL QoreStringNode* getName() const;
 
