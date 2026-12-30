@@ -4342,7 +4342,11 @@ if (provider.supportsRequestObservation()) {
         checkCreate();
         Promise p();
         Future f = p.getFuture();
-        background doAsyncCreateRecord(p, rec, create_options);
+        Queue job();
+        # the variable keeps the provider: a closure alone does not
+        AbstractDataProvider prov = self;
+        job.push(auto sub () { return prov.createRecord(rec, create_options); });
+        background BackgroundCall::set(job, p);
         return f;
     }
 
@@ -4362,7 +4366,11 @@ if (provider.supportsRequestObservation()) {
         checkRead();
         Promise p();
         Future f = p.getFuture();
-        background doAsyncSearchRecords(p, where_cond, search_options);
+        Queue job();
+        # the variable keeps the provider: a closure alone does not
+        AbstractDataProvider prov = self;
+        job.push(auto sub () { return prov.searchRecordsForAsync(where_cond, search_options); });
+        background BackgroundCall::set(job, p);
         return f;
     }
 
@@ -4383,7 +4391,11 @@ if (provider.supportsRequestObservation()) {
         checkUpdate();
         Promise p();
         Future f = p.getFuture();
-        background doAsyncUpdateRecords(p, set, where_cond, search_options);
+        Queue job();
+        # the variable keeps the provider: a closure alone does not
+        AbstractDataProvider prov = self;
+        job.push(auto sub () { return prov.updateRecords(set, where_cond, search_options); });
+        background BackgroundCall::set(job, p);
         return f;
     }
 
@@ -4403,7 +4415,11 @@ if (provider.supportsRequestObservation()) {
         checkDelete();
         Promise p();
         Future f = p.getFuture();
-        background doAsyncDeleteRecords(p, where_cond, search_options);
+        Queue job();
+        # the variable keeps the provider: a closure alone does not
+        AbstractDataProvider prov = self;
+        job.push(auto sub () { return prov.deleteRecords(where_cond, search_options); });
+        background BackgroundCall::set(job, p);
         return f;
     }
 
@@ -4423,7 +4439,11 @@ if (provider.supportsRequestObservation()) {
         checkUpsert();
         Promise p();
         Future f = p.getFuture();
-        background doAsyncUpsertRecord(p, rec, upsert_options);
+        Queue job();
+        # the variable keeps the provider: a closure alone does not
+        AbstractDataProvider prov = self;
+        job.push(auto sub () { return prov.upsertRecord(rec, upsert_options); });
+        background BackgroundCall::set(job, p);
         return f;
     }
 
@@ -4443,77 +4463,25 @@ if (provider.supportsRequestObservation()) {
         checkRequest();
         Promise p();
         Future f = p.getFuture();
-        background doAsyncDoRequest(p, req, request_options);
+        Queue job();
+        # the variable keeps the provider: a closure alone does not
+        AbstractDataProvider prov = self;
+        job.push(auto sub () { return prov.doRequest(req, request_options); });
+        background BackgroundCall::set(job, p);
         return f;
     }
 
     /** @} */
 
-    #! @name Async CRUD Background Helpers
-    /** @{
-    */
-
-    #! Background thread helper for async createRecord
-    private doAsyncCreateRecord(Promise p, hash<auto> rec, *hash<auto> create_options) {
-        try {
-            p.set(createRecord(rec, create_options));
-        } catch (hash<ExceptionInfo> ex) {
-            p.setError(ex.err, ex.desc, ex.arg);
+    #! Returns the records of a search for @ref searchRecordsAsync()
+    private list<hash<auto>> searchRecordsForAsync(*hash<auto> where_cond, *hash<auto> search_options) {
+        AbstractDataProviderRecordIterator i = searchRecords(where_cond, search_options);
+        list<hash<auto>> results = ();
+        foreach auto record in (i) {
+            results += record;
         }
+        return results;
     }
-
-    #! Background thread helper for async searchRecords
-    private doAsyncSearchRecords(Promise p, *hash<auto> where_cond, *hash<auto> search_options) {
-        try {
-            AbstractDataProviderRecordIterator i = searchRecords(where_cond, search_options);
-            list<hash<auto>> results = ();
-            foreach auto record in (i) {
-                results += record;
-            }
-            p.set(results);
-        } catch (hash<ExceptionInfo> ex) {
-            p.setError(ex.err, ex.desc, ex.arg);
-        }
-    }
-
-    #! Background thread helper for async updateRecords
-    private doAsyncUpdateRecords(Promise p, hash<auto> set, *hash<auto> where_cond,
-            *hash<auto> search_options) {
-        try {
-            p.set(updateRecords(set, where_cond, search_options));
-        } catch (hash<ExceptionInfo> ex) {
-            p.setError(ex.err, ex.desc, ex.arg);
-        }
-    }
-
-    #! Background thread helper for async deleteRecords
-    private doAsyncDeleteRecords(Promise p, *hash<auto> where_cond, *hash<auto> search_options) {
-        try {
-            p.set(deleteRecords(where_cond, search_options));
-        } catch (hash<ExceptionInfo> ex) {
-            p.setError(ex.err, ex.desc, ex.arg);
-        }
-    }
-
-    #! Background thread helper for async upsertRecord
-    private doAsyncUpsertRecord(Promise p, hash<auto> rec, *hash<auto> upsert_options) {
-        try {
-            p.set(upsertRecord(rec, upsert_options));
-        } catch (hash<ExceptionInfo> ex) {
-            p.setError(ex.err, ex.desc, ex.arg);
-        }
-    }
-
-    #! Background thread helper for async doRequest
-    private doAsyncDoRequest(Promise p, auto req, *hash<auto> request_options) {
-        try {
-            p.set(doRequest(req, request_options));
-        } catch (hash<ExceptionInfo> ex) {
-            p.setError(ex.err, ex.desc, ex.arg);
-        }
-    }
-
-    /** @} */
 
     #! Creates a new child data provider and returns it after adding as a child
     /** @param name the name of the new child data provider

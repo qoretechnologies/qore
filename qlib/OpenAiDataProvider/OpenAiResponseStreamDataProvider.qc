@@ -74,7 +74,8 @@ public class OpenAiResponseStreamEventDataType inherits HashDataType {
 public const OpenAiResponseStreamEventDataType = new OpenAiResponseStreamEventDataType();
 
 #! Response stream data provider
-public class OpenAiResponseStreamDataProvider inherits OpenAiDataProviderCommon, DataProvider::DelayedObservable {
+public class OpenAiResponseStreamDataProvider inherits OpenAiDataProviderCommon,
+        DataProvider::AbstractRequestStreamObservable {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -98,29 +99,6 @@ public class OpenAiResponseStreamDataProvider inherits OpenAiDataProviderCommon,
         const ResponseType = OpenAiResponseStreamEventDataType;
     }
 
-    private {
-        #! Stream request
-        *hash<auto> stream_req;
-
-        #! Stream connection
-        *object stream;
-
-        #! Stop flag
-        bool stop_flag;
-
-        #! Start flag
-        bool started;
-
-        #! Observers ready flag
-        bool ready;
-
-        #! Thread WaitGroup
-        WaitGroup cnt();
-
-        #! Thread lock
-        Mutex m();
-    }
-
     #! Creates the object from the arguments
     constructor(*RestClientIo::RestClientIo rest) : OpenAiDataProviderCommon(rest) {
     }
@@ -129,27 +107,9 @@ public class OpenAiResponseStreamDataProvider inherits OpenAiDataProviderCommon,
     constructor(hash<auto> options) : OpenAiDataProviderCommon(options) {
     }
 
-    #! Destroys the object
-    destructor() {
-        stop();
-    }
-
     #! Returns the data provider name
     string getName() {
         return ProviderInfo.name;
-    }
-
-    #! Called when all observers have been added to the object
-    observersReady() {
-        ready = True;
-        if (stream_req && !started) {
-            start();
-        }
-    }
-
-    #! Called to stop generating events
-    stopEvents() {
-        stop();
     }
 
     #! Returns the description of a successful request message, if any
@@ -179,90 +139,53 @@ public class OpenAiResponseStreamDataProvider inherits OpenAiDataProviderCommon,
 
     #! Starts streaming with the given request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        stream_req = req;
-        if (ready && !started) {
-            start();
-        }
+        setStreamRequest(req);
         return {
             "status": "streaming",
         };
     }
 
-    #! Starts the SSE thread
-    private start() {
-        if (started) {
-            return;
-        }
-        started = True;
-        cnt.add();
-        on_error cnt.done();
-        background eventLoop();
+    #! Returns the event ID for errors
+    private string getStreamEventId() {
+        return EVENT_OPENAI_RESPONSE_STREAM;
     }
 
-    #! Stops the SSE thread
-    private stop() {
-        m.lock();
-        on_exit m.unlock();
-        if (!started) {
+    #! Raises the events of the stream
+    private streamEvents() {
+        hash<auto> ctx_info = {};
+        *OpenAiConversationContextStore ctx_store = getConversationContextStore();
+        *hash<auto> req = OpenAiModelCreateResponseDataProvider::prepareRequest(stream_req, NOTHING,
+            ctx_store, \ctx_info);
+        req.stream = True;
+        *OpenAiRestClient::OpenAiRestClientIo rest =
+            cast<*OpenAiRestClient::OpenAiRestClientIo>(getRestClient());
+        if (!rest) {
+            throw "SSE-ERROR", "response streaming requires OpenAiRestClientIo";
+        }
+        object sse = rest.openResponsesStream(req);
+        # a stream opened while stopping is not read
+        if (!setStream(sse)) {
             return;
         }
-        stop_flag = True;
-        if (stream) {
-            stream.close();
-        }
-        cnt.wait();
-    }
 
-    #! SSE event loop
-    private eventLoop() {
-        on_exit {
-            cnt.done();
-        }
-        try {
-            hash<auto> ctx_info = {};
-            *OpenAiConversationContextStore ctx_store = getConversationContextStore();
-            *hash<auto> req = OpenAiModelCreateResponseDataProvider::prepareRequest(stream_req, NOTHING,
-                ctx_store, \ctx_info);
-            req.stream = True;
-            *OpenAiRestClient::OpenAiRestClientIo rest =
-                cast<*OpenAiRestClient::OpenAiRestClientIo>(getRestClient());
-            if (!rest) {
-                throw "SSE-ERROR", "response streaming requires OpenAiRestClientIo";
-            }
-            stream = rest.openResponsesStream(req);
-            # a stream opened while stopping is not read
-            if (stop_flag) {
-                stream.close();
-                return;
-            }
-
-            while (!stop_flag) {
-                # the wait is limited so that the stop flag is checked regularly; nothing is returned both when
-                # the wait times out and at the end of the stream
-                *hash<SseMessageInfo> evt = stream.readEvent(1s);
-                if (!evt) {
-                    if (stream.isDone()) {
-                        break;
-                    }
-                    continue;
-                }
-                if (evt."data" == "[DONE]") {
-                    notifyObservers(EVENT_OPENAI_RESPONSE_STREAM, {"type": "done"});
+        while (!stop_flag) {
+            # the wait is limited so that the stop flag is checked regularly; nothing is returned both when
+            # the wait times out and at the end of the stream
+            *hash<SseMessageInfo> evt = sse.readEvent(1s);
+            if (!evt) {
+                if (sse.isDone()) {
                     break;
                 }
-                hash<auto> payload = parseEventData(evt);
-                if (payload) {
-                    notifyObservers(EVENT_OPENAI_RESPONSE_STREAM, payload);
-                    handleContextSave(payload, ctx_info, ctx_store, req.metadata);
-                }
+                continue;
             }
-        } catch (hash<ExceptionInfo> ex) {
-            try {
-                notifyObservers(EVENT_OPENAI_RESPONSE_STREAM, {
-                    "type": "error",
-                    "error": ex,
-                });
-            } catch (hash<ExceptionInfo> ex2) {
+            if (evt."data" == "[DONE]") {
+                notifyObservers(EVENT_OPENAI_RESPONSE_STREAM, {"type": "done"});
+                break;
+            }
+            hash<auto> payload = parseEventData(evt);
+            if (payload) {
+                notifyObservers(EVENT_OPENAI_RESPONSE_STREAM, payload);
+                handleContextSave(payload, ctx_info, ctx_store, req.metadata);
             }
         }
     }

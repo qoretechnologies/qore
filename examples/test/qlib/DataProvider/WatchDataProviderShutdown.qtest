@@ -104,7 +104,7 @@ class StoppingWatchDataProvider inherits DataProvider::AbstractWatchDataProvider
     }
 
     #! Runs a polling thread that is cancelled before it takes the provider
-    /** @param job has the only reference to the provider
+    /** @param job has the call with the only reference to the provider
         @param ready released when the thread can be cancelled
         @param cancelled released when it has been cancelled
     */
@@ -113,7 +113,7 @@ class StoppingWatchDataProvider inherits DataProvider::AbstractWatchDataProvider
             ready.dec();
             cancelled.waitForZero(30s);
         });
-        AbstractWatchDataProviderBase::runPollThread(job, wg);
+        BackgroundCall::run(job, wg);
     }
 
     #! Marks the provider as started, without a thread
@@ -536,6 +536,7 @@ class WatchDataProviderShutdownTest inherits QUnit::Test {
         addTestCase("the polling thread is cancelled before it takes the provider", \testCancelBeforePoll());
         addTestCase("the polling thread cannot start to poll", \testStopUnstarted());
         addTestCase("stop another provider in a polling thread", \testStopOtherInPollThread());
+        addTestCase("the polling thread keeps the provider from its start on", \testReleaseAfterStart());
         addTestCase("stop in the polling thread", \testStopInPollThread());
         addTestCase("notification not interrupted by cancellation", \testNotificationNotInterrupted());
         addTestCase("checkpoint not interrupted by cancellation", \testCheckpointNotInterrupted());
@@ -793,7 +794,7 @@ class WatchDataProviderShutdownTest inherits QUnit::Test {
         {
             StoppingWatchDataProvider prov(wg, ends, go);
             prov.markStarted();
-            job.push(prov);
+            job.push(sub () { prov.isActive(); });
         }
         Counter ready(1);
         Counter cancelled(1);
@@ -842,6 +843,28 @@ class WatchDataProviderShutdownTest inherits QUnit::Test {
         assertEq(0, wg.wait(1ms));
         # there was no polling operation
         assertFalse(prov.cancel_called);
+    }
+
+    #! The provider can be released as soon as it has been started, also if the thread has not run yet (issue #10454)
+    testReleaseAfterStart() {
+        Queue ends();
+        Counter go(0);
+        for (int i = 0; i < 20; ++i) {
+            # the poll ends when only the thread has the provider
+            Counter released(1);
+            on_exit released.dec();
+            StoppingWatchDataProvider prov(new WaitGroup(), ends, go);
+            prov.on_poll = sub (StoppingWatchDataProvider p) {
+                ends.push("polled");
+                released.waitForZero(30s);
+                p.stopEvents();
+            };
+            prov.observersReady();
+            remove prov;
+        }
+        list<auto> events = map ends.get(30s), xrange(0, 40);
+        assertEq(20, (select events, $1 === "polled").size());
+        assertEq(20, (select events, $1.typeCode() == NT_INT && $1 != gettid()).size());
     }
 
     #! Events can be stopped in the polling thread, by an observer for example (issue #10454)

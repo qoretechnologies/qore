@@ -391,9 +391,12 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             started = False;
             wg.done();
         }
+        # the thread gives up the provider before it reports its end (issue #10454)
         Queue job();
-        job.push(self);
-        background AbstractWatchDataProviderBase::runPollThread(job, wg);
+        # the variable keeps the provider: a closure alone does not
+        AbstractWatchDataProviderBase prov = self;
+        job.push(sub () { prov.pollThread(); });
+        background BackgroundCall::run(job, wg);
     }
 
     #! Called to stop generating events
@@ -432,9 +435,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             }
             cancelPollThread();
         }
-        if (AbstractWatchDataProviderPriv::polling_wg !== wg) {
-            wg.wait();
-        }
+        BackgroundCall::wait(wg);
     }
 
     #! Cancels the polling thread, so that a blocking operation in it, such as an HTTP request, ends at once
@@ -448,29 +449,6 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         if (poll_scope && poll_tid != gettid()) {
             poll_scope.cancel("event polling stopped");
         }
-    }
-
-    #! Runs the polling thread, which gives up the provider before it reports its end
-    /** The code that has stopped the events can release the provider, and delete the Program of its class, as soon as
-        the thread has reported its end: the thread must not hold the last reference then (issue #10454)
-
-        @param job holds the provider; the thread takes it out in a call of its own, as the code of a method can keep
-        an object that it has called until it returns
-        @param wg counts the thread
-    */
-    private static runPollThread(Queue job, WaitGroup wg) {
-        on_exit wg.done();
-        # the provider is still there if the thread was cancelled before it took it
-        on_exit job.clear();
-        # the provider can end in this thread, which must not wait for its own report then
-        AbstractWatchDataProviderPriv::polling_wg = wg;
-        AbstractWatchDataProviderBase::pollProvider(job);
-    }
-
-    #! Polls with the provider in the queue; no reference to the provider is left when it returns
-    private static pollProvider(Queue job) {
-        AbstractWatchDataProviderBase provider = job.get();
-        provider.pollThread();
     }
 
     #! Polling thread main loop
@@ -897,10 +875,4 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     }
 }
 
-}
-
-#! private namespace
-namespace AbstractWatchDataProviderPriv {
-#! the group that counts the polling thread that the current thread is (see runPollThread())
-thread_local *WaitGroup polling_wg;
 }

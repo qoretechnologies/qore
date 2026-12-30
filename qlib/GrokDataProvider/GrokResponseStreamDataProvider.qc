@@ -74,7 +74,8 @@ public class GrokResponseStreamEventDataType inherits HashDataType {
 public const GrokResponseStreamEventDataType = new GrokResponseStreamEventDataType();
 
 #! Response stream data provider - SSE streaming for the Responses API
-public class GrokResponseStreamDataProvider inherits GrokDataProviderCommon, DataProvider::DelayedObservable {
+public class GrokResponseStreamDataProvider inherits GrokDataProviderCommon,
+        DataProvider::AbstractRequestStreamObservable {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -99,29 +100,8 @@ public class GrokResponseStreamDataProvider inherits GrokDataProviderCommon, Dat
     }
 
     private {
-        #! Stream request
-        *hash<auto> stream_req;
-
-        #! Stream connection
-        *object stream;
-
         #! Model info
         *hash<auto> model;
-
-        #! Stop flag
-        bool stop_flag;
-
-        #! Start flag
-        bool started;
-
-        #! Observers ready flag
-        bool ready;
-
-        #! Thread WaitGroup
-        WaitGroup cnt();
-
-        #! Thread lock
-        Mutex m();
     }
 
     #! Creates the object from the arguments
@@ -137,27 +117,9 @@ public class GrokResponseStreamDataProvider inherits GrokDataProviderCommon, Dat
     constructor(hash<auto> options) : GrokDataProviderCommon(options) {
     }
 
-    #! Destroys the object
-    destructor() {
-        stop();
-    }
-
     #! Returns the data provider name
     string getName() {
         return ProviderInfo.name;
-    }
-
-    #! Called when all observers have been added to the object
-    observersReady() {
-        ready = True;
-        if (stream_req && !started) {
-            start();
-        }
-    }
-
-    #! Called to stop generating events
-    stopEvents() {
-        stop();
     }
 
     #! Returns event type info
@@ -228,86 +190,50 @@ public class GrokResponseStreamDataProvider inherits GrokDataProviderCommon, Dat
 
     #! Starts streaming with the given request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        stream_req = req;
-        if (ready && !started) {
-            start();
-        }
+        setStreamRequest(req);
         return {
             "status": "streaming",
         };
     }
 
-    #! Starts the SSE thread
-    private start() {
-        m.lock();
-        on_exit m.unlock();
-        if (started) {
+    #! Returns the event ID for errors
+    private string getStreamEventId() {
+        return EVENT_GROK_RESPONSE_STREAM;
+    }
+
+    #! Raises the events of the stream
+    private streamEvents() {
+        hash<auto> ctx_info = {};
+        *GrokConversationContextStore ctx_store = getConversationContextStore();
+        *hash<auto> req = GrokModelCreateResponseDataProvider::prepareRequest(stream_req, model,
+            ctx_store, \ctx_info);
+        req.stream = True;
+        *RestClientIo::RestClientIo rest_client = getRestClient();
+        if (!(rest_client instanceof GrokRestClient::GrokRestClientIo)) {
+            throw "SSE-ERROR", "response streaming requires GrokRestClientIo";
+        }
+        object sse = cast<GrokRestClient::GrokRestClientIo>(rest_client).openResponsesStream(req);
+        # a stream opened while stopping is not read
+        if (!setStream(sse)) {
             return;
         }
-        started = True;
-        cnt.add();
-        on_error cnt.done();
-        background eventLoop();
-    }
 
-    #! Stops the SSE thread
-    private stop() {
-        {
-            m.lock();
-            on_exit m.unlock();
-            if (!started) {
-                return;
-            }
-            stop_flag = True;
-            if (stream) {
-                stream.close();
-            }
-        }
-        cnt.wait();
-    }
-
-    #! SSE event loop
-    private eventLoop() {
-        on_exit {
-            cnt.done();
-        }
-        try {
-            hash<auto> ctx_info = {};
-            *GrokConversationContextStore ctx_store = getConversationContextStore();
-            *hash<auto> req = GrokModelCreateResponseDataProvider::prepareRequest(stream_req, model,
-                ctx_store, \ctx_info);
-            req.stream = True;
-            *RestClientIo::RestClientIo rest_client = getRestClient();
-            if (!(rest_client instanceof GrokRestClient::GrokRestClientIo)) {
-                throw "SSE-ERROR", "response streaming requires GrokRestClientIo";
-            }
-            stream = cast<GrokRestClient::GrokRestClientIo>(rest_client).openResponsesStream(req);
-
-            while (!stop_flag) {
-                *hash<SseMessageInfo> evt = stream.readEvent(1s);
-                if (!evt) {
-                    if (stream.isDone()) {
-                        break;
-                    }
-                    continue;
-                }
-                if (evt."data" == "[DONE]") {
-                    notifyObservers(EVENT_GROK_RESPONSE_STREAM, {"type": "done"});
+        while (!stop_flag) {
+            *hash<SseMessageInfo> evt = sse.readEvent(1s);
+            if (!evt) {
+                if (sse.isDone()) {
                     break;
                 }
-                hash<auto> payload = parseEventData(evt);
-                if (payload) {
-                    notifyObservers(EVENT_GROK_RESPONSE_STREAM, payload);
-                    handleContextSave(payload, ctx_info, ctx_store, req.metadata);
-                }
+                continue;
             }
-        } catch (hash<ExceptionInfo> ex) {
-            try {
-                notifyObservers(EVENT_GROK_RESPONSE_STREAM, {
-                    "type": "error",
-                    "error": ex,
-                });
-            } catch (hash<ExceptionInfo> ex2) {
+            if (evt."data" == "[DONE]") {
+                notifyObservers(EVENT_GROK_RESPONSE_STREAM, {"type": "done"});
+                break;
+            }
+            hash<auto> payload = parseEventData(evt);
+            if (payload) {
+                notifyObservers(EVENT_GROK_RESPONSE_STREAM, payload);
+                handleContextSave(payload, ctx_info, ctx_store, req.metadata);
             }
         }
     }
