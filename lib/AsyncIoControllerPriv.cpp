@@ -10129,8 +10129,13 @@ void AsyncIoControllerPriv::stop(ExceptionSink* xsink) {
                 }
             }
         }
-        for (auto& cmd : abandoned) {
-            cleanupAbandonedCommand(cmd, xsink);
+        if (!abandoned.empty()) {
+            // this releases the operations and what they hold, which can be the next link of a chain; code that is
+            // called for one of these objects has a helper of its own
+            RObject::DestructorCodeHelper dch(true);
+            for (auto& cmd : abandoned) {
+                cleanupAbandonedCommand(cmd, xsink);
+            }
         }
     }
 
@@ -17158,6 +17163,8 @@ void AsyncIoControllerPriv::callAbort(QoreObject* spop_obj, ExceptionSink* xsink
 #ifdef DEBUG
     dbg_abort_calls.fetch_add(1, std::memory_order_acq_rel);
 #endif
+    // a destructor can cancel operations on its own thread
+    RObject::DestructorCodeHelper dch;
     ValueHolder rv(spop_obj->evalMethod("abort", nullptr, xsink), xsink);
     if (*xsink) {
         xsink->clear();

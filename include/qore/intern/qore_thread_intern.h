@@ -10165,40 +10165,6 @@ DLLLOCAL inline size_t q_thread_ir_lowering_stack_budget() {
 #endif
 }
 
-//! Accounts for the stack that the recursion replaced by a deferred deletion would have used
-/** A deletion nested too deeply is deferred to a loop that makes it from a shallower frame (see
-    RObject::deleteOrDefer()), so the frames of the recursion it replaces are not on the stack.  While this helper
-    exists, the current thread's stack limit is moved towards the current position by the size of those frames, so
-    that every stack check, such as the one made when a destructor is called, raises \c STACK-LIMIT-EXCEEDED at the
-    same logical depth as the recursion would have: a destructor that recurses without end raises an exception
-    instead of iterating without end.  Has no effect on a thread with no stack limit or where the stack is not
-    managed.
-*/
-class QoreElidedStackHelper {
-public:
-    //! Moves the stack limit by the given number of bytes
-    DLLLOCAL explicit QoreElidedStackHelper(size_t elided);
-
-    //! Restores the stack limit
-    DLLLOCAL ~QoreElidedStackHelper();
-
-    //! Returns the current stack position, or 0 where the stack is not managed
-    DLLLOCAL static size_t getStackPos();
-
-    //! Returns the number of stack bytes used since the given stack position, which getStackPos() returned
-    DLLLOCAL static size_t getStackUsedSince(size_t outer_pos);
-
-    QoreElidedStackHelper(const QoreElidedStackHelper&) = delete;
-    QoreElidedStackHelper& operator=(const QoreElidedStackHelper&) = delete;
-
-private:
-    size_t old_limit = 0;
-    //! the thread's record of the limit moved by the helper before this one
-    size_t old_elided_limit = 0;
-    size_t old_elided_old_limit = 0;
-    bool shifted = false;
-};
-
 //! @defgroup destructor_stack_floor Destructors at the stack limit (qore#6861)
 /** A destructor can run with too little stack left for it: that of an object released in the frames that unwind from
     a STACK-LIMIT-EXCEEDED exception, for example.  Its stack check would fail, and the destructor would not run, so
@@ -10221,7 +10187,9 @@ private:
       slice, from the same limit: the depth is the same, and all other limits of the sandbox (wall time, CPU time,
       memory) hold as before
     - only a destructor that was called in the innermost call into a sandbox, or that is this call (that of an object
-      that the code of a sandbox created), gets it, not the code of a sandbox that a destructor calls
+      that the code of a sandbox created), gets it, not the code of a sandbox that a destructor calls.  A call
+      that a destructor of trusted code makes back into the sandbox that the thread is in belongs to the same entry, so
+      it can use the slice of that destructor
     - the floor is never beyond the limit of another call into a sandbox, nor more than QORE_DESTRUCTOR_STACK_SLICE
       bytes beyond the thread's own limit, as that of the sandbox is never beyond it.  In an exit block that has
       QORE_EXIT_BLOCK_STACK_STEP it is counted from the end of the step, as without a sandbox: at most both together

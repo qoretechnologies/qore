@@ -2872,6 +2872,9 @@ void qore_program_private::doThreadInit(ExceptionSink* xsink) {
     }
 
     // if there is any thread-initialization code, execute it here
+    // the thread can enter the Program for the destructor of an object: see RObject::DestructorCodeHelper; declared
+    // first, as the reference to the code can be the last one if the code sets another one
+    RObject::DestructorCodeHelper dch;
     ReferenceHolder<ResolvedCallReferenceNode> ti(xsink);
     QoreThreadRuntimeParseOptions ti_po;
     {
@@ -3844,6 +3847,11 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     // destructors run when its data is deleted) runs in it although its last reference may have been released (see
     // qore_class_private::getSourceProgramForCall()); the Program stays allocated until this function returns
     QoreProgramTeardownScope teardown_scope(pgm);
+
+    // when the last reference is released by a deletion, the objects of the Program and those that its code releases
+    // are deleted here, while its code can run, and not by a deletion loop that goes on after this function
+    // (qore#10306)
+    RObject::DestructorCodeHelper dch(true);
 
     // the exit hooks enter the Program: a parse state that keeps threads out of it is discarded first if no thread
     // runs in it, otherwise once its threads have ended, below (qore#6795)
@@ -6841,6 +6849,8 @@ void ThreadLocalProgramData::dbgAttach(ExceptionSink* xsink) {
         runToStatement = nullptr;
         // the frames running now make their exit events when they return (issue #6602)
         dbgRecordAttachFrames();
+        // a destructor's entry into the Program can attach the thread: see RObject::DestructorCodeHelper
+        RObject::DestructorCodeHelper dch;
         getProgram()->priv->onAttach(rs, rts, xsink);
         setRunState(rs, rts);
         printd(5, "ThreadLocalProgramData::dbgAttach this: %p, rs: %d, rts: %p, xsink:%d\n", this, runState, runToStatement, xsink && xsink->isEvent());
@@ -7080,6 +7090,8 @@ void ThreadLocalProgramData::dbgDetach(ExceptionSink* xsink) {
         const AbstractStatement* rts = runToStatement;
         runState = DBG_RS_STOPPED;
         runToStatement = nullptr;
+        // the end of a destructor's entry can detach it: see RObject::DestructorCodeHelper
+        RObject::DestructorCodeHelper dch;
         getProgram()->priv->onDetach(rs, rts, xsink);
         setRunState(rs, rts);
         printd(5, "ThreadLocalProgramData::dbgDetach this: %p, rs: %d, rts: %p, xsink:%d\n", this, runState, runToStatement, xsink && xsink->isEvent());
@@ -11255,6 +11267,9 @@ static bool qore_has_exit_hook(QoreProgram* pgm) {
 
 //! Runs a hook taken from the registry and releases it
 void qore_run_exit_hook(QoreExitHook& hook) {
+    // a Program can be deleted by a deletion loop, which stays in place at the stack limit for the release of the hook
+    // and of the data that it holds
+    RObject::DestructorCodeHelper data_helper(true);
     ExceptionSink xsink;
     {
         // the hook runs in its Program, without the policy of a sandboxed caller that deletes a Program; a Program
@@ -11265,6 +11280,8 @@ void qore_run_exit_hook(QoreExitHook& hook) {
         ProgramThreadCountContextHelper tch(&xsink, hook.pgm, true);
         if (!xsink) {
             QoreSandboxPolicyBarrierHelper barrier;
+            // the hook can run at the stack limit too, on the part of the stack kept for destructors
+            RObject::DestructorCodeHelper code_helper;
             hook.code->invoke(nullptr, &xsink).discard(&xsink);
         }
     }

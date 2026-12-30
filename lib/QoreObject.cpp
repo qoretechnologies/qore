@@ -7100,7 +7100,7 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
 
     if (!construction_failed.load(std::memory_order_acquire)) {
         RuntimeConfig& rc = rc_get_current_ref();
-        // deletions deferred while the destructor runs are bounded by the stack; see RObject::deleteOrDefer()
+        // counts the destructor for the slice of the stack that it can get at the stack limit (qore#6861)
         DestructorRunHelper drh;
         qore_class_private::get(*theclass)->execDestructor(obj, rc, xsink);
     }

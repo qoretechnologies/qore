@@ -398,9 +398,15 @@ void ConnectionPool::destructor(ExceptionSink* xsink) {
     // cleanupIdle()'s behavior), then deref to release the reference
     for (QoreObject* resource : to_destroy) {
         if (resource) {
-            destroyResourceImpl(resource, xsink);
-            if (*xsink) {
-                xsink->clear();
+            {
+                // destroyResource() can be Qore code: what it releases, also with an exception that it raises, is
+                // deleted at once, so that a chain of pools uses the stack, whose check bounds it, and the release of
+                // a chain of exceptions ends at its hard limit (qore#10306); the resource is data
+                RObject::DestructorCodeHelper dch;
+                destroyResourceImpl(resource, xsink);
+                if (*xsink) {
+                    xsink->clear();
+                }
             }
             resource->deref(xsink);
         }

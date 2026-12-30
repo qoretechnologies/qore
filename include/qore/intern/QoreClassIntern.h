@@ -1015,6 +1015,8 @@ public:
         // there cannot be any params
         assert(!signature.numParams());
         assert(!signature.getReturnTypeInfo() || signature.getReturnTypeInfo() == nothingTypeInfo);
+        // an object that the code releases is deleted before the code goes on (qore#10306)
+        RObject::DestructorCodeHelper dch;
         eval("destructor", 0, self, xsink, getClassPriv()).discard(xsink);
     }
 };

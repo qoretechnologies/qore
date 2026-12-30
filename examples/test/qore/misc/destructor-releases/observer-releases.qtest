@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires avro
+%requires dbitest
+
+%exec-class ObserverReleasesTest
+
+#! an object whose destructor adds its name to a list
+class Released {
+    public {
+        #! the names of the deleted objects and what the observer did
+        static list<string> events = ();
+    }
+
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    destructor() {
+        events += name;
+    }
+}
+
+#! an object that holds another value, without a destructor in Qore code
+class Holder {
+    public {
+        auto value;
+    }
+
+    constructor(auto value) {
+        self.value = value;
+    }
+}
+
+#! the lock that the code called by builtin destructors takes
+const Lock = new Mutex();
+
+#! takes the lock in two blocks: the lock of the first one is released before the second one takes it
+string sub lock_twice(string what) {
+    try {
+        {
+            AutoLock al(Lock);
+        }
+        {
+            AutoLock al(Lock);
+        }
+        return what;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! a stream that an AvroFileWriter writes to in its destructor
+class LockingStream inherits OutputStream {
+    write(binary data) {
+        Released::events += lock_twice("write");
+    }
+
+    close() {
+    }
+}
+
+#! a datasource with a method that the destructor of a SqlMutationDeclaration calls
+class LockingDatasource inherits Datasource {
+    constructor() : Datasource("dbitest:test/test@test") {
+    }
+
+    nothing popMutationDeclaration() {
+        Released::events += lock_twice("pop");
+        Datasource::popMutationDeclaration();
+    }
+}
+
+#! What a mutation observer releases is deleted at once, also when a long chain of data is being deleted (qore#10306)
+/** A Datasource that is deleted in a transaction rolls it back and calls its observer.  If the Datasource is the end of
+    a long chain of objects, it is deleted by a loop; the objects that the observer releases must not wait for the loop.
+    See design/dgc.md, "Deleting long chains".
+*/
+class ObserverReleasesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ObserverReleasesTest", "1.0", \ARGV) {
+        addTestCase("a datasource at the end of a chain", \chainTest());
+        addTestCase("a writer of a stream at the end of a chain", \streamTest());
+        addTestCase("a mutation declaration at the end of a chain", \declarationTest());
+        set_return_value(main());
+    }
+
+    chainTest() {
+        foreach int depth in (getDepths()) {
+            Released::events = ();
+            auto chain = getChain(depth, getDatasource());
+            # a datasource that is deleted in a transaction reports it
+            string err = "";
+            try {
+                remove chain;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("DATASOURCE-TRANSACTION-EXCEPTION", err, sprintf("depth %d", depth));
+            assertEq(("called", "object", "member", "end"), Released::events, sprintf("depth %d", depth));
+        }
+    }
+
+    streamTest() {
+        AvroSchema schema("{\"type\": \"string\"}");
+        foreach int depth in (getDepths()) {
+            LockingStream stream();
+            AvroFileWriter writer(stream, schema);
+            # the destructor writes the block with this object; the header of the file is written before
+            writer.write("value");
+            auto chain = getChain(depth, remove writer);
+            Released::events = ();
+            remove chain;
+            assertGt(0, Released::events.size(), sprintf("depth %d", depth));
+            assertEq((), (select Released::events, $1 != "write"), sprintf("depth %d", depth));
+        }
+    }
+
+    declarationTest() {
+        LockingDatasource ds();
+        foreach int depth in (getDepths()) {
+            Released::events = ();
+            auto chain = getChain(depth, new SqlMutationDeclaration(ds, <SqlMutationInfo>{
+                "op_id": "op-1",
+                "path_id": "orders.insert",
+                "op_code": 1,
+                "effect": SQL_MUTATION_EFFECT_MAY_GROW,
+                "max_growth_bytes": 1024,
+            }));
+            remove chain;
+            assertEq(("pop",), Released::events, sprintf("depth %d", depth));
+        }
+    }
+
+    #! Returns the numbers of objects around the one that is checked
+    /** The loop deletes 16 objects inside each other at most, and what is released in the last one of them waits for
+        it, so each depth of three such rounds is checked.
+    */
+    private static list<int> getDepths() {
+        list<int> depths = map $1, xrange(0, 52);
+        return depths + 1000;
+    }
+
+    #! Returns the value inside of the given number of objects
+    private static auto getChain(int depth, auto value) {
+        for (int i = 0; i < depth; ++i) {
+            value = new Holder(remove value);
+        }
+        return value;
+    }
+
+    #! Returns a Datasource in a transaction whose observer releases objects
+    private static Datasource getDatasource() {
+        Datasource ds("dbitest:test/test@test");
+        ds.setMutationObserver(sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event != SQL_MUTATION_EVENT_OUTCOME || ev.outcome != SQL_MUTATION_OUTCOME_ROLLBACK) {
+                return;
+            }
+            Released::events += "called";
+            {
+                Released obj("object");
+                remove obj;
+                Holder holder(new Released("member"));
+                remove holder;
+            }
+            Released::events += "end";
+        }, SQL_MUTATION_MASK_ALL);
+        ds.beginTransaction();
+        return ds;
+    }
+}

@@ -825,8 +825,9 @@ public:
     /** Deleting an object or a closure-bound variable releases what it holds, whose deletion would otherwise recurse
         for each link in a chain of objects and closures.  Deletions nested more than 16 deep on the thread's stack are
         deferred to a loop run by the deletion that is 16 levels up, which makes them in the depth-first order of the
-        recursion; see design/dgc.md, "Deleting long chains".  A deletion that starts beyond the thread's stack limit
-        counts as 16 levels, so those that it causes are deferred.
+        recursion.  What the code of a destructor releases is deleted before the code goes on (DestructorCodeHelper).
+        A deletion that starts beyond the thread's stack limit counts as 16 levels, so those that it causes are
+        deferred.  See design/dgc.md, "Deleting long chains".
 
         @param xsink for exceptions raised by destructors
         @param cleanup the other members of the object's collected recursive set, which are released after the
@@ -834,11 +835,37 @@ public:
     */
     DLLLOCAL void deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup);
 
-    //! Counts a destructor running on this thread while it exists; see deleteOrDefer()
-    /** A deletion deferred while a destructor that started during the deletion the loop is making is still running
-        replaces recursion through user code, which the stack must still bound; see design/dgc.md, "Deleting long
-        chains".
+    //! Exists while a destructor runs Qore code: what the code releases is deleted at once
+    /** The code of a destructor written in Qore, and the code that the destructors of builtin classes call, for example
+        the methods of AbstractConnectionPool and AbstractThreadResource, the mutation observer of a datasource, or the
+        exit hooks and the objects of a Program; see design/dgc.md, "Deleting long chains".
+
+        The deletion loop that runs further out on the thread's stack does not take the deletions that the code makes:
+        it would make them after the code has gone on, or returned (qore#10306).  Data nested deeply that the code
+        releases gets a loop of its own.  A recursion through the code of destructors uses the stack, whose check
+        bounds it.
     */
+    class DestructorCodeHelper {
+    public:
+        //! Takes the deletion loop away until the helper is destroyed
+        /** @param data_at_limit if True, the loop stays where the stack limit is reached: for a place that also
+            releases data while the helper exists, such as the variables of a Program or the argument of a thread
+            resource, which can hold the next link of a long chain, as no check of the stack bounds the release of
+            data.  Code can run there too, on the part of the stack kept for destructors (destructor_stack_floor), so
+            the call of code in such a place has a helper of its own without this option
+        */
+        DLLLOCAL explicit DestructorCodeHelper(bool data_at_limit = false);
+        DLLLOCAL ~DestructorCodeHelper();
+
+        DestructorCodeHelper(const DestructorCodeHelper&) = delete;
+        DestructorCodeHelper& operator=(const DestructorCodeHelper&) = delete;
+
+    private:
+        //! the deletion loop (see RSet.cpp) that is set again afterwards, if any
+        void* loop;
+    };
+
+    //! Counts a destructor running on this thread while it exists; see destructor_stack_floor
     class DestructorRunHelper {
     public:
         DLLLOCAL DestructorRunHelper();
