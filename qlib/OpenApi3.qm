@@ -3452,8 +3452,11 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             }
             rv.uri_path = makeQueryPath(h, query_arg_separator, querySeparators(pio, op, h, True));
             if (object_args) {
-                rv.uri_path += (rv.uri_path.find("?") < 0 ? "?" : query_arg_separator)
-                    + join(query_arg_separator, object_args);
+                # An empty array may leave just the query marker.
+                if (rv.uri_path !~ /\?$/) {
+                    rv.uri_path += rv.uri_path.find("?") < 0 ? "?" : query_arg_separator;
+                }
+                rv.uri_path += join(query_arg_separator, object_args);
             }
         }
 
