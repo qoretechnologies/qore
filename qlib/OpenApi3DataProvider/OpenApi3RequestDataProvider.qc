@@ -214,7 +214,8 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         foreach string section in (("path", "query")) {
             if (req{section}.typeCode() == NT_HASH) {
                 foreach hash<auto> i in (req{section}.pairIterator()) {
-                    if (i.value.typeCode() == NT_STRING || (i.value.typeCode() == NT_LIST && i.value)) {
+                    if (i.value.typeCode() == NT_STRING
+                        || ((i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) && i.value)) {
                         rv{section}{i.key} = i.value;
                     }
                 }
@@ -554,15 +555,19 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         # Keep the original query separate. Exploded objects add keys that are not parameter names.
         hash<UriQueryInfo> uri_info = parse_uri_query(uri_path);
         if (req.query) {
-            list<string> qparts = ();
+            hash<string, string> qparts = {};
             foreach hash<auto> i in (req.query.pairIterator()) {
                 string part = getUriQueryArg(i.key, i.value, raw_req.query{i.key});
                 if (part.val()) {
-                    push qparts, part;
+                    qparts{i.key} = part;
+                } else if ((op.parameters{i.key} ?? pio.parameters{i.key}).required) {
+                    throw "INVALID-REQUEST", sprintf("%s %s: required query parameter %y would not be sent: the list "
+                        "is empty", op.method.upr(), self.uri_path, i.key);
                 }
             }
+            op.checkQueryNames(schema, pio, req.query, qparts);
             if (qparts) {
-                uri_path += "?" + join("&", qparts);
+                uri_path += "?" + join("&", (map $1.value, qparts.pairIterator()));
             }
         }
 
@@ -773,14 +778,21 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         if (param.content) {
             return encoded_name + "=" + encode_url(param.serializeContent(value), True);
         }
-        if (param.schema.type == "object" && value.typeCode() == NT_HASH) {
-            return param.writeQueryObject(value);
+        if (param && value.typeCode() == NT_HASH) {
+            return param.writeQueryObject(value, "&", string sub (string key, auto v, *SchemaObject s) {
+                *string fmt = getSchemaFormat(s);
+                return getUriArgValue((fmt == "date" || fmt == "date-time")
+                    ? preserveRawParamValue(v, raw_value{key}) : v, fmt);
+            });
         }
         bool allow_reserved = param.allowReserved ?? False;
         if (value.typeCode() != NT_LIST) {
             *string fmt = getParamFormat(param);
             auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
             return encoded_name + "=" + getUriArgValue(ser_val, fmt, allow_reserved);
+        }
+        if (param) {
+            param.checkQueryList(value);
         }
         bool repeated = param && param.style == "form" && param.explode;
         string delimiter = ",";

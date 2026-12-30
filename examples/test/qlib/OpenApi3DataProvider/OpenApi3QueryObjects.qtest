@@ -1,0 +1,524 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An OpenAPI 3 request data provider sends an object as the value of a query parameter in the style of the parameter,
+# and refuses a value for which the OpenAPI Specification has no form before it sends the request
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires yaml
+
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires Util
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires OpenApi3
+%requires OpenApi3DataProvider
+
+%exec-class OpenApi3QueryObjectsTest
+
+# answers every request and keeps the request targets as they were received
+class TargetHandler inherits AbstractHttpRequestHandler {
+    private {
+        list<string> targets = ();
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        AutoLock al(m);
+        push targets, cx.raw_path;
+        return <HttpResponseInfo>{"code": 200, "body": "{}", "hdr": {"Content-Type": MimeTypeJson}};
+    }
+
+    # returns the targets received since the last call
+    list<string> take() {
+        AutoLock al(m);
+        list<string> rv = targets;
+        targets = ();
+        return rv;
+    }
+}
+
+class OpenApi3QueryObjectsTest inherits QUnit::Test {
+    private {
+        HttpServer http;
+        TargetHandler handler();
+        string url;
+
+        const Point = {
+            "type": "object",
+            "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+        };
+        const FreeForm = {"type": "object", "additionalProperties": {"type": "string"}};
+        const AnyValues = {"type": "object", "additionalProperties": True};
+        const StringList = {"type": "array", "items": {"type": "string"}};
+        const ObjectList = {"type": "array", "items": AnyValues};
+
+        const Value = {"x": 1, "y": 2};
+
+        # each: the declaration of the parameter "p" and the query that the server receives for the value
+        const StyleCases = (
+            {"decl": {}, "query": "?x=1&y=2"},
+            {"decl": {"style": "form", "explode": True}, "query": "?x=1&y=2"},
+            {"decl": {"explode": False}, "query": "?p=x,1,y,2"},
+            {"decl": {"style": "spaceDelimited"}, "query": "?p=x%201%20y%202"},
+            {"decl": {"style": "spaceDelimited", "explode": False}, "query": "?p=x%201%20y%202"},
+            {"decl": {"style": "pipeDelimited"}, "query": "?p=x%7C1%7Cy%7C2"},
+            {"decl": {"style": "pipeDelimited", "explode": False}, "query": "?p=x%7C1%7Cy%7C2"},
+            {"decl": {"style": "deepObject", "explode": True}, "query": "?p%5Bx%5D=1&p%5By%5D=2"},
+            # the description does not say it, and the style has no other form
+            {"decl": {"style": "deepObject"}, "query": "?p%5Bx%5D=1&p%5By%5D=2"},
+        );
+
+        # one declaration for each form of an object
+        const AllForms = (
+            {},
+            {"explode": False},
+            {"style": "spaceDelimited"},
+            {"style": "pipeDelimited"},
+            {"style": "deepObject"},
+        );
+
+        const SpecialValue = {"a&b": "c=d", "e%f": "g#h", "i,j": "k+l", "\xc3\xbc": "\xc5\xbe z"};
+    }
+
+    constructor() : Test("OpenApi3QueryObjects", "1.0", \ARGV) {
+        addTestCase("styles", \stylesTest());
+        addTestCase("characters in keys and values", \charactersTest());
+        addTestCase("types of values", \valueTypesTest());
+        addTestCase("values without a form", \refusedTest());
+        addTestCase("null and empty objects", \emptyTest());
+        addTestCase("required parameters", \requiredTest());
+        addTestCase("keys with the name of another parameter", \clashTest());
+        addTestCase("check of the object", \checkTest());
+        addTestCase("lists and content", \unchangedTest());
+        addTestCase("schemas without the type \"object\"", \schemaTest());
+        addTestCase("reading of the delimited forms", \readTest());
+
+        http = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        on_error http.stop();
+        http.setDefaultHandler("targets", handler);
+        url = sprintf("http://127.0.0.1:%d", http.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+
+        set_return_value(main());
+    }
+
+    destructor() {
+        http.stop();
+    }
+
+    # returns the provider of an operation with the given parameters
+    private OpenApi3RequestDataProvider getProvider(list<hash<auto>> params, bool io = True,
+            *hash<auto> security_schemes, *hash<auto> components) {
+        OpenApi3Schema schema = getSchema(params, security_schemes, components);
+        hash<auto> opts = {"url": url, "validator": schema};
+        AbstractRestClient client = io ? new RestClientIo(opts) : new RestClient(opts);
+        OpenApi3DataProvider root(schema, client);
+        return cast<OpenApi3RequestDataProvider>(root.getChildProviderPath("search/GET"));
+    }
+
+    # returns the schema of an operation with the given parameters
+    private static OpenApi3Schema getSchema(list<hash<auto>> params, *hash<auto> security_schemes,
+            *hash<auto> components) {
+        hash<auto> doc = {
+            "openapi": "3.0.3",
+            "info": {"title": "test", "version": "1"},
+            "paths": {"/search": {"get": {
+                "parameters": params,
+                "responses": {"200": {
+                    "description": "ok",
+                    "content": {"application/json": {"schema": {"type": "object"}}},
+                }},
+            }}},
+        };
+        if (components) {
+            doc.components = components;
+        }
+        if (security_schemes) {
+            doc.components.securitySchemes = security_schemes;
+        }
+        return cast<OpenApi3Schema>(OpenApi3Loader::fromString(make_json(doc)));
+    }
+
+    private static hash<auto> getParam(string name, hash<auto> schema, *hash<auto> decl) {
+        return {"name": name, "in": "query", "schema": schema} + decl;
+    }
+
+    # makes a request and checks the query that the server receives
+    private checkSent(string query, OpenApi3RequestDataProvider prov, hash<auto> values, string label) {
+        prov.doRequest({"query": values});
+        assertEq(("/search" + query,), handler.take(), label);
+    }
+
+    # makes a request that is refused, checks that the error has the given texts and that the server receives nothing
+    private checkRefused(list<string> texts, OpenApi3RequestDataProvider prov, hash<auto> values, string label) {
+        string err = "";
+        string desc = "";
+        try {
+            prov.doRequest({"query": values});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+            desc = ex.desc;
+        }
+        assertEq("INVALID-REQUEST", err, label);
+        foreach string text in (texts) {
+            assertTrue(desc.find(text) >= 0, sprintf("%s: %y in %y", label, text, desc));
+        }
+        assertEq((), handler.take(), label + ": nothing sent");
+    }
+
+    stylesTest() {
+        foreach bool io in ((False, True)) {
+            foreach hash<auto> c in (StyleCases) {
+                string label = sprintf("io: %y: %y", io, c.decl);
+                checkSent(c.query, getProvider((getParam("p", Point, c.decl),), io), {"p": Value}, label);
+                # with another object and a single value
+                OpenApi3RequestDataProvider prov = getProvider((
+                    getParam("q", {"type": "string"}),
+                    getParam("p", Point, c.decl),
+                    getParam("o", FreeForm, {"style": "deepObject"}),
+                ), io);
+                checkSent("?q=v&" + c.query.substr(1) + "&o%5Bk%5D=w", prov,
+                    {"q": "v", "p": Value, "o": {"k": "w"}}, label + " and others");
+            }
+        }
+    }
+
+    charactersTest() {
+        # each: the declaration and the query
+        foreach hash<auto> c in ((
+            {
+                "decl": {},
+                "query": "?a%26b=c%3Dd&e%25f=g%23h&i%2Cj=k%2Bl&%C3%BC=%C5%BE%20z",
+            }, {
+                "decl": {"explode": False},
+                "query": "?p=a%26b,c%3Dd,e%25f,g%23h,i%2Cj,k%2Bl,%C3%BC,%C5%BE%20z",
+            }, {
+                "decl": {"style": "pipeDelimited"},
+                "query": "?p=a%26b%7Cc%3Dd%7Ce%25f%7Cg%23h%7Ci%2Cj%7Ck%2Bl%7C%C3%BC%7C%C5%BE%20z",
+            }, {
+                "decl": {"style": "deepObject"},
+                "query": "?p%5Ba%26b%5D=c%3Dd&p%5Be%25f%5D=g%23h&p%5Bi%2Cj%5D=k%2Bl&p%5B%C3%BC%5D=%C5%BE%20z",
+            },
+        )) {
+            foreach bool io in ((False, True)) {
+                checkSent(c.query, getProvider((getParam("p", FreeForm, c.decl),), io), {"p": SpecialValue},
+                    sprintf("io: %y: %y", io, c.decl));
+            }
+        }
+
+        # a space is the delimiter of this style
+        checkSent("?p=a%26b%20c%3Dd%20e%25f%20g%7Ch%20i%2Cj%20%C3%BC",
+            getProvider((getParam("p", FreeForm, {"style": "spaceDelimited"}),)),
+            {"p": {"a&b": "c=d", "e%f": "g|h", "i,j": "\xc3\xbc"}}, "spaceDelimited");
+
+        # the names and values that a server reads
+        getProvider((getParam("p", FreeForm),)).doRequest({"query": {"p": SpecialValue}});
+        assertEq(SpecialValue, parse_uri_query(handler.take()[0]).params, "form");
+        getProvider((getParam("p", FreeForm, {"style": "deepObject"}),)).doRequest({"query": {"p": SpecialValue}});
+        assertEq((map {sprintf("p[%s]", $1.key): $1.value}, SpecialValue.pairIterator()),
+            parse_uri_query(handler.take()[0]).params, "deepObject");
+
+        # the name of the parameter
+        checkSent("?a%26b=k,v", getProvider((getParam("a&b", FreeForm, {"explode": False}),)),
+            {"a&b": {"k": "v"}}, "name in form");
+        checkSent("?a%26b%5Bk%5D=v", getProvider((getParam("a&b", FreeForm, {"style": "deepObject"}),)),
+            {"a&b": {"k": "v"}}, "name in deepObject");
+    }
+
+    valueTypesTest() {
+        hash<auto> schema = {
+            "type": "object",
+            "properties": {
+                "b": {"type": "boolean"},
+                "n": {"type": "number"},
+                "s": {"type": "string"},
+                "d": {"type": "string", "format": "date"},
+                "t": {"type": "string", "format": "date-time"},
+            },
+        };
+        OpenApi3RequestDataProvider prov = getProvider((getParam("p", schema),));
+        checkSent("?b=true&n=1.5&s=", prov, {"p": {"b": True, "n": 1.5, "s": ""}}, "single values");
+        checkSent("?b=false", prov, {"p": {"b": False}}, "false");
+        checkSent("?d=2026-01-02", prov, {"p": {"d": 2026-01-02}}, "date");
+        checkSent("?d=2026-01-02", prov, {"p": {"d": "2026-01-02"}}, "text of a date");
+        checkSent("?t=2026-01-02T03%3A04%3A05Z", prov, {"p": {"t": "2026-01-02T03:04:05Z"}}, "text of a time");
+        # additional properties have a format as well
+        prov = getProvider((getParam("p", {
+            "type": "object",
+            "additionalProperties": {"type": "string", "format": "date"},
+        }),));
+        checkSent("?k=2026-01-02", prov, {"p": {"k": 2026-01-02}}, "date in an additional property");
+    }
+
+    refusedTest() {
+        foreach hash<auto> decl in (AllForms) {
+            OpenApi3RequestDataProvider prov = getProvider((getParam("p", AnyValues, decl),));
+            checkRefused(("\"p\"", "\"k\"", "an object"), prov, {"p": {"a": 1, "k": {"b": 1}}},
+                sprintf("object in an object: %y", decl));
+            checkRefused(("\"p\"", "\"k\"", "a list"), prov, {"p": {"a": 1, "k": (1, 2)}},
+                sprintf("list in an object: %y", decl));
+            checkSent(getSingle(decl), prov, {"p": {"a": 1}}, sprintf("single value: %y", decl));
+            prov = getProvider((getParam("p", ObjectList, decl),));
+            checkRefused(("\"p\"",), prov, {"p": ({"a": 1}, {"a": 2})}, sprintf("list of objects: %y", decl));
+        }
+        OpenApi3RequestDataProvider prov = getProvider((
+            getParam("p", {"type": "array", "items": {"type": "array", "items": AnyValues}}),
+        ));
+        checkRefused(("\"p\"", "list with an object"), prov, {"p": (({"a": 1},),)}, "object in a list in a list");
+
+        # a server would read other properties
+        foreach list<string> c in ((("spaceDelimited", " "), ("pipeDelimited", "|"))) {
+            prov = getProvider((getParam("p", FreeForm, {"style": c[0]}),));
+            checkRefused(("\"p\"", "delimiter", "\"k\""), prov, {"p": {"k": "a" + c[1] + "b"}},
+                c[0] + ": delimiter in a value");
+            checkRefused(("\"p\"", "delimiter"), prov, {"p": {"a" + c[1] + "b": "k"}}, c[0] + ": delimiter in a key");
+        }
+    }
+
+    # returns the query for the object {"a": 1} as the value of "p"
+    private static string getSingle(hash<auto> decl) {
+        switch (decl.style) {
+            case "deepObject":
+                return "?p%5Ba%5D=1";
+            case "spaceDelimited":
+                return "?p=a%201";
+            case "pipeDelimited":
+                return "?p=a%7C1";
+        }
+        return decl.hasKey("explode") ? "?p=a,1" : "?a=1";
+    }
+
+    emptyTest() {
+        hash<auto> nullable = {
+            "type": "object",
+            "properties": {
+                "a": {"type": "integer", "nullable": True},
+                "x": {"type": "integer"},
+            },
+        };
+        foreach hash<auto> decl in (AllForms) {
+            OpenApi3RequestDataProvider prov = getProvider((
+                getParam("p", nullable, decl),
+                getParam("q", {"type": "string"}),
+            ));
+            string label = sprintf("%y", decl);
+            # the forms with the name of the parameter have a text for an empty object
+            string empty = hasEmptyForm(decl) ? "p=&" : "";
+            checkSent("?" + empty + "q=v", prov, {"p": {}, "q": "v"}, "empty object: " + label);
+            checkSent("?" + empty + "q=v", prov, {"p": {"a": NULL}, "q": "v"}, "only null: " + label);
+            checkSent("?" + empty + "q=v", prov, {"p": {"a": NOTHING}, "q": "v"},
+                "only a property without a value: " + label);
+            checkSent(replace(getSingle(decl), "a", "x"), prov, {"p": {"a": NULL, "x": 1}}, "null left out: " + label);
+        }
+        # an empty text is another value than null
+        checkSent("?a=&b=x", getProvider((getParam("p", FreeForm),)), {"p": {"a": "", "b": "x"}}, "empty text");
+    }
+
+    # returns True if an empty object is sent as the name of the parameter without a value
+    private static bool hasEmptyForm(hash<auto> decl) {
+        return decl && decl.style != "deepObject";
+    }
+
+    requiredTest() {
+        foreach hash<auto> decl in (AllForms) {
+            hash<auto> required = decl + {"required": True};
+            OpenApi3RequestDataProvider prov = getProvider((getParam("p", AnyValues, required),));
+            checkSent(getSingle(decl), prov, {"p": {"a": 1}}, sprintf("object: %y", decl));
+            if (hasEmptyForm(decl)) {
+                checkSent("?p=", prov, {"p": {}}, sprintf("empty object: %y", decl));
+            } else {
+                checkRefused(("\"p\"", "object"), prov, {"p": {}}, sprintf("empty object: %y", decl));
+            }
+        }
+        # a list that would leave the parameter out
+        OpenApi3RequestDataProvider prov = getProvider((getParam("p", StringList, {"required": True}),));
+        checkRefused(("\"p\"", "list"), prov, {"p": ()}, "empty list");
+        checkSent("?p=a", prov, {"p": ("a",)}, "list with an element");
+        # an empty list that is sent, and one for a parameter that is not required
+        checkSent("?p=", getProvider((getParam("p", StringList, {"required": True, "explode": False}),)), {"p": ()},
+            "empty list without explode");
+        checkSent("", getProvider((getParam("p", StringList),)), {"p": ()}, "empty list, not required");
+        # a required parameter beside an object
+        prov = getProvider((getParam("p", FreeForm), getParam("q", {"type": "string"}, {"required": True})));
+        checkSent("?a=1&q=v", prov, {"p": {"a": "1"}, "q": "v"}, "required parameter beside an object");
+        prov.disableRequestTypeCheck();
+        assertThrows("SCHEMA-VALIDATION-ERROR", "\"q\"", \prov.doRequest(), {"query": {"p": {"a": "1"}}});
+        assertEq((), handler.take(), "missing parameter beside an object");
+    }
+
+    clashTest() {
+        hash<auto> schemes = {
+            "queryKey": {"type": "apiKey", "in": "query", "name": "api_key"},
+            "headerKey": {"type": "apiKey", "in": "header", "name": "key"},
+        };
+        foreach bool io in ((False, True)) {
+            string label = sprintf("io: %y: ", io);
+            OpenApi3RequestDataProvider prov = getProvider((
+                getParam("p", FreeForm),
+                getParam("page", {"type": "string"}),
+                getParam("tag", StringList),
+                getParam("r", FreeForm),
+            ), io, schemes);
+            checkRefused(("\"p\"", "\"page\""), prov, {"page": "1", "p": {"a": "b", "page": "2"}}, label + "after it");
+            checkRefused(("\"p\"", "\"page\""), prov, {"p": {"a": "b", "page": "2"}, "page": "1"}, label + "before it");
+            checkRefused(("\"p\"", "\"page\""), prov, {"p": {"a": "b", "page": "2"}}, label + "not in the request");
+            checkRefused(("\"p\"", "\"tag\""), prov, {"tag": ("1", "2"), "p": {"tag": "3"}}, label + "list");
+            checkRefused(("\"p\"", "\"r\"", "\"a\""), prov, {"p": {"a": "1"}, "r": {"a": "2"}}, label + "two objects");
+            checkRefused(("\"p\"", "API key", "\"api_key\""), prov, {"p": {"api_key": "1"}}, label + "API key");
+            checkSent("?tag=1&tag=2&a=1&key=3&b=2", prov,
+                {"tag": ("1", "2"), "p": {"a": "1", "key": "3"}, "r": {"b": "2"}}, label + "other keys");
+        }
+        # a parameter with the name that the key of an object gets in the style "deepObject"
+        OpenApi3RequestDataProvider prov = getProvider((
+            getParam("p", FreeForm, {"style": "deepObject"}),
+            getParam("p[x]", {"type": "string"}),
+        ));
+        checkRefused(("\"p\"", "\"p[x]\""), prov, {"p": {"x": "1"}, "p[x]": "2"}, "deepObject");
+        checkRefused(("\"p\"", "\"p[x]\""), prov, {"p": {"x": "1"}}, "deepObject: not in the request");
+        checkSent("?p%5By%5D=1&p%5Bx%5D=2", prov, {"p": {"y": "1"}, "p[x]": "2"}, "deepObject: other key");
+        # the keys are no names of parameters in the other forms
+        foreach hash<auto> decl in (AllForms) {
+            if (!decl) {
+                continue;
+            }
+            checkSent(replace(getSingle(decl), "a", "page") + "&page=2",
+                getProvider((getParam("p", AnyValues, decl), getParam("page", {"type": "string"}))),
+                {"p": {"page": 1}, "page": "2"}, sprintf("%y", decl));
+        }
+    }
+
+    # an object is sent also if its schema does not say that it is one itself
+    schemaTest() {
+        hash<auto> object_type = {
+            "type": "object",
+            "properties": {"x": {"type": "integer"}, "d": {"type": "string", "format": "date"}},
+        };
+        hash<auto> components = {"schemas": {"Filter": object_type}};
+        foreach hash<auto> type in ((
+            {"$ref": "#/components/schemas/Filter"},
+            {"allOf": ({"$ref": "#/components/schemas/Filter"},)},
+            {"oneOf": ({"type": "integer"}, {"$ref": "#/components/schemas/Filter"})},
+            {"anyOf": ({"type": "integer"}, object_type)},
+            {"additionalProperties": {"type": "string", "format": "date"}},
+        )) {
+            foreach hash<auto> c in ((
+                {"decl": {}, "query": "?d=2026-01-02"},
+                {"decl": {"explode": False}, "query": "?p=d,2026-01-02"},
+                {"decl": {"style": "pipeDelimited"}, "query": "?p=d%7C2026-01-02"},
+                {"decl": {"style": "deepObject"}, "query": "?p%5Bd%5D=2026-01-02"},
+            )) {
+                checkSent(c.query, getProvider((getParam("p", type, c.decl),), True, NOTHING, components),
+                    {"p": {"d": "2026-01-02"}}, sprintf("%y: %y", type, c.decl));
+            }
+        }
+    }
+
+    # a server reads what a client sends in the forms with the name of the parameter
+    readTest() {
+        hash<auto> value = {"x": 1, "s": "a,b"};
+        hash<auto> type = {"type": "object", "properties": {"x": {"type": "integer"}, "s": {"type": "string"}}};
+        foreach hash<auto> c in ((
+            {"decl": {"explode": False}, "query": "p=x,1,s,a%2Cb"},
+            {"decl": {"style": "spaceDelimited"}, "query": "p=x%201%20s%20a%2Cb"},
+            {"decl": {"style": "pipeDelimited"}, "query": "p=x%7C1%7Cs%7Ca%2Cb"},
+        )) {
+            string label = sprintf("%y", c.decl);
+            OpenApi3Schema schema = getSchema((getParam("p", type, c.decl),));
+            hash<auto> hdr = {};
+            assertEq({"p": value}, schema.parseRequest("GET", "/search?" + c.query, NOTHING, \hdr).query,
+                "server: " + label);
+            assertEq("/search?" + c.query, schema.processRequest("GET", "/search?" + c.query).uri_path,
+                "client: " + label);
+            checkSent("?" + c.query, getProvider((getParam("p", type, c.decl),)), {"p": value}, "provider: " + label);
+        }
+        # a server also reads the form with commas for the other delimiters, and a client sends the one of the style
+        foreach hash<auto> c in ((
+            {"style": "spaceDelimited", "query": "p=x%201%20s%20a%2Cb", "plain": "p=x%201%20s%20a,b"},
+            {"style": "pipeDelimited", "query": "p=x%7C1%7Cs%7Ca%2Cb", "plain": "p=x%7C1%7Cs%7Ca,b"},
+        )) {
+            OpenApi3Schema schema = getSchema((getParam("p", type, {"style": c.style}),));
+            foreach string query in (("p=x,1,s,a%2Cb", c.plain)) {
+                hash<auto> hdr = {};
+                assertEq({"p": value}, schema.parseRequest("GET", "/search?" + query, NOTHING, \hdr).query,
+                    sprintf("server: %s: %s", c.style, query));
+                assertEq("/search?" + c.query, schema.processRequest("GET", "/search?" + query).uri_path,
+                    sprintf("client: %s: %s", c.style, query));
+            }
+            foreach string query in (("p=x", "p=x,1,s")) {
+                hash<auto> hdr = {};
+                assertThrows("SCHEMA-VALIDATION-ERROR", "Unpaired.*\"p\"",
+                    sub () { schema.parseRequest("GET", "/search?" + query, NOTHING, \hdr); }, NOTHING,
+                    sprintf("%s: %s", c.style, query));
+            }
+        }
+        # a date without a time of day is the same day in the text that a client sends
+        OpenApi3Schema schema = getSchema((getParam("p", {
+            "type": "object",
+            "properties": {"d": {"type": "string", "format": "date"}},
+        }),));
+        assertEq("/search?d=2026-01-02", schema.processRequest("GET", "/search?d=2026-01-02").uri_path, "date");
+    }
+
+    # an object is checked with its schema, and the other parameters with theirs
+    checkTest() {
+        foreach hash<auto> decl in (AllForms) {
+            OpenApi3RequestDataProvider prov = getProvider((
+                getParam("p", {
+                    "type": "object",
+                    "properties": {"x": {"type": "integer", "maximum": 5}, "y": {"type": "integer"}},
+                    "required": ("x",),
+                }, decl),
+                getParam("q", {"type": "integer", "maximum": 5}),
+            ));
+            prov.disableRequestTypeCheck();
+            foreach hash<auto> c in ((
+                {"values": {"p": {"x": 6}}, "text": "too big"},
+                {"values": {"p": {"y": 1}}, "text": "missing required properties.*\"x\""},
+                {"values": {"p": {"x": 1}, "q": 6}, "text": "\"q\".*too big"},
+            )) {
+                assertThrows("SCHEMA-VALIDATION-ERROR", c.text, \prov.doRequest(), {"query": c.values},
+                    sprintf("%y: %y", decl, c.values));
+                assertEq((), handler.take(), sprintf("%y: %y: nothing sent", decl, c.values));
+            }
+            checkSent(replace(getSingle(decl), "a", "x") + "&q=5", prov, {"p": {"x": 1}, "q": 5},
+                sprintf("%y", decl));
+        }
+    }
+
+    # values that do not depend on the form of objects
+    unchangedTest() {
+        hash<auto> content = {"content": {"application/json": {"schema": AnyValues}}};
+        foreach bool io in ((False, True)) {
+            string label = sprintf("io: %y: ", io);
+            hash<auto> value = {"a&b": {"c": (1, 2)}};
+            OpenApi3RequestDataProvider prov = getProvider(({"name": "p", "in": "query"} + content,), io);
+            prov.doRequest({"query": {"p": value}});
+            list<string> targets = handler.take();
+            assertEq(1, targets.size(), label + "content");
+            hash<auto> params = parse_uri_query(targets[0]).params;
+            assertEq(("p",), keys params, label + "content: names");
+            assertEq(value, parse_json(params.p), label + "content: value");
+
+            # the specification has no form for these lists, which are sent as without "explode"
+            checkSent("?p=a%20b", getProvider((getParam("p", StringList, {"style": "spaceDelimited",
+                "explode": True}),), io), {"p": ("a", "b")}, label + "spaceDelimited list");
+            checkSent("?p=a%7Cb", getProvider((getParam("p", StringList, {"style": "pipeDelimited",
+                "explode": True}),), io), {"p": ("a", "b")}, label + "pipeDelimited list");
+            checkSent("?p=a&p=b", getProvider((getParam("p", StringList),), io), {"p": ("a", "b")},
+                label + "form list");
+        }
+    }
+}

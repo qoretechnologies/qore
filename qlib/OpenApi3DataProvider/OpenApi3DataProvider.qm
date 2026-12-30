@@ -34,7 +34,7 @@
 
 %requires(reexport) DataProvider >= 3.67
 %requires RestSchemaValidator >= 2.22
-%requires(reexport) OpenApi3 >= 1.12
+%requires(reexport) OpenApi3 >= 1.23
 %requires(reexport) RestClientIo >= 1.9
 %requires HttpClientIo >= 1.6
 %requires Logger >= 1.7
@@ -42,7 +42,7 @@
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.12";
+    version = "1.13";
     desc = "user module providing a data provider API for OpenAPI 3.0 / 3.1 schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -104,6 +104,14 @@ module OpenApi3DataProvider {
     - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"
 
     @section openapi3dataprovider_relnotes Release Notes
+
+    @subsection openapi3dataprovider_v1_13 OpenApi3DataProvider v1.13
+    - objects in query parameters are sent for every schema that accepts them, without their properties with the value
+      @ref null, and with the date formats of the schema
+    - \c INVALID-REQUEST is raised for a query value that the OpenAPI Specification has no form for, for a key of an
+      object that would be sent with the name of another query parameter or of an API key, and for an empty list or
+      object that would leave out a required parameter
+      (see @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")
 
     @subsection openapi3dataprovider_v1_12 OpenApi3DataProvider v1.12
     - serialize query objects according to the parameter style and validate the original properties (issue #10355).

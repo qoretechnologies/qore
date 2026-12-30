@@ -38,12 +38,12 @@
 %requires(reexport) RestClientIo >= 1.9
 %requires HttpClientIo >= 1.6
 %requires(reexport) Swagger >= 2.20
-%requires(reexport) OpenApi3 >= 1.12
+%requires(reexport) OpenApi3 >= 1.23
 
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.15";
+    version = "2.16";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -94,6 +94,11 @@ module RestSchemaDataProvider {
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider"
 
     @section restschemamdataprovider_relnotes Release Notes
+
+    @subsection restschemamdataprovider_v2_16 RestSchemaDataProvider v2.16
+    - objects in query parameters of OpenAPI 3 operations are sent in the style of the parameter, and refused with
+      \c INVALID-REQUEST if the OpenAPI Specification has no form for them (see
+      @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()")
 
     @subsection restschemamdataprovider_v2_15 RestSchemaDataProvider v2.15
     - added the private method \c onSend() to

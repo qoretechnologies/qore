@@ -194,7 +194,8 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         *hash<string, auto> rv;
         if (req.query.typeCode() == NT_HASH) {
             foreach hash<auto> i in (req.query.pairIterator()) {
-                if (i.value.typeCode() == NT_STRING || (i.value.typeCode() == NT_LIST && i.value)) {
+                if (i.value.typeCode() == NT_STRING
+                    || ((i.value.typeCode() == NT_LIST || i.value.typeCode() == NT_HASH) && i.value)) {
                     rv.query{i.key} = i.value;
                 }
             }
@@ -521,16 +522,23 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
                 options.path_vars.pairIterator();
             checkPathDotSegments(uri_path, getMethod());
         }
+        # the request is checked with the values in its "query" field, not with the text made from them, where the keys
+        # of an object are parameters of their own
+        hash<UriQueryInfo> uri_info = parse_uri_query(uri_path);
         if (req.query) {
-            list<string> qparts = ();
+            hash<string, string> qparts = {};
             foreach hash<auto> i in (req.query.pairIterator()) {
                 string part = getUriQueryArg(i.key, i.value, raw_req.query{i.key});
                 if (part.val()) {
-                    push qparts, part;
+                    qparts{i.key} = part;
                 }
             }
+            if (op instanceof OpenApi3::OperationObject) {
+                cast<OpenApi3::OperationObject>(op).checkQueryNames(cast<OpenApi3::OpenApi3Schema>(schema),
+                    cast<OpenApi3::PathItemObject>(pio), req.query, qparts);
+            }
             if (qparts) {
-                uri_path += "?" + join("&", qparts);
+                uri_path += "?" + join("&", (map $1.value, qparts.pairIterator()));
             }
         }
 
@@ -546,9 +554,6 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
 
         # perform validation
         hash<string, bool> mime_types;
-        hash<UriQueryInfo> uri_info = parse_uri_query(uri_path);
-        # Validate the original typed values. Re-parsing a serialized array loses the distinction
-        # between a separator and an encoded comma belonging to an individual ID.
         if (req.query) {
             uri_info.params = (uri_info.params ?? {}) + req.query;
             remove req.query;
@@ -729,6 +734,14 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             if (p.content) {
                 return encoded_name + "=" + encode_url(p.serializeContent(value), True);
             }
+            if (value.typeCode() == NT_HASH) {
+                return cast<OpenApi3::ParameterObject>(p).writeQueryObject(value, "&",
+                    string sub (string key, auto v, *OpenApi3::SchemaObject s) {
+                        *string fmt = getSchemaFormat(s);
+                        return getUriArgValue((fmt == "date" || fmt == "date-time")
+                            ? preserveRawParamValue(v, raw_value{key}) : v, fmt);
+                    });
+            }
             allow_reserved = p.allowReserved ?? False;
         }
         if (value.typeCode() != NT_LIST) {
@@ -740,6 +753,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         string delimiter = ",";
         if (parameter instanceof OpenApi3::ParameterBase) {
             OpenApi3::ParameterBase p = cast<OpenApi3::ParameterBase>(parameter);
+            cast<OpenApi3::ParameterObject>(p).checkQueryList(value);
             repeated = p.style == "form" && p.explode;
             if (p.style == "spaceDelimited") {
                 delimiter = "%20";
