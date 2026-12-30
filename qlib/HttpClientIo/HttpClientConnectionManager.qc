@@ -10625,16 +10625,14 @@ printf("%d connection(s) migrated\n", migrated);
         }
 
         bool ended;
-        defer_thread_cancel(sub () { ended = handleConnectionEnd(key, conn); });
+        # set if the connection drains; it takes the lock of the connection, so it is not asked for again below
+        *int outstanding_streams;
+        defer_thread_cancel(sub () { ended = handleConnectionEnd(key, conn, \outstanding_streams); });
         if (ended) {
             return;
         }
 
-        *int outstanding_streams;
         try {
-            if (conn.isDraining()) {
-                outstanding_streams = conn.getOutstandingStreamCount();
-            }
             conn.getPollOperation().continueReading();
         } catch (hash<ExceptionInfo> ex) {
             defer_thread_cancel(sub () {
@@ -10697,9 +10695,14 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: updates the state of a connection, and closes and removes it if it ended
-    /** @return @ref True if the connection ended
+    /** @param key the key of the connection in the pool
+        @param conn the connection
+        @param outstanding_streams set to the number of streams in progress if the connection drains
+
+        @return @ref True if the connection ended
     */
-    private:internal bool handleConnectionEnd(string key, HttpClientConnection conn) {
+    private:internal bool handleConnectionEnd(string key, HttpClientConnection conn,
+            reference<*int> outstanding_streams) {
         try {
             conn.handlePollResult();
         } catch (hash<ExceptionInfo> ex) {
@@ -10712,7 +10715,11 @@ printf("%d connection(s) migrated\n", migrated);
             return True;
         }
 
-        if (!conn.isDraining() || conn.getOutstandingStreamCount()) {
+        if (!conn.isDraining()) {
+            return False;
+        }
+        outstanding_streams = conn.getOutstandingStreamCount();
+        if (outstanding_streams) {
             return False;
         }
         on_exit {
@@ -10769,6 +10776,10 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: removes a connection from the pool
+    /** When a connection ends, this method is called with the cancellation of the thread deferred, so that it removes
+        the connection also if the time of the code that made the manager is over.  Restricted code never runs in this
+        way: an override in a class of such code can leave the connection in the pool of its own manager then.
+    */
     private removeConnectionFromPool(string key, HttpClientConnection conn) {
         RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
         on_exit HttpClientDeferredLog::writeUnlock(al);
