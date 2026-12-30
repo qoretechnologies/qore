@@ -6161,8 +6161,15 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             # that only the code that asked for a type gets it (qore#8966)
             bool tenant = buildsTenantTypes();
             if (type_build_lock.lockOwner()) {
+                bool nested_scope = needsNestedTypeBuild();
                 # a nested build undoes its own writes if it fails, which the enclosing build can then handle
                 code nested = auto sub () {
+                    # the code of the schema would start one nested build after the other for a build that does not
+                    # run in the scope that it needs
+                    if (nested_scope && needsNestedTypeBuild()) {
+                        throw "SCHEMA-TYPE-BUILD-ERROR", sprintf("cannot start a nested type build in the type "
+                            "build of a published %s for the calling code", self.className());
+                    }
                     int mark = type_build_undo.size();
                     try {
                         return build();
@@ -6361,6 +6368,9 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             such code is a callback of the build or an override in a subclass of another module.  The nested build calls
             the method of its own class by its qualified name: an override that called it would be other code again, for
             which one more build would be started, without an end.
+
+            For the schema's code that the nested build calls directly, this method gives @ref False; if it does not,
+            runTypeBuild() raises a \c SCHEMA-TYPE-BUILD-ERROR exception and does not run the nested build.
 
             @return @ref True if the schema's code must start a nested type build with runTypeBuild()
 

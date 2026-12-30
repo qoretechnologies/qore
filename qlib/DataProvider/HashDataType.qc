@@ -233,7 +233,9 @@ public class HashDataType inherits QoreDataType {
         @return the followers that only the type build that created them can change (see
         @ref AbstractDataProviderType::runImmutableTypeBuild(); since DataProvider 3.73), if any: they have the fields,
         and the code of the build that calls this method calls @ref syncBuiltDataTo() for each of them, as a call that
-        this method made would not be recognized as a call of that code
+        this method made would not be recognized as a call of that code; an exception in such a call is raised to the
+        code that asked for the type, the build of which failed: it leaves the followers after it without that data,
+        and neither they nor this type are kept for a later caller
 
         @since DataProvider 3.33
     */

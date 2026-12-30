@@ -2620,7 +2620,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - column filters use @ref Qore::try_decimal_buffer_op() "try_decimal_buffer_op()" for exact decimal
       addition, subtraction and multiplication when the result fits in decimal128
     - added @ref DataProvider::HashDataType::syncBuiltDataTo() "HashDataType::syncBuiltDataTo()" for the types that
-      @ref DataProvider::HashDataType::finishBuildingFields() "HashDataType::finishBuildingFields()" returns
+      @ref DataProvider::HashDataType::finishBuildingFields() "HashDataType::finishBuildingFields()" returns; for these
+      types an override of \c syncBuiltFieldsTo() is not called
     - fixed the \c group-by processor: records given with
       @ref DataProvider::AbstractDataProcessor::processRecordsBulk() "processRecordsBulk()" after a single DataFrame
       block were lost without an error

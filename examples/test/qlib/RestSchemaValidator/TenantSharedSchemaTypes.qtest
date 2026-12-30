@@ -14,7 +14,9 @@
 %requires RestSchemaDataProvider
 %requires Swagger
 %requires SwaggerDataProvider
+%requires FsUtil
 %requires json
+%requires ../../TestInterpreter.qm
 
 %exec-class TenantSharedSchemaTypesTest
 
@@ -216,6 +218,8 @@ object sub own_type() {
         addTestCase("a type of an earlier build", \earlierBuildTest());
         addTestCase("a schema class of another module", \subclassTest());
         addTestCase("a build that fails", \failedBuildTest());
+        addTestCase("an override that fails", \failedOverrideTest());
+        addTestCase("a build that cannot run in its scope", \noScopeTest());
         addTestCase("the end of a build", \closedScopeTest());
         addTestCase("a closure that is called after the build", \lateClosureTest());
         addTestCase("another thread", \threadTest());
@@ -872,6 +876,73 @@ object sub own_type() {
                 info(p.callFunction("schema_type", doc, "Node")), kind + ": the next build");
             assertFalse(p.callFunction("schema_type", doc, "Node") === part, kind + ": the failed one kept nothing");
         }
+    }
+
+    #! An error in the code of another module that a build runs, once in each of its calls, also in the nested builds
+    failedOverrideTest() {
+        on_exit {
+            WrapperSchema::hook = NOTHING;
+            WrapperSchema::build = NOTHING;
+        }
+        hash<auto> expected = map {$1: info(published("OpenAPI 3").getTypeForReference($1))}, Names;
+        foreach string how in ("never", "always", "if needed") {
+            WrapperSchema::build = how;
+            foreach string name in (Names) {
+                # the number of calls for the type
+                WrapperSchema::hook = NOTHING;
+                WrapperSchema::calls = 0;
+                tenant().callFunction("schema_type", publishedWrapper(), name);
+                int count = WrapperSchema::calls;
+                assertGt(0, count, how + ", " + name + ": the override is called");
+                for (int fail = 1; fail <= count; ++fail) {
+                    string label = sprintf("%s, %s, call %d of %d", how, name, fail, count);
+                    WrapperSchema doc = publishedWrapper();
+                    Program p = tenant();
+                    int call = 0;
+                    WrapperSchema::calls = 0;
+                    WrapperSchema::hook = sub () {
+                        if (++call == fail) {
+                            throw "TEST-ERROR";
+                        }
+                    };
+                    assertThrows("TEST-ERROR", sub () { p.callFunction("schema_type", doc, name); }, NOTHING, label);
+                    # the next request of the same tenant, and one for another schema
+                    foreach WrapperSchema next in ((doc, publishedWrapper())) {
+                        AbstractDataProviderType t = p.callFunction("schema_type", next, name);
+                        assertEq(expected{name}, info(t), label + ": the next type");
+                        assertTrue(p.callFunction("schema_type", next, name) === t, label + ": the type is kept");
+                        if (t instanceof HashDataType && t.getFields()) {
+                            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("change", t); },
+                                NOTHING, label + ": the tenant");
+                            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                                cast<HashDataType>(t).addField(new QoreDataField("evil", "evil", StringType));
+                            }, NOTHING, label + ": the host");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #! No nested build is started again and again if the scope that it needs cannot be opened
+    /** In a process of its own, whose module path does not have the directory of the schema modules, so that they are
+        not library code
+    */
+    noScopeTest() {
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+        list<string> path = select (ENV.QORE_MODULE_DIR ?? "").split(":"), $1 && normalize_dir($1) != qlib_dir;
+        int rc;
+        string out = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' < /dev/null", path.join(":"),
+            TestInterpreter::qore_interpreter(), TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            get_script_dir() + "/tenant-shared-schema-types/non-library-modules.q"), \rc);
+        assertEq(0, rc);
+        assertEq("library: False\nerror: SCHEMA-TYPE-BUILD-ERROR\n", out);
+    }
+
+    private static WrapperSchema publishedWrapper() {
+        WrapperSchema rv(source("OpenAPI 3"));
+        DataProvider::freezePublishedObjects(rv);
+        return rv;
     }
 
     #! The scope is closed when the build ends, also with an exception, and the scope that it replaced is open again
