@@ -42,7 +42,7 @@
 %requires(reexport) WebSocketClient >= 2.25
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AsyncSocketIo
-%requires HttpClientIo
+%requires HttpClientIo >= 1.50
 %requires HttpUtil
 %requires HttpServerUtil >= 1.12
 %requires Util >= 3.13
@@ -2026,6 +2026,7 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
         a hash of the response headers with lower-case names plus the \c status_code, \c status_message, and
         \c body keys
         @throw DISCORD-ERROR the response does not give a gateway URL
+        @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
 
         @note the request is sent with @ref httpclientiointro "HttpClientIo", which raises
         connection and transport errors (ex: \c HTTPCLIENT-CONNECT-ERROR, \c HTTPCLIENT-TIMEOUT)
@@ -2044,8 +2045,8 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
         # the discovery endpoint is another server than the gateway: it gets only the trust options of the client
         mgr_opts += HttpClientIo::http_client_tls_manager_options(
             (opts ?? {}){("ssl_trust_store", "ssl_ca_file", "ssl_ca_path")});
-        if (opts.proxy.val()) {
-            mgr_opts.proxy_url = opts.proxy;
+        if (*string proxy = HttpClientIo::HttpClientConnectionManager::getProxyOption(opts)) {
+            mgr_opts.proxy_url = proxy;
         }
         HttpClientIo::HttpClientConnectionManager mgr(mgr_opts);
         on_exit mgr.closeAll();

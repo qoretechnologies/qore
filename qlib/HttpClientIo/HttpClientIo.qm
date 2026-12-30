@@ -340,6 +340,8 @@ if (state == HttpClientConnectionState::Draining) {
     @subsection httpclientio_v1_50 Version 1.50
     - added @ref HttpClientIo::HttpClientConnectionManager::parseProxyUrl()
       "HttpClientConnectionManager::parseProxyUrl()", which parses a proxy URL as the \c proxy_url option does
+    - added @ref HttpClientIo::HttpClientConnectionManager::getProxyOption()
+      "HttpClientConnectionManager::getProxyOption()", which returns the \c proxy option of a client
 
     @subsection httpclientio_v1_49 Version 1.49
     - a connection that ends leaves the pool of its connection manager also when the time limit of the sandboxed code

@@ -227,10 +227,12 @@ public hash<auto> sub getDownloadOptions(RestClientIo::RestClientIo client) {
     @return verified data, MIME type, and image dimensions when applicable
     @throw BFL-DOWNLOAD-ERROR untrusted URL, expiry, redirect, size violation, or invalid media
     @throw BFL-DOWNLOAD-TIMEOUT overall deadline expired
+    @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
 */
 public hash<auto> sub downloadMedia(string url, timeout budget = 60s, int max_bytes = 104857600,
         *string fixture_origin, bool draft_bundle = False, *hash<auto> opts) {
     date start = now_us();
+    *string proxy = HttpClientIo::HttpClientConnectionManager::getProxyOption(opts);
     if (budget <= 0 || max_bytes <= 0 || max_bytes > 536870912) {
         throw "BFL-DOWNLOAD-ERROR", "download timeout and maximum size must be positive; size cannot exceed 512 MiB";
     }
@@ -258,7 +260,7 @@ public hash<auto> sub downloadMedia(string url, timeout budget = 60s, int max_by
         # a job's delivery host is another server than the client's: it gets only the trust options of the client
         manager_opts += HttpClientIo::http_client_tls_manager_options((opts ?? {}){RestClient::ServiceTlsTrustOptions});
         manager_opts += {"ssl_verify_mode": SSL_VERIFY_PEER, "accept_all_certs": False};
-        if (opts.proxy.val()) { manager_opts.proxy_url = opts.proxy; }
+        if (proxy) { manager_opts.proxy_url = proxy; }
         HttpClientIo::HttpClientConnectionManager manager(manager_opts);
         stream = manager.acquireStream(origin);
         stream.startStreaming("GET", parsed.path, {"Accept": draft_bundle ? "application/octet-stream" : "image/*, video/mp4",

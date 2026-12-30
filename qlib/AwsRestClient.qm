@@ -41,6 +41,7 @@
 %requires AwsEventStream >= 1.1
 %requires Logger >= 1.8
 %requires Util >= 3.13
+%requires HttpClientIo >= 1.50
 %requires HttpUtil >= 1.3
 
 module AwsRestClient {
@@ -746,7 +747,9 @@ public class AwsRestClientBase {
         - \c aws_duration_seconds (optional): session lifetime, 900–43200
           (default per AWS — 3600)
         - \c proxy (optional): the HTTP proxy URL for the request; one on another host is refused if the endpoint is an
-          address on this host without TLS
+          address on this host without TLS.  An endpoint on another host without TLS is accepted, also through a
+          proxy; an address of this host in another form than \c localhost, \c 127.x.x.x or \c ::1 (ex: \c 0.0.0.0,
+          \c 127.1 or \c "localhost.") counts as another host
 
         @return hash with keys:
         - \c aws_keyid, \c aws_secret, \c aws_token: the temporary credentials
@@ -754,6 +757,7 @@ public class AwsRestClientBase {
 
         @throw AWSRESTCLIENT-STS-ERROR the AssumeRole call failed or the
         response could not be parsed, or the STS endpoint answered with a redirect, which is not followed
+        @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
     */
     static hash<auto> assumeRole(hash<auto> opts) {
         foreach string field in (("aws_keyid", "aws_secret", "aws_role_arn")) {
@@ -762,6 +766,8 @@ public class AwsRestClientBase {
                     sprintf("assumeRole requires %y in opts", field);
             }
         }
+        # an option that the client itself refuses is refused with the client's error
+        *string proxy = HttpClientIo::HttpClientConnectionManager::getProxyOption(opts);
         # the region builds the host that the signed request goes to
         string region = AwsRestClientBase::checkRegionName(opts.aws_sts_region, NOTHING, "aws_sts_region")
             ?? "us-east-1";
@@ -816,7 +822,7 @@ public class AwsRestClientBase {
             hash<UrlInfo> info = parse_url(url);
             if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(info).lwr() != "https"
                 && HttpUtil::HttpRedirectFollower::isThisHost(info)
-                && HttpUtil::HttpRedirectFollower::isRemoteProxy(opts.proxy)) {
+                && HttpUtil::HttpRedirectFollower::isRemoteProxy(proxy)) {
                 throw "AWSRESTCLIENT-STS-ERROR", "the connection to this endpoint on this host is not encrypted, and "
                     "the proxy is on another host";
             }

@@ -5802,6 +5802,28 @@ printf("%d connection(s) migrated\n", migrated);
         return isUnixSocketTarget(url_info) ? "http" : "https";
     }
 
+    #! Returns the \c proxy option of a client, if it is set
+    /** For code that makes a request of its own with the options of a client before the client is created
+
+        @param opts the options of the client
+
+        @return the URL of the proxy, or @ref nothing if there is none or it is empty
+
+        @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
+
+        @since %HttpClientIo 1.50
+    */
+    static *string getProxyOption(*hash<auto> opts) {
+        if (!exists opts.proxy) {
+            return NOTHING;
+        }
+        if (opts.proxy.typeCode() != NT_STRING) {
+            throw "HTTPCLIENT-OPTION-ERROR", sprintf("option 'proxy' must be a string; got type %y",
+                opts.proxy.type());
+        }
+        return opts.proxy.val() ? opts.proxy : NOTHING;
+    }
+
     #! Parses the URL of an HTTP proxy as the \c proxy_url option of a connection manager
     /** For code that has to know where the connections of a manager with this proxy go before it creates one, for
         example to check the access of a caller

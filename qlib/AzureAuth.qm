@@ -282,9 +282,12 @@ string sub tokenCacheKey(list<string> parts) {
 #! Returns the part of the cache key of a token that the proxy of its request gives, if any
 /** A token request over plain HTTP, or one whose endpoint is not verified, is answered by what the proxy reaches, so
     a token is served only to a caller that gives the same proxy
+
+    @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
 */
 list<string> sub proxyKey(*hash<auto> opts) {
-    return opts.proxy.val() ? ("proxy:" + opts.proxy,) : ();
+    *string proxy = HttpClientIo::HttpClientConnectionManager::getProxyOption(opts);
+    return proxy ? ("proxy:" + proxy,) : ();
 }
 
 #! Checks that the caller may connect to a token endpoint before a cached token is served

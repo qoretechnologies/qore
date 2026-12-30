@@ -416,6 +416,8 @@ class SecondClientProxyTest inherits QUnit::Test {
         addTestCase("a token belongs to its proxy", \tokenCacheTest());
         addTestCase("a plain-HTTP endpoint on this host and a proxy on another", \plainEndpointTest());
         addTestCase("a cached token needs access to the proxy", \proxyAccessTest());
+        addTestCase("a lent connection uses its creator's proxy", \lentTest());
+        addTestCase("a proxy option that is not a string", \proxyTypeTest());
         addTestCase("the metadata servers are reached directly", \metadataTest());
         addTestCase("Discord gateway discovery", \discordTest());
         addTestCase("BFL downloads", \bflTest());
@@ -924,6 +926,104 @@ class SecondClientProxyTest inherits QUnit::Test {
                             ("run", call, {"proxy": url.key}));
                     }
                 }
+            }
+        }
+    }
+
+    #! The token request of a connection that is lent to restricted code goes through the proxy of its creator
+    lentTest() {
+        checkPki();
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook between the check of a lent connection and its use is only in a debug build");
+        }
+        Endpoint other(pki, True);
+        string creators = sprintf("http://127.0.0.1:%d", proxy.port);
+        string changed = sprintf("http://127.0.0.1:%d", other.port);
+        foreach hash<auto> i in ({
+            "no file system": PO_NO_FILESYSTEM,
+            "no file system and no network": PO_NO_FILESYSTEM | PO_NO_NETWORK,
+        }.pairIterator()) {
+            GcpAuth::clearTokenCache();
+            reset();
+            other.reset();
+            GoogleCloudStorageRestClient::GoogleCloudStorageRestConnection conn({"name": "g", "desc": "g",
+                "url": "gcs://storage.googleapis.com", "opts": {
+                    "gcp_project_id": "test",
+                    "gcp_sa_json_path": serviceAccount(),
+                    "ssl_ca_file": pki.ca_file,
+                    "proxy": creators,
+                }});
+            Program borrower(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | i.value);
+            borrower.setSandboxManager(new SandboxManager());
+            borrower.parse("string sub token(object conn) { return conn.getAccessToken(); }", "borrower");
+            int calls = 0;
+            call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook",
+                sub (ConnectionProvider::AbstractConnection c) {
+                    ++calls;
+                    c.opts.proxy = changed;
+                });
+            on_exit call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook");
+            assertEq("found", borrower.callFunction("token", conn), i.key);
+            # the option was changed after the check, and is not used
+            assertEq(1, calls, i.key + ": hook");
+            assertEq(changed, conn.opts.proxy, i.key + ": changed option");
+            assertEq((), other.getConnects(), i.key + ": nothing at the other proxy");
+            assertEq((sprintf("127.0.0.1:%d", service.port),), keys (map {$1.path: True}, proxy.getConnects()),
+                i.key + ": the proxy of the creator");
+            assertEq((), service.getRequests(), i.key + ": nothing directly");
+        }
+    }
+
+    #! A proxy option that is not a string is refused with the error of the clients, before any request
+    proxyTypeTest() {
+        checkPki();
+        string sa = serviceAccount();
+        string user = writeKey("type-user.json", {"type": "authorized_user", "client_id": "test",
+            "client_secret": "test", "refresh_token": "test"});
+        hash<auto> role = {"url": "https://test.us-east-1.amazonaws.com", "aws_keyid": "test", "aws_secret": "test",
+            "aws_region": "us-east-1", "aws_service": "test", "aws_role_arn": "arn:aws:iam::1:role/test"};
+        hash<auto> calls = {
+            "service account": sub (hash<auto> opts) {
+                GcpAuth::getAccessTokenFromServiceAccountFile(sa, ("type",), opts);
+            },
+            "authorized user": sub (hash<auto> opts) {
+                GcpAuth::getAccessTokenFromAuthorizedUserFile(user, opts);
+            },
+            "Entra": sub (hash<auto> opts) {
+                AzureAuth::getEntraTokenClientCredentials("type", "test", "test", "test/.default",
+                    {"base_url": LookupUrl} + opts);
+            },
+            "Discord": sub (hash<auto> opts) {
+                DiscordWebSocketClient::DiscordWebSocketConnection::discoverUrl(LookupUrl + "/api/gateway", opts);
+            },
+            "BFL": sub (hash<auto> opts) {
+                BflRestClient::downloadMedia("https://delivery.test.bfl.ai/x.png", 10s, 1000, NOTHING, False, opts);
+            },
+        };
+        # an endpoint with TLS, and one on this host without it
+        foreach string url in (LookupUrl, sprintf("http://127.0.0.1:%d", service.port)) {
+            hash<auto> sts = {"aws_sts_endpoint": url};
+            calls{"STS " + url} = sub (hash<auto> opts) {
+                AwsRestClient::AwsRestClientBase::assumeRole(role + sts + opts);
+            };
+            calls{"AWS async client " + url} = sub (hash<auto> opts) {
+                AwsRestClient::AwsRestClientIo c(role + sts + opts);
+                c.close();
+            };
+        }
+        foreach hash<auto> i in (calls.pairIterator()) {
+            code call = i.value;
+            foreach auto value in (({"url": "http://127.0.0.1:1"}, 5, 0, ("http://127.0.0.1:1",))) {
+                reset();
+                string error = "no error";
+                try {
+                    call({"proxy": value});
+                } catch (hash<ExceptionInfo> ex) {
+                    error = ex.err + ": " + ex.desc;
+                }
+                string label = sprintf("%s: %y", i.key, value);
+                assertRegex("^HTTPCLIENT-OPTION-ERROR: option 'proxy' must be a string", error, label);
+                assertEq((), service.getRequests(), label + ": no request");
             }
         }
     }
