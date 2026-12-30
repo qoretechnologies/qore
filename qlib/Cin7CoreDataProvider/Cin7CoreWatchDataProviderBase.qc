@@ -55,6 +55,13 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
         #! The number of requests that one poll makes at most: half of the 60 that the service allows in a minute
         const MaxPollRequests = 30;
 
+        #! How long before the start of the last list the next one starts
+        /** A change is found also if the clock of this server is up to this time ahead of the one of the service
+
+            @since Cin7CoreDataProvider 1.5
+        */
+        const ListOverlap = 1m;
+
         #! Constructor options for watch providers
         const WatchProviderConstructorOptions = WatchConstructorOptions;
     }
@@ -319,13 +326,30 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
         learning = False;
         # the records can move between the pages while a list with more than one page is read, and one of them can be
         # missed: the next poll reads the same time once more
-        boundary = next_page == 1 ? list_start : (last_list_start ?? since);
+        boundary = getNextListTime(next_page == 1 ? list_start : (last_list_start ?? since));
         # a start date that is still to come remains the boundary
         if (isAtStartDate()) {
             boundary = max(since, boundary);
         }
         last_list_start = list_start;
         next_page = 1;
+    }
+
+    #! Returns the time from which the next list is read
+    /** This is @ref ListOverlap before the start of the last list: the clock of this server can be ahead of the one of
+        the service, and a change that is made after the list was read can then have a time from before its start.  What
+        was found already is known and is not reported again.
+
+        It is not before the time from which the last list was read, as the changes from before the start of the trigger
+        are not known.
+
+        @param list_start the time when the last list was started
+
+        @since Cin7CoreDataProvider 1.5
+    */
+    private date getNextListTime(date list_start) {
+        # after the clock was set back, the last list can have been read from a time that is still to come
+        return max(min(since, list_start), list_start - ListOverlap);
     }
 
     #! Reads a page of the list of the provider

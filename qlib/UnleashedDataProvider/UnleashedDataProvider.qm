@@ -582,6 +582,9 @@ printf("Created customer: %s\n", new_customer.CustomerCode);
     @subsection unleashedataproviderv1_6 UnleashedDataProvider v1.6
     - the triggers read all pages of a list, also after an earlier start date has taken a trigger back; before, only the
       first 1000 changed records between two polls were reported
+    - after a poll in the first minute of a day in UTC, the next one asks for the day before, too, and reports no change
+      twice; before, a change at the end of a day was missed if the clock of the server was ahead of the one of the
+      service
 
     @subsection unleashedataproviderv1_5 UnleashedDataProvider v1.5
     - the event actions declare the options of their events, and the values that are set on an action reach its event

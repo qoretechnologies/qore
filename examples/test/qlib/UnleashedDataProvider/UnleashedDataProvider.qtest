@@ -207,6 +207,11 @@ class LookUnleashedNewCustomerEventDataProvider inherits UnleashedDataProvider::
     look() {
         pollOnce();
     }
+
+    #! Returns the time from which the list after the one with the given start is read
+    date getNext(date list_start) {
+        return getNextListTime(list_start);
+    }
 }
 
 class LookUnleashedNewSalesOrderEventDataProvider inherits
@@ -217,6 +222,11 @@ class LookUnleashedNewSalesOrderEventDataProvider inherits
 
     look() {
         pollOnce();
+    }
+
+    #! Returns the time from which the list after the one with the given start is read
+    date getNext(date list_start) {
+        return getNextListTime(list_start);
     }
 }
 
@@ -261,6 +271,7 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         addTestCase("changed records", \changedRecordsTest());
         addTestCase("the start date of the form", \startDateTest());
         addTestCase("long lists", \longListsTest());
+        addTestCase("another clock", \anotherClockTest());
         addTestCase("action catalog tests", \actionCatalogTests());
 
         # Integration tests (require UNLEASHED_API_ID and UNLEASHED_API_KEY)
@@ -1444,6 +1455,70 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
             watch.look();
             watch.look();
             assertEq((1500, next), (obs.take().size(), saved.since), i.key);
+        }
+        assertEq((), handler.refused);
+    }
+
+    #! A look asks for the minute before the last one, too, as the clock of the server can be ahead of the service's
+    anotherClockTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        DocumentedUnleashedHandler handler();
+        server.setHandler("unleashed", "", NOTHING, handler);
+        server.setDefaultHandler("unleashed", handler);
+        UnleashedRestClient::UnleashedRestClientIo rest({
+            "url": "http://127.0.0.1:" + port,
+            "api_id": "test-id",
+            "apikey": "test-key",
+        });
+        code record = hash<auto> sub (string id, date time) {
+            return {"Guid": id, "LastModifiedOn": sprintf("/Date(%d000)/", get_epoch_seconds(time))};
+        };
+        hash<string, code> watches = {
+            "Customers": object sub () { return new LookUnleashedNewCustomerEventDataProvider(rest); },
+            "SalesOrders": object sub () { return new LookUnleashedNewSalesOrderEventDataProvider(rest); },
+        };
+        date day = 2026-04-02T00:00:00Z;
+        foreach hash<auto> i in (watches.pairIterator()) {
+            WatchObserver obs();
+            *hash<auto> saved;
+            code saver = sub (hash<auto> checkpoint) { saved = checkpoint; };
+            # the trigger goes on at the given time and knows the first record
+            code start = object sub (date since) {
+                object watch = i.value();
+                watch.registerObserver(obs);
+                hash<auto> g1 = record("g1", day - 1h);
+                watch.setCheckpointPersistence({
+                    "version": 1, "since": since, "seen_ids": (g1.Guid,), "seen_changes": (g1.LastModifiedOn,),
+                }, saver);
+                return watch;
+            };
+
+            # after a look in the first moments of a day, a record is changed at the end of the day before: the next
+            # look asks for this day and reports the record once
+            date next = start(day - 5m).getNext(day + 10s);
+            assertEq(day - 50s, next, i.key);
+            object watch = start(next);
+            handler.records{i.key} = (record("g1", day - 1h), record("g2", day - 1s));
+            date before = now_us();
+            watch.look();
+            assertRegex("modifiedSince=2026-04-01(&|$)", handler.requests.last(), i.key);
+            assertEq(("g2",), (map $1.Guid, obs.take()), i.key);
+            # each look goes on a minute before its start
+            assertEq(True, saved.since >= before - 1m && saved.since <= now_us() - 1m,
+                sprintf("%s: %y", i.key, saved.since));
+            watch.setCheckpointPersistence(saved + {"since": next}, saver);
+            watch.look();
+            assertEq((), obs.take(), i.key);
+
+            # a trigger that was started in these moments does not ask for the day before, as it does not know what was
+            # changed before its start
+            assertEq(day + 5s, start(day + 5s).getNext(day + 10s), i.key);
+            # the clock was set back: the trigger does not wait until it has the former time again
+            assertEq(day, start(day + 1h).getNext(day), i.key);
         }
         assertEq((), handler.refused);
     }

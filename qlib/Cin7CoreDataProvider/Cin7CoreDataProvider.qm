@@ -877,6 +877,9 @@ printf("Created customer: %s\n", new_customer.ID);
     - the triggers read all pages of a list, also after an earlier start date has taken a trigger back; before, only the
       first 1000 changed records between two polls were reported. A poll makes no more than half of the requests that
       the service allows in its time, and a longer list is read in several polls
+    - a poll asks for the changes since one minute before the last poll, and reports none of them twice; before, a
+      change that was made soon after a poll was missed if the clock of the server was ahead of the one of the service.
+      The trigger for stock levels does not need this, as it compares the quantities
     - the triggers for voided sales, authorized invoices, authorized credit notes, payments, tracking numbers and
       stock levels ask for the lists that Cin7 Core documents, and their events have the declared fields; before, they
       asked for addresses that are not in the documentation, or read the answers under other names. Invoices, credit

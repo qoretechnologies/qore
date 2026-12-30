@@ -590,6 +590,7 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
         addTestCase("changed records", \changedRecordsTest());
         addTestCase("the start date of the form", \startDateTest());
         addTestCase("long lists", \longListsTest());
+        addTestCase("another clock", \anotherClockTest());
         addTestCase("the parts of sales", \salePartsTest());
         addTestCase("many changed sales", \manySalesTest());
         addTestCase("voided sales", \voidedSalesTest());
@@ -1318,6 +1319,98 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
     #! Returns the values of a hash that are set
     private static hash<auto> getSetValues(hash<auto> h) {
         return map {$1.key: $1.value}, h.pairIterator(), exists $1.value;
+    }
+
+    #! A look asks for the minute before the last one, too, as the clock of the server can be ahead of the service's
+    anotherClockTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        Cin7CoreRestClient::Cin7CoreRestClientIo rest = startDocumentedServer(server, handler);
+        code contact = hash<auto> sub (string id, string time) { return {"ID": id, "LastModifiedOn": time}; };
+        code sale = hash<auto> sub (string id, string time) {
+            return getListedSale(id, {
+                "Status": "VOIDED", "PaidAmount": 5, "CombinedPaymentStatus": "PAID", "Updated": time,
+            });
+        };
+        handler.parts."sale/payment" = map {$1: ({
+            "ID": $1, "SaleID": $1, "Type": "Payment", "Amount": 5, "DateCreated": "2099-01-01T00:00:00Z",
+        },)}, ("g1", "g2");
+        hash<string, hash<auto>> watches = {
+            "customer": {
+                "make": object sub (*hash<auto> o) {
+                    return new LookCin7CoreCustomerUpdatedWatchDataProvider(rest, o);
+                },
+                "path": "Customer", "param": "ModifiedSince", "record": contact,
+            },
+            "supplier": {
+                "make": object sub (*hash<auto> o) {
+                    return new LookCin7CoreSupplierUpdatedWatchDataProvider(rest, o);
+                },
+                "path": "Supplier", "param": "ModifiedSince", "record": contact,
+            },
+            "voided sale": {
+                "make": object sub (*hash<auto> o) { return new LookCin7CoreSaleVoidedWatchDataProvider(rest, o); },
+                "path": "saleList", "param": "UpdatedSince", "record": sale,
+            },
+            "payment": {
+                "make": object sub (*hash<auto> o) { return new LookCin7CoreNewPaymentWatchDataProvider(rest, o); },
+                "path": "saleList", "param": "UpdatedSince", "record": sale,
+            },
+        };
+        *hash<auto> saved;
+        code saver = sub (hash<auto> checkpoint) { saved = checkpoint; };
+        foreach hash<auto> i in (watches.pairIterator()) {
+            hash<auto> c = i.value;
+            code record = hash<auto> sub (string id, date time) {
+                return c.record(id, gmtime(time).format("YYYY-MM-DDTHH:mm:SS"));
+            };
+            WatchObserver obs();
+            object watch;
+            code start = sub (*hash<auto> options) {
+                watch = c.make(options);
+                watch.registerObserver(obs);
+                watch.setCheckpointPersistence(saved, saver);
+            };
+            code look = list<string> sub () {
+                watch.look();
+                return map $1.ID, obs.take();
+            };
+
+            # a record that was changed after the last look has a time from before it: it is reported once
+            saved = NOTHING;
+            start(TriggerStart);
+            handler.records{c.path} = (record("g1", TriggerStart.since + 1h),);
+            date before = now_us();
+            assertEq(("g1",), look(), i.key);
+            handler.records{c.path} += record("g2", before - 30s);
+            assertEq(("g2",), look(), i.key);
+            assertEq((), look(), i.key);
+            start(TriggerStart);
+            assertEq((), look(), i.key + ": after a restart");
+            # not more than this minute is asked for; the time is sent in seconds
+            date asked = date(handler.requests.last().params{c.param} + "Z");
+            assertEq(True, asked >= before - 61s && asked <= now_us() - 1m, sprintf("%s: %y", i.key, asked));
+
+            # what was changed in the minute before a new trigger was started is not reported, also after a restart
+            saved = NOTHING;
+            start();
+            handler.records{c.path} = (record("g1", now_us() - 30s),);
+            assertEq((), look() + look(), i.key);
+            start();
+            assertEq((), look(), i.key + ": new, after a restart");
+            handler.records{c.path} += record("g2", now_us() + 1s);
+            assertEq(("g2",), look(), i.key);
+
+            # the clock was set back: the trigger does not wait until it has the former time again
+            saved.since = now_us() + 1h;
+            start();
+            look();
+            assertEq(True, saved.since <= now_us(), sprintf("%s: %y", i.key, saved.since));
+        }
+        assertEq((), handler.refused);
     }
 
     #! The triggers for invoices, credit notes, payments and shipments report each of them once
