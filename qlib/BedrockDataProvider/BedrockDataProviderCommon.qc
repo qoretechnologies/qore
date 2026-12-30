@@ -616,6 +616,7 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                     continue;
                 }
                 if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429
+                        && RestClientIo::RestClientIo::canRepeatRequest(method, ex)
                         && !DataProviderRetryUtil::retriesSuppressed() && ++retries < MaxIoRetries) {
                     int wait_secs = 1 << retries;
                     warn("Bedrock rate-limited; waiting %ds before retry %d", wait_secs, retries);
