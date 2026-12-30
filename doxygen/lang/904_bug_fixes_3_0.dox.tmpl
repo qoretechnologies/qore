@@ -577,6 +577,9 @@
     - extending a list to an index at or above the maximum list size (\c PTRDIFF_MAX / \c sizeof(QoreValue)) no
       longer overflows the allocation size calculation and now raises \c MEMORY-ALLOCATION-ERROR without modifying
       the list in all execution modes (<a href="https://github.com/qoretechnologies/qore/issues/9538">issue 9538</a>)
+    - a string that is converted to @ref softbinary_type "softbinary" as a return value raises
+      \c MEMORY-ALLOCATION-ERROR if memory is missing (@ref exception_memory "allocation failures";
+      <a href="https://github.com/qoretechnologies/qore/issues/10028">issue 10028</a>)
     - @ref Qore::sort() "sort()" and @ref Qore::sort_descending() "sort_descending()" now use a stable merge sort
       with O(n log n) comparisons for any input; the quicksort used for lists of up to 1000 elements took about
       500,000 comparisons for a sorted, reverse-sorted or all-equal list of 1000; equal elements now keep their order

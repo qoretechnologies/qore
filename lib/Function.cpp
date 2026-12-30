@@ -11198,10 +11198,9 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
                     QoreTypeInfo::acceptInputParam(paramTypeInfo, i, signature.getName(i), val, xsink);
                 } catch (const std::bad_alloc&) {
                     qore_raise_allocation_failure(xsink, "the binding of a parameter");
-                    val.discard(xsink);
-                    return -1;
                 }
                 if (*xsink) {
+                    val.discard(xsink);
                     return -1;
                 }
                 // the filter can convert the value (ex: a hash for a softlist parameter)

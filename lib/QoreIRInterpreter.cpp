@@ -7215,14 +7215,13 @@ static int instantiateInterpreterFastCallParams(const UserSignature* sig, unsign
             // memory that the conversion cannot allocate (the copy of a container without its complex types) raises
             // MEMORY-ALLOCATION-ERROR as any other error of the binding; the conversion leaves the value with its
             // reference, which is released with the arguments bound before it (qore#8015)
-            bool alloc_failed = false;
             try {
                 QoreTypeInfo::acceptInputParam(param_type_info, i, sig->getName(i), val, xsink);
             } catch (const std::bad_alloc&) {
                 qore_raise_allocation_failure(xsink, "the binding of a parameter");
-                alloc_failed = true;
             }
             if (xsink && *xsink) {
+                const bool alloc_failed = qore_list_private::isAllocationError(xsink);
                 // the type error is set aside while the arguments are released, so that an exception raised by a
                 // destructor then is kept
                 ExceptionSink type_error;
@@ -15463,14 +15462,13 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                                 && (val.isEnum() || QoreTypeInfo::mayRequireFilter(paramTypeInfo, val))) {
                             // memory that the conversion cannot allocate raises MEMORY-ALLOCATION-ERROR; the conversion
                             // leaves the value with its reference (qore#8015)
-                            bool alloc_failed = false;
                             try {
                                 QoreTypeInfo::acceptInputParam(paramTypeInfo, i, lv->getName(), val, xsink);
                             } catch (const std::bad_alloc&) {
                                 qore_raise_allocation_failure(xsink, "the binding of a parameter");
-                                alloc_failed = true;
                             }
                             if (*xsink) {
+                                const bool alloc_failed = qore_list_private::isAllocationError(xsink);
                                 val.discard(xsink);
                                 // Error in type filtering - cleanup already-instantiated locals
                                 cleanupDirectParamSlots(i - 1);

@@ -11504,6 +11504,19 @@ struct CallArgTypeMatchPolicy : BasePolicy {
 };
 
 
+//! Raises MEMORY-ALLOCATION-ERROR for a conversion to a soft type that could not allocate the new value (qore#10028)
+/** Called while the std::bad_alloc is handled.  A conversion that fails leaves the value that it converts, or no value
+    if a list that was to hold it has released it, so that the callers (an assignment, a parameter, a return value)
+    release what they hold as for any other error of a conversion.  Without a sink, the std::bad_alloc goes on to the
+    caller.
+*/
+static __attribute__((noinline, cold)) void qore_conversion_allocation_failure(ExceptionSink* xsink) {
+    if (!xsink) {
+        throw;
+    }
+    qore_raise_allocation_failure(xsink, "a type conversion");
+}
+
 struct DefaultTypeFilterPolicy : DefaultTypeMatchPolicy {
     QoreHashNode* hash(const TypedHashDecl* hd, const QoreHashNode* value, ExceptionSink* xsink) const {
         return typed_hash_decl_private::get(*hd)->newHashFromType(value, xsink);
@@ -11790,8 +11803,8 @@ bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTy
     // runtime helpers of compiled code) release the value as they do for that error: it has one owner then, as each
     // element taken out of the container is back in it (ConversionElementOwner); a std::bad_alloc that left the
     // conversion was not expected by the callers, which leaked the value or released it twice; without a sink, the
-    // std::bad_alloc goes on to the caller (qore#8117).  Only here, where a container is converted: the conversions
-    // of the other values keep their code
+    // std::bad_alloc goes on to the caller (qore#8117).  The conversions of the other values are handled where they
+    // are called (qore_conversion_allocation_failure())
     if (!xsink) {
         throw;
     }
@@ -11895,8 +11908,8 @@ bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTy
     // runtime helpers of compiled code) release the value as they do for that error: it has one owner then, as each
     // element taken out of the container is back in it (ConversionElementOwner); a std::bad_alloc that left the
     // conversion was not expected by the callers, which leaked the value or released it twice; without a sink, the
-    // std::bad_alloc goes on to the caller (qore#8117).  Only here, where a container is converted: the conversions
-    // of the other values keep their code
+    // std::bad_alloc goes on to the caller (qore#8117).  The conversions of the other values are handled where they
+    // are called (qore_conversion_allocation_failure())
     if (!xsink) {
         throw;
     }
@@ -13412,7 +13425,11 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
             if (accept.union_date_subtype) {
                 return false;
             }
-            policy.map(accept, n, xsink);
+            try {
+                policy.map(accept, n, xsink);
+            } catch (const std::bad_alloc&) {
+                qore_conversion_allocation_failure(xsink);
+            }
             if (xsink && *xsink) {
                 xsink->appendLastDescription(" (while converting types for type '%s')",
                     QoreTypeInfo::getName(&typeInfo));

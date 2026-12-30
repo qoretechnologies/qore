@@ -3999,10 +3999,8 @@ static uint64_t qore_rt_bind_stripped_param(const QoreTypeInfo* ti, uint64_t val
         QoreTypeInfo::acceptInputParam(ti, 0, nullptr, val, xsink);
     } catch (const std::bad_alloc&) {
         qore_rt_raise_allocation_failure(xsink);
-        return value;
     }
-    assert(!xsink || !*xsink);
-    return toBits(val);
+    return xsink && *xsink ? value : toBits(val);
 }
 
 //! the slow path of qore_rt_strip_any_param() and qore_rt_strip_plain_container_param(): a value that may need a copy
@@ -4050,10 +4048,11 @@ static __attribute__((noinline)) uint64_t qore_rt_strip_borrowed_param_slow(cons
         QoreTypeInfo::acceptInputParam(ti, 0, nullptr, val, xsink);
     } catch (const std::bad_alloc&) {
         qore_rt_raise_allocation_failure(xsink);
+    }
+    if (xsink && *xsink) {
         val.discard(xsink);
         return toBits(QoreValue());
     }
-    assert(!xsink || !*xsink);
     return toBits(val);
 }
 
@@ -18293,17 +18292,16 @@ static int instantiateFastCallParams(const UserSignature* sig, unsigned num_para
             }
             if (paramTypeInfo && (QoreTypeInfo::hasType(paramTypeInfo)
                     || QoreTypeInfo::mayRequireFilter(paramTypeInfo, val))) {
-                // memory that the conversion cannot allocate (the copy of a container without its complex types)
-                // raises MEMORY-ALLOCATION-ERROR as any other error of the binding: the std::bad_alloc ended the
-                // process when it left native code; the conversion leaves the value with its reference
-                bool alloc_failed = false;
+                // memory that the conversion cannot allocate raises MEMORY-ALLOCATION-ERROR as any other error of the
+                // binding, in the conversion or here (the copy of a container without its complex types); the
+                // conversion leaves the value with its reference
                 try {
                     QoreTypeInfo::acceptInputParam(paramTypeInfo, i, sig->getName(i), val, xsink);
                 } catch (const std::bad_alloc&) {
                     qore_rt_raise_allocation_failure(xsink);
-                    alloc_failed = true;
                 }
                 if (*xsink) {
+                    const bool alloc_failed = qore_list_private::isAllocationError(xsink);
                     // the type error is set aside while the arguments are released, so that an exception raised by
                     // a destructor then is kept
                     ExceptionSink type_error;
@@ -18934,6 +18932,7 @@ static int qore_rt_bind_fast_entry_ref_params_impl(const UserVariantBase* uvb, c
         // referenced value (reference<softint>)
         QoreTypeInfo::acceptInputParam(param_type_info, i, sig->getName(i), val, xsink);
         if (*xsink) {
+            const bool alloc_failed = qore_list_private::isAllocationError(xsink);
             // the type error is set aside while the arguments are released, so that an exception raised by a
             // destructor then is kept
             ExceptionSink type_error;
@@ -18942,6 +18941,11 @@ static int qore_rt_bind_fast_entry_ref_params_impl(const UserVariantBase* uvb, c
             unbind_before(i);
             if (*xsink) {
                 type_error.assimilate(*xsink);
+                xsink->assimilate(type_error);
+                return -1;
+            }
+            if (alloc_failed) {
+                // not a mismatch of the argument, which the generic path would raise for: the call fails
                 xsink->assimilate(type_error);
                 return -1;
             }
