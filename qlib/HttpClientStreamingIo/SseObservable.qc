@@ -1326,8 +1326,12 @@ public class SseObservable inherits DataProvider::DelayedObservable, HttpClientI
         If no observer is being called, the end is reported in the calling thread: it does not wait for a thread of
         the application
 
-        @note if an observer of this stream is being called in another thread, this method waits for it; observers of
-        two streams that stop each other's stream therefore wait for each other without end
+        @note
+        - if an observer of this stream is being called in another thread, this method waits for it; observers of two
+          streams that stop each other's stream therefore wait for each other without end
+        - in a class that calls this method in its destructor, a thread that releases the last reference to the object
+          waits as well while an observer blocks, also if it is an I/O thread that serves other connections; stop the
+          events before the last reference is released if an observer can block for long
     */
     stopEvents() {
         # Pin @c m across this method: see @ref sse_lock_pin

@@ -200,7 +200,8 @@ module McpClient {
     @subsection McpClient_1_13 McpClient v1.13
     - the notifications of the server belong to the code that created the client: if sandboxed code that the client is
       lent to starts the listener, the callbacks of the owner are called without the limits of that code, and the
-      notifications go on when it is stopped
+      notifications go on when it is stopped (if the code that created the client is not sandboxed itself; see
+      @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects")
 
     @subsection McpClient_1_12 McpClient v1.12
     - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the

@@ -17,6 +17,7 @@
 %requires AsyncSocketIo
 %requires reflection
 %requires json
+%requires ../../TestCertificates.qm
 
 %exec-class SseObservableOwnerTest
 
@@ -162,6 +163,8 @@ class SseObservableOwnerTest inherits QUnit::Test {
         HttpServer server;
         HoldingHandler handler();
         string url;
+        #! the URLs by the protocol of the connection
+        hash<string, string> urls;
         HttpClientConnectionManager mgr;
 
         #! what a call of an observer of the host reports
@@ -169,9 +172,14 @@ class SseObservableOwnerTest inherits QUnit::Test {
     }
 
     constructor() : Test("SseObservableOwner", "1.0") {
-        addTestCase("a stream that sandboxed code started goes on for the owner", \startedByBorrowerTest(), False);
-        addTestCase("a stream that sandboxed code started with a time limit goes on for the owner",
-            \startedByBorrowerTest(), True);
+        foreach string protocol in (("h1", "h2", "h3")) {
+            addTestCase("a stream that sandboxed code started goes on for the owner, " + protocol,
+                \startedByBorrowerTest(), (protocol, False));
+            addTestCase("a stream that sandboxed code started with a time limit goes on for the owner, " + protocol,
+                \startedByBorrowerTest(), (protocol, True));
+            addTestCase("the streams on a connection that sandboxed code opened go on for the owner, " + protocol,
+                \sharedConnectionTest(), protocol);
+        }
         addTestCase("the end of a stream that sandboxed code started is reported to the owner", \endTest());
         addTestCase("a stream that an observer in a sandbox restarts goes on for the owner", \restartTest());
         addTestCase("an observer of sandboxed code is called in its sandbox", \borrowerObserverTest());
@@ -194,6 +202,27 @@ class SseObservableOwnerTest inherits QUnit::Test {
         url = sprintf("http://127.0.0.1:%d/sse",
             server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
         mgr = new HttpClientConnectionManager();
+        urls.h1 = url;
+        SSLCertificate cert(TestCertificates::CertPem);
+        SSLPrivateKey key(TestCertificates::KeyPem);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": cert,
+            "key": key,
+            "http_version": "auto",
+        }).port;
+        urls.h2 = sprintf("https://127.0.0.1:%d/sse", port);
+        if (Option::HAVE_HTTP3) {
+            port = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": cert,
+                "key": key,
+                "http_version": "3.0",
+            }).port;
+            urls.h3 = sprintf("https://127.0.0.1:%d/sse", port);
+        }
     }
 
     globalTearDown() {
@@ -242,8 +271,21 @@ class SseObservableOwnerTest inherits QUnit::Test {
         }
     }
 
-    startedByBorrowerTest(bool limited) {
-        SseObservable obs = getObservable();
+    #! Returns a connection manager for the protocol; the test is skipped if there is no such protocol
+    private HttpClientConnectionManager getManager(string protocol) {
+        if (!urls{protocol}) {
+            testSkip("no HTTP/3 support");
+        }
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+    }
+
+    startedByBorrowerTest(string protocol, bool limited) {
+        HttpClientConnectionManager own_mgr = getManager(protocol);
+        on_exit own_mgr.closeAll();
+        SseObservable obs(own_mgr, urls{protocol}, "GET", "/sse");
         on_exit obs.stopEvents();
         ReportingObserver observer();
         obs.registerObserver(observer);
@@ -257,6 +299,40 @@ class SseObservableOwnerTest inherits QUnit::Test {
         delete p;
         assertEq({"event": EVENT_SSE_DATA, "data": "three"} + Host, send(conn, observer, "three"));
         assertFalse(obs.isStopped());
+    }
+
+    #! The start by sandboxed code opens the connection of the manager; the streams of the owner use it, too
+    /** With HTTP/1.1, each stream has a connection of its own
+    */
+    sharedConnectionTest(string protocol) {
+        HttpClientConnectionManager own_mgr = getManager(protocol);
+        on_exit own_mgr.closeAll();
+        list<hash<auto>> streams = ();
+        on_exit map $1.obs.stopEvents(), streams;
+        code add = sub (*Program p) {
+            SseObservable obs(own_mgr, urls{protocol}, "GET", "/sse");
+            ReportingObserver observer();
+            obs.registerObserver(observer);
+            push streams, {"obs": obs, "observer": observer};
+            if (p) {
+                p.callFunction("start", obs);
+            } else {
+                obs.observersReady();
+            }
+            streams[streams.size() - 1].conn = handler.connections.get(HangGuard);
+        };
+        Program p = getSandbox();
+        add(p);
+        add();
+        assertEq(protocol == "h1" ? 2 : 1, own_mgr.getStats().total_connections);
+        p.getSandboxManager().requestInterrupt();
+        delete p;
+        # and a stream that is started afterwards
+        add();
+        foreach hash<auto> h in (streams) {
+            string text = "stream " + $#;
+            assertEq({"event": EVENT_SSE_DATA, "data": text} + Host, send(h.conn, h.observer, text));
+        }
     }
 
     endTest() {
