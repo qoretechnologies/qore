@@ -1177,8 +1177,9 @@
       process of @ref Qore::fork() "fork()", and its destructor returns at once; both could hang (see
       @ref threadpool_fork "Child Processes")
     - fixed child processes of @ref Qore::fork() "fork()" hanging when other threads ran in the parent; binary modules
-      register fork handlers for their own locks with \c qore_register_fork_handler(), and can make a child end with
-      \c _exit() with \c qore_fork_child_exit_quickly()
+      register fork handlers for their own locks with \c qore_register_fork_handler()
+    - a child process of @ref Qore::fork() "fork()" that deleted a lock which another thread of its parent held at the
+      time of the fork got a \c LOCK-ERROR exception, although this thread does not exist in the child
     - waits on named pipes on macOS did not see the end of the pipe, and waited for their whole timeout
     - the ends of a pipe from @ref Qore::File::getPipe() "File::getPipe()" were never closed
     - reads and writes of a @ref Qore::File "File" or the standard output on a nonblocking descriptor failed, returned
@@ -2527,6 +2528,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/4998">issue 4998</a>)
       - fixed @ref Qore::Reflection::Class::getStaticVariants() "Class::getStaticVariants()" and
         @ref Qore::Reflection::AbstractClass::getVariants() "AbstractClass::getVariants()" omitting static methods
+    - @ref RestSchemaValidator::AbstractRestSchemaObject::getDataType() "getDataType()" now preserves the fields
+      and constraints of Swagger map values declared with \c additionalProperties, so data providers can reject
+      input values that violate those constraints
     - @ref restschemavalidatorintro "RestSchemaValidator", @ref openapi3intro "OpenApi3", and
       @ref swaggerintro "Swagger" modules
       - fixed validating a value holding @ref NULL "NULL" raising \c RUNTIME-OVERLOAD-ERROR

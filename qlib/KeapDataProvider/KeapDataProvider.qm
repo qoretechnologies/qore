@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.70
-%requires(reexport) KeapRestClient
+%requires(reexport) KeapRestClient >= 1.3
 %requires Logger >= 1.12
 %try-module uuid
 %define NoUuid
@@ -41,7 +41,7 @@
 module KeapDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Keap CRM and marketing automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -225,7 +225,7 @@ module KeapDataProvider {
                     "short_desc": "Contact email address",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
-                    "desc": "The contact's email address",
+                    "desc": "The contact's first email address. The other addresses of the contact stay as they are",
                 },
                 "given_name": <ActionOptionInfo>{
                     "display_name": "First name",
@@ -243,7 +243,7 @@ module KeapDataProvider {
                     "display_name": "Phone number",
                     "short_desc": "Contact phone number",
                     "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "The contact's phone number",
+                    "desc": "The contact's first phone number. The other numbers of the contact stay as they are",
                 },
                 "middle_name": <ActionOptionInfo>{
                     "display_name": "Middle name",
@@ -631,6 +631,7 @@ module KeapDataProvider {
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact ID",
                     "short_desc": "Associated contact",
+                    "desc": "The ID of the contact of the opportunity. Keap requires it",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "contacts",
@@ -638,6 +639,7 @@ module KeapDataProvider {
                 "stage_id": <ActionOptionInfo>{
                     "display_name": "Stage ID",
                     "short_desc": "Pipeline stage",
+                    "desc": "The ID of the pipeline stage of the opportunity. Keap requires it",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "stages",
@@ -857,7 +859,18 @@ module KeapDataProvider {
                 "order_time": <ActionOptionInfo>{
                     "display_name": "Order time",
                     "short_desc": "Date/time of the order",
+                    "desc": "The date and time of the order. If it is empty, the time of the step is used",
                     "type": AbstractDataProviderTypeMap."*date",
+                },
+                "order_type": <ActionOptionInfo>{
+                    "display_name": "Order type",
+                    "short_desc": "The order type",
+                    "desc": "The type of the order. If it is empty, `OFFLINE` is used",
+                    "type": AbstractDataProviderTypeMap."*string",
+                    "allowed_values": (
+                        <AllowedValueInfo>{"value": "OFFLINE", "display_name": "Offline", "desc": "Offline order"},
+                        <AllowedValueInfo>{"value": "ONLINE", "display_name": "Online", "desc": "Online order"},
+                    ),
                 },
                 "promo_codes": <ActionOptionInfo>{
                     "display_name": "Promo codes",
@@ -1165,6 +1178,14 @@ module KeapDataProvider {
                         <AllowedValueInfo>{"value": "Other"},
                     ),
                 },
+                "user_id": <ActionOptionInfo>{
+                    "display_name": "User ID",
+                    "short_desc": "The user who creates the note",
+                    "desc": "The ID of the user who creates the note. If it is empty, the user of the connection is "
+                        "used",
+                    "type": AbstractDataProviderTypeMap."*string",
+                    "ref_data": "users",
+                },
             },
         };
 
@@ -1204,6 +1225,13 @@ module KeapDataProvider {
                     "display_name": "Body",
                     "short_desc": "Note body",
                     "type": AbstractDataProviderTypeMap."*string",
+                },
+                "user_id": <ActionOptionInfo>{
+                    "display_name": "User ID",
+                    "short_desc": "The user of the note",
+                    "desc": "The ID of the user of the note. If it is empty, the user who created the note stays",
+                    "type": AbstractDataProviderTypeMap."*string",
+                    "ref_data": "users",
                 },
             },
         };
@@ -1555,6 +1583,13 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "contacts",
                 },
+                "file_association": <ActionOptionInfo>{
+                    "display_name": "File association",
+                    "short_desc": "What the file belongs to",
+                    "desc": "The kind of record that the file belongs to. If it is empty and there is a contact, "
+                        "`CONTACT` is used; without a contact, Keap requires a value here",
+                    "type": AbstractDataProviderTypeMap."*string",
+                },
                 "is_public": <ActionOptionInfo>{
                     "display_name": "Is public",
                     "short_desc": "File visibility",
@@ -1633,13 +1668,27 @@ module KeapDataProvider {
                 },
                 "permission": <ActionOptionInfo>{
                     "display_name": "Permission",
-                    "short_desc": "Filter by permission",
+                    "short_desc": "Not used any more",
                     "type": AbstractDataProviderTypeMap."*string",
+                    "desc": "Only `BOTH` is possible, because Keap does not tell any more who owns a file; use "
+                        "**Is public** for the public or the private files",
                     "allowed_values": (
-                        <AllowedValueInfo>{"value": "USER", "desc": "Files owned by the user"},
-                        <AllowedValueInfo>{"value": "COMPANY", "desc": "Files owned by the company"},
+                        <AllowedValueInfo>{
+                            "value": "USER",
+                            "desc": "Not possible: Keap does not tell who owns a file",
+                        },
+                        <AllowedValueInfo>{
+                            "value": "COMPANY",
+                            "desc": "Not possible: Keap does not tell who owns a file",
+                        },
                         <AllowedValueInfo>{"value": "BOTH", "desc": "Both user and company files"},
                     ),
+                },
+                "is_public": <ActionOptionInfo>{
+                    "display_name": "Is public",
+                    "short_desc": "Filter by public access",
+                    "type": AbstractDataProviderTypeMap."*bool",
+                    "desc": "Filter files by public access (`True` for public files, `False` for private ones)",
                 },
                 "limit": <ActionOptionInfo>{
                     "display_name": "Limit",
@@ -1896,6 +1945,53 @@ module KeapDataProvider {
       the data provider factory for Keap
 
     @section keapdataproviderrelnotes Release Notes
+
+    @subsection keapdataproviderv1_7 KeapDataProvider v1.7
+    - all requests use the names of version 2 of the Keap API, which is the default address of the connection; before,
+      lists and searches used parameters of version 1, so that filters, orders and limits could have no effect.  A
+      connection with an address of version 1 of the API must be changed to version 2
+      - searches with an option return only matching records: where a record has the field, it is also checked here.
+        Orders do not tell if they are paid, so that this filter is only applied by Keap
+      - a value of a search option with \c ";" or a comparison operator such as \c "==" in it is refused with
+        \c SEARCH-OPTION-ERROR, as the API has no way to write it in a filter
+      - the earlier values of \c order_by, such as \c "date_created", are translated; the direction can also be given
+        with the field, such as \c "create_time desc"
+      - lists are read page by page to the end
+    - the earlier fields of the records are filled from the fields of version 2, which are there as well, such as
+      \c create_time beside \c date_created
+      - the \c total of an order and the prices of its items and of the products are numbers in the unit of their
+        currency; the currency of an order is in \c currency_code
+      - the \c email_address and the \c phone_number of a company are texts
+      - the goals and the date of the last update of a campaign and the content of an email are not filled, as the API
+        does not give them
+    - listing files: \c permission can only be \c "BOTH", as the API does not tell who owns a file; the new option
+      \c is_public finds the public or the private files
+    - the triggers for new and updated contacts, new orders, new tasks and new opportunities ask for the records since
+      the last look, or read the newest ones first; there is no limit of 1,000 records any more
+      - new contacts, new opportunities, new notes and applied tags are reported a minute after their time at the
+        earliest, as new orders and new tasks were before, so that a record that Keap lists up to a minute late is
+        reported as well
+      - a trigger that has a start date and reported nothing before, such as the one for new notes without a contact,
+        reports the records since this date at its first look
+    - the trigger for applied tags reports each time that a contact gets a tag, also if the contact is an old one; the
+      event has the contact with the new fields \c tag_id and \c applied_time.  Before, it reported contacts that had
+      the tag and were changed
+    - the contact of the trigger for new notes is optional; without it, the new notes of all contacts are reported
+    - the choice list of the stages is read from the address of version 2
+    - merging contacts uses the address of version 2, with both IDs in the body
+    - creating and updating a note send the text of the note by the name that version 2 has for it, and the user, whom
+      the API requires: the new option \c user_id, or else the user of the connection for a new note and the user who
+      created the note for an update.  If the user of the connection cannot be found, \c KEAP-USER-ERROR is thrown and
+      nothing is written
+    - creating a tag sends its category by the name of version 2
+    - updating a contact with an email address or a phone number replaces the first one of the contact and keeps the
+      other ones, which the API removes if they are not in the request
+    - creating an order sends the type of the order, which has the new option \c order_type (\c "OFFLINE" if it is
+      empty), and the time of the step if there is no \c order_time, as the API requires both
+    - creating an opportunity without a contact or a stage, which the API requires, is refused with \c KEAP-ERROR
+    - uploading a file sends the file as multipart form data, as version 2 documents it, and not in a JSON body any
+      more.  The API requires what the file belongs to: the contact, or else the value of the new option
+      \c file_association
 
     @subsection keapdataproviderv1_6 KeapDataProvider v1.6
     - the event actions declare the options of their events, and the values that are set on an action reach its event

@@ -38,7 +38,7 @@
 module ConstantContactDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for Constant Contact email marketing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -743,6 +743,26 @@ module ConstantContactDataProvider {
 
         # ========== CUSTOM FIELD ACTIONS ==========
 
+        hash<ActionOptionInfo> custom_field_type = <ActionOptionInfo>{
+            "display_name": "Type",
+            "short_desc": "Custom field type",
+            "type": AbstractDataProviderTypeMap."string",
+            "required": True,
+            "desc": "The type of the custom field",
+            "allowed_values": (
+                <AllowedValueInfo>{
+                    "value": "string",
+                    "display_name": "String",
+                    "desc": "String field",
+                },
+                <AllowedValueInfo>{
+                    "value": "date",
+                    "display_name": "Date",
+                    "desc": "Date field",
+                },
+            ),
+        };
+
         # Create a Custom Field
         push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
@@ -761,25 +781,7 @@ module ConstantContactDataProvider {
                     "required": True,
                     "desc": "The label for the custom field",
                 },
-                "type": <ActionOptionInfo>{
-                    "display_name": "Type",
-                    "short_desc": "Custom field type",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The type of the custom field",
-                    "allowed_values": (
-                        <AllowedValueInfo>{
-                            "value": "string",
-                            "display_name": "String",
-                            "desc": "String field",
-                        },
-                        <AllowedValueInfo>{
-                            "value": "date",
-                            "display_name": "Date",
-                            "desc": "Date field",
-                        },
-                    ),
-                },
+                "type": custom_field_type,
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactCustomFieldDataType(); },
         };
@@ -809,6 +811,7 @@ module ConstantContactDataProvider {
                     "required": True,
                     "desc": "The new label for the custom field",
                 },
+                "type": custom_field_type,
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactCustomFieldDataType(); },
         };
@@ -1560,6 +1563,10 @@ module ConstantContactDataProvider {
       the data provider factory for Constant Contact
 
     @section constantcontactdataproviderrelnotes Release Notes
+
+    @subsection constantcontactdataproviderv1_8 ConstantContactDataProvider v1.8
+    - the Update a custom field action now offers the required type of the field
+      (<a href="https://github.com/qoretechnologies/qore/issues/10353">issue 10353</a>)
 
     @subsection constantcontactdataproviderv1_7 ConstantContactDataProvider v1.7
     - the event actions declare the options of their events, and the values that are set on an action reach its event

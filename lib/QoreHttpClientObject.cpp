@@ -15712,6 +15712,40 @@ int64 qore_http_client_object_ops::dbgStreamHoldImpl(QoreHttpClientObject* b, in
     }
     return dbg_stream_hold_conn->getPendingStreamCount();
 }
+
+const void* qore_http_client_object_ops::dbgPinnedPollOpKeyImpl(const QoreHttpClientObject* b) {
+    std::shared_ptr<HttpConnectionPin> pin;
+    {
+        AutoLocker al(b->priv->m);
+        pin = b->http_priv->pin;
+    }
+    if (!pin) {
+        return nullptr;
+    }
+    const HttpClientConnectionBase* conn = pin->get();
+    switch (conn->getProtocol()) {
+        case HttpClientProtocol::H1:
+            return static_cast<const Http1ClientConnection*>(conn)->dbgPollOpKey();
+        case HttpClientProtocol::H2:
+            return static_cast<const Http2ClientConnection*>(conn)->dbgPollOpKey();
+        case HttpClientProtocol::H3:
+            return static_cast<const Http3ClientConnection*>(conn)->dbgPollOpKey();
+        default:
+            return nullptr;
+    }
+}
+
+const void* qore_http_client_object_ops::dbgPinnedConnectionKeyImpl(const QoreHttpClientObject* b) {
+    std::shared_ptr<HttpConnectionPin> pin;
+    {
+        AutoLocker al(b->priv->m);
+        pin = b->http_priv->pin;
+    }
+    if (!pin) {
+        return nullptr;
+    }
+    return static_cast<const AbstractHttpPollConnectionPriv*>(pin->get());
+}
 #endif
 
 void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, ExceptionSink* xsink) {

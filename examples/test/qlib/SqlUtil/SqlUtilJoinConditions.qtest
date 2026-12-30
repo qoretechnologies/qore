@@ -17,6 +17,7 @@
 %requires PgsqlSqlUtilBase
 %requires ./ListValueTables.qm
 %requires ./PgsqlTestIsolation.qm
+%requires ./MysqlTestIsolation.qm
 
 %try-module sqlite3
 %define NoSqlite3
@@ -24,6 +25,10 @@
 
 %try-module pgsql
 %define NoPgsql
+%endtry
+
+%try-module mysql
+%define NoMysql
 %endtry
 
 %exec-class SqlUtilJoinConditionsTest
@@ -42,8 +47,11 @@ class SqlUtilJoinConditionsTest inherits QUnit::Test {
         addTestCase("the order of the arguments", \order());
         addTestCase("a join with a joined table", \chain());
         addTestCase("wop_or() is refused", \orClause());
+        addTestCase("underscore-prefixed and case-distinct aliases", \underscoreAndCaseAliases());
+        addTestCase("literal dotted columns resolve identifier and type consistently", \literalDottedColumns());
         addTestCase("SQLite", \sqlite());
         addTestCase("PostgreSQL", \pgsql());
+        addTestCase("MySQL", \mysql());
 
         set_return_value(main());
     }
@@ -79,10 +87,21 @@ class SqlUtilJoinConditionsTest inherits QUnit::Test {
             {"s": op_in("x", "it's")},
             {"a": op_not(op_in(1, 2))},
             {"a": op_gt(1)},
+            {"a": op_ge(1)},
+            {"a": op_lt(1)},
+            {"a": op_le(1)},
+            {"a": op_eq(1)},
             {"a": op_ne(1)},
             {"a": op_between(1, 9)},
             {"s": op_like("x%")},
             {"s": op_substr(1, 2, "x")},
+            {"a": op_cgt("b")},
+            {"a": op_cge("b")},
+            {"a": op_clt("b")},
+            {"a": op_cle("b")},
+            {"a": op_ceq("b")},
+            {"a": op_cne("b")},
+            {"d": op_trunc_date(DT_DAY, 2026-01-01)},
             {"d": op_gt(2026-01-01T10:00:00.5)},
             {"d": op_between(2026-01-01, 2026-02-01)},
             {"d": 2026-01-01},
@@ -95,8 +114,9 @@ class SqlUtilJoinConditionsTest inherits QUnit::Test {
                 try {
                     expected = whereSql(drv, cond);
                 } catch (hash<ExceptionInfo> e) {
-                    # op_in() without values is an error for some drivers, here as in a where clause
-                    assertEq(op_in(), cond.a, sprintf("%s: %d: %s", drv, $#, e.err));
+                    # op_in() without values and op_trunc_date() on SQLite are refused here as in a where clause
+                    assertTrue(cond.a == op_in() || cond.d.op == OP_TRUNC_DATE,
+                        sprintf("%s: %d: %s: %s", drv, $#, e.err, e.desc));
                     assertThrows(e.err, sub () { joinSql(drv, cond); });
                     continue;
                 }
@@ -157,6 +177,165 @@ class SqlUtilJoinConditionsTest inherits QUnit::Test {
         }
     }
 
+    underscoreAndCaseAliases() {
+        foreach string drv in (keys tables) {
+            AbstractTable t = tables{drv}.table;
+            AbstractTable j = joined{drv}.table;
+            # underscore-prefixed alias in join condition, where, columns, orderby, groupby, having, and op_clt
+            list<auto> args;
+            string sql = t.getSelectSql({
+                "columns": ("_m.id", "_o.b"),
+                "alias": "_m",
+                "join": join_inner(j, "_o", {"id": "id"}, {"_o.b": 20, "a": op_clt("_o.b")}),
+                "where": {"_o.a": 1, "_m.b": op_clt("_o.b")},
+                "groupby": ("_m.id", "_o.b"),
+                "orderby": ("_m.id", "_o.b"),
+            }, \args);
+            string qo = regex_escape(t.getSqlIdentifier("_o"));
+            string qm = regex_escape(t.getSqlIdentifier("_m"));
+            assertEq((20, 1), args, drv + ": underscore alias args");
+            assertRegex(qo + "\\.b = %v", sql, drv + ": underscore alias in join cond");
+            assertRegex(qo + "\\.a < " + qo + "\\.b", sql, drv + ": underscore alias in join op_clt");
+            assertRegex(qo + "\\.a = %v", sql, drv + ": underscore alias in where");
+            assertRegex(qm + "\\.b < " + qo + "\\.b", sql, drv + ": underscore alias in where op_clt");
+            assertFalse(sql.find("\"_o.b\"") >= 0 && sql.find("\"_O.B\"") >= 0, drv + ": _o.b not quoted as single identifier");
+            assertFalse(sql.find("\"_o.a\"") >= 0 && sql.find("\"_O.A\"") >= 0, drv + ": _o.a not quoted as single identifier");
+
+            # unknown underscore-prefixed alias must throw COLUMN-ERROR in both join cond and where
+            assertThrows("COLUMN-ERROR", "unknown alias \"_missing\"", sub () {
+                list<auto> a2;
+                t.getSelectSql({
+                    "columns": ("id",),
+                    "join": join_inner(j, "_o", {"id": "id"}, {"_missing.a": 1}),
+                }, \a2);
+            }, NOTHING, drv + ": unknown _missing in join cond");
+            assertThrows("COLUMN-ERROR", "unknown alias \"_missing\"", sub () {
+                list<auto> a2;
+                t.getSelectSql({
+                    "columns": ("id",),
+                    "join": join_inner(j, "_o", {"id": "id"}),
+                    "where": {"_missing.a": 1},
+                }, \a2);
+            }, NOTHING, drv + ": unknown _missing in where");
+
+            # aliases differing only in case ("o" vs "O") resolve independently
+            list<auto> cargs;
+            string csql = t.getSelectSql({
+                "columns": ("id", "o.a", "O.b"),
+                "join": join_inner(j, "o", {"id": "id"}, {"o.a": 10})
+                    + join_inner(j, "O", {"id": "id"}, {"O.b": 20}),
+                "where": {"o.a": op_gt(5), "O.b": op_lt(30)},
+            }, \cargs);
+            assertEq((10, 20, 5, 30), cargs, drv + ": case-distinct aliases args");
+            assertEq(4, (csql + " ").split("%v").size() - 1, drv + ": case-distinct aliases placeholders");
+        }
+    }
+
+    literalDottedColumns() {
+        # PostgreSQL: literal dotted column "_o.d" (uuid vs text) vs joined alias "_o" column "d" (text vs uuid)
+        # verifies identifier and column type always come from the same table in both directions
+        hash<string, hash<auto>> pg_t1 = get_list_value_tables(False, {"_o.d": {"native_type": "uuid"}});
+        hash<string, hash<auto>> pg_j1 = get_list_value_tables(False, {"d": {"qore_type": "string", "size": 40}});
+        AbstractTable t1 = pg_t1.pgsql.table;
+        AbstractTable j1 = pg_j1.pgsql.table;
+        string uval = "123e4567-e89b-12d3-a456-426614174000";
+
+        # Direction 1: t1 has literal "_o.d" (uuid), j1 (alias "_o") has ordinary "d" (varchar)
+        # In join cond on j1: "_o.d" resolves to j1.d (varchar -> no ::uuid cast)
+        list<auto> args;
+        string sql = t1.getSelectSql({
+            "columns": ("id",),
+            "join": join_inner(j1, "_o", {"id": "id"}, {"_o.d": uval}),
+        }, \args);
+        assertRegex("_o\\.d = %v\\)", sql, "pg dir1 join cond: identifier and type from j1.d");
+        assertFalse(sql.find("::uuid") >= 0, "pg dir1 join cond: no ::uuid cast for varchar j1.d");
+        assertEq((uval,), args);
+
+        # In where clause on t1: "_o.d" resolves to t1's literal "_o.d" (uuid -> ::uuid cast)
+        args = ();
+        sql = t1.getSelectSql({
+            "columns": ("id",),
+            "join": join_inner(j1, "_o", {"id": "id"}),
+            "where": {"_o.d": uval},
+        }, \args);
+        assertRegex("\"_o\\.d\" = cast\\(%v as uuid\\)|\"_o\\.d\" = %v::uuid", sql,
+            "pg dir1 where: identifier and uuid type both from t1.\"_o.d\"");
+        assertEq((uval,), args);
+
+        # Direction 2 (swapped types): t2 has literal "_o.d" (varchar), j2 (alias "_o") has ordinary "d" (uuid)
+        hash<string, hash<auto>> pg_t2 = get_list_value_tables(False, {"_o.d": {"qore_type": "string", "size": 40}});
+        hash<string, hash<auto>> pg_j2 = get_list_value_tables(False, {"d": {"native_type": "uuid"}});
+        AbstractTable t2 = pg_t2.pgsql.table;
+        AbstractTable j2 = pg_j2.pgsql.table;
+
+        args = ();
+        sql = t2.getSelectSql({
+            "columns": ("id",),
+            "join": join_inner(j2, "_o", {"id": "id"}, {"_o.d": uval}),
+        }, \args);
+        assertRegex("_o\\.d = cast\\(%v as uuid\\)|_o\\.d = %v::uuid", sql,
+            "pg dir2 join cond: identifier and uuid type both from j2.d");
+        assertEq((uval,), args);
+
+        args = ();
+        sql = t2.getSelectSql({
+            "columns": ("id",),
+            "join": join_inner(j2, "_o", {"id": "id"}),
+            "where": {"_o.d": uval},
+        }, \args);
+        assertRegex("\"_o\\.d\" = %v$", sql, "pg dir2 where: identifier and varchar type both from t2.\"_o.d\"");
+        assertFalse(sql.find("::uuid") >= 0, "pg dir2 where: no ::uuid cast for varchar t2.\"_o.d\"");
+        assertEq((uval,), args);
+
+        # Oracle (when native oracle module is present): DATE vs TIMESTAMP with fractional seconds
+        if (tables.oracle) {
+            date dt = 2026-01-01T10:00:00.5;
+            hash<string, hash<auto>> ora_t1 = get_list_value_tables(False, {"_o.d": {"native_type": "timestamp"}});
+            hash<string, hash<auto>> ora_j1 = get_list_value_tables(False, {"d": {"native_type": "date"}});
+            # Join cond on j1 (alias "_o", d is DATE): _o.d > cast(%v as date) with .000000
+            args = ();
+            sql = ora_t1.oracle.table.getSelectSql({
+                "columns": ("id",),
+                "join": join_inner(ora_j1.oracle.table, "_o", {"id": "id"}, {"_o.d": op_gt(dt)}),
+            }, \args);
+            assertRegex("\"_O\"\\.d > cast\\(%v as date\\)", sql, "oracle dir1 join cond: _o.d is DATE");
+            assertEq((2026-01-01T10:00:00,), args, "oracle dir1 join cond: DATE truncates fractional seconds");
+
+            # Where on t1 (literal "_o.d" is TIMESTAMP): "_O.D" > %v with .500000
+            args = ();
+            sql = ora_t1.oracle.table.getSelectSql({
+                "columns": ("id",),
+                "join": join_inner(ora_j1.oracle.table, "_o", {"id": "id"}),
+                "where": {"_o.d": op_gt(dt)},
+            }, \args);
+            assertRegex("(\"_o\\.d\"|\"_O\\.D\") > cast\\(%v as timestamp\\)", sql,
+                "oracle dir1 where: literal _o.d is TIMESTAMP");
+            assertFalse(sql.find("cast(%v as date)") >= 0, "oracle dir1 where: no DATE cast for TIMESTAMP");
+            assertEq((dt,), args, "oracle dir1 where: TIMESTAMP preserves .500000");
+
+            # Swapped types: t2 literal "_o.d" is DATE, j2 (alias "_o") ordinary d is TIMESTAMP
+            hash<string, hash<auto>> ora_t2 = get_list_value_tables(False, {"_o.d": {"native_type": "date"}});
+            hash<string, hash<auto>> ora_j2 = get_list_value_tables(False, {"d": {"native_type": "timestamp"}});
+            args = ();
+            sql = ora_t2.oracle.table.getSelectSql({
+                "columns": ("id",),
+                "join": join_inner(ora_j2.oracle.table, "_o", {"id": "id"}, {"_o.d": op_gt(dt)}),
+            }, \args);
+            assertRegex("\"_O\"\\.d > cast\\(%v as timestamp\\)\\)", sql, "oracle dir2 join cond: _o.d is TIMESTAMP");
+            assertFalse(sql.find("cast(%v as date)") >= 0, "oracle dir2 join cond: no DATE cast for TIMESTAMP");
+            assertEq((dt,), args, "oracle dir2 join cond: TIMESTAMP preserves .500000");
+
+            args = ();
+            sql = ora_t2.oracle.table.getSelectSql({
+                "columns": ("id",),
+                "join": join_inner(ora_j2.oracle.table, "_o", {"id": "id"}),
+                "where": {"_o.d": op_gt(dt)},
+            }, \args);
+            assertRegex("(\"_o\\.d\"|\"_O\\.D\") > cast\\(%v as date\\)", sql, "oracle dir2 where: literal _o.d is DATE");
+            assertEq((2026-01-01T10:00:00,), args, "oracle dir2 where: DATE truncates fractional seconds");
+        }
+    }
+
     #! selects from two tables of a database
     private checkDatabase(AbstractTable t, AbstractTable j) {
         code ids = list<auto> sub (hash<auto> cond) {
@@ -171,6 +350,12 @@ class SqlUtilJoinConditionsTest inherits QUnit::Test {
         assertEq((2,), ids({"b": op_not(op_in(10, 30))}), "op_not()");
         assertEq((2, 3), ids({"b": op_in_select(j, {"columns": ("b",), "where": {"s": op_in("y", "z")}})}),
             "op_in_select()");
+        assertEq((2,), map $1.id, t.selectRows({"columns": ("id",),
+            "join": join_inner(j, "_o", {"id": "id"}, {"_o.b": 20}), "orderby": "id"}),
+            "underscore alias _o.b in join cond");
+        assertEq((2,), map $1.id, t.selectRows({"columns": ("id",),
+            "join": join_inner(j, "_o", {"id": "id"}, {"a": op_clt("_o.b")}), "orderby": "id"}),
+            "underscore alias _o.b in op_clt");
     }
 
     private static createTables(AbstractDatasource ds, string prefix) {
@@ -204,6 +389,23 @@ class SqlUtilJoinConditionsTest inherits QUnit::Test {
         PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilJoinConditions");
         on_exit PgsqlRunSchema::teardown();
         Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit ds.close();
+        on_exit ds.rollback();
+        createTables(ds, "");
+        checkDatabase((new Table(ds, "jc_t")).getTable(), (new Table(ds, "jc_o")).getTable());
+%endif
+    }
+
+    mysql() {
+%ifdef NoMysql
+        testSkip("no mysql module");
+%else
+        if (!ENV.QORE_DB_CONNSTR_MYSQL) {
+            testSkip("QORE_DB_CONNSTR_MYSQL is not set");
+        }
+        string conn = MysqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_MYSQL, "SqlUtilJoinConditions");
+        on_exit MysqlRunDatabase::teardown();
+        Datasource ds(conn);
         on_exit ds.close();
         on_exit ds.rollback();
         createTables(ds, "");

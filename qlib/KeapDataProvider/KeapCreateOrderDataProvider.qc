@@ -55,16 +55,16 @@ public class KeapCreateOrderRequestDataType inherits HashDataType {
                 "type": DateOrNothingType,
                 "display_name": "Order time",
                 "short_desc": "The order date/time",
-                "desc": "The date/time of the order in ISO-8601 format",
+                "desc": "The date and time of the order. If it is empty, the time of the step is used",
             },
             "order_type": {
                 "type": StringOrNothingType,
                 "display_name": "Order type",
                 "short_desc": "The order type",
-                "desc": "The type of the order",
+                "desc": "The type of the order. If it is empty, `OFFLINE` is used",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "OFFLINE", "desc": "Offline order"},
-                    <AllowedValueInfo>{"value": "ONLINE", "desc": "Online order"},
+                    <AllowedValueInfo>{"value": "OFFLINE", "display_name": "Offline", "desc": "Offline order"},
+                    <AllowedValueInfo>{"value": "ONLINE", "display_name": "Online", "desc": "Online order"},
                 ),
             },
             "shipping_address": {
@@ -124,6 +124,9 @@ public class KeapCreateOrderDataProvider inherits KeapDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
+        #! The type of an order if none is given
+        const DefaultOrderType = "OFFLINE";
+
         static *AbstractDataProviderType ResponseType = new KeapOrderDataType();
         static *AbstractDataProviderType RequestType = new KeapCreateOrderRequestDataType();
     }
@@ -148,7 +151,11 @@ public class KeapCreateOrderDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("orders", req);
+        # Keap requires the type and the time
+        return KeapRecords::read("orders", doPost("orders", req + {
+            "order_type": req.order_type.val() ? req.order_type : DefaultOrderType,
+            "order_time": formatDateTime(req.order_time ?? now_us()),
+        }));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

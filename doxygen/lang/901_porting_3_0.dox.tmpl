@@ -1014,6 +1014,11 @@
     name as an error of the entry, and transfers a file that the server gives a size of 0 for instead of making an
     empty local file; see @ref ftppollerv2_10 "FtpPoller 2.10".
 
+    @par Child Processes Do Not End the Connections of Their Parent
+    In a child process created with @ref Qore::fork() "fork()", closing or deleting an inherited socket closes the
+    child's descriptor only; use @ref Qore::Socket::shutdown() "Socket::shutdown()" to end a connection for every
+    process (<a href="https://github.com/qoretechnologies/qore/issues/10143">issue 10143</a>).
+
     @section porting_3_0_threads Threads, Programs and Runtime
 
     @par Deprecated Closures Are No Longer Implicitly Synchronized
@@ -1098,6 +1103,12 @@
     are reported on their own, no longer as one chained exception; see @ref thread_resources
     (<a href="https://github.com/qoretechnologies/qore/issues/9699">issue 9699</a>).
 
+    @par The String of an Exception Has a Limited Size
+    @ref Util::get_exception_string() "get_exception_string()" gave everything; now an argument with a text of more than
+    1 MiB is given with each list and hash once, or only by its type and size if that is still too long.  At most 100
+    exceptions and 1000 call stack entries of each are given, and none of either after the string has more than 4 MiB.
+    The string says what is left out.
+
     @par Destructors on a Cancelled or Interrupted Thread
     The destructor of a trusted class runs with cancellation and @ref sandbox_interrupt "program interrupts" deferred,
     so it completes, the destructor of a sandboxed class is skipped while a cancellation, an interrupt or a sandbox
@@ -1109,6 +1120,11 @@
     method (<tt>cannot call U::m() ...</tt>) instead of <tt>cannot call a method ...</tt>, in every execution mode (see
     @ref call_reference_deleted_object "call references to deleted objects"; <a
     href="https://github.com/qoretechnologies/qore/issues/6083">issue 6083</a>).
+
+    @par Child Processes End Without the Exit-Time Code of Native Libraries
+    A child process of @ref Qore::fork() "fork()" ends with \c _exit() after %Qore's own cleanup, so the \c atexit()
+    handlers and static destructors of native libraries and modules, such as the reports of coverage tools, no longer
+    run there (<a href="https://github.com/qoretechnologies/qore/issues/9941">issue 9941</a>).
 
     @par A Function with an Exit Block Needs 32 KB of Free Stack
     An \c on_exit, \c on_success or \c on_error statement raises \c STACK-LIMIT-EXCEEDED if less than 32 KB of stack are
@@ -2246,6 +2262,12 @@
     @ref Qore::Logger::Logger::setParent() "Logger::setParent()" now refuses a parent that would make a cycle of
     loggers (the logger itself or any logger below it) and accepts a parent that is already in the logger's chain,
     which it refused before.
+
+    @par Request Parameter Conversion
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" now write boolean query and header values as
+    \c true and \c false and still read \c 1 and \c 0. An operation header overrides a path header even when its
+    case differs. OpenApi3 converts scalar alternatives in declaration order and reads object properties from the
+    query. A generator comment declaring a \c P parameter must name a placeholder in that path.
 
     @par Converted Values of Schema Alternatives
     @ref asyncapiintro "AsyncApi" and @ref openapi3intro "OpenApi3" keep the value converted by the matching

@@ -68,6 +68,8 @@ public class Cin7CoreFindAssemblyDataProvider inherits Cin7CoreDataProviderBase 
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "Draft", "desc": "Draft assembly"},
                     <AllowedValueInfo>{"value": "Authorized", "desc": "Authorized assembly"},
+                    <AllowedValueInfo>{"value": "In progress", "desc": "Assembly in progress"},
+                    <AllowedValueInfo>{"value": "Completed", "desc": "Completed assembly"},
                     <AllowedValueInfo>{"value": "Void", "desc": "Voided assembly"},
                 ),
             },
@@ -81,7 +83,8 @@ public class Cin7CoreFindAssemblyDataProvider inherits Cin7CoreDataProviderBase 
                 "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return assemblies modified after this date/time",
+                "desc": "Return assemblies modified after this date/time. Cin7 Core has no such filter here, so the "
+                    "step ends with an error if it is filled in",
             },
             "Page": <DataProviderOptionInfo>{
                 "display_name": "Page",
@@ -133,42 +136,67 @@ public class Cin7CoreFindAssemblyDataProvider inherits Cin7CoreDataProviderBase 
     #! Searches for assemblies
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        hash<auto> params;
-
-        # Build query parameters from search options
-        if (search_options.TaskID) {
-            params.TaskID = search_options.TaskID;
-        }
-        if (search_options.AssemblyNumber) {
-            params.AssemblyNumber = search_options.AssemblyNumber;
-        }
-        if (search_options.Status) {
-            params.Status = search_options.Status;
-        }
-        if (search_options.Location) {
-            params.Location = search_options.Location;
-        }
-        if (search_options.ModifiedSince) {
-            params.ModifiedSince = search_options.ModifiedSince;
-        }
-        if (search_options.Page) {
-            params.Page = search_options.Page;
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: search_options=%y", http_mask_value(search_options)));
+        checkFilters(search_options, "ModifiedSince");
+        *string status = search_options.Status.val() ? getStatus(search_options.Status) : NOTHING;
+        *list<auto> assemblies;
+        if (search_options.TaskID.val()) {
+            # the list cannot be filtered by the ID
+            assemblies = select (doGet("/finishedGoods", {"TaskID": search_options.TaskID}),),
+                !status || $1.Status == status;
         } else {
-            params.Page = 1;
+            assemblies = doGet("/finishedGoodsList", getPageParams(search_options) + getWithValues({
+                "Status": status,
+                # the service looks for the text in several fields, so the ones that are wanted are compared below
+                "Search": search_options.AssemblyNumber.val()
+                    ? search_options.AssemblyNumber
+                    : search_options.Location,
+            })).FinishedGoods;
         }
-        if (search_options.Limit) {
-            params.Limit = search_options.Limit;
-        } else {
-            params.Limit = DefaultPageSize;
+        if (search_options.AssemblyNumber.val()) {
+            assemblies = select assemblies, $1.AssemblyNumber == search_options.AssemblyNumber;
         }
-
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
-
-        hash<auto> response = doGet("/FinishedGood", params);
-        list<hash<auto>> records = response.FinishedGoodList ?? ();
-
+        if (search_options.Location.val()) {
+            assemblies = select assemblies, inlist(search_options.Location, ($1.Location, $1.LocationID));
+        }
+        list<hash<auto>> records = (map getAssembly($1), assemblies) ?? ();
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());
+    }
+
+    #! Returns an assembly with the field names of @ref Cin7CoreAssemblyDataType
+    /** @param assembly the assembly as the service gives it in \c /finishedGoods or in \c /finishedGoodsList, where it
+        has no components
+
+        @since Cin7CoreDataProvider 1.5
+    */
+    static hash<auto> getAssembly(hash<auto> assembly) {
+        code get = hash<auto> sub (hash<auto> line) {
+            return {
+                "ProductID": line.ProductID,
+                "SKU": line.ProductCode,
+                "Name": line.Name,
+                "Quantity": line.Quantity,
+                "Wastage": line.WastageQuantity,
+            };
+        };
+        return {
+            "TaskID": assembly.TaskID,
+            "AssemblyNumber": assembly.AssemblyNumber,
+            "Status": assembly.Status,
+            "Location": assembly.Location,
+            "AssemblyDate": assembly.Date ?? assembly.CompletionDate ?? assembly.WIPDate,
+            "FinishedGood": {
+                "ProductID": assembly.ProductID,
+                "SKU": assembly.ProductCode,
+                "Name": assembly.ProductName,
+                "Quantity": assembly.Quantity,
+                "UnitCost": assembly.UnitCost,
+            },
+            "Components": (map get($1), assembly.OrderLines) ?? (),
+            "Quantity": assembly.Quantity,
+            "Memo": assembly.Notes,
+        };
     }
 
     #! Returns static provider info

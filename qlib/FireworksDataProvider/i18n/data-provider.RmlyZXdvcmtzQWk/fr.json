@@ -18782,6 +18782,150 @@
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.dGFzaw.desc": {
           "source": "Optional instruction describing the relevance task.",
           "message": "Instruction facultative décrivant la tâche de pertinence."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Description"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Human-readable description of the schedule",
+          "message": "Description de la planification en langage clair"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Human-readable description of the schedule.\ne.g., \"Weekday business hours\", \"Wednesday peak load\".",
+          "message": "Description de la planification en langage clair.\nPar exemple « Heures ouvrées en semaine », « Pic de charge du mercredi »."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.display_name": {
+          "source": "Disabled",
+          "message": "Désactivé"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.short_desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted",
+          "message": "Si la valeur est true, cette planification est temporairement désactivée sans être supprimée"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted.\nUseful for holidays or temporary schedule changes.",
+          "message": "Si la valeur est true, cette planification est temporairement désactivée sans être supprimée. Utile pour les jours fériés ou les changements temporaires de planning."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.display_name": {
+          "source": "Duration",
+          "message": "Durée"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.short_desc": {
+          "source": "Duration that the schedule remains active after the cron trigger",
+          "message": "Durée pendant laquelle la planification reste active après le déclenchement par cron"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.desc": {
+          "source": "Duration that the schedule remains active after the cron trigger.\nMust be between 300 seconds (5 minutes) and 604,800 seconds (7 days),\nand use whole-second precision. Schedules needing longer windows should\nraise the deployment's base min_replica_count instead.\nExample: \"36000s\" = 10 hours (e.g., 8am to 6pm).",
+          "message": "Durée pendant laquelle la planification reste active après le déclenchement par cron.\nLa durée doit être comprise entre 300 secondes (5 minutes) et 604800 secondes (7 jours), en secondes entières. Pour des plages plus longues, augmentez plutôt la valeur de base de min_replica_count du déploiement.\nExemple : \"36000s\" = 10 heures (par exemple de 8 h à 18 h)."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.display_name": {
+          "source": "Min replica count",
+          "message": "Nombre minimal de réplicas"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.short_desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active",
+          "message": "Nombre minimal de réplicas garanti lorsque cette planification est active"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active.\nWhen multiple schedules overlap, the effective minimum is the highest\nmin_replica_count across all active schedules (\"max wins\").\nMust be >= 0 and <= the deployment's max_replica_count.",
+          "message": "Nombre minimal de réplicas garanti lorsque cette planification est active.\nSi plusieurs planifications se chevauchent, le minimum effectif est la plus grande valeur de min_replica_count parmi les planifications actives.\nLa valeur doit être >= 0 et <= max_replica_count du déploiement."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.display_name": {
+          "source": "Schedule",
+          "message": "Planification"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.short_desc": {
+          "source": "Cron expression defining when this schedule's window starts",
+          "message": "Expression cron définissant le début de la plage horaire de cette planification"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.desc": {
+          "source": "Cron expression defining when this schedule's window starts.\nStandard 5-field cron format: minute hour day-of-month month day-of-week.\nExamples: \"0 8 * * Mon-Fri\" (8am weekdays), \"0 0 1 * *\" (midnight on 1st of month).",
+          "message": "Expression cron définissant le début de la plage horaire de cette planification.\nFormat cron standard à 5 champs : minute heure jour du mois mois jour de la semaine.\nExemples : \"0 8 * * Mon-Fri\" (à 8 h du lundi au vendredi), \"0 0 1 * *\" (à minuit le premier du mois)."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "Fuseau horaire"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.short_desc": {
+          "source": "IANA timezone for the cron expression",
+          "message": "Fuseau horaire IANA de l’expression cron"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.desc": {
+          "source": "IANA timezone for the cron expression. e.g., \"America/New_York\", \"Europe/London\", \"UTC\".\nRequired because cron expressions without a timezone are ambiguous.\nDST transitions are handled automatically.",
+          "message": "Fuseau horaire IANA de l’expression cron. Par exemple \"America/New_York\", \"Europe/London\", \"UTC\".\nObligatoire, car les expressions cron sans fuseau horaire sont ambiguës.\nLes changements d’heure sont gérés automatiquement."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Description"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Human-readable description of the schedule",
+          "message": "Description de la planification en langage clair"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Human-readable description of the schedule.\ne.g., \"Weekday business hours\", \"Wednesday peak load\".",
+          "message": "Description de la planification en langage clair.\nPar exemple « Heures ouvrées en semaine », « Pic de charge du mercredi »."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.display_name": {
+          "source": "Disabled",
+          "message": "Désactivé"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.short_desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted",
+          "message": "Si la valeur est true, cette planification est temporairement désactivée sans être supprimée"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted.\nUseful for holidays or temporary schedule changes.",
+          "message": "Si la valeur est true, cette planification est temporairement désactivée sans être supprimée. Utile pour les jours fériés ou les changements temporaires de planning."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.display_name": {
+          "source": "Duration",
+          "message": "Durée"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.short_desc": {
+          "source": "Duration that the schedule remains active after the cron trigger",
+          "message": "Durée pendant laquelle la planification reste active après le déclenchement par cron"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.desc": {
+          "source": "Duration that the schedule remains active after the cron trigger.\nMust be between 300 seconds (5 minutes) and 604,800 seconds (7 days),\nand use whole-second precision. Schedules needing longer windows should\nraise the deployment's base min_replica_count instead.\nExample: \"36000s\" = 10 hours (e.g., 8am to 6pm).",
+          "message": "Durée pendant laquelle la planification reste active après le déclenchement par cron.\nLa durée doit être comprise entre 300 secondes (5 minutes) et 604800 secondes (7 jours), en secondes entières. Pour des plages plus longues, augmentez plutôt la valeur de base de min_replica_count du déploiement.\nExemple : \"36000s\" = 10 heures (par exemple de 8 h à 18 h)."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.display_name": {
+          "source": "Min replica count",
+          "message": "Nombre minimal de réplicas"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.short_desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active",
+          "message": "Nombre minimal de réplicas garanti lorsque cette planification est active"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active.\nWhen multiple schedules overlap, the effective minimum is the highest\nmin_replica_count across all active schedules (\"max wins\").\nMust be >= 0 and <= the deployment's max_replica_count.",
+          "message": "Nombre minimal de réplicas garanti lorsque cette planification est active.\nSi plusieurs planifications se chevauchent, le minimum effectif est la plus grande valeur de min_replica_count parmi les planifications actives.\nLa valeur doit être >= 0 et <= max_replica_count du déploiement."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.display_name": {
+          "source": "Schedule",
+          "message": "Planification"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.short_desc": {
+          "source": "Cron expression defining when this schedule's window starts",
+          "message": "Expression cron définissant le début de la plage horaire de cette planification"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.desc": {
+          "source": "Cron expression defining when this schedule's window starts.\nStandard 5-field cron format: minute hour day-of-month month day-of-week.\nExamples: \"0 8 * * Mon-Fri\" (8am weekdays), \"0 0 1 * *\" (midnight on 1st of month).",
+          "message": "Expression cron définissant le début de la plage horaire de cette planification.\nFormat cron standard à 5 champs : minute heure jour du mois mois jour de la semaine.\nExemples : \"0 8 * * Mon-Fri\" (à 8 h du lundi au vendredi), \"0 0 1 * *\" (à minuit le premier du mois)."
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "Fuseau horaire"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.short_desc": {
+          "source": "IANA timezone for the cron expression",
+          "message": "Fuseau horaire IANA de l’expression cron"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.desc": {
+          "source": "IANA timezone for the cron expression. e.g., \"America/New_York\", \"Europe/London\", \"UTC\".\nRequired because cron expressions without a timezone are ambiguous.\nDST transitions are handled automatically.",
+          "message": "Fuseau horaire IANA de l’expression cron. Par exemple \"America/New_York\", \"Europe/London\", \"UTC\".\nObligatoire, car les expressions cron sans fuseau horaire sont ambiguës.\nLes changements d’heure sont gérés automatiquement."
         }
       }
     }

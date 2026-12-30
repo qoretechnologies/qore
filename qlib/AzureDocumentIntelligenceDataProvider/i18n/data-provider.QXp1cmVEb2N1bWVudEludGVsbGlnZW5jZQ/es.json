@@ -3094,6 +3094,462 @@
         "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YW5hbHl6ZS1kb2N1bWVudA.option.b3V0cHV0.allowed-value.c3RyaW5nOmZpZ3VyZXM.display_name": {
           "source": "Figures",
           "message": "Imágenes"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iRmlsZUxpc3RTb3VyY2U.display_name": {
+          "source": "Azure blob file list source",
+          "message": "Origen de lista de archivos de Azure Blob"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iRmlsZUxpc3RTb3VyY2U.short_desc": {
+          "source": "File list in Azure Blob Storage",
+          "message": "Lista de archivos en Azure Blob Storage"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iRmlsZUxpc3RTb3VyY2U.desc": {
+          "source": "File list in Azure Blob Storage.",
+          "message": "Lista de archivos en Azure Blob Storage."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.Y29udGFpbmVyVXJs.display_name": {
+          "source": "Container URL",
+          "message": "URL del contenedor"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.Y29udGFpbmVyVXJs.short_desc": {
+          "source": "Azure Blob Storage container URL",
+          "message": "URL del contenedor de Azure Blob Storage"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.Y29udGFpbmVyVXJs.desc": {
+          "source": "Azure Blob Storage container URL.",
+          "message": "URL del contenedor de Azure Blob Storage."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.ZmlsZUxpc3Q.display_name": {
+          "source": "File list",
+          "message": "Lista de archivos"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.ZmlsZUxpc3Q.short_desc": {
+          "source": "Path to a JSONL file within the container specifying a subset of documents",
+          "message": "Ruta del archivo JSONL del contenedor que especifica un subconjunto de documentos"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.ZmlsZUxpc3Q.desc": {
+          "source": "Path to a JSONL file within the container specifying a subset of documents.",
+          "message": "Ruta del archivo JSONL del contenedor que especifica un subconjunto de documentos."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iU291cmNl.display_name": {
+          "source": "Azure blob source",
+          "message": "Origen de Azure Blob"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iU291cmNl.short_desc": {
+          "source": "Azure Blob Storage content",
+          "message": "Contenido de Azure Blob Storage"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iU291cmNl.desc": {
+          "source": "Azure Blob Storage content.",
+          "message": "Contenido de Azure Blob Storage."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.Y29udGFpbmVyVXJs.display_name": {
+          "source": "Container URL",
+          "message": "URL del contenedor"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.Y29udGFpbmVyVXJs.short_desc": {
+          "source": "Azure Blob Storage container URL",
+          "message": "URL del contenedor de Azure Blob Storage"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.Y29udGFpbmVyVXJs.desc": {
+          "source": "Azure Blob Storage container URL.",
+          "message": "URL del contenedor de Azure Blob Storage."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.cHJlZml4.display_name": {
+          "source": "Prefix",
+          "message": "Prefijo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.cHJlZml4.short_desc": {
+          "source": "Blob name prefix",
+          "message": "Prefijo del nombre del blob"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.cHJlZml4.desc": {
+          "source": "Blob name prefix.",
+          "message": "Prefijo del nombre del blob."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.display_name": {
+          "source": "Source kind",
+          "message": "Tipo de origen"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.short_desc": {
+          "source": "Type of content source",
+          "message": "Tipo de origen del contenido"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.desc": {
+          "source": "Type of content source.",
+          "message": "Tipo de origen del contenido."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOnVybA.display_name": {
+          "source": "url",
+          "message": "url"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOmJhc2U2NA.display_name": {
+          "source": "base64",
+          "message": "base64"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOmF6dXJlQmxvYg.display_name": {
+          "source": "azureBlob",
+          "message": "azureBlob"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOmF6dXJlQmxvYkZpbGVMaXN0.display_name": {
+          "source": "azureBlobFileList",
+          "message": "azureBlobFileList"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.display_name": {
+          "source": "Build mode",
+          "message": "Modo de creación"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.short_desc": {
+          "source": "Custom document model build mode",
+          "message": "Modo de creación del modelo de documento personalizado"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.desc": {
+          "source": "Custom document model build mode.",
+          "message": "Modo de creación del modelo de documento personalizado."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.allowed-value.c3RyaW5nOnRlbXBsYXRl.display_name": {
+          "source": "template",
+          "message": "template"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.allowed-value.c3RyaW5nOm5ldXJhbA.display_name": {
+          "source": "neural",
+          "message": "neural"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.Y29uZmlkZW5jZVRocmVzaG9sZA.display_name": {
+          "source": "Confidence threshold",
+          "message": "Umbral de confianza"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.Y29uZmlkZW5jZVRocmVzaG9sZA.short_desc": {
+          "source": "Only perform analysis if docType confidence is above threshold",
+          "message": "Realizar el análisis solo si la confianza de docType supera el umbral"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.Y29uZmlkZW5jZVRocmVzaG9sZA.desc": {
+          "source": "Only perform analysis if docType confidence is above threshold.",
+          "message": "Realizar el análisis solo si la confianza de docType supera el umbral."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descripción"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Document model description",
+          "message": "Descripción del modelo del documento"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Document model description.",
+          "message": "Descripción del modelo del documento."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmVhdHVyZXM.display_name": {
+          "source": "Features",
+          "message": "Características"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmVhdHVyZXM.short_desc": {
+          "source": "List of optional analysis features",
+          "message": "Lista de características opcionales de análisis"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmVhdHVyZXM.desc": {
+          "source": "List of optional analysis features.",
+          "message": "Lista de características opcionales de análisis."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRDb25maWRlbmNl.display_name": {
+          "source": "Field confidence",
+          "message": "Confianza del campo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRDb25maWRlbmNl.short_desc": {
+          "source": "Estimated confidence for each field",
+          "message": "Confianza estimada para cada campo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRDb25maWRlbmNl.desc": {
+          "source": "Estimated confidence for each field.",
+          "message": "Confianza estimada para cada campo."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRTY2hlbWE.display_name": {
+          "source": "Field schema",
+          "message": "Esquema del campo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRTY2hlbWE.short_desc": {
+          "source": "Description of the document semantic schema using a JSON Schema style syntax",
+          "message": "Descripción del esquema semántico del documento con una sintaxis de tipo JSON Schema"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRTY2hlbWE.desc": {
+          "source": "Description of the document semantic schema using a JSON Schema style syntax.",
+          "message": "Descripción del esquema semántico del documento con una sintaxis de tipo JSON Schema."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descripción"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Field description",
+          "message": "Descripción del campo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Field description.",
+          "message": "Descripción del campo."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZXhhbXBsZQ.display_name": {
+          "source": "Example",
+          "message": "Ejemplo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZXhhbXBsZQ.short_desc": {
+          "source": "Example field content",
+          "message": "Ejemplo de contenido del campo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZXhhbXBsZQ.desc": {
+          "source": "Example field content.",
+          "message": "Ejemplo de contenido del campo."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.aXRlbXM.display_name": {
+          "source": "Items",
+          "message": "Elementos"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.aXRlbXM.short_desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax",
+          "message": "Descripción del esquema semántico del campo con una sintaxis de tipo JSON Schema"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.aXRlbXM.desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax.",
+          "message": "Descripción del esquema semántico del campo con una sintaxis de tipo JSON Schema."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descripción"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Field description",
+          "message": "Descripción del campo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Field description.",
+          "message": "Descripción del campo."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZXhhbXBsZQ.display_name": {
+          "source": "Example",
+          "message": "Ejemplo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZXhhbXBsZQ.short_desc": {
+          "source": "Example field content",
+          "message": "Ejemplo de contenido del campo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZXhhbXBsZQ.desc": {
+          "source": "Example field content.",
+          "message": "Ejemplo de contenido del campo."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.aXRlbXM.display_name": {
+          "source": "Items",
+          "message": "Elementos"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.aXRlbXM.short_desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax",
+          "message": "Descripción del esquema semántico del campo con una sintaxis de tipo JSON Schema"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.aXRlbXM.desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax.",
+          "message": "Descripción del esquema semántico del campo con una sintaxis de tipo JSON Schema."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.cHJvcGVydGllcw.display_name": {
+          "source": "Properties",
+          "message": "Propiedades"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.cHJvcGVydGllcw.short_desc": {
+          "source": "Named sub-fields of the object field",
+          "message": "Subcampos con nombre del campo de objeto"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.cHJvcGVydGllcw.desc": {
+          "source": "Named sub-fields of the object field.",
+          "message": "Subcampos con nombre del campo de objeto."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Tipo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.short_desc": {
+          "source": "Semantic data type of the field value",
+          "message": "Tipo de datos semántico del valor del campo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.desc": {
+          "source": "Semantic data type of the field value.",
+          "message": "Tipo de datos semántico del valor del campo."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+          "source": "string",
+          "message": "string"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmRhdGU.display_name": {
+          "source": "date",
+          "message": "date"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnRpbWU.display_name": {
+          "source": "time",
+          "message": "time"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnBob25lTnVtYmVy.display_name": {
+          "source": "phoneNumber",
+          "message": "phoneNumber"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOm51bWJlcg.display_name": {
+          "source": "number",
+          "message": "number"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmludGVnZXI.display_name": {
+          "source": "integer",
+          "message": "integer"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbk1hcms.display_name": {
+          "source": "selectionMark",
+          "message": "selectionMark"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmNvdW50cnlSZWdpb24.display_name": {
+          "source": "countryRegion",
+          "message": "countryRegion"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.display_name": {
+          "source": "signature",
+          "message": "signature"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmFycmF5.display_name": {
+          "source": "array",
+          "message": "array"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOm9iamVjdA.display_name": {
+          "source": "object",
+          "message": "object"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmN1cnJlbmN5.display_name": {
+          "source": "currency",
+          "message": "currency"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmFkZHJlc3M.display_name": {
+          "source": "address",
+          "message": "address"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmJvb2xlYW4.display_name": {
+          "source": "boolean",
+          "message": "boolean"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbkdyb3Vw.display_name": {
+          "source": "selectionGroup",
+          "message": "selectionGroup"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.cHJvcGVydGllcw.display_name": {
+          "source": "Properties",
+          "message": "Propiedades"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.cHJvcGVydGllcw.short_desc": {
+          "source": "Named sub-fields of the object field",
+          "message": "Subcampos con nombre del campo de objeto"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.cHJvcGVydGllcw.desc": {
+          "source": "Named sub-fields of the object field.",
+          "message": "Subcampos con nombre del campo de objeto."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Tipo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.short_desc": {
+          "source": "Semantic data type of the field value",
+          "message": "Tipo de datos semántico del valor del campo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.desc": {
+          "source": "Semantic data type of the field value.",
+          "message": "Tipo de datos semántico del valor del campo."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+          "source": "string",
+          "message": "string"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmRhdGU.display_name": {
+          "source": "date",
+          "message": "date"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnRpbWU.display_name": {
+          "source": "time",
+          "message": "time"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnBob25lTnVtYmVy.display_name": {
+          "source": "phoneNumber",
+          "message": "phoneNumber"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOm51bWJlcg.display_name": {
+          "source": "number",
+          "message": "number"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmludGVnZXI.display_name": {
+          "source": "integer",
+          "message": "integer"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbk1hcms.display_name": {
+          "source": "selectionMark",
+          "message": "selectionMark"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmNvdW50cnlSZWdpb24.display_name": {
+          "source": "countryRegion",
+          "message": "countryRegion"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.display_name": {
+          "source": "signature",
+          "message": "signature"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmFycmF5.display_name": {
+          "source": "array",
+          "message": "array"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOm9iamVjdA.display_name": {
+          "source": "object",
+          "message": "object"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmN1cnJlbmN5.display_name": {
+          "source": "currency",
+          "message": "currency"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmFkZHJlc3M.display_name": {
+          "source": "address",
+          "message": "address"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmJvb2xlYW4.display_name": {
+          "source": "boolean",
+          "message": "boolean"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbkdyb3Vw.display_name": {
+          "source": "selectionGroup",
+          "message": "selectionGroup"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bWF4RG9jdW1lbnRzVG9BbmFseXpl.display_name": {
+          "source": "Max documents to analyze",
+          "message": "Máximo de documentos que se analizarán"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bWF4RG9jdW1lbnRzVG9BbmFseXpl.short_desc": {
+          "source": "Maximum number of documents of specified type to analyze",
+          "message": "Número máximo de documentos del tipo especificado que se analizarán"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bWF4RG9jdW1lbnRzVG9BbmFseXpl.desc": {
+          "source": "Maximum number of documents of specified type to analyze.  Default=all.",
+          "message": "Número máximo de documentos del tipo especificado que se analizarán. De forma predeterminada, todos."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bW9kZWxJZA.display_name": {
+          "source": "Model ID",
+          "message": "ID del modelo"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bW9kZWxJZA.short_desc": {
+          "source": "Document model to use for analyzing documents with specified type",
+          "message": "Modelo de documento para analizar documentos del tipo especificado"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bW9kZWxJZA.desc": {
+          "source": "Document model to use for analyzing documents with specified type.",
+          "message": "Modelo de documento para analizar documentos del tipo especificado."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.cXVlcnlGaWVsZHM.display_name": {
+          "source": "Query fields",
+          "message": "Campos de consulta"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.cXVlcnlGaWVsZHM.short_desc": {
+          "source": "List of additional fields to extract",
+          "message": "Lista de campos adicionales que se deben extraer"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.cXVlcnlGaWVsZHM.desc": {
+          "source": "List of additional fields to extract.  Ex. \"NumberOfGuests,StoreNumber\"",
+          "message": "Lista de campos adicionales que se deben extraer. Ejemplo: \"NumberOfGuests,StoreNumber\""
         }
       }
     }

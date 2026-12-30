@@ -101,10 +101,12 @@ public class SquarespaceAssignProductImageDataProvider inherits SquarespaceDataP
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string path = sprintf("v2/commerce/products/%s/images/assign", req.product_id);
+        string path = sprintf("v2/commerce/products/%s/variants/%s/image", req.product_id, req.variant_id);
         hash<auto> body = {
-            "imageId": req.image_id,
-            "variantId": req.variant_id,
+            "imageId": {
+                "present": True,
+                "value": req.image_id,
+            },
         };
         return doPost(path, body);
     }

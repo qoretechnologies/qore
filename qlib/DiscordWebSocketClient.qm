@@ -42,7 +42,7 @@
 %requires(reexport) WebSocketClient >= 2.25
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AsyncSocketIo
-%requires HttpClientIo >= 1.50
+%requires HttpClientIo >= 1.53
 %requires HttpUtil
 %requires HttpServerUtil >= 1.12
 %requires Util >= 3.13

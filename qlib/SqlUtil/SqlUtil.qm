@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.40";
+    version = "3.41";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,21 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" (qore#9135).
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_41 SqlUtil v3.41
+    - qualified column references in join conditions and queries now resolve aliases starting with an underscore
+      (such as \c _o.b), reject unknown underscore-prefixed aliases with \c COLUMN-ERROR, and resolve both the SQL
+      identifier and column type metadata from the same table when a literal dotted column name and a table alias
+      collide (<a href="https://github.com/qoretechnologies/qore/issues/9785">issue 9785</a>)
+    - referencing a select-list alias of an expression that contains bound values in \c where, \c groupby, \c having,
+      or \c orderby (by alias name or numeric column position) now appends the expression's bound arguments in
+      placeholder order (<a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
+    - arithmetic and concatenation column operators (\c cop_plus(), \c cop_minus(), \c cop_multiply(),
+      \c cop_divide(), \c cop_append(), \c cop_prepend()), nested update operators (\c uop_plus(), \c uop_minus(),
+      \c uop_multiply(), \c uop_divide(), \c uop_append(), \c uop_prepend()), and arithmetic/concatenation expression
+      operators now parenthesize operands whose precedence can differ (nested arithmetic and mixed arithmetic/concat
+      operands, including aliased and numbered-prefix aliases) while leaving simple expressions unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section sqlutilv3_40 SqlUtil v3.40
     - a table object asks its driver module for the name of the table in the catalog before each statement that it makes,
@@ -5084,6 +5099,38 @@ public namespace SqlUtil {
         #! Any valid pseudocolumns or aliases generated in th query
         *hash<auto> pseudo_column_map;
 
+        #! Bound arguments for expression aliases in pseudo_column_map, keyed by alias name (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        *hash<string, list<auto>> pseudo_column_args;
+
+        #! Map of pseudo-column aliases to the SQL expression kind of their underlying definition
+        #! (@ref SQL_EXPR_ARITH or @ref SQL_EXPR_CONCAT) (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        *hash<string, int> pseudo_column_kind;
+
+        #! SQL expression kind of the most recently rendered operand (@ref SQL_EXPR_SIMPLE, @ref SQL_EXPR_ARITH,
+        #! or @ref SQL_EXPR_CONCAT) (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        int last_expr_kind = SQL_EXPR_SIMPLE;
+
+        #! Bound arguments for select-list column expressions by 0-based index, for numeric groupby/orderby (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        *hash<string, list<auto>> select_column_args;
+
+        #! Bound arguments emitted for the current where-clause LHS column operand, if any (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        *list<auto> where_col_args;
+
+        #! Set to @ref True when a where operator omits its LHS column operand from SQL (e.g. empty op_in()) (qore#9798)
+        /** @since %SqlUtil 3.41
+        */
+        bool where_col_dropped = False;
+
         #! The expression map
         *hash<auto> expression_map;
 
@@ -5124,6 +5171,41 @@ public namespace SqlUtil {
             @since %SqlUtil 3.28.0
         */
         *bool bulk_condition;
+    }
+
+    #! SQL expression precedence kinds tracked on @ref QueryInfo::last_expr_kind and
+    #! @ref QueryInfo::pseudo_column_kind (qore#9798)
+    public const SQL_EXPR_SIMPLE = 0;
+    public const SQL_EXPR_ARITH = 1;
+    public const SQL_EXPR_CONCAT = 2;
+
+    #! Arithmetic column/update operators whose SQL output is an unwrapped infix expression (qore#9798)
+    const ArithmeticCops = {
+        COP_MINUS: True,
+        COP_PLUS: True,
+        COP_DIVIDE: True,
+        COP_MULTIPLY: True,
+    };
+
+    #! Arithmetic expression operators whose SQL output is an unwrapped infix expression (qore#9798)
+    const UnwrappedArithmeticExps = {
+        COP_MINUS: True,
+        COP_PLUS: True,
+        COP_DIVIDE: True,
+        COP_MULTIPLY: True,
+        DP_OP_MINUS: True,
+        DP_OP_DIV: True,
+    };
+
+    #! Concatenation column/update/expression operators whose SQL output may use infix "||" (qore#9798)
+    const ConcatCops = {
+        COP_PREPEND: True,
+        COP_APPEND: True,
+    };
+
+    #! Wraps an operand in parentheses only when required by operator precedence (qore#9798)
+    string sub sqlutil_parenthesize_arith(string sql, bool needs_parens) {
+        return needs_parens ? sprintf("(%s)", sql) : sql;
     }
 
     #! a hash of default column operator descriptions
@@ -7850,15 +7932,39 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."any",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                int arg_start = info.args.size();
                 string exp = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                int exp_kind = info.last_expr_kind;
+                *list<auto> exp_args = info.args.size() > arg_start ? info.args[arg_start..] : NOTHING;
                 string arg = args[1];
                 info.pseudo_column_map{arg} = exp;
+                if (exp_args) {
+                    info.pseudo_column_args{arg} = exp_args;
+                } else {
+                    remove info.pseudo_column_args{arg};
+                }
+                if (exp_kind != SQL_EXPR_SIMPLE) {
+                    info.pseudo_column_kind{arg} = exp_kind;
+                } else {
+                    remove info.pseudo_column_kind{arg};
+                }
                 # an alias given as a delimited identifier (issue #2163) is also known by the name it gives, which is
                 # the key of the result
                 *string name = info.table.getDelimitedAliasName(arg);
                 if (exists name) {
                     info.pseudo_column_map{name} = exp;
+                    if (exp_args) {
+                        info.pseudo_column_args{name} = exp_args;
+                    } else {
+                        remove info.pseudo_column_args{name};
+                    }
+                    if (exp_kind != SQL_EXPR_SIMPLE) {
+                        info.pseudo_column_kind{name} = exp_kind;
+                    } else {
+                        remove info.pseudo_column_kind{name};
+                    }
                 }
+                info.last_expr_kind = exp_kind;
                 return sprintf("%s as %s", exp, info.table.getAliasSqlName(arg));
             },
         },
@@ -7882,7 +7988,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 # the arguments are bound in the order in which the SQL has them
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."string");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind == SQL_EXPR_ARITH);
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."string");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind == SQL_EXPR_ARITH);
                 return sprintf("%s || %s", exp1, exp0);
             },
         },
@@ -7905,7 +8013,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."string");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind == SQL_EXPR_ARITH);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."string");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind == SQL_EXPR_ARITH);
                 return sprintf("%s || %s", exp0, exp1);
             },
         },
@@ -8091,7 +8201,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s - %s", exp0, exp1);
             },
         },
@@ -8112,7 +8224,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s + %s", exp0, exp1);
             },
         },
@@ -8133,7 +8247,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s / %s", exp0, exp1);
             },
         },
@@ -8154,7 +8270,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s * %s", exp0, exp1);
             },
         },
@@ -8162,34 +8280,42 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             "exp": AbstractDataProvider::GenericExpressions{DP_OP_MINUS},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s - %s", exp0, exp1);
             },
         },
         DP_OP_PLUS: {
             "exp": AbstractDataProvider::GenericExpressions{DP_OP_PLUS},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return "("
-                    + (foldl $1 + " + " + $2,
-                        (map info.table.getExpressionArg(\info, role, $1, AbstractDataProviderTypeMap."any"), args))
-                    + ")";
+                list<string> parts = ();
+                foreach auto a in (args) {
+                    string e = info.table.getExpressionArg(\info, role, a, AbstractDataProviderTypeMap."any");
+                    parts += sqlutil_parenthesize_arith(e, info.last_expr_kind != SQL_EXPR_SIMPLE);
+                }
+                return "(" + (foldl $1 + " + " + $2, parts) + ")";
             },
         },
         DP_OP_DIV: {
             "exp": AbstractDataProvider::GenericExpressions{DP_OP_DIV},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+                exp0 = sqlutil_parenthesize_arith(exp0, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+                exp1 = sqlutil_parenthesize_arith(exp1, info.last_expr_kind != SQL_EXPR_SIMPLE);
                 return sprintf("%s / %s", exp0, exp1);
             },
         },
         DP_OP_MULT: {
             "exp": AbstractDataProvider::GenericExpressions{DP_OP_MULT},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return "("
-                    + (foldl $1 + " * " + $2,
-                        (map info.table.getExpressionArg(\info, role, $1, AbstractDataProviderTypeMap."any"), args))
-                    + ")";
+                list<string> parts = ();
+                foreach auto a in (args) {
+                    string e = info.table.getExpressionArg(\info, role, a, AbstractDataProviderTypeMap."any");
+                    parts += sqlutil_parenthesize_arith(e, info.last_expr_kind != SQL_EXPR_SIMPLE);
+                }
+                return "(" + (foldl $1 + " * " + $2, parts) + ")";
             },
         },
         COP_LENGTH: {
@@ -9475,6 +9601,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 if (arg === NULL || !exists arg)
                     return sprintf("%s is not null", cn);
                 push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
+                if (info.where_col_args) {
+                    info.args += info.where_col_args;
+                }
                 return sprintf("(%s != %v or %s is null)", cn, cn);
             },
         ),
@@ -9500,7 +9629,11 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 # join() (single-pass, O(n)) rather than "foldl $1 + \",\" + $2" (O(n^2) in the size
                 # of the value list); large op_in() lists otherwise spin CPU generating the query
                 list<string> in_exprs = map info.table.getSqlValue($1), arg;
-                return in_exprs ? sprintf("%s in (%s)", cn, join(",", in_exprs)) : "1 != 1";
+                if (!in_exprs) {
+                    info.where_col_dropped = True;
+                    return "1 != 1";
+                }
+                return sprintf("%s in (%s)", cn, join(",", in_exprs));
             },
         ),
         OP_IN_SELECT: {

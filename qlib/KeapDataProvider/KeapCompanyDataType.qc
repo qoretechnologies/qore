@@ -87,6 +87,18 @@ public class KeapCompanyDataType inherits HashDataType {
                 "short_desc": "Notes about the company",
                 "desc": "Free-text notes about the company",
             },
+            "create_time": {
+                "type": DateOrNothingType,
+                "display_name": "Create time",
+                "short_desc": "When the company was created",
+                "desc": "The timestamp when the company was created",
+            },
+            "update_time": {
+                "type": DateOrNothingType,
+                "display_name": "Update time",
+                "short_desc": "When the company was last updated",
+                "desc": "The timestamp when the company was last updated",
+            },
         };
     }
 

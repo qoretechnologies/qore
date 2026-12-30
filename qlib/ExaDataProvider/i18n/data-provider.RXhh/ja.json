@@ -5114,6 +5114,126 @@
         "app.RXhh.action.Z2V0LW1vbml0b3ItcnVu.option.aGFzQ2hhbmdl.desc": {
           "source": "Filter results by change status. Set to true for changed URLs only, or false for unchanged and errored URLs. Omit to return all results.",
           "message": "変更の有無で結果を絞り込みます。true で変更があった URL のみ、false で変更がなかった URL とエラーが発生した URL のみを返します。省略するとすべての結果を返します。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.Y3JpdGVyaWE.display_name": {
+          "source": "Criteria",
+          "message": "基準"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.Y3JpdGVyaWE.short_desc": {
+          "source": "What makes the statement true and what makes it false",
+          "message": "ステートメントが真になる条件と偽になる条件"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.Y3JpdGVyaWE.desc": {
+          "source": "What makes the statement true and what makes it false.",
+          "message": "ステートメントが真になる条件と偽になる条件。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.ZmFsc2U.display_name": {
+          "source": "False",
+          "message": "偽"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.ZmFsc2U.short_desc": {
+          "source": "When the statement is false",
+          "message": "ステートメントが偽になる場合"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.ZmFsc2U.desc": {
+          "source": "When the statement is false.",
+          "message": "ステートメントが偽になる場合。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.dHJ1ZQ.display_name": {
+          "source": "True",
+          "message": "真"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.dHJ1ZQ.short_desc": {
+          "source": "When the statement is true",
+          "message": "ステートメントが真になる場合"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOipjcml0ZXJpYSNlYzNiZmVkNmY0OWE0OTc5MWY0NDc4ZGM4YTA3ZjU3ZTcxNzA0YWY4ZGE5MDc1YmEzYjA5ODk3ZjFkMTFjMGVj.field.dHJ1ZQ.desc": {
+          "source": "When the statement is true.",
+          "message": "ステートメントが真になる場合。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.aW5zdHJ1Y3Rpb25z.display_name": {
+          "source": "Instructions",
+          "message": "指示"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.aW5zdHJ1Y3Rpb25z.short_desc": {
+          "source": "What to decide, in plain language",
+          "message": "判断する内容（平易な言葉で記述）"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.aW5zdHJ1Y3Rpb25z.desc": {
+          "source": "What to decide, in plain language.",
+          "message": "判断する内容（平易な言葉で記述）。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "タイプ"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uTm91bFF1ZXN0aW9uI2ZjYzQxNDVkNDBjN2U0ZmVmOWRmNTI5NWFhNTI5MTY5MWQwNGRiMjc4ZTZiODg1MTdmMTAzMGYyNmNjYzNiMmU.field.dHlwZQ.allowed-value.c3RyaW5nOm5vdWw.display_name": {
+          "source": "noul",
+          "message": "noul"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.Y3JpdGVyaWE.display_name": {
+          "source": "Criteria",
+          "message": "基準"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.Y3JpdGVyaWE.short_desc": {
+          "source": "2 to 255 options",
+          "message": "2 ～ 255 個の選択肢"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.Y3JpdGVyaWE.desc": {
+          "source": "2 to 255 options. Each key is an option the answer can return, and each value describes when it applies.",
+          "message": "2 ～ 255 個の選択肢。各キーは回答として返される選択肢であり、各値はその選択肢が適用される条件を説明します。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.aW5zdHJ1Y3Rpb25z.display_name": {
+          "source": "Instructions",
+          "message": "指示"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.aW5zdHJ1Y3Rpb25z.short_desc": {
+          "source": "What to decide, in plain language",
+          "message": "判断する内容（平易な言葉で記述）"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.aW5zdHJ1Y3Rpb25z.desc": {
+          "source": "What to decide, in plain language.",
+          "message": "判断する内容（平易な言葉で記述）。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "タイプ"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uQ2hvaWNlUXVlc3Rpb24jNDAzY2M4MjhlN2JhOWY2MmE3OGE0ZTA1MTU4ODcwZDhmYjdhOWU5M2ZmNmQ5OWVkY2ZiOTM2NWMxMGIxMWQ0NQ.field.dHlwZQ.allowed-value.c3RyaW5nOmNob2ljZQ.display_name": {
+          "source": "choice",
+          "message": "選択"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.Y3JpdGVyaWE.display_name": {
+          "source": "Criteria",
+          "message": "基準"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.Y3JpdGVyaWE.short_desc": {
+          "source": "2 to 10 levels, lowest first",
+          "message": "2 ～ 10 段階（低い順）"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.Y3JpdGVyaWE.desc": {
+          "source": "2 to 10 levels, lowest first. Levels are indexed from 0.",
+          "message": "2 ～ 10 段階（低い順）。レベルのインデックスは 0 から始まります。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.aW5zdHJ1Y3Rpb25z.display_name": {
+          "source": "Instructions",
+          "message": "指示"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.aW5zdHJ1Y3Rpb25z.short_desc": {
+          "source": "What to decide, in plain language",
+          "message": "判断する内容（平易な言葉で記述）"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.aW5zdHJ1Y3Rpb25z.desc": {
+          "source": "What to decide, in plain language.",
+          "message": "判断する内容（平易な言葉で記述）。"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "タイプ"
+        },
+        "app.RXhh.type.YWN0aW9uOmMyVmhjbU5vOkRlY2lzaW9uU2NvcmVRdWVzdGlvbiM2MDVjMjA3MDFmNTA3ZjNhYzI2ZDM5YzFmNTlmOTI1MmNkODZiOThhOTlhNmU2MDY4N2Y0NmQwYTFhNDQ0Zjc5.field.dHlwZQ.allowed-value.c3RyaW5nOnNjb3Jl.display_name": {
+          "source": "score",
+          "message": "スコア"
         }
       }
     }

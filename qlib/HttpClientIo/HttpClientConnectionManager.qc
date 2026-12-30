@@ -5811,7 +5811,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
 
-        @since %HttpClientIo 1.50
+        @since %HttpClientIo 1.53
     */
     static *string getProxyOption(*hash<auto> opts) {
         if (!exists opts.proxy) {
@@ -5841,7 +5841,7 @@ printf("%d connection(s) migrated\n", migrated);
         @throw HTTPCLIENT-OPTION-ERROR the URL cannot be parsed, has no host or another scheme than \c http or \c https;
         the URL is not shown in the error, as it can have credentials
 
-        @since %HttpClientIo 1.50
+        @since %HttpClientIo 1.53
     */
     static hash<auto> parseProxyUrl(string proxy_url) {
         hash<auto> purl;
@@ -6160,7 +6160,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @throw PERMISSION-DENIED the immediate caller is restricted code, or is not known
 
-        @since %HttpClientIo 1.50
+        @since %HttpClientIo 1.53
     */
     *string getProxyUrl() {
         # the immediate caller is read in this method, as the check needs the frame of its caller

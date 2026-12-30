@@ -26,7 +26,7 @@
 public namespace Cin7CoreDataProvider {
 
 #! Cin7Core sale payments collection data provider
-public class Cin7CoreSalePaymentsDataProvider inherits Cin7CoreDataProviderBase {
+public class Cin7CoreSalePaymentsDataProvider inherits Cin7CoreSalePartsDataProviderBase {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -45,31 +45,10 @@ public class Cin7CoreSalePaymentsDataProvider inherits Cin7CoreDataProviderBase 
 
         #! Search options
         const SearchOptions = {
-            "SaleID": <DataProviderOptionInfo>{
-                "display_name": "Sale ID",
-                "short_desc": "Filter by sale ID",
-                "type": AbstractDataProviderType::get(StringOrNothingType),
-                "desc": "Return payments for a specific sale",
-                "preselected": True,
-            },
-            "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified since",
-                "short_desc": "Filter by modification date",
-                "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return payments modified after this date/time",
-            },
-            "Page": <DataProviderOptionInfo>{
-                "display_name": "Page",
-                "short_desc": "Page number",
-                "type": AbstractDataProviderType::get(IntOrNothingType),
-                "desc": "Page number for pagination (starting at 1)",
-            },
-            "Limit": <DataProviderOptionInfo>{
-                "display_name": "Limit",
-                "short_desc": "Results per page",
-                "type": AbstractDataProviderType::get(IntOrNothingType),
-                "desc": "Number of results per page (default 100, max 1000)",
-            },
+            "SaleID": SaleIdOption,
+            "ModifiedSince": ModifiedSinceOption,
+            "Page": PageOption,
+            "Limit": LimitOption,
         };
     }
 
@@ -79,15 +58,15 @@ public class Cin7CoreSalePaymentsDataProvider inherits Cin7CoreDataProviderBase 
     }
 
     #! Creates the object with a REST client
-    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreDataProviderBase(rest) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreSalePartsDataProviderBase(rest) {
     }
 
     #! Creates the object with a connection
-    constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn) : Cin7CoreDataProviderBase(conn) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn) : Cin7CoreSalePartsDataProviderBase(conn) {
     }
 
     #! Creates the object with options
-    constructor(*hash<auto> options) : Cin7CoreDataProviderBase(options) {
+    constructor(*hash<auto> options) : Cin7CoreSalePartsDataProviderBase(options) {
     }
 
     #! Returns the provider name
@@ -105,36 +84,25 @@ public class Cin7CoreSalePaymentsDataProvider inherits Cin7CoreDataProviderBase 
         return recordType.getFields();
     }
 
-    #! Searches for sale payments
-    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
-            *hash<auto> search_options) {
-        hash<auto> params;
+    #! Returns @ref True if a sale of the list has payments
+    private bool hasParts(hash<auto> sale) {
+        return sale.PaidAmount || sale.CombinedPaymentTotal
+            || !inlist(sale.CombinedPaymentStatus, (NOTHING, "UNPAID", "VOIDED"));
+    }
 
-        # Build query parameters from search options
-        if (search_options.SaleID) {
-            params.SaleID = search_options.SaleID;
-        }
-        if (search_options.ModifiedSince) {
-            params.ModifiedSince = search_options.ModifiedSince;
-        }
-        if (search_options.Page) {
-            params.Page = search_options.Page;
-        } else {
-            params.Page = 1;
-        }
-        if (search_options.Limit) {
-            params.Limit = search_options.Limit;
-        } else {
-            params.Limit = DefaultPageSize;
-        }
+    #! Returns the sale with the given ID; a payment has all values itself, so the list of sales is not needed
+    private hash<auto> getSaleById(string sale_id) {
+        return {"SaleID": sale_id};
+    }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
+    #! Reads the payments of a sale
+    private list<hash<auto>> getParts(hash<auto> sale) {
+        return doGet("/sale/payment", {"SaleID": sale.SaleID}) ?? ();
+    }
 
-        hash<auto> response = doGet("/SalePayment", params);
-        list<hash<auto>> records = response.PaymentList ?? ();
-
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
-            recordType.getFields());
+    #! Returns the payments that the search asks for
+    private *list<hash<auto>> filterParts(list<hash<auto>> parts, *hash<auto> search_options) {
+        return parts;
     }
 
     #! Returns static provider info

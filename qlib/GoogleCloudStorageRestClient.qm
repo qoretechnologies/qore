@@ -32,7 +32,7 @@
 %requires GcpAuth >= 1.7
 
 module GoogleCloudStorageRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Google Cloud Storage REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -127,8 +127,11 @@ printf("%d object(s)\n", resp.body.items.size());
 
     @section GoogleCloudStorageRestClientRelnotes Release Notes
 
-    @subsection GoogleCloudStorageRestClientv1_4 GoogleCloudStorageRestClient v1.4
+    @subsection GoogleCloudStorageRestClientv1_5 GoogleCloudStorageRestClient v1.5
     - the token request of a connection for a credential file uses the \c proxy option of the connection
+
+    @subsection GoogleCloudStorageRestClientv1_4 GoogleCloudStorageRestClient v1.4
+    - a connection's data provider uses the connection's CA certificates
 
     @subsection GoogleCloudStorageRestClientv1_3 GoogleCloudStorageRestClient v1.3
     - The asynchronous client refuses redirects on writes to avoid repeating an operation.
@@ -485,7 +488,8 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
         hash<auto> supported = Class::forName("GoogleCloudStorageDataProvider::GoogleCloudStorageDataProviderBase")
             .getConstant("ConstructorOptions").getValue();
         return create_object("GoogleCloudStorageDataProvider",
-            (constructor_options ?? {}) + src.getConnectionOptions(){keys supported});
+            (constructor_options ?? {}) + src.getConnectionOptions(){keys supported}
+                + {"restclient": getAsync(False)});
     }
 
     #! Returns a GCP access token for this connection's credential and access level
@@ -508,9 +512,12 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
             return src.opts.gcp_access_token;
         }
         # the token exchange takes the trust options and a setting that turns verification on, which a pinned
-        # connection always has (qore#8723), and the proxy of the connection
+        # connection always has (qore#8723); getClientCreationOptions() carries resolved ssl_trust_store for
+        # ssl_ca_cert_data and FileLocationHandler ssl_ca_file locations as well as plain ssl_ca_file paths; like the
+        # credential file and the proxy, they are taken from the object that is used for the calling code
         return GcpAuth::getAccessToken(src.opts.gcp_sa_json_path, gcsScopes(src.opts.gcp_storage_access),
-            src.opts{("proxy",)}, RestClient::rest_credential_tls_options(src.opts));
+            src.opts{("proxy",)}, RestClient::rest_credential_tls_options(
+                cast<RestClient::AbstractRestConnection>(src).getClientCreationOptions()));
     }
 
     #! Verifies the connection with an authenticated Google Cloud Storage metadata request

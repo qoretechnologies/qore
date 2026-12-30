@@ -20,6 +20,10 @@ public class Node {
     }
 }
 
+# a class that takes any member
+public class OpenNode {
+}
+
 public class FormatBoundedTest inherits QUnit::Test {
     public {
         # a hash graph where each level references the same subgraph twice; formatting this with "%y" expands
@@ -35,9 +39,11 @@ public class FormatBoundedTest inherits QUnit::Test {
         addTestCase("depth limit", \depthLimit());
         addTestCase("element limit", \elementLimit());
         addTestCase("long strings", \longStrings());
+        addTestCase("long keys", \longKeys());
         addTestCase("objects", \objects());
         addTestCase("sprintf_bounded()", \sprintfBounded());
         addTestCase("vsprintf_bounded()", \vsprintfBounded());
+        addTestCase("shared containers expanded each time", \expandShared());
         addTestCase("bounds errors", \boundsErrors());
 
         set_return_value(main());
@@ -135,6 +141,77 @@ public class FormatBoundedTest inherits QUnit::Test {
         assertEq(sprintf("%y", h), format_bounded(h, <FormatBounds>{"max_elements": 0}));
     }
 
+    #! a key that is longer than the output left is cut, and nothing comes after it
+    longKeys() {
+        string long = strmul("k", 1000);
+        OpenNode n();
+        n{long} = 1;
+        hash<auto!> many = map {"key" + $1: $1}, xrange(1000);
+        foreach auto v in (({long: 1}, {long: 1, "b": 2}, {"a": 1, long: 2}, ({long: 1},), ({long: 1, "b": 2},),
+                ({long: {"a": 1}},), n, many, (many,))) {
+            foreach string fmt in ("%n", "%N", "%y", "%Y") {
+                string label = sprintf("%s %d", fmt, $#);
+                foreach bool shared in ((True, False)) {
+                    string str = vsprintf_bounded(fmt, (v,), <FormatBounds>{
+                        "max_bytes": 100,
+                        "max_elements": 0,
+                        "expand_shared": shared,
+                    });
+                    assertRegex("<truncated>", str, label);
+                    assertLt(200, str.size(), label);
+                    assertGt(100, str.size(), label);
+                }
+            }
+        }
+        # a character is not cut in two
+        for (int i = 60; i < 66; ++i) {
+            string str = format_bounded({strmul("\u20ac", 1000): 1}, <FormatBounds>{"max_bytes": i});
+            assertTrue(str.isEncodingValid(), sprintf("%d", i));
+        }
+        # the beginning of a key is quoted and escaped as a whole key is
+        string key = "a\nb" + strmul("k", 1000);
+        foreach auto v in (({key: 1}, ({key: 1},))) {
+            foreach string fmt in ("%y", "%Y") {
+                string str = vsprintf_bounded(fmt, (v,), <FormatBounds>{"max_bytes": 50});
+                assertRegex("\"a\\\\nbk+\"[.]{3}<truncated>", str, fmt);
+                assertEq(-1, str.find("a\nb"), fmt);
+            }
+        }
+        # a text of which nothing is left out has no mark, also if it has more bytes than the limit
+        string text = convert_encoding(strmul("x", 60), "UTF-16LE");
+        assertEq(-1, format_bounded(text, <FormatBounds>{"max_bytes": 100}).find("<truncated>"));
+        assertRegex("<truncated>", format_bounded(text, <FormatBounds>{"max_bytes": 50}));
+        # the text of a number that does not fit is not made
+        foreach string fmt in ("%n", "%N", "%y", "%Y") {
+            foreach number n in (1e100000000n, -1e-100000000n) {
+                assertRegex("<number>[.]{3}<truncated>", vsprintf_bounded(fmt, (({"a": n},),),
+                    <FormatBounds>{"max_bytes": 100000}), fmt);
+            }
+            # any other number is given whole, also if it does not fit
+            assertRegex(string(1e90n), vsprintf_bounded(fmt, (1e90n,), <FormatBounds>{"max_bytes": 10}), fmt);
+        }
+        # a number or a list that is left out does not end the text: a cut after it has a note of its own
+        foreach auto v in (1e100000000n, ((((1,),),),)) {
+            string str = format_bounded((v,) + (map $1, xrange(20000)),
+                <FormatBounds>{"max_elements": 0, "max_depth": 3});
+            assertRegex("[0-9],? ?[.]{3}<truncated>[^0-9]*$", str, typename(v));
+            assertLt(17000, str.size(), typename(v));
+        }
+        # a string that is not valid is cut as any other
+        string bad = binary_to_string(<ff> + binary(strmul("\u20ac", 1000)));
+        foreach int size in (100, 101, 102) {
+            text = format_bounded({"a": bad}, <FormatBounds>{"max_bytes": size});
+            assertRegex("\\.\\.\\.<truncated>", force_encoding(text, "ISO-8859-1"), string(size));
+            assertLt(size + 40, text.size(), string(size));
+            # nothing but the first byte is not valid
+            text = binary_to_string(parse_hex_string(replace(text.toHex(), "ff", "")));
+            assertTrue(text.isEncodingValid(), string(size));
+        }
+        # the elements of a hash in a list have the limit of any other hash
+        assertEq("- a: 1\n  b: 2\n  ...<1 more>", vsprintf_bounded("%Y", (({"a": 1, "b": 2, "c": 3},),),
+            <FormatBounds>{"max_elements": 2}));
+    }
+
     longStrings() {
         string long = strmul("x", 100000);
 
@@ -203,6 +280,47 @@ public class FormatBoundedTest inherits QUnit::Test {
 
         # a missing argument is handled as with vsprintf()
         assertEq(vsprintf("a: %y b: %y", (1,)), vsprintf_bounded("a: %y b: %y", (1,)));
+    }
+
+    #! with "expand_shared", the output is that of the standard formats up to the byte limit
+    expandShared() {
+        hash<auto!> shared = {"a": 1, "b": (2, "x")};
+        list<auto!> twice = (shared, shared, {"c": shared});
+        Node n("n");
+        n.next = shared;
+        n.other = shared;
+        Node cycle("cycle");
+        cycle.next = cycle;
+        hash<FormatBounds> bounds = <FormatBounds>{
+            "max_bytes": 10000,
+            "max_depth": 0,
+            "max_elements": 0,
+            "expand_shared": True,
+        };
+        foreach auto v in ((shared, twice, {"l": twice, "m": twice}, n, {"n": n, "o": n}, cycle, {}, (), "str", 1,
+                NOTHING)) {
+            foreach string fmt in ("%n", "%N", "%y", "%Y") {
+                assertEq(vsprintf(fmt, (v,)), vsprintf_bounded(fmt, (v,), bounds), sprintf("%s %d", fmt, $#));
+            }
+        }
+        # as before without the key
+        assertEq("[&1 {a: 1, b: [2, \"x\"]}, *1, {c: *1}]", format_bounded(twice));
+        assertEq("[&1 {a: 1, b: [2, \"x\"]}, *1, {c: *1}]",
+            format_bounded(twice, cast<hash<FormatBounds>>(bounds + {"expand_shared": False})));
+
+        # the output ends at the byte limit
+        bounds.max_bytes = 30;
+        string full = sprintf("%y", twice);
+        string str = format_bounded(twice, bounds);
+        assertGt(30, full.size());
+        assertRegex("<truncated>", str);
+        assertEq(full.substr(0, 20), str.substr(0, 20));
+        assertLt(80, str.size());
+        # the other limits apply as well
+        assertEq("[{...}, {...}, {...}]",
+            format_bounded(twice, cast<hash<FormatBounds>>(bounds + {"max_bytes": 1000, "max_depth": 1})));
+        assertEq("[{a: 1, ...<1 more>}, ...<2 more>]",
+            format_bounded(twice, cast<hash<FormatBounds>>(bounds + {"max_bytes": 1000, "max_elements": 1})));
     }
 
     boundsErrors() {

@@ -41,7 +41,7 @@
 %requires AwsEventStream >= 1.1
 %requires Logger >= 1.8
 %requires Util >= 3.13
-%requires HttpClientIo >= 1.50
+%requires HttpClientIo >= 1.53
 %requires HttpUtil >= 1.3
 
 module AwsRestClient {

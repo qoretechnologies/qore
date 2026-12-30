@@ -30,6 +30,7 @@ class LockDeletedWhileHeldTest inherits QUnit::Test {
             \restrictedDeleterTest());
         addTestCase("restricted code that deletes a lock that its own code holds is told the site",
             \restrictedOwnSiteTest());
+        addTestCase("a child process deletes locks that threads of its parent hold", \forkTest());
         set_return_value(main());
     }
 
@@ -105,6 +106,89 @@ class LockDeletedWhileHeldTest inherits QUnit::Test {
         }, sub () {
             l.writeUnlock();
         });
+    }
+
+    #! the thread that holds the lock does not exist in a child process created with fork(): nothing is wrong there
+    forkTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        hash<string, object> locks = {
+            "Mutex": new Mutex(),
+            "RWLock": new RWLock(),
+            "Gate": new Gate(),
+        };
+        Counter held(1);
+        Counter go(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            locks.Mutex.lock();
+            locks.RWLock.writeLock();
+            locks.Gate.enter();
+            held.dec();
+            go.waitForZero();
+            locks.Gate.exit();
+            locks.RWLock.writeUnlock();
+            locks.Mutex.unlock();
+        }();
+        held.waitForZero();
+
+        int pid;
+        hash<PipeInfo> pipe = File::getPipe();
+        {
+            on_exit if (pid) {
+                go.dec();
+                done.waitForZero();
+            }
+            pid = fork();
+        }
+        if (!pid) {
+            pipe.read.close();
+            list<string> l = map $1 + " " + deleteLock(locks{$1}), keys locks;
+            # a thread of the child that holds a lock exists; it does not exist in a child of the child
+            Mutex own();
+            Counter own_held(1);
+            Counter own_go(1);
+            background sub () {
+                own.lock();
+                own_held.dec();
+                own_go.waitForZero();
+            }();
+            own_held.waitForZero();
+            hash<PipeInfo> child_pipe = File::getPipe();
+            pid = fork();
+            if (!pid) {
+                child_pipe.write.write(deleteLock(own));
+                exit(0);
+            }
+            child_pipe.write.close();
+            l += "grandchild " + child_pipe.read.read(-1, 60s);
+            l += "own " + deleteLock(own);
+            own_go.dec();
+            # the thread that deletes the lock holds it
+            Mutex mine();
+            mine.lock();
+            l += "mine " + deleteLock(mine);
+            pipe.write.write(l.join(", "));
+            pipe.write.close();
+            exit(0);
+        }
+        pipe.write.close();
+        assertEq("Mutex OK, RWLock OK, Gate OK, grandchild OK, own LOCK-ERROR, mine LOCK-ERROR",
+            pipe.read.read(-1, 60s));
+        # the locks of the parent are not affected
+        locks.Mutex.lock();
+        locks.Mutex.unlock();
+    }
+
+    private string deleteLock(object lock) {
+        try {
+            delete lock;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "OK";
     }
 
     #! restricted code (sandboxed, tenant and PO_NO_EXTERNAL_INFO code) that deletes a lock that host code took gets

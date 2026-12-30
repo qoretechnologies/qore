@@ -64,7 +64,7 @@ public class KeapEmailDataType inherits HashDataType {
                 "desc": "The timestamp when the email was sent",
             },
             "contact_id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Contact ID",
                 "short_desc": "The associated contact ID",
                 "desc": "The ID of the contact this email is associated with",
@@ -78,8 +78,8 @@ public class KeapEmailDataType inherits HashDataType {
             "html_content": {
                 "type": StringOrNothingType,
                 "display_name": "HTML content",
-                "short_desc": "The email HTML content",
-                "desc": "The HTML body content of the email",
+                "short_desc": "Not filled: Keap does not give the content",
+                "desc": "This field is not filled: the list of version 2 of the Keap API does not give the content",
             },
             "opened_date": {
                 "type": DateOrNothingType,
@@ -90,6 +90,24 @@ public class KeapEmailDataType inherits HashDataType {
             "clicked_date": {
                 "type": DateOrNothingType,
                 "display_name": "Clicked date",
+                "short_desc": "When a link was clicked",
+                "desc": "The timestamp when a link in the email was first clicked",
+            },
+            "sent_time": {
+                "type": DateOrNothingType,
+                "display_name": "Sent time",
+                "short_desc": "When the email was sent",
+                "desc": "The timestamp when the email was sent",
+            },
+            "opened_time": {
+                "type": DateOrNothingType,
+                "display_name": "Opened time",
+                "short_desc": "When the email was opened",
+                "desc": "The timestamp when the email was first opened",
+            },
+            "clicked_time": {
+                "type": DateOrNothingType,
+                "display_name": "Clicked time",
                 "short_desc": "When a link was clicked",
                 "desc": "The timestamp when a link in the email was first clicked",
             },

@@ -1,0 +1,640 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires reflection
+%requires Mime
+%requires DataProvider
+%requires CatalogOwnerRollbackFixture
+
+%exec-class OpenRegistrationsTest
+
+#! DataProviderActionCatalog::hasOpenRegistrations()
+/** The order of the threads is held by queues.  A registration is read at the point between leaving the table of the
+    pending ones and storing what it registers by holding its initialization there; a module that is loading is held
+    in its initialization in the same way (see CatalogOwnerRollbackFixture and holdModule())
+*/
+public class OpenRegistrationsTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+        int seq = 0;
+
+        # the longest wait for another thread of the test; a wait that ends by it is a failure
+        const WaitLimit = 60s;
+    }
+
+    constructor() : Test("OpenRegistrations", "1.0") {
+        addTestCase("an unknown, a complete and a removed app", \closedTest());
+        addTestCase("a pending app", \pendingAppTest());
+        addTestCase("a pending action", \pendingActionTest());
+        addTestCase("a lazy registration", \lazyTest());
+        addTestCase("while another thread runs an app", \runningTest(), "app");
+        addTestCase("while another thread runs an action", \runningTest(), "action");
+        addTestCase("while another thread runs a lazy registration", \runningTest(), "lazy");
+        addTestCase("a registration that failed", \failedTest());
+        addTestCase("a registration that a stop ended", \stoppedTest());
+        addTestCase("a registration that has to wait for a publication", \busyTest());
+        addTestCase("a module that is loading runs an action", \guestTest(), "end");
+        addTestCase("... that fails", \guestTest(), "error");
+        addTestCase("a module that is loading runs a lazy registration", \guestLazyTest());
+        addTestCase("a thread whose wait would close a cycle runs an action", \cycleTest(), False);
+        addTestCase("... that a stop ends", \cycleTest(), True);
+        addTestCase("a registration of a module that failed", \failedModuleTest());
+        addTestCase("while another thread loads a module", \loadingTest());
+        addTestCase("a sandboxed caller", \sandboxedTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        # no thread is left in the entries of the threads that run registrations
+        assertEq({}, entries("init_guests"));
+        assertEq({}, entries("init_owners"));
+    }
+
+    closedTest() {
+        string app = newName("App");
+        int modules = get_module_hash().size();
+        assertFalse(open(app), "unknown");
+        assertFalse(open(""), "no name");
+        assertEq(modules, get_module_hash().size(), "no module was loaded");
+        regApp(app);
+        assertFalse(open(app), "without actions");
+        regAction(app, "act");
+        assertFalse(open(app), "registered");
+        DataProviderActionCatalog::registerPendingAppAction(app, "later", sub () { regAction(app, "later"); });
+        assertTrue(open(app));
+        DataProviderActionCatalog::deregisterDynamicApp(app);
+        assertFalse(open(app), "removed with a pending action");
+    }
+
+    pendingAppTest() {
+        string app = newName("App");
+        string other = newName("App");
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            ++runs;
+            regApp(app);
+            regAction(app, "act");
+        });
+        assertTrue(open(app));
+        assertTrue(open(app), "the second call has the same answer");
+        assertEq(0, runs, "no registration was run");
+        assertFalse(open(other), "another app");
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertFalse(open(app));
+        assertEq(("act",), registered(app));
+        assertEq(1, runs);
+    }
+
+    pendingActionTest() {
+        string app = newName("App");
+        int runs = 0;
+        # an action can wait for an app that is not known yet
+        DataProviderActionCatalog::registerPendingAppAction(app, "later", sub () {
+            ++runs;
+            regAction(app, "later");
+        });
+        assertTrue(open(app), "before the app is registered");
+        regApp(app);
+        regAction(app, "now");
+        assertTrue(open(app), "one action is registered, and one is pending");
+        assertEq(("now",), registered(app));
+        assertFalse(DataProviderActionCatalog::hasLazyAppActions(app));
+        assertEq(0, runs, "no registration was run");
+        assertEq(("later", "now"), actions(app));
+        assertFalse(open(app));
+        # an action that is registered in another way is no longer pending
+        DataProviderActionCatalog::registerPendingAppAction(app, "other", sub () { throw "WRONG", "not run"; });
+        assertTrue(open(app));
+        regAction(app, "other");
+        assertFalse(open(app));
+    }
+
+    lazyTest() {
+        string app = newName("App");
+        int runs = 0;
+        regApp(app);
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            ++runs;
+            regAction(app, "lazy");
+        });
+        assertTrue(open(app));
+        assertEq(0, runs, "no registration was run");
+        assertEq(("lazy",), actions(app));
+        assertFalse(open(app));
+        assertEq(1, runs);
+    }
+
+    #! The registration is held before it registers something, and again after that
+    runningTest(string kind) {
+        string app = newName("App");
+        Queue reached();
+        Queue go();
+        code init = sub () {
+            reached.push("before");
+            go.get(WaitLimit);
+            if (kind == "app") {
+                regApp(app);
+            }
+            regAction(app, "act");
+            reached.push("after");
+            go.get(WaitLimit);
+        };
+        switch (kind) {
+            case "app":
+                DataProviderActionCatalog::registerPendingApp(app, init);
+                break;
+            case "action":
+                regApp(app);
+                DataProviderActionCatalog::registerPendingAppAction(app, "act", init);
+                break;
+            case "lazy":
+                regApp(app);
+                DataProviderActionCatalog::registerLazyAppActions(app, init);
+                break;
+        }
+        Queue result();
+        # the thread ends also if an assertion fails
+        on_exit {
+            go.push(True);
+            go.push(True);
+        }
+        background sub () { result.push(readError(sub () { DataProviderActionCatalog::getActions(app); })); }();
+        assertEq("before", reached.get(WaitLimit));
+        assertTrue(open(app), "neither in a table of pending registrations nor registered");
+        assertFalse(DataProviderActionCatalog::hasLazyAppActions(app));
+        assertEq((), registered(app));
+        assertEq(kind != "app", inlist(app, map $1.name, DataProviderActionCatalog::getAllAppsNoInit()));
+        go.push(True);
+        assertEq("after", reached.get(WaitLimit));
+        assertTrue(open(app), "open until it has ended");
+        assertEq(("act",), registered(app));
+        go.push(True);
+        assertEq("no error", result.get(WaitLimit));
+        assertFalse(open(app));
+        assertEq(("act",), registered(app));
+    }
+
+    failedTest() {
+        string app = newName("App");
+        DataProviderActionCatalog::registerPendingApp(app, sub () { throw "TEST-FAILED", "app"; });
+        assertTrue(open(app));
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        assertEq(("TEST-FAILED",), failures(app));
+        assertFalse(open(app), "a failed app does not run again");
+
+        app = newName("App");
+        regApp(app);
+        DataProviderActionCatalog::registerPendingAppAction(app, "act", sub () { throw "TEST-FAILED", "action"; });
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () { throw "TEST-FAILED", "lazy"; });
+        assertTrue(open(app));
+        assertEq((), actions(app));
+        assertEq(("TEST-FAILED", "TEST-FAILED"), failures(app));
+        assertFalse(open(app), "failed actions do not run again");
+    }
+
+    stoppedTest() {
+        foreach string kind in (("app", "action", "lazy")) {
+            string app = newName("App");
+            int runs = 0;
+            code init = sub () {
+                if (++runs == 1) {
+                    stopSelf();
+                }
+                if (kind == "app") {
+                    regApp(app);
+                }
+                regAction(app, "act");
+            };
+            if (kind == "app") {
+                DataProviderActionCatalog::registerPendingApp(app, init);
+            } else {
+                regApp(app);
+                if (kind == "lazy") {
+                    DataProviderActionCatalog::registerLazyAppActions(app, init);
+                } else {
+                    DataProviderActionCatalog::registerPendingAppAction(app, "act", init);
+                }
+            }
+            assertRegex("^THREAD-CANCELLED: ", inThread(sub () { DataProviderActionCatalog::getActions(app); }), kind);
+            assertEq(1, runs, kind);
+            assertTrue(open(app), kind + ": the next reader runs it again");
+            assertEq(("act",), actions(app), kind);
+            assertFalse(open(app), kind);
+        }
+    }
+
+    #! A module that is loading cannot wait for a publication of the app in another thread
+    busyTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        DataProviderActionCatalog::registerPendingAppAction(app, "act", sub () { regAction(app, "act"); });
+        Queue reached();
+        Queue go();
+        Queue result();
+        bool first = True;
+        DataProviderActionCatalog::dbgSetPublicationHooks(NOTHING, sub (list<string> apps, *list<string> reserved) {
+            if (first && inlist(app, apps)) {
+                first = False;
+                reached.push(True);
+                go.get(WaitLimit);
+            }
+        });
+        on_exit DataProviderActionCatalog::dbgSetPublicationHooks();
+        # the thread ends also if an assertion fails
+        on_exit go.push(True);
+        background sub () { result.push(readError(sub () { regAction(app, "other"); })); }();
+        assertTrue(reached.get(WaitLimit));
+        assertTrue(open(app), "while the app is reserved");
+        assertNothing(loadModule(makeModule(sub () { actions(app); })));
+        assertTrue(open(app), "the registration had to wait, and is pending again");
+        go.push(True);
+        assertEq("no error", result.get(WaitLimit));
+        assertTrue(open(app), "it runs with the next read");
+        assertEq(("act", "other"), actions(app));
+        assertFalse(open(app));
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! A thread that loads a module runs an action itself while another thread initializes the app
+    /** The other thread ends while the action is held before it registers something: the action is in no table then,
+        and no thread initializes the app.  A stop of the thread cannot end the action here, as it takes effect after
+        the load of the module; see cycleTest() for that
+
+        @param how "end" or "error": how the action ends
+    */
+    guestTest(string how) {
+        string app = newName("App");
+        regApp(app);
+        Queue go();
+        Queue started();
+        Queue ended();
+        # the registrations run in this order
+        DataProviderActionCatalog::registerPendingAppAction(app, "act1", sub () {
+            started.push(True);
+            go.get(WaitLimit);
+            regAction(app, "act1");
+        });
+        *bool during;
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingAppAction(app, "act2", sub () {
+            if (++runs == 1) {
+                go.push(True);
+                assertEq("no error", ended.get(WaitLimit), "the other thread has ended");
+                during = open(app);
+                if (how == "error") {
+                    throw "TEST-FAILED", "action";
+                }
+            }
+            regAction(app, "act2");
+        });
+        # the thread ends also if an assertion fails
+        on_exit go.push(True);
+        background sub () { ended.push(readError(sub () { DataProviderActionCatalog::getActions(app); })); }();
+        assertTrue(started.get(WaitLimit));
+        string name = makeModule(sub () { DataProviderActionCatalog::getActions(app); });
+        assertEq("no error", inThread(sub () { load_module(dir.path + DirSep + name + ".qm"); }));
+        assertEq(1, runs, "premise: the thread that loads the module ran the action");
+        assertTrue(during, "the action was running");
+        assertEq({}, entries("init_guests"), "the entry of the thread is removed");
+        assertFalse(open(app));
+        assertEq(how == "end" ? ("act1", "act2") : ("act1",), registered(app));
+        assertEq(how == "error" ? ("TEST-FAILED",) : (), failures(app));
+    }
+
+    #! As guestTest(), with lazy registrations; the app itself is what the other thread runs
+    guestLazyTest() {
+        string app = newName("App");
+        Queue go();
+        Queue started();
+        Queue ended();
+        *bool during;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            regApp(app);
+            DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+                go.push(True);
+                assertEq("no error", ended.get(WaitLimit), "the other thread has ended");
+                during = open(app);
+                regAction(app, "lazy");
+            });
+            started.push(True);
+            go.get(WaitLimit);
+        });
+        # the thread ends also if an assertion fails
+        on_exit go.push(True);
+        # when the app has ended, this thread finds no lazy registration to run
+        background sub () { ended.push(readError(sub () { DataProviderActionCatalog::initLoadedApps((app,)); })); }();
+        assertTrue(started.get(WaitLimit));
+        assertNothing(loadModule(makeModule(sub () { DataProviderActionCatalog::getActions(app); })));
+        assertTrue(during, "the registration was running");
+        assertFalse(open(app));
+        assertEq(("lazy",), registered(app));
+    }
+
+    #! Two threads each initialize an app, and each reads the app of the other
+    /** @param stop a stop of thread 2 ends the action of app1 that it runs, and with it its own; thread 1 runs both
+    */
+    cycleTest(bool stop) {
+%ifdef QoreDebug
+        string app1 = newName("App");
+        string app2 = newName("App");
+        regApp(app1);
+        regApp(app2);
+        Queue in1();
+        Queue in2();
+        Queue go1();
+        Queue go2();
+        Queue ended();
+        *bool during;
+        int runs = 0;
+        # thread 1 initializes app1, and waits for thread 2, which initializes app2
+        DataProviderActionCatalog::registerPendingAppAction(app1, "act1", sub () {
+            in1.push(gettid());
+            go1.get(WaitLimit);
+            DataProviderActionCatalog::getActions(app2);
+            regAction(app1, "act1");
+        });
+        # run by thread 2, which must not wait for thread 1
+        DataProviderActionCatalog::registerPendingAppAction(app1, "act2", sub () {
+            if (++runs == 1) {
+                during = open(app1) && entries("init_guests"){gettid().toString()}{app1};
+                if (stop) {
+                    stopSelf();
+                }
+            }
+            regAction(app1, "act2");
+        });
+        DataProviderActionCatalog::registerPendingAppAction(app2, "act", sub () {
+            in2.push(True);
+            go2.get(WaitLimit);
+            DataProviderActionCatalog::getActions(app1);
+            regAction(app2, "act");
+        });
+        # the threads end also if an assertion fails
+        on_exit {
+            go1.push(True);
+            go2.push(True);
+        }
+        background sub () { ended.push(readError(sub () { DataProviderActionCatalog::getActions(app1); })); }();
+        int tid = in1.get(WaitLimit);
+        background sub () {
+            string rv = readError(sub () { DataProviderActionCatalog::getActions(app2); });
+            clear_thread_cancel();
+            ended.push(rv);
+        }();
+        assertTrue(in2.get(WaitLimit));
+        go1.push(True);
+        assertTrue(DataProviderActionCatalog::waitForInitWait(tid, app2, WaitLimit), "thread 1 waits for app2");
+        go2.push(True);
+        if (stop) {
+            # for the run in thread 1
+            go2.push(True);
+        }
+        list<string> results = sort((ended.get(WaitLimit), ended.get(WaitLimit)));
+        assertRegex(stop ? "^THREAD-CANCELLED: " : "^no error$", results[0]);
+        assertEq("no error", results[1]);
+        assertEq(stop ? 2 : 1, runs);
+        assertTrue(during, "the thread is known as one that runs a registration of app1");
+        assertEq({}, entries("init_guests"), "the entry of the thread is removed");
+        assertFalse(open(app1));
+        assertFalse(open(app2));
+        assertEq(("act1", "act2"), registered(app1));
+        assertEq(("act",), registered(app2));
+%else
+        testSkip("requires a debug build (waitForInitWait())");
+%endif
+    }
+
+    failedModuleTest() {
+        string app = newName("App");
+        string app2 = newName("App");
+        *bool during;
+        string name = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app); });
+            DataProviderActionCatalog::registerPendingAppAction(app2, "act", sub () { regAction(app2, "act"); });
+            during = open(app) && open(app2);
+            throw "INIT-FAILED", "after the registrations";
+        });
+        # what the module registered is still there between the end of its initialization and the rollback of the load
+        bool kept = False;
+        *bool app_open;
+        *bool action_open;
+        assertEq("INIT-FAILED", loadModule(name, sub () {
+            kept = entries("initmap"){app} && entries("initactionmap"){app2}{"act"};
+            app_open = open(app);
+            action_open = open(app2);
+        }));
+        assertTrue(during, "open while the module is loading");
+        assertTrue(kept, "premise: the registrations of the failed module are in the tables");
+        assertEq(False, app_open, "the app of the failed module");
+        assertEq(False, action_open, "the action of the failed module");
+        assertFalse(open(app), "the app after the rollback");
+        assertFalse(open(app2), "the action after the rollback");
+        # a registration of a module that did not fail counts beside it
+        assertNothing(loadModule(makeModule(sub () {
+            DataProviderActionCatalog::registerPendingAppAction(app2, "act2", sub () { regAction(app2, "act2"); });
+        })));
+        assertTrue(open(app2));
+        regApp(app2);
+        assertEq(("act2",), actions(app2));
+        assertFalse(open(app2));
+    }
+
+    #! The answer does not wait for the initialization of a module that another thread is loading
+    loadingTest() {
+        string app = newName("App");
+        string app2 = newName("App");
+        assertNothing(loadModule(makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app); });
+        })));
+        Queue go();
+        Queue result();
+        holdModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app2, sub () { regApp(app2); });
+        }, go, result);
+        on_exit go.push(True);
+        # both ask for the state of the module that made the registration
+        assertTrue(open(app), "the app of a module that is loaded");
+        assertTrue(open(app2), "the app of the module that is loading");
+        assertEq(0, result.size(), "the module is still loading");
+        go.push(True);
+        assertEq("no error", result.get(WaitLimit));
+        assertTrue(open(app2));
+        assertEq(app2, DataProviderActionCatalog::getApp(app2).name);
+        assertFalse(open(app2));
+    }
+
+    #! The answer for sandboxed code is that for other code, and nothing is run for it
+    sandboxedTest() {
+        string app = newName("App");
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            ++runs;
+            regApp(app);
+        });
+        Program pgm(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        pgm.loadModule("DataProvider");
+        pgm.setSandboxManager(new SandboxManager());
+        pgm.parse("%modern\nbool sub open(string app) {\n"
+            "    return DataProvider::DataProviderActionCatalog::hasOpenRegistrations(app);\n}\n", "sandboxed");
+        assertTrue(pgm.callFunction("open", app));
+        assertFalse(pgm.callFunction("open", newName("App")));
+        assertEq(0, runs);
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertFalse(pgm.callFunction("open", app));
+    }
+
+    private bool open(string app) {
+        return DataProviderActionCatalog::hasOpenRegistrations(app);
+    }
+
+    #! Returns the entries of a private table of the catalog
+    private hash<auto> entries(string name) {
+        return Class::forName("DataProviderActionCatalog").getStaticMember(name).getValue();
+    }
+
+    private string newName(string kind) {
+        return sprintf("OpenRegistrations%s%d", kind, ++seq);
+    }
+
+    private regApp(string app) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app",
+            "desc": "Test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+    }
+
+    private regAction(string app, string action) {
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "path": "/" + action,
+            "action": action,
+            "display_name": action,
+            "short_desc": "Test action",
+            "desc": "Test action",
+            "action_code": DPAT_API,
+        });
+    }
+
+    #! Returns the names of the actions; runs what is pending
+    private list<string> actions(string app) {
+        return sort(map $1.action, DataProviderActionCatalog::getActions(app) ?? ());
+    }
+
+    #! Returns the names of the actions that are registered; runs nothing
+    private list<string> registered(string app) {
+        return sort(map $1.action, DataProviderActionCatalog::getActionsNoInit(app) ?? ());
+    }
+
+    #! Returns the errors of the failed registrations of an app
+    private list<string> failures(string app) {
+        return map $1.error, DataProviderActionCatalog::getInitializationFailures((app,));
+    }
+
+    #! Returns the error and the description that the code raises
+    private string readError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+        return "no error";
+    }
+
+    #! Runs the code in a thread of its own; returns its error
+    private string inThread(code c) {
+        Queue result();
+        background sub () {
+            string rv = readError(c);
+            clear_thread_cancel();
+            result.push(rv);
+        }();
+        return result.get(WaitLimit);
+    }
+
+    #! Stops the current thread; raises the error of the stop
+    private stopSelf() {
+        int tid = gettid();
+        Queue cancelled();
+        background sub () {
+            cancel_thread(tid);
+            cancelled.push(True);
+        }();
+        # a cancellation point: raises the error if the stop is there already, or while it waits
+        cancelled.get(WaitLimit);
+        Mutex m();
+        m.lock();
+        m.unlock();
+    }
+
+    #! Makes a module whose initialization runs the given code; returns its name
+    private string makeModule(code init) {
+        string name = newName("Module");
+        CatalogOwnerRollbackFixture::setHook(name, init);
+        File f();
+        f.open2(dir.path + DirSep + name + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n"
+            "%requires CatalogOwnerRollbackFixture\n"
+            "module " + name + " {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";\n"
+            "    init = sub () { CatalogOwnerRollbackFixture::runHook(\"" + name + "\"); };\n"
+            "}\n");
+        f.close();
+        return name;
+    }
+
+    #! Loads a module as the catalog does; returns the error, if any
+    /** @param name the module
+        @param failed called if the load fails, before what the module registered is taken back
+    */
+    private *string loadModule(string name, *code failed) {
+        int sp = ImplicitModuleTransaction::savepoint();
+        try {
+            load_module(dir.path + DirSep + name + ".qm");
+        } catch (hash<ExceptionInfo> ex) {
+            on_exit ImplicitModuleTransaction::rollback(sp);
+            if (failed) {
+                failed();
+            }
+            return ex.err;
+        }
+        ImplicitModuleTransaction::commit(sp);
+        return NOTHING;
+    }
+
+    #! Loads a module in another thread and returns while its initialization is held after the given code
+    /** Needs no debug build: the initialization of the module waits for an entry in a queue
+
+        @param init run in the initialization of the module
+        @param go the initialization ends when this queue has an entry
+        @param result gets "no error", or the error of the load, when the load has ended
+    */
+    private holdModule(code init, Queue go, Queue result) {
+        Queue reached();
+        string name = makeModule(sub () {
+            init();
+            reached.push(True);
+            go.get(WaitLimit);
+        });
+        background sub () { result.push(readError(sub () { load_module(dir.path + DirSep + name + ".qm"); })); }();
+        assertTrue(reached.get(WaitLimit), "premise: the module is loading");
+    }
+}

@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.36
+%requires SqlUtil >= 3.41
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -260,6 +260,10 @@ hash<auto> desc = {
     See @subpage sqlite3_relnotes "Release Notes" for the changes in each version.
 */
 /** @page sqlite3_relnotes Release Notes
+
+    @section sqlite3sqlutilv111 Sqlite3SqlUtil_1_11 Sqlite3SqlUtil Module v1.11
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section sqlite3sqlutilv110 Sqlite3SqlUtil_1_10 Sqlite3SqlUtil Module v1.10
     - the default value of a data field for a column is the value of the default, not its SQL text
@@ -1540,7 +1544,11 @@ string sql = pk.getTableConstraintSql();
                             }
                             in_exprs += sv;
                         }
-                        return in_exprs ? sprintf("%s in (%s)", cn, join(",", in_exprs)) : "1 != 1";
+                        if (!in_exprs) {
+                            info.where_col_dropped = True;
+                            return "1 != 1";
+                        }
+                        return sprintf("%s in (%s)", cn, join(",", in_exprs));
                     },
                 },
                 OP_SUBSTR: {
@@ -2742,7 +2750,7 @@ string str = table.getSqlValue(date);
         #! processes a string for use in SQL select statements when there is an "order by" and "offset" argument
         private doSelectOrderByWithOffsetSqlInternImpl(reference<hash<QueryInfo>> info, reference<string> sql,
                 list<auto> coll) {
-            doSelectOrderBySqlIntern(info, \sql, coll);
+            doSelectOrderBySqlIntern(\info, \sql, coll);
             if (info.query_hash.limit) {
                 sql += " limit %v";
                 info.args += info.query_hash.limit.toInt();
