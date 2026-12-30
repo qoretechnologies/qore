@@ -400,11 +400,7 @@ defer_thread_cancel(sub () {
     }
 
     compiledQccTest() {
-        string qore_bin = TestInterpreter::qore_interpreter();
-        string qcc_bin = dirname(qore_bin) + "/qcc";
-        if (!is_executable(qcc_bin)) {
-            testSkip(sprintf("qcc not found next to %s", qore_bin));
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
 
         string dir = make_tmp_dir("pending-cancel-qcc-");
         on_exit remove_tree(dir);
