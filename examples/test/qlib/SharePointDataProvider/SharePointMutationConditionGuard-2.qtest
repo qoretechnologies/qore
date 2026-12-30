@@ -26,8 +26,10 @@
 
 %exec-class SharePointMutationConditionGuardTest
 
-#! runs the common table for updates
+#! runs part 2 of 6 of the cases of SharePointMutationConditionGuardBase
+/** every third condition of the common table for updates, from the first
+*/
 class SharePointMutationConditionGuardTest inherits SharePointMutationConditionGuardBase {
-    constructor() : SharePointMutationConditionGuardBase("SharePointMutationConditionGuardTest-2", "update") {
+    constructor() : SharePointMutationConditionGuardBase("SharePointMutationConditionGuardTest-2", 2) {
     }
 }
