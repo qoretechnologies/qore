@@ -546,6 +546,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       returned @ref True for each client that was not connected any more
     - @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()" called by sandboxed code that does not own the
       client connects it again, but does not enable automatic reconnects for later connections
+    - @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()" connects the client also after a call of
+      @ref WebSocketClient::WebSocketClient::disconnect() "disconnect()" that found no connection, such as a second
+      call, or one after the connection was lost; it returned @ref False and did nothing until the client was connected
+      with @ref WebSocketClient::WebSocketClient::connect() "connect()"
 
     @section wsc_v2_26 v2.26
     - the origin-bound header fields of the \c headers option and the fields of the \c token and \c cookie options
@@ -4895,6 +4899,11 @@ ws.connect();
                         res.close_cause = async_close_cause = CallLimitCause;
                     }
                     push taken, res;
+                }
+                # clearTid() resets the flag when a connection is taken; without one, reconnect() would find it set and
+                # do nothing.  A pending reconnect ends with reconnect_stopping
+                if (!conn) {
+                    stop = 0;
                 }
             }
         }

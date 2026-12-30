@@ -389,6 +389,12 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         assertTrue(ws.reconnected.get(HangGuard));
         assertTrue(ws.getReconnect());
         checkEcho(ws, "connected by the owner");
+        # a second call has no connection to end, and does not stop a later reconnect
+        ws.disconnect();
+        ws.disconnect();
+        assertTrue(ws.reconnect());
+        assertTrue(ws.reconnected.get(HangGuard));
+        checkEcho(ws, "connected again");
         ws.disconnect();
         assertFalse(ws.getReconnect());
         assertFalse(ws.isReconnecting());
