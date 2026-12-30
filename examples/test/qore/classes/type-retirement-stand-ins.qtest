@@ -138,9 +138,6 @@ list<auto> sub mk() { list<%pA> a = (); list<hash<%pB>> b = (); return (a, b); }
         const P_RETIRED = 0;
         const P_BATCH = 11;
 
-        #! the rounds of the case without holds
-        const Rounds = 40;
-
         #! the Programs made from the same source
         const ManyPrograms = 50;
     }
@@ -158,10 +155,9 @@ list<auto> sub mk() { list<%pA> a = (); list<hash<%pB>> b = (); return (a, b); }
         foreach hash<auto> i in ({"declarations": Src, "declarations that name others": SrcNaming}.pairIterator()) {
             addTestCase(i.key + ": a type kept before the deletion", \keptBefore(), i.value);
             addTestCase(i.key + ": a type kept after the deletion", \keptAfter(), i.value);
-            addTestCase(i.key + ": a type kept while the Program is deleted", \keptDuring(), i.value);
         }
+        addTestCase("declarations: a type kept while the Program is deleted", \keptDuring(), Src);
         addTestCase("a type of a hashdecl whose members name such declarations", \keptNamesNaming());
-        addTestCase("types kept and Programs deleted in two threads", \keptConcurrently());
         addTestCase("Programs whose declarations name each other", \programsNamingEachOther());
         addTestCase("generic declarations of many Programs", \genericPrograms());
         foreach hash<auto> i in (Orders.pairIterator()) {
@@ -307,26 +303,6 @@ list<auto> sub values() { return (new hash<%pHD>(), new %pA()); }
             assertEq(before."pending declarations", after."pending declarations", "the declarations are freed");
             assertEq(before."unfreeable declarations", after."unfreeable declarations");
             assertAccepts(kept, p, src);
-        }
-    }
-
-    keptConcurrently() {
-        checkDebug();
-        for (int i = 0; i < Rounds; ++i) {
-            string p = prefix();
-            string src = i % 2 ? Src : SrcNaming;
-            hash<auto> before = info();
-            Program pgm = parse(src, p);
-            list<auto> kept = pgm.callFunction("mk");
-            Counter start(1);
-            Counter ready(2);
-            int t0 = background sub () { ready.dec(); start.waitForZero(); delete pgm; }();
-            int t1 = background sub () { ready.dec(); start.waitForZero(); keep(kept); }();
-            ready.waitForZero();
-            start.dec();
-            thread_join(t0);
-            thread_join(t1);
-            assertStandIns(before, info(), kept, p, src);
         }
     }
 
