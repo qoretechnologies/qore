@@ -32,6 +32,7 @@ class ProcessEndPendingCancelTest inherits QUnit::Test {
         addTestCase("module static object destructor completes with pending cancellation",
             \moduleStaticObjectDestructorTest());
         addTestCase("fork child with pending cancellation exits cleanly", \forkChildPendingCancelTest());
+        addTestCase("the stacks of a fork child that does not end are reported", \forkChildStacksTest());
         addTestCase("second wanted end (exit, signal, sandbox limit) still ends teardown", \secondWantedEndTest());
         addTestCase("compiled qcc executable completes process-end teardown with pending cancellation",
             \compiledQccTest());
@@ -235,7 +236,7 @@ defer_thread_cancel(sub () {
         }
         # Test AsyncSocketIo ApplicationDelivery in a fork child ending with pending cancellation (both without and
         # with child delivery usage), matching the fk2.qr scenario
-        string fk_code = "
+        string fk_code = getEndChildCode() + "
 %requires AsyncSocketIo
 sub set_pending_cancel() {
     int t = gettid();
@@ -258,7 +259,7 @@ if (pid) {
         while (pipe.read.readBinary(4096, 10s)) {
         }
     } catch (hash<ExceptionInfo> ex) {
-        kill(pid, SIGKILL);
+        end_child(pid);
         rethrow;
     }
     exit(0);
@@ -282,7 +283,7 @@ flush();
         }
 
         # DataProviderActionCatalog exit hook in a fork child with pending cancellation
-        string dp_code = "
+        string dp_code = getEndChildCode() + "
 %requires DataProvider
 sub set_pending_cancel() {
     int t = gettid();
@@ -302,7 +303,7 @@ if (pid) {
         while (pipe.read.readBinary(4096, 10s)) {
         }
     } catch (hash<ExceptionInfo> ex) {
-        kill(pid, SIGKILL);
+        end_child(pid);
         rethrow;
     }
     exit(0);
@@ -316,6 +317,44 @@ flush();
         assertEq(0, r.rc, sprintf("dp stdout=%y stderr=%y", r.stdout, r.stderr));
         assertEq("", r.stderr, sprintf("dp unexpected stderr: %y", r.stderr));
         assertTrue(r.stdout =~ /dp-child-end/, sprintf("dp stdout=%y", r.stdout));
+    }
+
+    # a child that waits forever on purpose: its parent reports where it waits before it ends it
+    forkChildStacksTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        string code = getEndChildCode() + "
+hash<PipeInfo> pipe = File::getPipe();
+int pid = fork();
+if (pid) {
+    pipe.write.close();
+    on_error kill(pid, SIGKILL);
+    # the child has started and does not end by itself
+    if (pipe.read.readBinary(1, 10s) != <78>) {
+        throw \"CHILD-ERROR\", \"the child ended before it was to wait\";
+    }
+    end_child(pid);
+    # the end of the child closes the pipe
+    while (pipe.read.readBinary(4096, 10s)) {
+    }
+    exit(0);
+}
+pipe.read.close();
+Counter never(1);
+pipe.write.write(\"x\");
+# longer than the parent takes in any case; the limit ends the child if the parent was killed
+never.waitForZero(5m);
+";
+        hash<auto> r = runScript(code);
+        assertEq(0, r.rc, sprintf("stdout=%y stderr=%y", r.stdout, r.stderr));
+        # only if there is no tool here, or it may not attach; any other reason is an error
+        if (r.stderr =~ /^no stacks: /) {
+            testSkip(trim(r.stderr));
+        }
+        assertRegex("^stacks of process [0-9]+ ", r.stderr, sprintf("stderr=%y", r.stderr));
+        # no function is named: how far a tool can unwind depends on the C library and on native code of the JIT
+        assertRegex("(?m)^#0 ", r.stderr, "the stacks have frames");
     }
 
     secondWantedEndTest() {
@@ -447,6 +486,17 @@ defer_thread_cancel(sub () {
             sprintf("unexpected stderr from compiled prog: %y", rr.stderr));
         assertTrue(rr.stdout =~ /hook-done/, sprintf("stdout=%y", rr.stdout));
         assertTrue(rr.stdout =~ /worker-stopped/, sprintf("stdout=%y", rr.stdout));
+    }
+
+    # returns the code of a function that ends a child process that did not end in time, after it has written the
+    # child's native call stacks to stderr, which the assertions on the result of the script show
+    private string getEndChildCode() {
+        return "
+sub end_child(int pid) {
+    on_exit kill(pid, SIGKILL);
+    stderr.print(backquote(\"sh '" + get_script_dir() + "/print-stacks.sh' \" + pid));
+}
+";
     }
 
     private hash<auto> runScript(string code, *string extra_mod_dir, *list<string> args) {
