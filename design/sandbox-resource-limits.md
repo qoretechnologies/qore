@@ -621,7 +621,13 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   (synced with `allocated * sizeof(QoreValue)`), `qore_hash_private` (an estimate per member: the member, its key
   and its list and map nodes, kept in `sb_bytes` always and synced on add, remove and clear; objects are hashes),
   `BinaryNode` (no private data and a public layout: a sparse table `node -> {charge, size}` under a leaf mutex,
-  consulted only while the thread has a charge or charged binaries exist, `qore_sb_binary_count`).
+  consulted only while the thread has a charge or charged binaries exist, `qore_sb_binary_count`),
+  `TreeMapData` (an estimate per entry, as for hashes), `QoreChannel` (the places of its buffer).
+- **Queues charge each entry** (`QoreQueueNode::sb`), not the queue: threads of different sandboxes and of the host use
+  one queue, and with adoption the first sandbox that adds a value would pay for the entries of all others. The thread's
+  charge pays, or without one the charge of the call that created the queue (`qore_queue_private::sb_owner`, with a
+  reference), so that a library thread or the host cannot fill a queue of the sandbox at nobody's cost. The size is
+  fixed, and the bytes charged keep the charge alive.
 - **Fast path:** `qore_sb_charge()` / `qore_sb_release()` against the thread's own charge only adjust the
   thread-local balance. A refill borrows `missing + chunk` (256 KB, shrinking to an eighth of the smallest remaining
   limit near a limit) with one `fetch_add` on the charge and each account; a release beyond 512 KB of balance returns
@@ -689,8 +695,8 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
     received it gives the stream back, with an error or without (`qore_sb_adopt_stream()`), and at the latest when
     `getData()` takes it. The nodes of a hash that the I/O thread made are not charged, and neither are strings more
     than one level down, such as header fields, whose size the limits for headers bound.
-  - What the I/O thread puts in a `Queue`, a `Promise` or a `Channel` itself is not charged, as these carry the host's
-    data as well. Examples are server-sent events (`SseAction`), event-stream messages (`EventStreamAction`), FTP
+  - What the I/O thread puts in a `Queue`, a `Promise` or a `Channel` itself is not charged, only the entry of the
+    queue or the place in the channel, as these carry the host's data as well. Examples are server-sent events (`SseAction`), event-stream messages (`EventStreamAction`), FTP
     transfers to a queue (`FtpRelayOutputStream`), the data of HTTP/2 and HTTP/3 streams that have a queue
     (`registerStreamQueue()`, `registerStreamWithQueue()`), QUIC CONNECT streams and datagrams that have one, and the
     results of completion actions. Each of them gets its queue, promise or channel in the call that starts it, so that

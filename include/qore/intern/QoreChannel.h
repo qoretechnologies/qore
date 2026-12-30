@@ -34,6 +34,7 @@
 
 #include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/QoreConsumeHook.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/qore_thread_intern.h"
 #include <qore/Qore.h>
 #include <qore/QoreCondition.h>
@@ -171,6 +172,7 @@ public:
         } else {
             rv = buffer.front();
             buffer.pop_front();
+            syncChargeLocked();
             send_cond.signal();
         }
         has_value = true;
@@ -216,6 +218,7 @@ public:
             return false;
         }
         buffer.push_back(val);
+        syncChargeLocked();
         recv_cond.signal();
         wnh.addAll(external_waiters);
         return true;
@@ -249,6 +252,7 @@ public:
         has_value = true;
         QoreValue rv = buffer.front();
         buffer.pop_front();
+        syncChargeLocked();
         if (consume_hook) {
             cn.set(consume_hook, consume_hook->measure(rv));
         }
@@ -288,6 +292,7 @@ public:
                 }
             } else if (cap < 0 || (int)buffer.size() < cap) {
                 buffer.push_back(val);
+                syncChargeLocked();
                 sent = true;
             }
         }
@@ -435,6 +440,7 @@ public:
 
         // take the values left; they are reported to the consume hook as consumed
         values.take(buffer);
+        syncChargeLocked();
         if (unbuffered_has_value) {
             values.add(unbuffered_value);
             unbuffered_value = QoreValue();
@@ -505,6 +511,7 @@ protected:
             v.discard(&xsink);
         }
         buffer.clear();
+        sb.release();
         if (cap == 0 && unbuffered_has_value) {
             if (consume_hook) {
                 dropped += consume_hook->measure(unbuffered_value);
@@ -733,6 +740,13 @@ private:
         return 0;
     }
 
+    //! Accounts the memory of the buffer in the sandbox memory accounting, as for the storage of a list
+    /** Called with the lock held whenever the number of values in the buffer has changed
+    */
+    DLLLOCAL void syncChargeLocked() {
+        sb.sync(buffer.size() * sizeof(QoreValue));
+    }
+
     DLLLOCAL static void raiseSendTimeout(int64 timeout_ms, ExceptionSink* xsink) {
         xsink->raiseException("CHANNEL-TIMEOUT", "timed out after " QLLD "ms waiting to send on channel", timeout_ms);
     }
@@ -747,6 +761,7 @@ private:
             return SendResult::NotSent;
         }
         buffer.push_back(val);
+        syncChargeLocked();
         recv_cond.signal();
         wnh.addAll(external_waiters);
         return SendResult::Sent;
@@ -818,6 +833,8 @@ private:
     //! signalled when there is a value to take
     QoreCondition recv_cond;
     std::deque<QoreValue> buffer;
+    //! the sandbox memory charge of the buffer's places; see syncChargeLocked()
+    QoreSandboxChargeRecord sb;
     int cap;
     bool closed;
     bool deleted;

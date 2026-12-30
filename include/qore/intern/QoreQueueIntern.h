@@ -37,6 +37,7 @@
 #include <qore/AbstractPrivateData.h>
 #include <qore/QoreQueue.h>
 #include "qore/intern/QoreConsumeHook.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreCondition.h>
 
@@ -61,14 +62,39 @@ public:
     // true if the value is counted in the queue's scan count (see qore_queue_private::scan_count); only values
     // added through the Queue class are counted, so only those can be uncounted when they are taken
     bool scan_counted = false;
-    DLLLOCAL QoreQueueNode(QoreValue n, QoreQueueNode* p, QoreQueueNode* nx) : node(n), prev(p), next(nx) {
+    //! what the memory of this entry is charged to in the sandbox memory accounting, or nullptr; the bytes charged keep
+    //! it alive
+    QoreSandboxCharge* const sb;
+
+    //! Creates the entry and charges it
+    /** Each entry has its own charge, unlike the storage of a list: threads of different sandboxes and of the host use
+        one queue, and none of them pays for the entries of the others.  The call that adds the entry pays, or if the
+        thread has no memory limit (as the host's and the library's), the call that created the queue.
+
+        @param n the value; the reference is taken
+        @param p the previous entry
+        @param nx the next entry
+        @param owner the charge of the call that created the queue, or nullptr
+    */
+    DLLLOCAL QoreQueueNode(QoreValue n, QoreQueueNode* p, QoreQueueNode* nx, QoreSandboxCharge* owner)
+            : node(n), prev(p), next(nx), sb(qore_sb_mem.charge ? qore_sb_mem.charge : owner) {
+        if (sb) {
+            qore_sb_charge(sb, sizeof(QoreQueueNode));
+        }
     }
 
-#ifdef DEBUG
     DLLLOCAL ~QoreQueueNode() {
+#ifdef DEBUG
         assert(!node);
-    }
 #endif
+        if (sb) {
+            // can delete the charge
+            qore_sb_release(sb, sizeof(QoreQueueNode));
+        }
+    }
+
+    DLLLOCAL QoreQueueNode(const QoreQueueNode&) = delete;
+    DLLLOCAL QoreQueueNode& operator=(const QoreQueueNode&) = delete;
 
     DLLLOCAL void del(ExceptionSink* xsink) {
         node.discard(xsink);
@@ -104,6 +130,8 @@ private:
                     write_cond;  // write Condition variable
     QoreQueueNode* head,
                     * tail;
+    //! the charge of the sandbox call that created the queue, with a reference, or nullptr (see QoreQueueNode)
+    QoreSandboxCharge* const sb_owner = getOwnerCharge();
     //! told about the values taken from the queue and those dropped with it, if set; see QoreConsumeHook
     std::shared_ptr<QoreConsumeHook> consume_hook;
     //! told when the queue has room after tryPush() found it full, and when it is deleted or set to an error state
@@ -201,6 +229,15 @@ private:
     */
     DLLLOCAL int waitToStoreIntern(SafeLocker& sl, ExceptionSink* xsink, int timeout_ms, bool& to,
             QoreStoredValueCheck* check);
+
+    //! Returns the charge of the current sandbox call with a memory limit with a new reference, or nullptr
+    DLLLOCAL static QoreSandboxCharge* getOwnerCharge() {
+        QoreSandboxCharge* rv = qore_sb_mem.charge;
+        if (rv) {
+            rv->ref();
+        }
+        return rv;
+    }
 
     DLLLOCAL void pushNode(QoreValue v);
     DLLLOCAL void pushIntern(QoreValue v);
@@ -354,6 +391,9 @@ public:
         assert(getLenIntern() == Queue_Deleted || !getLenIntern());
         assert(!desc);
         assert(!scan_holder);
+        if (sb_owner) {
+            sb_owner->deref();
+        }
     }
 
     // push at the end of the queue and take the reference - can only be used when len == -1; the reference is

@@ -937,11 +937,12 @@ public:
     //! Sets the memory limit of the sandbox in bytes
     /** @param bytes the limit in bytes; 0 (or a negative value) = unlimited
 
-        The limit applies to the memory held by %Qore values (strings, lists, hashes, objects, binary data, and buffers
-        that modules allocate with q_sb_malloc()) that code governed by the sandbox created and that are still alive,
-        wherever they are now: data passed out of the sandbox stays charged to it until it is freed.  It does not
-        count allocations made inside third-party libraries or by the interpreter itself.  With nested sandboxes, the
-        memory is charged to every enclosing sandbox call with a memory limit as well.
+        The limit applies to the memory held by %Qore values (strings, lists, hashes, objects, binary data, buffers,
+        the entries of queues, channels and tree maps, and memory that modules allocate with q_sb_malloc())
+        that code governed by the sandbox created and that are still alive, wherever they are now: data passed out of
+        the sandbox stays charged to it until it is freed.  It does not count allocations made inside third-party
+        libraries or by the interpreter itself.  With nested sandboxes, the memory is charged to every enclosing
+        sandbox call with a memory limit as well.
 
         A call into the sandbox (see setWallTimeLimit()) charges the memory of the storage it creates if the sandbox
         has a memory limit when the call starts; a change of a non-zero limit takes effect at once.

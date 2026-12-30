@@ -6447,9 +6447,10 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
 
     @ref Qore::SandboxManager::setMemoryLimit() "SandboxManager::setMemoryLimit()" limits the memory held by the
     %Qore values that code governed by the sandbox created and that are still alive: the buffers of strings, lists
-    and binary data, the elements of @ref buffer "buffers", the members of hashes and objects, and memory that binary
-    modules allocate for the code with \c q_sb_malloc() or charge to it.  Unlike the other limits, it is not per
-    call: it applies to the sandbox's data as a whole, across all calls and threads, and
+    and binary data, the elements of @ref buffer "buffers", the members of hashes and objects, the entries of
+    @ref Qore::Thread::Queue "queues", @ref Qore::Thread::Channel "channels" and @ref Qore::TreeMap "tree maps",
+    and memory that binary modules allocate for the code with \c q_sb_malloc() or charge to it.  Unlike the other
+    limits, it is not per call: it applies to the sandbox's data as a whole, across all calls and threads, and
     @ref Qore::SandboxManager::getMemoryUsage() "SandboxManager::getMemoryUsage()" returns the memory charged to it.
 
     - <b>Data passed out stays charged.</b>  A value that sandboxed code returns or hands to other code is charged to
@@ -6469,6 +6470,10 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
       @ref Qore::Thread::Promise "Promise" or a @ref Qore::Thread::Channel "Channel" for the code, such as server-sent
       events, event-stream messages, FTP transfers to a queue, the data of HTTP/2 and HTTP/3 streams that have a queue,
       QUIC datagrams, and results of asynchronous operations.
+    - <b>Queues.</b>  Threads of different sandboxes and of the host can use one @ref Qore::Thread::Queue "Queue", so
+      each entry is charged on its own: to the sandbox of the code that adds it, or, if this code has no memory limit
+      (such as the host's code, or a thread of the library that reports events), to the sandbox that created the queue.
+      The entry is released when it is taken from the queue.
     - <b>Nested sandboxes.</b>  The memory is charged to the sandbox of the call that created it and to every
       enclosing sandbox call with a memory limit, so an inner sandbox cannot use more memory than its caller has.
       @ref Qore::SandboxManager::getThreadMemoryLimit() "SandboxManager::getThreadMemoryLimit()" returns the smallest

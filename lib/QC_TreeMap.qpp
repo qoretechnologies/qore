@@ -183,6 +183,8 @@ void TreeMapData::destructor(ExceptionSink* xsink) {
         std::lock_guard<std::mutex> sl(qore_cache_stripe_lock(this));
         values.swap(data);
         scan_count = 0;
+        sb_bytes = 0;
+        sb.release();
     }
     for (Map::iterator i = values.begin(), e = values.end(); i != e; ++i) {
         i->second.discard(xsink);
@@ -249,7 +251,10 @@ void TreeMapData::put(QoreObject* self, const QoreStringNode* key, const QoreVal
             it->second = value.refSelf();
         } else {
             // Insert new entry
-            data[keyStr->c_str()] = value.refSelf();
+            it = data.emplace(keyStr->c_str(), QoreValue()).first;
+            it->second = value.refSelf();
+            sb_bytes += getEntryBytes(it->first);
+            sb.sync(sb_bytes);
         }
 
         // Update scan_count based on net change; the object's count follows the map's under the lock (see
@@ -304,7 +309,11 @@ QoreValue TreeMapData::take(QoreObject* self, const QoreStringNode* key, Excepti
                 qore_object_private::get(*self)->decScanPrivateData();
             }
         }
+        size_t bytes = getEntryBytes(i->first);
+        assert(sb_bytes >= bytes);
+        sb_bytes -= bytes;
         data.erase(i);
+        sb.sync(sb_bytes);
     }
 
     return rv;

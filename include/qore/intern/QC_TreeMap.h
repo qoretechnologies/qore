@@ -35,6 +35,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 #include <map>
 #include <mutex>
@@ -173,6 +174,18 @@ private:
     //! that a child of fork() gets it complete (qore#10075)
     Map data;
     mutable QoreRWLock rwl;
+    //! the sandbox memory charge of the entries, changed under the write lock, and the bytes that they use
+    /** As for a hash, the call that adds an entry to a map without a charge pays for all of it
+    */
+    QoreSandboxChargeRecord sb;
+    size_t sb_bytes = 0;
+
+    //! Returns the bytes that an entry of the map uses: an estimate, the same when it is added and when it is removed
+    DLLLOCAL static size_t getEntryBytes(const std::string& key) {
+        // the entry with the links of the tree, and the text of a key that is not stored in the string itself
+        return sizeof(Map::value_type) + 4 * sizeof(void*)
+            + (key.size() < sizeof(std::string) / 2 ? 0 : key.size() + 1);
+    }
 
     // issue #5028: maintain a count of all scanable objects in the treemap for DGC
     /* While the count is not zero, the TreeMap object's private data scan count includes the map.  The object's
