@@ -1,0 +1,485 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The events of an SseObservable belong to the code that made it: they go on when sandboxed code started the stream and
+# its sandbox is stopped, and an observer of sandboxed code is called in its sandbox, whoever started the stream
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpServer
+%requires ServerSentEventHandler
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires RestClientIo
+%requires AsyncSocketIo
+%requires reflection
+%requires json
+
+%exec-class SseObservableOwnerTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! Gives the connections to the test
+class HoldingHandler inherits ServerSentEventHandler {
+    public {
+        Queue connections();
+    }
+
+    connectionRegisteredImpl(ServerSentEventConnection conn) {
+        connections.push(conn);
+    }
+}
+
+#! Answers each request with an event stream, when the test lets it
+class HoldingServer {
+    public {
+        int port;
+        #! gets an entry for each request
+        Queue requests();
+        #! an entry lets a request have its answer
+        Queue gate();
+        #! the connections of the answered requests
+        Queue connections();
+    }
+
+    private {
+        Socket listener();
+        Counter threads();
+        bool stop = False;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        threads.inc();
+        background run();
+    }
+
+    shutdown() {
+        stop = True;
+        gate.push(False);
+        listener.shutdown();
+        threads.waitForZero(HangGuard);
+    }
+
+    private run() {
+        on_exit threads.dec();
+        while (!stop) {
+            try {
+                *Socket s = listener.accept(100ms);
+                if (!s) {
+                    continue;
+                }
+                s.readHTTPHeader(HangGuard);
+                requests.push(True);
+                if (gate.get(HangGuard)) {
+                    s.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                    connections.push(s);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-TIMEOUT" && !stop) {
+                    stderr.printf("server: %s: %s\n", ex.err, ex.desc);
+                }
+            }
+        }
+    }
+}
+
+#! Holds the submission of a delivery and the delivery itself until the test lets them go on
+class HoldingDelivery inherits AsyncSocketIo::ApplicationDelivery {
+    public {
+        #! gets an entry for each submission
+        Queue submitting();
+        #! an entry lets a submission go on
+        Queue go();
+        #! an entry lets a delivery that has begun go on
+        Queue run();
+    }
+
+    AsyncSocketIo::DeliveryTicket submit(code<nothing()> task, code<nothing()> dropped) {
+        submitting.push(True);
+        go.get(HangGuard);
+        Queue begun();
+        AsyncSocketIo::DeliveryTicket ticket = AsyncSocketIo::ApplicationDelivery::submit(sub () {
+            begun.push(True);
+            run.get(HangGuard);
+            task();
+        }, dropped);
+        begun.get(HangGuard);
+        return ticket;
+    }
+}
+
+#! Stops its events in the destructor
+class DestructorObservable inherits HttpClientStreamingIo::SseObservable {
+    private {
+        Queue begun;
+        Queue ended;
+    }
+
+    constructor(HttpClientConnectionManager mgr, string url, HoldingDelivery delivery, Queue ended)
+            : SseObservable(mgr, url, "GET", "/x", NOTHING, NOTHING, {"delivery": delivery}) {
+        begun = delivery.run;
+        self.ended = ended;
+    }
+
+    destructor() {
+        # the delivery finds the object in its destructor
+        begun.push(True);
+        stopEvents();
+        ended.push(True);
+    }
+}
+
+#! Reports each event, and whether a sandbox governs the call and gives it a time limit
+class ReportingObserver inherits DataProvider::Observer {
+    public {
+        Queue events();
+        #! run in each call
+        *code<nothing(string)> hook;
+    }
+
+    update(string event_id, hash<auto> data) {
+        events.push({
+            "event": event_id,
+            "data": exists data.data ? parse_json(data.data) : NOTHING,
+            "sandboxed": SandboxManager::isSandboxed(),
+            "limited": exists get_call_context().timeLimitRemainingUs(),
+        });
+        if (hook) {
+            hook(event_id);
+        }
+    }
+}
+
+class SseObservableOwnerTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        HoldingHandler handler();
+        string url;
+        HttpClientConnectionManager mgr;
+
+        #! what a call of an observer of the host reports
+        const Host = {"sandboxed": False, "limited": False};
+    }
+
+    constructor() : Test("SseObservableOwner", "1.0") {
+        addTestCase("a stream that sandboxed code started goes on for the owner", \startedByBorrowerTest(), False);
+        addTestCase("a stream that sandboxed code started with a time limit goes on for the owner",
+            \startedByBorrowerTest(), True);
+        addTestCase("the end of a stream that sandboxed code started is reported to the owner", \endTest());
+        addTestCase("a stream that an observer in a sandbox restarts goes on for the owner", \restartTest());
+        addTestCase("an observer of sandboxed code is called in its sandbox", \borrowerObserverTest());
+        addTestCase("the stream of an observable that sandboxed code made stays in its sandbox", \borrowerOwnerTest());
+        addTestCase("a REST stream that sandboxed code started goes on for the owner", \restActiveTest(), False);
+        addTestCase("a REST stream that sandboxed code started with a time limit goes on for the owner",
+            \restActiveTest(), True);
+        addTestCase("a REST stream whose starter is stopped before the answer", \restTest(), "stopped");
+        addTestCase("a REST stream whose starter is over its time limit before the answer", \restTest(), "limit");
+        addTestCase("the end of a REST stream whose starter is stopped before the answer", \restEndTest());
+        addTestCase("the observers of the owner have none of the starter's policies", \policyTest());
+        addTestCase("the thread pool of the deliveries is that of the given application", \poolTest());
+        addTestCase("the last reference is released while an event arrives", \destructorTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("sse", handler);
+        url = sprintf("http://127.0.0.1:%d/sse",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        mgr = new HttpClientConnectionManager();
+    }
+
+    globalTearDown() {
+        mgr.closeAll();
+        delete server;
+    }
+
+    #! Returns a %Program whose code runs in a sandbox
+    private static Program getSandbox(*int limit) {
+        SandboxManager sandbox();
+        sandbox.setNetworkDefaultPolicy(True);
+        if (limit) {
+            sandbox.setWallTimeLimit(limit);
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sandbox);
+        p.parse("auto sub call_it(code c) { return c(); }\n"
+            "sub start(object obs) { obs.observersReady(); }\n"
+            "class SandboxObserver { public { code report; } constructor(code c) { report = c; } "
+            "update(string id, auto data) { report(id); } }\n"
+            "object sub get_observer(code c) { return new SandboxObserver(c); }", "sandbox");
+        return p;
+    }
+
+    private SseObservable getObservable() {
+        return new SseObservable(mgr, url, "GET", "/sse");
+    }
+
+    #! Sends an event and returns what the observer reports for it
+    private static hash<auto> send(ServerSentEventConnection conn, ReportingObserver observer, string text) {
+        conn.send(<SseMessageInfo>{"event": "test", "data": text});
+        while (True) {
+            hash<auto> event = observer.events.get(HangGuard);
+            if (event.event == EVENT_SSE_DATA) {
+                return event;
+            }
+        }
+    }
+
+    private static hash<auto> getEnd(ReportingObserver observer) {
+        while (True) {
+            hash<auto> event = observer.events.get(HangGuard);
+            if (event.event == EVENT_SSE_CLOSED) {
+                return event;
+            }
+        }
+    }
+
+    startedByBorrowerTest(bool limited) {
+        SseObservable obs = getObservable();
+        on_exit obs.stopEvents();
+        ReportingObserver observer();
+        obs.registerObserver(observer);
+        Program p = getSandbox(limited ? 10000 : NOTHING);
+        p.callFunction("start", obs);
+        ServerSentEventConnection conn = handler.connections.get(HangGuard);
+        assertEq({"event": EVENT_SSE_DATA, "data": "one"} + Host, send(conn, observer, "one"));
+        p.getSandboxManager().requestInterrupt();
+        assertEq({"event": EVENT_SSE_DATA, "data": "two"} + Host, send(conn, observer, "two"));
+        # also when the borrower is gone
+        delete p;
+        assertEq({"event": EVENT_SSE_DATA, "data": "three"} + Host, send(conn, observer, "three"));
+        assertFalse(obs.isStopped());
+    }
+
+    endTest() {
+        SseObservable obs = getObservable();
+        on_exit obs.stopEvents();
+        ReportingObserver observer();
+        obs.registerObserver(observer);
+        Program p = getSandbox();
+        p.callFunction("start", obs);
+        ServerSentEventConnection conn = handler.connections.get(HangGuard);
+        send(conn, observer, "one");
+        p.getSandboxManager().requestInterrupt();
+        conn.stop();
+        assertEq(Host, getEnd(observer) - ("event", "data"));
+    }
+
+    restartTest() {
+        SseObservable obs = getObservable();
+        on_exit obs.stopEvents();
+        ReportingObserver observer();
+        obs.registerObserver(observer);
+        Program p = getSandbox();
+        bool done;
+        # the observable is started again by the first end, in a call of sandboxed code
+        observer.hook = sub (string id) {
+            if (id == EVENT_SSE_CLOSED && !done) {
+                done = True;
+                p.callFunction("start", obs);
+            }
+        };
+        on_exit remove observer.hook;
+        obs.observersReady();
+        handler.connections.get(HangGuard).stop();
+        ServerSentEventConnection conn = handler.connections.get(HangGuard);
+        send(conn, observer, "one");
+        p.getSandboxManager().requestInterrupt();
+        assertEq({"event": EVENT_SSE_DATA, "data": "two"} + Host, send(conn, observer, "two"));
+    }
+
+    borrowerObserverTest() {
+        SseObservable obs = getObservable();
+        on_exit obs.stopEvents();
+        ReportingObserver observer();
+        obs.registerObserver(observer);
+        Queue reports();
+        Program p = getSandbox();
+        code report = sub (string id) {
+            if (id == EVENT_SSE_DATA) {
+                reports.push(SandboxManager::isSandboxed());
+            }
+        };
+        obs.registerObserver(p.callFunction("get_observer", report));
+        foreach bool by_owner in ((True, False)) {
+            if (by_owner) {
+                obs.observersReady();
+            } else {
+                obs.stopEvents();
+                p.callFunction("start", obs);
+            }
+            ServerSentEventConnection conn = handler.connections.get(HangGuard);
+            assertEq({"event": EVENT_SSE_DATA, "data": "one"} + Host, send(conn, observer, "one"));
+            assertTrue(reports.get(HangGuard), "started by the owner: " + by_owner);
+        }
+    }
+
+    #! Returns the next event, of whatever kind
+    private static hash<auto> getEvent(ReportingObserver observer) {
+        return observer.events.get(HangGuard);
+    }
+
+    #! Starts a REST stream in a sandbox, ends the rights of the starter, and then answers the request
+    private static hash<auto> startRest(HoldingServer rest_server, ReportingObserver observer, string how,
+            bool answer) {
+        RestClientIo rest({"url": "http://127.0.0.1:" + rest_server.port, "http_protocol": "h1"});
+        SseObservable obs = rest.restObserveSse("GET", "/x");
+        obs.registerObserver(observer);
+        Program p = getSandbox(how == "limit" ? 2000 : (how == "limited" ? 10000 : NOTHING));
+        p.callFunction("start", obs);
+        rest_server.requests.get(HangGuard);
+        if (how == "limit") {
+            # not a guess about the time: the limit has passed for certain
+            usleep(2200ms);
+        } else if (how == "stopped") {
+            p.getSandboxManager().requestInterrupt();
+        }
+        rest_server.gate.push(answer);
+        return {"obs": obs, "rest": rest, "program": p};
+    }
+
+    restTest(string how) {
+        HoldingServer rest_server();
+        on_exit rest_server.shutdown();
+        ReportingObserver observer();
+        hash<auto> h = startRest(rest_server, observer, how, True);
+        on_exit h.obs.stopEvents();
+        # the start needs the starter until the stream is there, so it fails; the owner hears of it
+        assertEq({"event": EVENT_SSE_CLOSED, "data": NOTHING} + Host, getEvent(observer));
+        # the owner can start it again
+        h.obs.observersReady();
+        rest_server.requests.get(HangGuard);
+        # a connection of the first start may be there
+        remove h.program;
+        rest_server.gate.push(True);
+        assertEq({"event": EVENT_SSE_CONNECTED, "data": NOTHING} + Host, getEvent(observer));
+    }
+
+    restActiveTest(bool limited) {
+        HoldingServer rest_server();
+        on_exit rest_server.shutdown();
+        ReportingObserver observer();
+        hash<auto> h = startRest(rest_server, observer, limited ? "limited" : "none", True);
+        on_exit h.obs.stopEvents();
+        assertEq({"event": EVENT_SSE_CONNECTED, "data": NOTHING} + Host, getEvent(observer));
+        h.program.getSandboxManager().requestInterrupt();
+        rest_server.connections.get(HangGuard).send("data: \"one\"\n\n");
+        assertEq({"event": EVENT_SSE_DATA, "data": "one"} + Host, getEvent(observer));
+    }
+
+    restEndTest() {
+        HoldingServer rest_server();
+        on_exit rest_server.shutdown();
+        ReportingObserver observer();
+        # the server closes the connection without an answer
+        hash<auto> h = startRest(rest_server, observer, "stopped", False);
+        on_exit h.obs.stopEvents();
+        assertEq({"event": EVENT_SSE_CLOSED, "data": NOTHING} + Host, getEvent(observer));
+    }
+
+    policyTest() {
+        HttpServer other(<HttpServerOptionInfo>{});
+        on_exit delete other;
+        int port = other.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        SseObservable obs = getObservable();
+        on_exit obs.stopEvents();
+        ReportingObserver observer();
+        Queue results();
+        observer.hook = sub (string id) {
+            if (id == EVENT_SSE_DATA) {
+                try {
+                    Socket s();
+                    s.connect("127.0.0.1:" + port, HangGuard);
+                    File f();
+                    f.open2(get_script_path());
+                    results.push("ok");
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err);
+                }
+            }
+        };
+        on_exit remove observer.hook;
+        obs.registerObserver(observer);
+        SandboxManager sandbox();
+        sandbox.setNetworkDefaultPolicy(False);
+        sandbox.addNetworkAllowedHost("127.0.0.1");
+        sandbox.addNetworkAllowedPort(parse_url(url).port);
+        sandbox.setFilesystemDefaultPolicy(False);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sandbox);
+        p.parse("sub start(object obs) { obs.observersReady(); }", "sandbox");
+        p.callFunction("start", obs);
+        ServerSentEventConnection conn = handler.connections.get(HangGuard);
+        send(conn, observer, "one");
+        assertEq("ok", results.get(HangGuard));
+    }
+
+    #! Returns the pool of an object with a delivery object
+    private static object getPool(object obj, string cls) {
+        object delivery = getMember(obj, cls, "app_delivery");
+        return getMember(delivery, "ApplicationDelivery", "pool");
+    }
+
+    private static auto getMember(object obj, string cls, string name) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(name)).getValue(obj);
+    }
+
+    poolTest() {
+        AsyncSocketIo::ApplicationDelivery delivery();
+        SseObservable obs(mgr, url, "GET", "/sse", NOTHING, NOTHING, {"delivery": delivery});
+        assertEq(get_object_unique_hash(getMember(delivery, "ApplicationDelivery", "pool")),
+            get_object_unique_hash(getPool(obs, "SseObservable")));
+        assertEq(get_object_unique_hash(getMember(delivery, "ApplicationDelivery", "pool")),
+            get_object_unique_hash(getPool(getObservable(), "SseObservable")));
+        assertThrows("SSE-OBSERVABLE-OPTION-ERROR", "delivery", sub () {
+            new SseObservable(mgr, url, "GET", "/sse", NOTHING, NOTHING, {"delivery": mgr});
+        });
+    }
+
+    destructorTest() {
+        Queue ended();
+        ReportingObserver observer();
+        HoldingDelivery delivery();
+        # an own connection manager, whose I/O thread submits the delivery
+        HttpClientConnectionManager own_mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit own_mgr.closeAll();
+        *DestructorObservable obs = new DestructorObservable(own_mgr, url, delivery, ended);
+        obs.registerObserver(observer);
+        obs.observersReady();
+        handler.connections.get(HangGuard);
+        # the submission holds the object, so that it is deleted when the submission ends
+        delivery.submitting.get(HangGuard);
+        remove obs;
+        assertTrue(ended.empty());
+        delivery.go.push(True);
+        assertTrue(ended.get(HangGuard), "the destructor has ended");
+        # the I/O threads work: another stream
+        SseObservable other = getObservable();
+        other.registerObserver(observer);
+        other.observersReady();
+        on_exit other.stopEvents();
+        assertEq("one", send(handler.connections.get(HangGuard), observer, "one").data);
+    }
+
+    borrowerOwnerTest() {
+        ReportingObserver observer();
+        Program p = getSandbox();
+        SseObservable obs;
+        p.callFunction("call_it", sub () {
+            obs = getObservable();
+            obs.registerObserver(observer);
+            obs.observersReady();
+        });
+        on_exit obs.stopEvents();
+        ServerSentEventConnection conn = handler.connections.get(HangGuard);
+        assertTrue(send(conn, observer, "one").sandboxed);
+    }
+}
