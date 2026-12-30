@@ -111,6 +111,8 @@ class Row {
         int ms = 0;
         #! how many objects of the host the call has made (see DeepHolder)
         int made = 0;
+        #! the names of the limits in the exception of the call
+        *list<string> limits;
         #! True once the call has the block or the object whose cleanup is tested
         bool entered = False;
     }
@@ -196,6 +198,11 @@ class Row {
         return !entered && !notes.size();
     }
 
+    #! the limits that the exception of the call names
+    string reported() {
+        return limits ? limits.join(" ") : "no limit";
+    }
+
     #! waits for the lock, which another thread never gives back while the call runs
     waitForLock() {
         m.lock();
@@ -246,6 +253,9 @@ class Row {
                 ex = ex.next;
             }
             err = ex.err;
+            if (ex.arg.typeCode() == NT_HASH) {
+                limits = keys ex.arg;
+            }
         }
         ms = (now_us() - start).durationMilliseconds();
         release.push(True);
@@ -516,6 +526,24 @@ foreach string kind in ("wall", "cpu", "memory") {
         add_ends(kind);
     }
 }
+
+# the limit that ended the call is the one that is reported, also when the sandbox's other limit (in milliseconds) and
+# the time of the cleanups end after it, in the cleanup
+sub add_first_limit(string kind, int other) {
+    add(kind + " first, the other limit in the cleanup", string sub (Row r) {
+        r.setLimit(kind);
+        SandboxManager sm = r.getManager();
+        if (kind == "wall") {
+            sm.setCPUTimeLimit(other);
+        } else {
+            sm.setWallTimeLimit(other);
+        }
+        string err = r.call(sub () { on_exit { r.note("begun"); while (True) {} } r.exceed(kind); });
+        return sprintf("%s, %s; %s; %s", err, r.reported(), r.left(), r.took(CleanupTime, CleanupTime + 4000));
+    });
+}
+add_first_limit("wall", 1000);
+add_first_limit("cpu", 3000);
 
 add("two cleanups share the time", string sub (Row r) {
     r.setLimit("wall");

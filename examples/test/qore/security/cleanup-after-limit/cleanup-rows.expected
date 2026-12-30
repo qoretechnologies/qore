@@ -43,6 +43,8 @@ memory: on_error, exception, lock free: SANDBOX-MEMORY-LIMIT; cleaned, lock free
 memory: on_error, exception, lock held: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
 memory: destructor, exception, lock free: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
 memory: destructor, exception, lock held: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
+wall first, the other limit in the cleanup: SANDBOX-TIMEOUT, wall_time_limit; begun, lock free; in time
+cpu first, the other limit in the cleanup: SANDBOX-TIMEOUT, cpu_time_limit; begun, lock free; in time
 two cleanups share the time: SANDBOX-TIMEOUT; first second, lock free; in time
 a thread of the call shares the time: SANDBOX-TIMEOUT; first, lock free; in time
 the sandbox's own exit block gets nothing: SANDBOX-TIMEOUT; nothing, lock free; in time
