@@ -195,6 +195,9 @@ enum QoreForkLockRank : int {
     //! the registry of the cancel callbacks registered at the sandboxes that enclose the governing one: taken when a
     //! driver starts or ends an operation that an interrupt cancels; its holders take no other lock
     QFLR_SANDBOX_ENCLOSING_CANCEL = 1085,
+    //! the table of the type accounts of the isolation domains: taken when the account of a sandbox with an isolation
+    //! domain is needed for the first time; its holders take no other lock
+    QFLR_TYPE_ACCOUNTS = 1090,
     //! the LLVM target initialization lock (see qore_llvm_initialize_targets()): held while LLVM registers its
     //! targets, which takes no registered lock; it ranks after the leaf locks so that their holders may compile
     QFLR_LLVM_TARGET_INIT = 1100,

@@ -18,6 +18,9 @@
     written to it a fixed number of times, whatever the number of paths by which it is reached.  Declarations that
     differ, at any distance, never share a stand-in; equal ones share it whatever declaration of the group was used.
     The declarations of each case have names of their own, as the stand-ins live until library cleanup.
+
+    Stand-ins are made only for types that are kept until library cleanup, so the Programs whose stand-ins are counted
+    are treated as those that an embedder creates (keepTypes()).
 */
 class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
     public {
@@ -165,12 +168,19 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
         return call_function("dbg_type_retirement_info");
     }
 
+    #! every type made from the declarations of the Program is kept until library cleanup; call it before the parse
+    # debug-builtin-guard: every test case that gets here checks for the debugging functions first
+    private static keepTypes(Program p) {
+        call_function("dbg_program_set_deletable_decls", p, False);
+    }
+
     #! deletes a Program in which a list type names a declaration; returns what was made and the list
     private hash<auto> retire(string src, string use) {
         hash<auto> before = info();
         auto kept;
         {
             Program p(Opts);
+            keepTypes(p);
             p.parse(sprintf("%s\nauto sub mk() { list<%s> l = (); return l; }\n", src, use), "linked");
             kept = p.callFunction("mk");
         }
@@ -250,6 +260,7 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
             list<auto> kept;
             {
                 Program p(Opts);
+                keepTypes(p);
                 p.parse(sprintf("%s\nlist<auto> sub mk() { %s return (%s); }\n", src, types,
                     (map "l" + $1, xrange(RingSize)).join(", ")), "each");
                 kept = p.callFunction("mk");
@@ -315,6 +326,7 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
         auto kept;
         {
             Program p(Opts);
+            keepTypes(p);
             p.parse(ring("D", 80) + "auto sub mk() { list<hash<D00>> l = (); return l; }\n", "deep");
             kept = p.callFunction("mk");
         }
@@ -330,8 +342,11 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
 
     #! a list type of a deleted Program accepts the values of equal declarations only
     valueTest() {
-        code make = Program sub (*int different) {
+        code make = Program sub (*int different, *bool keep) {
             Program p(Opts);
+            if (keep) {
+                keepTypes(p);
+            }
             p.parse(ring("V", 6, different) + "list<hash<V00>> sub mk() { return cast<list<hash<V00>>>(()); }\n"
                 "hash<V00> sub value() { return <V00>{'a': <V01>{}}; }\n"
                 "bool sub accepts(auto l) { list<hash<V00>> v = l; return True; }\n", "values");
@@ -339,7 +354,7 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
         };
         auto kept;
         {
-            Program p = make();
+            Program p = make(NOTHING, Option::HAVE_LIBRARY_DEBUGGING);
             kept = p.callFunction("mk");
         }
         Program same = make();

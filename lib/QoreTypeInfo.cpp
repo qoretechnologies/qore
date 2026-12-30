@@ -1853,7 +1853,8 @@ static void type_owner_release_keeps(QoreTypeOwner* keeper) {
 
 //! Returns true if a declaration is retired, not freed, when its last reference is released; the caller holds ctl
 static bool type_owner_retires(const QoreTypeOwner* o) {
-    return o->type_owner_kept_by || o->type_owner_retire_always || type_owner_derived(o);
+    // a type that is kept until library cleanup can point to a declaration that is kept as well
+    return o->type_owner_kept_by || o->type_owner_retire_always || o->type_owner_unfreeable || type_owner_derived(o);
 }
 
 //! Adds the declarations that a declaration keeps until it is freed, once it is retired, to \a names; the caller
@@ -2473,6 +2474,21 @@ public:
             }
         } else if (const QoreWildcardTypeInfo* wti = dynamic_cast<const QoreWildcardTypeInfo*>(ti)) {
             orphanType(wti->getOrphanableBound());
+        } else if (const QoreTypeParameterTypeInfo* tpi = dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)) {
+            // its pointer to its declaration has no tombstone: it is cleared, as qore_purge_derived_types_intern() does
+            // for the type parameter types in the cache, which one that became immortal has left
+            const QoreClass* qc = tpi->getOwnerClass();
+            const TypedHashDecl* hd = tpi->getOwnerHashDecl();
+            if (isSkipped(qc) || isSkipped(hd)) {
+                if (!keep) {
+                    tpi->orphan();
+                }
+            } else {
+                QoreTypeOwner* o = qc ? qore_user_class_owner(qc) : qore_user_hashdecl_owner(hd);
+                if (o && isRetiring(o)) {
+                    tpi->orphan();
+                }
+            }
         } else if (const QoreComplexSoftListTypeInfo* sti = dynamic_cast<const QoreComplexSoftListTypeInfo*>(ti)) {
             // a soft list type made from its accept and return specs (the soft auto list singletons) has no element
             // cell: its specs, walked above, are all that it names (qore#7533)
@@ -2533,7 +2549,7 @@ private:
 
     const QoreTypeInfo* tombType(const QoreTypeInfo* ti, QoreTypeOwner* o) {
         bool ok;
-        const QoreTypeInfo* t = qore_type_tombstone(ti, ok);
+        const QoreTypeInfo* t = qore_type_tombstone(ti, ok, o);
         if (!ok || t == ti) {
             unfreeable.push_back(o);
             return nullptr;
@@ -2945,6 +2961,9 @@ static void qore_record_named_decl(const std::pair<QoreTypeOwner*, const QoreTyp
     }
     try {
         retired_derived_naming[o].insert(n.second);
+        // it is retired when it is released, not freed at once, so that the type is orphaned from it: a type parameter
+        // type has no entry in derived_type_keys that shows this (see type_owner_derived())
+        o->type_owner_retire_always = true;
     } catch (std::bad_alloc&) {
         // not recorded: kept until library cleanup
         o->type_owner_unfreeable = true;
@@ -4660,9 +4679,11 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
     if (owners.empty()) {
         return;
     }
-    // the tombstones of the declarations that derived types name are made now, while this batch keeps every
-    // declaration of the Program: a tombstone is made from what the declaration names (the bounds of its type
-    // parameters, for example), which can be freed before the declaration is retired (issue #6419)
+    // the tombstones of the declarations that do not make the types built on them mortal (those of a Program that an
+    // embedder creates, for example) are made now, if derived types name them: each of these types is kept until
+    // library cleanup and is orphaned (issue #6419).  The types built on the others are freed with them and need no
+    // tombstone; one that is made immortal gets it when it is orphaned: everything that a tombstone is made from is
+    // kept until the declaration is freed (type_owner_walk_names(), qore_type_owner_keep_names())
     if (!type_owner_cleanup.load(std::memory_order_acquire) && !type_retirement_off.load(std::memory_order_acquire)) {
         // and the concrete declarations of the Program's generic hashdecls (HD<X>), which their caches hold and
         // release when the generic hashdecl is destroyed (referenced here while their tombstones are made)
@@ -4675,7 +4696,7 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
             AutoLocker al(ctl);
             for (std::vector<QoreTypeOwner*>* v : {&owners, &concrete}) {
                 for (QoreTypeOwner* o : *v) {
-                    if (type_owner_retires(o)) {
+                    if (!qore_type_owner_is_mortal_base(o) && type_owner_retires(o)) {
                         named.push_back(o);
                     }
                 }
@@ -4687,6 +4708,9 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
                 qore_type_owner_make_tombstone(o);
             }
         }
+#ifdef DEBUG
+        qore_type_dbg_retirement_hold(QTRH_BATCH);
+#endif
         std::vector<QoreTypeOwner*> release_concrete;
         release_concrete.swap(concrete);
         type_owner_release(release_concrete);
@@ -6236,10 +6260,14 @@ size_t qore_type_retirement_free(bool drain_all) {
     wildcard type is at the depth of the wildcard, as they are one level of a type name; only a wildcard that is itself
     the bound of one is a level of its own.
 
+    With \a type_param_owners, the declaration that a type parameter type belongs to is added also if the type is not
+    mortal.
+
     @return the number of types read
 */
 static size_t type_owner_collect_named(std::vector<QoreTypeOwner*>& owners,
-        const std::vector<const QoreTypeInfo*>& types, int max_depth = QORE_TYPE_WALK_MAX_DEPTH) {
+        const std::vector<const QoreTypeInfo*>& types, int max_depth = QORE_TYPE_WALK_MAX_DEPTH,
+        bool type_param_owners = false) {
     std::unordered_set<const QoreTypeInfo*> seen;
     // ordered by depth
     std::deque<std::pair<const QoreTypeInfo*, int>> todo;
@@ -6268,6 +6296,15 @@ static size_t type_owner_collect_named(std::vector<QoreTypeOwner*>& owners,
         if (QoreTypeInfo::isMortal(ti)) {
             const std::vector<QoreTypeOwner*>* b = ti->getBaseOwners();
             owners.insert(owners.end(), b->begin(), b->end());
+        } else if (type_param_owners) {
+            if (const QoreTypeParameterTypeInfo* tpi = dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)) {
+                // null once the declaration is retired
+                if (QoreTypeOwner* o = qore_user_class_owner(tpi->getOwnerClass())) {
+                    owners.push_back(o);
+                } else if (QoreTypeOwner* o = qore_user_hashdecl_owner(tpi->getOwnerHashDecl())) {
+                    owners.push_back(o);
+                }
+            }
         }
         ti->anyNamingSpec([&] (const QoreTypeSpec& spec) {
             if (QoreTypeOwner* o = qore_user_class_owner(spec.getClass())) {
@@ -6332,7 +6369,8 @@ void qore_type_owner_keep_names(QoreTypeOwner* keeper, const std::vector<const Q
     if (!generic->isTypeOwnerSystem()) {
         owners.push_back(generic);
     }
-    type_owner_collect_named(owners, types);
+    // also those of the type parameters that are not mortal: a tombstone of the concrete declaration is made from them
+    type_owner_collect_named(owners, types, QORE_TYPE_WALK_MAX_DEPTH, true);
     // each declaration once, however many of the types name it: type_owner_keep() searches what is kept already
     std::sort(owners.begin(), owners.end(), std::less<QoreTypeOwner*>());
     owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
@@ -6862,6 +6900,8 @@ void delete_qore_types() {
     type_param_owner_keys.clear();
     // the derived types named by declarations, which the loops above deleted
     retired_derived_naming.clear();
+    // the tombstones of the type parameters of functions, which the derived types deleted above can name
+    qore_free_type_param_tombstones();
 }
 
 void add_to_type_map(qore_type_t t, const QoreTypeInfo* typeInfo) {
@@ -8207,7 +8247,8 @@ QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(const QoreClass* owner, siz
         owner_class(owner),
         index(n_index),
         param_name(name),
-        or_nothing(n_or_nothing) {
+        or_nothing(n_or_nothing),
+        owner_serial(qore_class_private::get(*owner)->getInstanceSerial()) {
     assert(getOwnerClass());
     assert(name && *name);
     assert(!or_nothing || value_type);
@@ -8224,7 +8265,8 @@ QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(const TypedHashDecl* owner,
         owner_hashdecl(owner),
         index(n_index),
         param_name(name),
-        or_nothing(n_or_nothing) {
+        or_nothing(n_or_nothing),
+        owner_serial(typed_hash_decl_private::get(*owner)->getInstanceSerial()) {
     assert(getOwnerHashDecl());
     assert(name && *name);
     assert(!or_nothing || value_type);
@@ -8241,10 +8283,28 @@ QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(const UserSignature* owner,
         owner_signature(owner),
         index(n_index),
         param_name(name),
-        or_nothing(n_or_nothing) {
+        or_nothing(n_or_nothing),
+        owner_serial(0) {
     assert(getOwnerSignature());
     assert(name && *name);
     assert(!or_nothing || value_type);
+    pname = tname.c_str();
+    type_parameter = true;
+}
+
+QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(size_t n_index, const char* name,
+        const QoreTypeParameterTypeInfo* value_type)
+        : QoreTypeInfo(
+            make_type_parameter_accept_vec(value_type ? value_type : this, value_type),
+            make_type_parameter_return_vec(value_type ? value_type : this, value_type),
+            build_type_parameter_name(name, value_type)),
+        index(n_index),
+        param_name(name),
+        or_nothing(value_type),
+        owner_serial(0) {
+    assert(isOrphaned());
+    assert(name && *name);
+    assert(!value_type || (value_type->isOrphaned() && !value_type->isOrNothing()));
     pname = tname.c_str();
     type_parameter = true;
 }
@@ -8675,10 +8735,77 @@ public:
         return walk<true>(nullptr, ti, 0);
     }
 
+    //! Appends the parts of a wildcard or union type that its return specs do not lead to, with their depths, and
+    //! returns -1 if wildcard and union types are nested in it more deeply than the walks read
+    /** The specs of "? extends X" and of a union are copies of those of X and of the members, also through nested
+        unions and wildcards, so they lead to all but the signature of a code type and the target of a reference type
+        that is not the first one (\a target is that of the first one, or null); those of "? super X" do not lead to X.
+        The other parts are not given, as the types nested in them would then be visited twice for each such type on a
+        path.  Each nested union or wildcard is read once, and first where it is nested the least.
+    */
+    DLLLOCAL static int addHiddenParts(std::vector<std::pair<const QoreTypeInfo*, int>>& parts,
+            const QoreTypeInfo* ti, const QoreTypeInfo* target, int depth) {
+        // a wildcard or union type: its own parts are read in its place; a union is told by its flag, as
+        // QoreTypeInfo::getUnionType() gives none for a union whose first member takes any value
+        auto is_open = [] (const QoreTypeInfo* t) -> bool {
+            return t->isUnion() || QoreTypeInfo::getWildcardType(t) == t;
+        };
+        // before anything is allocated, as most types are neither
+        if (!is_open(ti)) {
+            return 0;
+        }
+        std::vector<std::pair<const QoreTypeInfo*, int>> todo {{ti, depth}};
+        std::unordered_set<const QoreTypeInfo*> seen {ti};
+        std::unordered_set<const QoreTypeInfo*> seen_targets {target};
+        auto part = [&parts, &todo, &seen, &seen_targets, &is_open] (const QoreTypeInfo* t, int d) {
+            if (!t) {
+                return;
+            }
+            if (is_open(t)) {
+                if (seen.insert(t).second) {
+                    todo.emplace_back(t, d);
+                }
+            } else if (t->isComplexCode()) {
+                if (seen.insert(t).second) {
+                    parts.emplace_back(t, d);
+                }
+            } else if (const QoreTypeInfo* rt = QoreTypeInfo::getReferenceTarget(t)) {
+                if (seen_targets.insert(rt).second) {
+                    parts.emplace_back(t, d);
+                }
+            }
+        };
+        for (size_t i = 0; i < todo.size(); ++i) {
+            const auto [t, d] = todo[i];
+            if (d > QORE_TYPE_WALK_MAX_DEPTH) {
+                return -1;
+            }
+            if (t->isUnion()) {
+                const QoreUnionTypeInfo* uti = static_cast<const QoreUnionTypeInfo*>(t);
+                for (const QoreOrphanablePtr<const QoreTypeInfo>& m : uti->getOrphanableMemberTypes()) {
+                    part(m.get(), d + 1);
+                }
+                continue;
+            }
+            const QoreWildcardTypeInfo* wti = QoreTypeInfo::getWildcardType(t);
+            assert(wti);
+            const QoreTypeInfo* bound = wti->getBound();
+            if (wti->getKind() != QoreWildcardKind::Super) {
+                part(bound, d + 1);
+            } else if (bound && seen.insert(bound).second) {
+                // given whole: nothing of it is in the specs, and its own hidden parts are read with it
+                parts.emplace_back(bound, d + 1);
+            }
+        }
+        return 0;
+    }
+
     //! Adds the declarations of the targets of the reference types in \a ti, at any depth, to \a p, and returns -1
     //! if the walk of add() would stop at its depth limit in \a ti or in such a target (qore#6948)
     /** For qore_type_for_each_declaration(), which must not take a walk that was cut short, or that does not follow
-        the targets of references, for one that finds every declaration; the caller holds the type lock
+        the targets of references, for one that finds every declaration; the caller holds the type lock.  The type
+        arguments of a hashdecl are not walked, as its members are not: \a f of that function gets the hashdecl and
+        reads what it needs of it.
     */
     DLLLOCAL static int addCheckedTargets(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti,
             int depth, int targets) {
@@ -8688,12 +8815,24 @@ public:
         if (depth > QORE_TYPE_WALK_MAX_DEPTH) {
             return -1;
         }
-        if (const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti)) {
+        const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti);
+        if (target) {
             // a reference of a reference of ...: bounded like the walk
             if (targets > QORE_TYPE_WALK_MAX_DEPTH || addCheckedTargets(p, target, 0, targets + 1)) {
                 return -1;
             }
             add(p, target, 0);
+        }
+        // also what the specs of a wildcard or union type do not lead to
+        std::vector<std::pair<const QoreTypeInfo*, int>> parts;
+        if (addHiddenParts(parts, ti, target, depth)) {
+            return -1;
+        }
+        for (const auto& i : parts) {
+            if (addCheckedTargets(p, i.first, i.second, targets)) {
+                return -1;
+            }
+            add(p, i.first, 0);
         }
         for (const QoreReturnSpec& rs : ti->return_vec) {
             const QoreTypeSpec& spec = rs.spec;
@@ -8738,6 +8877,10 @@ public:
             int depth) {
         if (!ti || depth > QORE_TYPE_WALK_MAX_DEPTH) {
             return;
+        }
+        if (QoreTypeInfo::isMortal(ti)) {
+            // also below the root: the type arguments of a hashdecl are not in a base set of its own type
+            addBaseSet(p, ti);
         }
         for (const QoreReturnSpec& rs : ti->return_vec) {
             const QoreTypeSpec& spec = rs.spec;
@@ -8877,6 +9020,13 @@ private:
             return false;
         }
         bool found = false;
+        if (!depth && QoreTypeInfo::isMortal(ti)) {
+            // never marked, also if the specs lead to no declaration
+            found = true;
+            if (!Probe) {
+                addBaseSet(*p, ti);
+            }
+        }
         for (const QoreReturnSpec& rs : ti->return_vec) {
             const QoreTypeSpec& spec = rs.spec;
             if (const TypedHashDecl* hd = spec.getHashDecl()) {
@@ -8955,6 +9105,29 @@ private:
         if (std::find(enums.begin(), enums.end(), ed) == enums.end()) {
             enums.push_back(ed);
             qore_enum_decl_private::get(*ed)->ref();
+        }
+    }
+
+    //! References every declaration of the base set of a mortal type; the caller holds the type lock
+    /** The specs of a type do not lead to all that it is built on: those of "? super X" are the specs of any type, and
+        those of "? extends X" and of a union are copies, without the signature of a code type.  The base set has every
+        mortal declaration that the type is built on, at any depth, and those that the type names itself, but not one
+        that is not mortal and is nested more deeply: only the specs can lead to that one.  A mortal type is freed only
+        when one of its bases has no reference left but that of its retirement (type_owner_derived_group_ready()), so a
+        holder that references all of them keeps the type as well.
+        The declaration is taken from the owner, as the type of a pending class can name the class that it was bound to.
+    */
+    DLLLOCAL static void addBaseSet(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti) {
+        for (const QoreTypeOwner* o : *ti->getBaseOwners()) {
+            if (auto c = dynamic_cast<const QoreTypeOwnerOf<qore_class_private>*>(o)) {
+                get(p).addClass(c->getOwner()->cls);
+            } else if (auto h = dynamic_cast<const QoreTypeOwnerOf<typed_hash_decl_private>*>(o)) {
+                get(p).addHashDecl(h->getOwner()->getHashDecl());
+            } else {
+                auto e = dynamic_cast<const QoreTypeOwnerOf<qore_enum_decl_private>*>(o);
+                assert(e);
+                get(p).addEnum(e->getOwner()->getEnumDecl());
+            }
         }
     }
 

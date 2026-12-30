@@ -330,25 +330,57 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
 
 - A tombstone is a real, empty, builtin (`sys`) declaration, so it is never retired, and the existing type check code
   runs on it unchanged.
-- Tombstones are **interned by a fingerprint** of the properties above (back references in cycles are written as the
-  distance from the top of the fingerprint's stack, and the fingerprint of a declaration that refers back to nothing
-  outside it is reused, so a hierarchy that reaches a declaration by many paths is fingerprinted once), so a Program created and deleted repeatedly from the same source adds no
-  tombstone after the first deletion.
+- Tombstones are **interned by a fingerprint** of the properties above, so a Program created and deleted repeatedly from
+  the same source adds no tombstone after the first deletion.  Declarations that refer to each other are a group, which
+  has one fingerprint, written from the first one of its declarations by name; each of them is named by the ID of that
+  fingerprint and its place in it.  A declaration is written at most twice for a request, by however many paths it is
+  reached (`examples/test/qore/classes/type-retirement-linked-hashdecls.qtest`), and the fingerprint does not depend on
+  the declaration that the group is entered at.  When the tombstone of one declaration of a group is found, those of the
+  others are recorded with it (`QoreTombstoneBuilder::cacheGroup()`), as the group is not fingerprinted as a whole once
+  one of its declarations is replaced by its tombstone.  The exception is a group with two declarations of the same kind,
+  path and name (of two Programs): its fingerprint depends on the declaration that it is entered at, so a deletion that
+  keeps the declarations in another order can add the tombstones of that order, once for each order.
 - The recursion ends at builtin declarations and builtin types, which are referenced directly; a user declaration is
   always tombstoned, live or not, so a tombstone never points to a user declaration and keeps nothing alive.
-- The tombstone of each declaration is cached in its `QoreTypeOwner` (`type_owner_tombstone`).  The tombstones of a
-  deleted Program's declarations that derived types name, and of the concrete declarations of its generic hashdecls
-  (`HD<X>`, which the generic hashdecl's cache holds), are made in `~QoreTypeOwnerBatch()` before any declaration of
-  the Program is released, since a tombstone is made from what the declaration names (the bounds of its type
-  parameters, for example), which can be freed before the declaration is retired.  The bounds and defaults of a
-  class's type parameters are now also among the names that a surviving class keeps (`getTypeOwnerNames()`).
+- The tombstone of each declaration is cached in its `QoreTypeOwner` (`type_owner_tombstone`).  A tombstone is made when
+  a pointer is orphaned, and so only for a declaration that a type kept until library cleanup names: the mortal types
+  of stage 2 are freed with the declarations that they are built on and are not orphaned.
+- What a tombstone is made from is kept until the declaration is freed, so it can be made at any time until then:
+
+  | Declaration | Made from | Kept by |
+  |---|---|---|
+  | class | its base classes | `type_owner_retire_held()` |
+  | class | what the bounds and defaults of its type parameters and the types of its generic base classes name | `type_owner_walk_names()` |
+  | hashdecl | its parent | `type_owner_retire_held()` |
+  | hashdecl | what the types of its members name | `type_owner_walk_names()` |
+  | concrete declaration (`HD<X>`) | its generic hashdecl and what its type arguments name | `qore_type_owner_keep_names()` |
+  | enum | nothing else | |
+
+  A type parameter type loses its pointer to its declaration when that is retired.  It keeps the declaration's serial
+  number (`getOwnerSerial()`), by which the declaration is found among those that the tombstone is made from; if it is
+  not found, no tombstone is made and the declaration is kept until library cleanup.
+  Each of them keeps in turn what its own tombstone is made from.  Debug builds assert that each declaration and type
+  that a tombstone is made from is not freed (`qore_assert_tombstone_source()`).
+- `~QoreTypeOwnerBatch()` makes the tombstones of the declarations that do not make the types built on them mortal
+  (those of a Program that an embedder creates) before it releases any declaration, if derived types name them: these
+  types are all kept until library cleanup.
   A parse that fails removes its declarations (`qore_program_private::internParseRollback()`) in a batch of the same
   kind (`qore_ns_private::getRollbackTypeOwners()`: the pending declarations of the namespaces that existed, and every
   declaration of the namespaces the parse added); they name each other's types without references as well, and the
   lists free them in hash order.
-- What cannot be tombstoned (a type parameter of a function signature, an unknown kind of derived type that names a
-  user declaration, nesting deeper than 64, a type that is freed with a declaration, but whose names have been
-  replaced already, as an orphaned type parameter type or one built on an orphaned immortal type): no tombstone is
+- A type parameter of a function or method has no declaration to make a tombstone from.  Once the function is
+  destroyed, its name, its index and "or nothing" are all that is left of it, and the tombstones' registry has one pair
+  of types (`A`, and `*A` built on it) for each name and index that all Programs share.  The pair belongs to no function
+  from the start and is not in the cache of type parameter types, so no function that exists is given it.  It is freed at
+  library cleanup after the types that name it.
+  The type checks compare type parameters by their addresses, so a type that names the type parameter of a deleted
+  function is not equal to the one of a tombstone that was made from it.  No way is known in which a value gets such a
+  type: each call of generic code binds every type parameter, and a closure or call reference made in it keeps the type
+  arguments.
+- A type that is freed with a declaration, but whose names have been replaced already, as one built on an orphaned
+  immortal type, is made from its parts again (`examples/test/qore/classes/type-retirement-generic-arguments.qtest`).
+- What cannot be tombstoned (a type parameter of a function or method that still exists, an unknown kind of derived
+  type that names a user declaration, nesting deeper than 64, a refused type): no tombstone is
   made, the pointer is not orphaned, and the declaration is marked unfreeable (`type_owner_unfreeable`): it is kept
   until library cleanup, as before.
 - A concrete declaration of a tombstone is a builtin one, which is never retired, and only the cache of its generic
@@ -454,6 +486,11 @@ A retired declaration is freed when:
    that own its type arguments and the types of its own members, or that those types are built on, from before it is
    published (`qore_type_owner_keep_names()`);
 3. only its retirement holds a reference to it (the reflection API and #6489's references keep it).
+
+A holder that keeps the declarations of a mortal type and does not count the type itself (`QoreExternalTypeDeclRefs`,
+`QoreTypeDeclRefs`, `QoreTypeDeclPin`) references every declaration of its **base set**, also for wildcard, union and code
+types.  By point 3 for each of the bases, such a holder keeps the type, too.  For the types that are kept until library
+cleanup, the bound of `? super X` is not kept whole: their pointers are repointed to the tombstone at the retirement.
 
 The declarations that a declaration names must exist when it is retired and as long as it is retired.  Two rules give
 that:
@@ -771,6 +808,14 @@ compiler's inlining in the unity chunks (see above).
   is immortal, as the copies do not make a type mortal: it is orphaned when the Program is deleted and is kept until
   library cleanup, as before stage 2, about one type for each such type and Program.  A type made of such a copy after
   the deletion is freed.
+- The types of a Program that an embedder creates (type parameters, list types and the types of variables, for
+  example) are kept until library cleanup, so their number grows with the number of such Programs.  So does the number
+  of the type parameters of functions, and of the types built only on them, with any Program.  Retired declarations and
+  tombstones do not grow with the number of Programs made from the same source, except declarations that cannot be
+  tombstoned (see above and the next item).
+- A generic method of a class in a nested namespace still has its signature when a generic hashdecl of an outer
+  namespace that it names is retired: hashdecls of a namespace are released before the classes of the namespaces in it.
+  If the type is kept until library cleanup, the hashdecl gets no tombstone and is kept until library cleanup, too.
 - Out-of-tree modules that type-check values in threads of their own must enter a Program (debug builds assert it for
   derived types that name user declarations).
 - The three stack-limit tests of `qore/threads` (`frame-check-stack`, `parse-stack-boundary`, `small-thread-stack`)

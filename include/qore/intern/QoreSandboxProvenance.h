@@ -11,6 +11,7 @@
 #include <cassert>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,6 +26,7 @@ struct ThreadLocalProgramData;
 class ThreadData;
 class ExceptionSink;
 class QoreSandboxContext;
+class QoreTypeAccount;
 struct QoreProgramCreationRecord;
 
 //! Immutable intersections; the constituent managers remain live, referenced policies.
@@ -39,6 +41,9 @@ public:
     DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager* manager);
     //! Returns the members of a composition, or nullptr if the manager is not a composition
     DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager& manager);
+    //! Returns the account of a manager that is not a composition: that of its isolation domain, or its own if it has
+    //! none; can throw std::bad_alloc
+    DLLLOCAL static std::shared_ptr<QoreTypeAccount> getTypeAccount(const QoreSandboxManager* sm);
 
     //! Registers a cancel callback with the manager, or with each member of a composition (it is then called once)
     DLLLOCAL static void addCancelCallback(QoreSandboxManager& sm, void* context,
