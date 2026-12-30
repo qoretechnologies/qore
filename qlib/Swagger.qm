@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.23
+%requires(reexport) RestSchemaValidator >= 2.24
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.33
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.29";
+    version = "2.31";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -152,6 +152,13 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_31 Swagger v2.31
+    - operation headers override inherited headers regardless of case and boolean query and header values are sent as
+      \c true or \c false. Array defaults without an item schema no longer raise a runtime error (issue #10355).
+
+    @section swagger_2_30 Swagger v2.30
+    - more forms of a published schema give their types to every user of the schema
 
     @section swagger_2_29 Swagger v2.29
     - an escaped comma in a query array belongs to its item, except in arrays of numbers, booleans and dates; a scalar
@@ -1799,6 +1806,11 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 return getType(path, typestr, format, arrayItems, required);
             });
         }
+        if (needsNestedTypeBuild()) {
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return SwaggerSchema::getType(path, typestr, format, arrayItems, required);
+            });
+        }
         if (*AbstractDataProviderType rv = checkType(path, typestr, format, arrayItems, required, \id)) {
             return rv;
         }
@@ -2108,6 +2120,10 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             return runTypeBuild(AbstractDataProviderType sub () {
                 return getResponseDataType(type);
             });
+        } else if (!shared && needsNestedTypeBuild()) {
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return SwaggerSchema::getResponseDataType(type);
+            });
         }
         # the response copies are a cache of the document, built from its types, and shared as the document is; in
         # a document that does not build the types of the calling tenant, they are made outside of a tenant build
@@ -2303,7 +2319,12 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         hash<string, hash<string, AbstractDataField>> params;
         # required flag map for type: loc -> bool
         hash<string, bool> req_map;
+        # Operation parameters follow inherited ones. Publish only the last spelling of each header.
+        hash<string, string> headers = map {$1.name.lwr(): $1.name}, parameters.iterator(), $1.inLoc == "header";
         foreach hash<auto> i in (parameters.pairIterator()) {
+            if (i.value.inLoc == "header" && headers{i.value.name.lwr()} != i.value.name) {
+                continue;
+            }
             switch (i.value.inLoc) {
                 # body and formData parameters are handled directly under the operation
                 case "query": {
@@ -2946,6 +2967,9 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         # rebuild URI query after processing
         if (h.params) {
+            foreach string key in (keys h.params) {
+                h.params{key} = RestSchemaValidator::AbstractParameterObject::wireBooleans(h.params{key});
+            }
             string query_arg_separator = (path =~ x/([;&])/)[0] ?? ";";
             rv.uri_path = makeQueryPath(h, query_arg_separator, querySeparators(pio, op, h, True));
         }
@@ -4516,7 +4540,7 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
         hash<string, AbstractSwaggerParameterObject> rv = {};
         # a parameter of the operation replaces that of the path with its name
         map rv{$1.key.lwr()} = $1.value, pio.parameters.pairIterator(),
-            $1.value.inLoc == "header" && !parameters{$1.key};
+            $1.value.inLoc == "header" && !overridesParameter(parameters, $1.key, "header");
         map rv{$1.key.lwr()} = $1.value, parameters.pairIterator(),
             $1.value.inLoc == "header";
         return rv;
@@ -4729,7 +4753,8 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
             hash<string, AbstractSwaggerParameterObject> parameters, *hash<string, AbstractSwaggerParameterObject> child_params) {
         foreach hash<auto> ph in (parameters.pairIterator()) {
             # don't check if child params already checked or if it's the single message body param
-            if (child_params{ph.key} || ph.value.inLoc == "body" || ph.value.inLoc == "formData")
+            if (overridesParameter(child_params, ph.key, ph.value.inLoc)
+                    || ph.value.inLoc == "body" || ph.value.inLoc == "formData")
                 continue;
             switch (ph.value.inLoc) {
                 case "query":
@@ -4747,7 +4772,8 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
             hash<string, AbstractSwaggerParameterObject> parameters, *hash<string, AbstractSwaggerParameterObject> child_params) {
         foreach hash<auto> ph in (parameters.pairIterator()) {
             # don't check if child params already checked or if it's the single message body param
-            if (child_params{ph.key} || ph.value.inLoc == "body")
+            if (overridesParameter(child_params, ph.key, ph.value.inLoc)
+                    || ph.value.inLoc == "body")
                 continue;
             if (exists (auto val = ph.value.getDefaultValue())) {
                 switch (ph.value.inLoc) {
@@ -4775,7 +4801,8 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
             hash<string, AbstractSwaggerParameterObject> parameters, *hash<string, AbstractSwaggerParameterObject> child_params) {
         foreach hash<auto> ph in (parameters.pairIterator()) {
             # don't check if child params already checked
-            if (child_params{ph.key} || ph.value.inLoc == "body")
+            if (overridesParameter(child_params, ph.key, ph.value.inLoc)
+                    || ph.value.inLoc == "body")
                 continue;
             if (ph.value.required) {
                 switch (ph.value.inLoc) {
@@ -5155,6 +5182,9 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
             }
         }
         SchemaBase::check(serialize, request, type, format, items, path, method, name, \value);
+        if (serialize && inLoc == "header") {
+            value = RestSchemaValidator::AbstractParameterObject::wireBooleans(value, form_separator(collectionFormat));
+        }
         switch (value.typeCode()) {
             case NT_NOTHING:
                 if (!allowEmptyValue)
@@ -5281,7 +5311,9 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
             if (vt != NT_LIST)
                 throw "INVALID-FIELD-TYPE", sprintf("Parameter Object: 'default' value%s has invalid type %y "
                     "(expecting schema type %y)", loc, value.type(), type);
-            TypedParameter::checkValueType(\value[0], items.type, items.items, loc + "[0]");
+            if (items && value) {
+                TypedParameter::checkValueType(\value[0], items.type, items.items, loc + "[0]");
+            }
         }
 
         if (!SchemaBase::checkValueType(\value, type)) {
@@ -5581,7 +5613,9 @@ public class HeaderObject inherits ObjectBase, SchemaBase {
             if (vt != NT_LIST)
                 throw "INVALID-FIELD-TYPE", sprintf("Header Object: 'default' value%s has invalid type %y (expecting "
                     "schema type %y)", loc, value.type(), type);
-            HeaderObject::checkValueType(value[0], items.type, items.items, loc + "[0]");
+            if (items && value) {
+                HeaderObject::checkValueType(\value[0], items.type, items.items, loc + "[0]");
+            }
         }
         if (!SchemaBase::checkValueType(\value, type)) {
             throw "INVALID-FIELD-TYPE", sprintf("Header Object: 'default' value%s has invalid type %y (expecting "
@@ -5680,6 +5714,13 @@ public class SwaggerHashDataType inherits HashDataType {
     #! Syncs read-only response_fields onto a copy derived while this type was still building (qore#9671)
     private syncBuiltFieldsTo(HashDataType target) {
         HashDataType::syncBuiltFieldsTo(target);
+        syncBuiltDataTo(target);
+    }
+
+    #! Copies the read-only response_fields onto a type that got the fields of this one
+    syncBuiltDataTo(HashDataType target) {
+        # checked as in addResponseField(), before the target is changed
+        target.checkChange("fields");
         if (target instanceof SwaggerHashDataType) {
             SwaggerHashDataType st = cast<SwaggerHashDataType>(target);
             if (response_fields) {
@@ -6085,6 +6126,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (!exists additionalProperties && exists member.additionalProperties) {
             additionalProperties = member.additionalProperties;
         }
+        inheritMapValueSchema(member);
         # schemas composed of each other: the member does not have the properties of its own members yet
         if (member.composing) {
             foreach SchemaObject inherited in (member.allOf) {
@@ -6464,7 +6506,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             if (vt != NT_LIST)
                 throw "INVALID-FIELD-TYPE", sprintf("Schema Object: 'default' value%s has invalid type %y (expecting "
                     "schema type %y)", loc, value.type(), type);
-            SchemaObject::checkValueType(\value[0], items.type, items.items, loc + "[0]");
+            if (items && value) {
+                SchemaObject::checkValueType(\value[0], items.type, items.items, loc + "[0]");
+            }
         }
         if (!SchemaBase::checkValueType(\value, type)) {
             throw "INVALID-FIELD-TYPE", sprintf("Schema Object: 'default' value%s has invalid type %y (val: %y) "

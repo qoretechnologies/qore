@@ -292,6 +292,11 @@ def regex_end(text, j, delimiter, parts):
     return j
 
 
+# Runs that cannot start a comment or a string or end a regex introducer. Stop at
+# the last character of "case" and "=~" / "!~" so the next iteration checks for a literal.
+QORE_RUN = re.compile(r"""[^#/'"~e]+""")
+
+
 def strip(text, qore, comments=None):
     """Returns text with comments and the contents of string literals replaced by spaces (newlines are kept); the
     offsets of each comment (start, end) are appended to the comments list, if one is given."""
@@ -314,7 +319,7 @@ def strip(text, qore, comments=None):
             if comments is not None:
                 comments.append((i, j))
             i = j
-        elif qore and (before := REGEX_BEFORE.search("".join(out[-6:])[-6:])) \
+        elif qore and i and text[i - 1] in "~e\n" and (before := REGEX_BEFORE.search("".join(out[-6:])[-6:])) \
                 and (REGEX.match(text, i) if before.group(0)[-1] == "~" else CASE_REGEX.match(text, i)):
             # a regular expression literal after =~ or !~: /.../, m/.../, x/.../, s/.../.../, tr/.../.../, and the
             # brace forms of the scanner (m{...}, x{...}, s{...}{...}, tr{...}{...}: braces nest, and whitespace can
@@ -339,6 +344,9 @@ def strip(text, qore, comments=None):
             j = min(j, n)
             out.append(c + re.sub(r"[^\n]", " ", text[i + 1:j]) + (c if j < n and text[j] == c else ""))
             i = j + 1 if j < n and text[j] == c else j
+        elif qore and (run := QORE_RUN.match(text, i)):
+            out.append(run.group())
+            i = run.end()
         else:
             out.append(c)
             i += 1
@@ -504,7 +512,8 @@ def definitions_in(code, bases):
     stack = []
     start = 0
     depth = 0
-    for i, c in enumerate(code):
+    for token in re.finditer(r"[{}();\[\]]", code):
+        i, c = token.start(), token.group()
         if c == "{" and depth <= 0:
             header = code[start:i]
             # the header goes on after the brace initializer of a member

@@ -565,6 +565,12 @@
     held and then finds its target again, so it sees what the iterator changed; an operation that adds to an object, or
     to a list or hash that threads can share, reads it before it checks the other values (issue #9672).
 
+    @par Serialized Typed Lists with Missing Elements Widen to Nullable Element Types
+    A typed list (<tt>list&lt;int&gt;</tt>) serialized by %Qore 2.2 with missing elements deserializes as
+    <tt>list&lt;*int&gt;</tt>, so an enclosing hashdecl, class, or typed hash member declared <tt>list&lt;int&gt;</tt>
+    raises \c RUNTIME-TYPE-ERROR naming it (issue #10043).  Declare the member <tt>list&lt;*int&gt;</tt>, or populate
+    the missing elements before upgrading.
+
     @section porting_3_0_strings Strings, Encodings and Formatting
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
@@ -1096,6 +1102,12 @@
     An unhandled exception of a thread's code and an exception raised when the thread's resources and data are released
     are reported on their own, no longer as one chained exception; see @ref thread_resources
     (<a href="https://github.com/qoretechnologies/qore/issues/9699">issue 9699</a>).
+
+    @par The String of an Exception Has a Limited Size
+    @ref Util::get_exception_string() "get_exception_string()" gave everything; now an argument with a text of more than
+    1 MiB is given with each list and hash once, or only by its type and size if that is still too long.  At most 100
+    exceptions and 1000 call stack entries of each are given, and none of either after the string has more than 4 MiB.
+    The string says what is left out.
 
     @par Destructors on a Cancelled or Interrupted Thread
     The destructor of a trusted class runs with cancellation and @ref sandbox_interrupt "program interrupts" deferred,
@@ -2250,6 +2262,21 @@
     @ref Qore::Logger::Logger::setParent() "Logger::setParent()" now refuses a parent that would make a cycle of
     loggers (the logger itself or any logger below it) and accepts a parent that is already in the logger's chain,
     which it refused before.
+
+    @par Request Parameter Conversion
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" now write boolean query and header values as
+    \c true and \c false and still read \c 1 and \c 0. An operation header overrides a path header even when its
+    case differs. OpenApi3 converts scalar alternatives in declaration order and reads object properties from the
+    query. A generator comment declaring a \c P parameter must name a placeholder in that path.
+
+    @par Converted Values of Schema Alternatives
+    @ref asyncapiintro "AsyncApi" and @ref openapi3intro "OpenApi3" keep the value converted by the matching
+    oneOf or first matching anyOf alternative. A received date or byte string can now be a date or binary value.
+    Remove any second conversion in application code.
+
+    @par OpenAPI 3.1 Lists of Types
+    @ref openapi3intro "OpenApi3" tries the listed types in order for parameter text. With integer before string,
+    \c 007 and \c abc now stay strings. With boolean before integer, \c 1 now gives the integer 1.
 
     @par References in API Documents Are Taken as Written
     The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" modules replace no environment variables in the

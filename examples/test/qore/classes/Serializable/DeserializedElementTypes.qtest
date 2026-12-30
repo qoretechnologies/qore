@@ -224,10 +224,13 @@ class DeserializedElementTypesTest inherits QUnit::Test {
         }
     }
 
+    #! A list with a missing element is given with the element type that takes no value
     private noValueTest() {
         foreach bool indexed in (False, True) {
             string form = indexed ? "index" : "in place";
-            refused(listData("int", (1, NOTHING), indexed), form + ": no value in list<int>");
+            accepted((1, NOTHING), "list<*int>", listData("int", (1, NOTHING), indexed),
+                form + ": no value in list<int>");
+            refused(listData("int", (1, NOTHING, "x"), indexed), form + ": no value and a wrong value in list<int>");
             accepted((1, NOTHING), "list<*int>", listData("*int", (1, NOTHING), indexed), form + ": list<*int>");
             accepted({"a": 1, "b": NOTHING}, "hash<string, *int>", hashData("*int", {"a": 1, "b": NOTHING}, indexed),
                 form + ": hash<string, *int>");
@@ -638,7 +641,8 @@ class DeserializedElementTypesTest inherits QUnit::Test {
                     "_elements": (1,)}), indexed), form + ": " + type);
             }
             foreach string type in ("int", "string", "softint", "list<int>", "hash<ElementRecord>") {
-                refused(listData(type, (NOTHING,), indexed), form + ": no value in list<" + type + ">");
+                accepted((NOTHING,), "list<*" + type + ">", listData(type, (NOTHING,), indexed),
+                    form + ": no value in list<" + type + ">");
             }
 
             # the object was deleted before the data is written

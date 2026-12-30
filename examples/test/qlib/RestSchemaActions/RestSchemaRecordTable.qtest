@@ -28,6 +28,7 @@
 %requires Util
 %requires QUnit
 %requires DataProvider
+%requires Logger
 %requires RestSchemaActions
 %requires RestClientIo
 %requires GraphQLDataProvider
@@ -97,6 +98,51 @@ class ScriptedRestClient inherits RestClientIo::RestClientIo {
             "body": answer ? answer(method, path) : NOTHING,
             "headers": {},
         };
+    }
+}
+
+#! Keeps the messages that are logged
+class RecordLogAppender inherits LoggerAppender {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppender("record-log") {
+        open();
+    }
+
+    auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            messages += params.toString();
+        }
+    }
+}
+
+#! Gives no answer to a request that creates a record; the host of such a request is read with another request
+class HostedRestClient inherits ScriptedRestClient {
+    public {
+        #! Every request of the client and of its copies for other hosts
+        static list<string> requests = ();
+    }
+
+    constructor() {
+    }
+
+    #! Creates a copy for another host
+    constructor(hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr) : ScriptedRestClient() {
+        HostedRestClient::requests += "copy for " + opts.url;
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        HostedRestClient::requests += method + " " + path;
+        if (method == "POST") {
+            throw "HTTPCLIENT-TIMEOUT", "no luck";
+        }
+        return ScriptedRestClient::restDoRawRequest(method, path, body, hdr);
     }
 }
 
@@ -538,6 +584,9 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         addTestCase("reading one record by ID", \readOneTest());
         addTestCase("create", \createTest());
         addTestCase("the error of a create request without an answer", \createErrorTest());
+        addTestCase("the error of a create request whose answer cannot be read", \createAnswerTest());
+        addTestCase("the error of a create request that needs a host", \createHostTest());
+        addTestCase("create log test", \createLogTest());
         addTestCase("update and delete", \writeTest());
         addTestCase("a limit or an offset is refused before a write", \writePagingTest());
         foreach string kind in ("search", "update", "single update", "delete") {
@@ -1969,11 +2018,65 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
             "closed": {"err": "SOCKET-CLOSED", "unknown": True},
             "future": {"err": "FUTURE-TIMEOUT", "arg": "x", "unknown": True},
             "http3": {"err": "HTTP3-IDLE-CLOSE", "unknown": True},
+            "http3 reset": {"err": "HTTP3-STATELESS-RESET", "unknown": True},
+            "http2": {"err": "HTTP2-ERROR", "unknown": True},
+            "tls": {"err": "SOCKET-SSL-ERROR", "unknown": True},
+            "too large": {
+                "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE",
+                "arg": {"status_code": 201},
+                "unknown": True,
+            },
+            "unreadable": {"err": "DESERIALIZATION-ERROR", "arg": {"status_code": 200}, "unknown": True},
+            "redirect": {"err": "HTTP-CLIENT-REDIRECT-ERROR", "arg": {"status_code": 303}, "unknown": True},
+            "sent": {"err": "HTTPCLIENT-TIMEOUT", "arg": {"request_sent": True}, "unknown": True},
+            "an error that nobody knows": {"err": "NEW-ERROR", "unknown": True},
             "500": {"err": "REST-RESPONSE-ERROR", "arg": {"status_code": 500}, "unknown": True},
             "504": {"err": "HTTP-CLIENT-RECEIVE-ERROR", "arg": <RstErrArgStatus>{"status_code": 504}, "unknown": True},
             "400": {"err": "REST-RESPONSE-ERROR", "arg": {"status_code": 400}, "unknown": False},
             "429": {"err": "HTTP-CLIENT-RECEIVE-ERROR", "arg": {"status_code": 429}, "unknown": False},
+            "408": {"err": "REST-RESPONSE-ERROR", "arg": {"status_code": 408}, "unknown": True},
+            "499": {"err": "REST-RESPONSE-ERROR", "arg": {"status_code": 499}, "unknown": True},
+            "404 after 301": {"err": "REST-RESPONSE-ERROR", "arg": redirected(404, 301), "unknown": True},
+            "404 after 302": {"err": "REST-RESPONSE-ERROR", "arg": redirected(404, 302), "unknown": True},
+            "401 after 303": {"err": "REST-RESPONSE-ERROR", "arg": redirected(401, 303), "unknown": True},
+            "404 after 307 and 303": {
+                "err": "REST-RESPONSE-ERROR",
+                "arg": redirected(404, 307, 303),
+                "unknown": True,
+            },
+            "404 after 307": {"err": "REST-RESPONSE-ERROR", "arg": redirected(404, 307), "unknown": False},
+            "404 after 308": {"err": "REST-RESPONSE-ERROR", "arg": redirected(404, 308), "unknown": False},
+            "404 without a redirect": {"err": "REST-RESPONSE-ERROR", "arg": redirected(404), "unknown": False},
+            # the service can give the argument of an error
+            "404 with an unknown argument": {
+                "err": "SERVICE-ERROR",
+                "arg": {"status_code": 404, "redirects": ("x", {"status_code": {}}, NOTHING, 303, ({"a": 303},), <00>)},
+                "unknown": False,
+            },
+            "404 with a text as redirects": {
+                "err": "SERVICE-ERROR",
+                "arg": {"status_code": 404, "redirects": "303"},
+                "unknown": False,
+            },
             "connect": {"err": "HTTPCLIENT-CONNECT-ERROR", "unknown": False},
+            "connect with a connection's error": {
+                "err": "HTTPCLIENT-CONNECT-ERROR",
+                "arg": {"err": "SOCKET-CLOSED", "desc": "closed"},
+                "unknown": False,
+            },
+            "name": {"err": "QOREADDRINFO-GETINFO-ERROR", "arg": {"status": "ENOTFOUND"}, "unknown": False},
+            "certificate": {
+                "err": "SOCKET-SSL-ERROR",
+                "arg": {"err": "SOCKET-SSL-ERROR", "arg": {"ssl_verify_error": "expired"}},
+                "unknown": False,
+            },
+            "certificate, other client": {
+                "err": "SOCKET-SSL-ERROR",
+                "arg": {"ssl_verify_error": "expired"},
+                "unknown": False,
+            },
+            "no connection in time": {"err": "HTTPCLIENT-TIMEOUT", "arg": {"request_sent": False}, "unknown": False},
+            "connection ended": {"err": "HTTPCLIENT-STATE-ERROR", "arg": {"request_sent": False}, "unknown": False},
             "denied": {"err": "NETWORK-ACCESS-DENIED", "unknown": False},
         };
         foreach hash<auto> i in (errors.pairIterator()) {
@@ -2014,6 +2117,133 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         assertRegex("name", desc);
         assertNRegex("not known", desc);
         assertEq((), rest.methods);
+    }
+
+    #! Returns the argument of the error for a request that was redirected and then refused
+    private static hash<auto> redirected(int status_code, ...) {
+        return {
+            "status_code": status_code,
+            "request_method": "POST",
+            "redirects": map <HttpRedirectInfo>{
+                "status_code": $1,
+                "request_url": "http://record.example.com/api/items",
+                "target_url": "http://record.example.com/api/items/i_1",
+            }, argv,
+        };
+    }
+
+    #! Creates a record, which has to fail, and returns the error
+    private hash<ExceptionInfo> getCreateError(RestSchemaTableDataProvider items, *hash<auto> options) {
+        try {
+            items.createRecord({"name": "x"}, options);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "the record was created";
+    }
+
+    #! The service created the record, but its answer cannot be read
+    createAnswerTest() {
+        hash<RestSchemaRecordTableInfo> t = ItemTable;
+        t.to_record = hash<auto> sub (hash<auto> rec) {
+            throw "RECORD-ERROR", "no luck";
+        };
+        t.to_wire = hash<auto> sub (hash<auto> rec) { return rec; };
+        ScriptedRestClient rest;
+        RestSchemaTableDataProvider items = table(t, \rest, auto sub (string method, string path) {
+            return {"data": {"id": "i_1", "name": "x", "status": "open"}};
+        });
+        assertRegex("no luck.*not known if the request had an effect", getCreateError(items).desc);
+        assertEq(("POST",), rest.methods);
+
+        # also with the codes of errors that come before a request
+        foreach string err in (("SOCKET-CONNECT-ERROR", "NETWORK-ACCESS-DENIED")) {
+            t.to_record = hash<auto> sub (hash<auto> rec) {
+                throw err, "no luck";
+            };
+            items = table(t, \rest, auto sub (string method, string path) {
+                return {"data": {"id": "i_1", "name": "x", "status": "open"}};
+            });
+            assertRegex("no luck.*not known if the request had an effect", getCreateError(items).desc, err);
+            assertEq(("POST",), rest.methods, err);
+        }
+    }
+
+    #! The request that reads the host for the new record is not the one that creates it
+    createHostTest() {
+        list<hash<RestSchemaActionInfo>> manifest = Manifest;
+        manifest += <RestSchemaActionInfo>{
+            "action": "create-hosted-item", "method": "POST", "path": "/items",
+            "operation_id": "createItem", "variant_of": "create-item",
+            "display_name": "Create Item", "short_desc": "create an item", "desc": "creates an item",
+            "host_from": "item_host",
+        };
+        RestSchemaActionSet hosted(schema, manifest, NOTHING, NOTHING, {
+            "item_host": <RestSchemaHostSourceInfo>{
+                "name": "item_host",
+                "action": "get-item",
+                "key_option": "parent",
+                "lookup_option": "item_id",
+                "host_field": ("data", "name"),
+                "scheme": "https",
+                "allowed_host_suffixes": ("items.example.com",),
+                "key_overlay": <RestSchemaFieldOverlayInfo>{
+                    "display_name": "Parent",
+                    "short_desc": "The item whose host is used",
+                    "desc": "The item whose host is used",
+                },
+                "desc": "the item whose host is used",
+            },
+        });
+        hash<RestSchemaRecordTableInfo> t = ItemTable;
+        t.create_action = "create-hosted-item";
+        t.create_scope_options = ("parent",);
+
+        # the first request, which reads the host, gets no answer
+        ScriptedRestClient rest();
+        rest.answer = auto sub (string method, string path) {
+            throw "HTTPCLIENT-TIMEOUT", "no luck";
+        };
+        hash<ExceptionInfo> ex = getCreateError(new RestSchemaTableDataProvider(hosted, t, rest), {"parent": "i_1"});
+        assertRegex("no luck", ex.desc);
+        assertNRegex("not known if the request had an effect", ex.desc);
+        assertEq(("GET",), rest.methods);
+
+        # the host is known, and the request that creates the record gets no answer
+        HostedRestClient hosted_rest();
+        hosted_rest.answer = auto sub (string method, string path) {
+            return {"data": {"id": "i_1", "name": "a.items.example.com", "status": "open"}};
+        };
+        HostedRestClient::requests = ();
+        RestSchemaTableDataProvider items(hosted, t, hosted_rest);
+        ex = getCreateError(items, {"parent": "i_1"});
+        assertRegex("no luck.*not known if the request had an effect", ex.desc);
+        assertEq(3, HostedRestClient::requests.size());
+        assertRegex("^GET .*/items/i_1$", HostedRestClient::requests[0]);
+        assertRegex("^copy for https://a.items.example.com", HostedRestClient::requests[1]);
+        assertRegex("^POST .*/items$", HostedRestClient::requests[2]);
+
+        # the next record of the table goes to the known host, which is not read again
+        HostedRestClient::requests = ();
+        getCreateError(items, {"parent": "i_1"});
+        assertEq(1, HostedRestClient::requests.size());
+        assertRegex("^POST .*/items$", HostedRestClient::requests[0]);
+    }
+
+    createLogTest() {
+        ScriptedRestClient rest;
+        RestSchemaTableDataProvider items = table(ItemTable, \rest, auto sub (string method, string path) {
+            throw "HTTPCLIENT-TIMEOUT", "no luck";
+        });
+        RecordLogAppender log();
+        Logger logger("record-log", LoggerLevel::getLevelError());
+        logger.addAppender(log);
+        items.setLogger(logger);
+        getCreateError(items);
+        # the request that failed is in the log of the table
+        assertEq(("POST",), rest.methods);
+        assertEq(1, log.messages.size());
+        assertRegex("HTTPCLIENT-TIMEOUT", log.messages[0]);
     }
 
     writeTest() {

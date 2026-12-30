@@ -3420,8 +3420,8 @@
           "message": "Activar cuando se completa un pedido"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.desc": {
-          "source": "Fires when an order is completed in ClickFunnels",
-          "message": "Se activa cuando se completa un pedido en ClickFunnels"
+          "source": "Fires once for each order when its service status becomes `completed`: when a one-time order was paid, or when the service period of a subscription order has run out. Orders that were completed before the start of the trigger are not reported",
+          "message": "Se activa una vez por cada pedido cuando su estado de servicio pasa a ser `completed`: cuando se ha pagado un pedido único o cuando ha finalizado el período de servicio de un pedido de suscripción. Los pedidos completados antes del inicio del disparador no se notifican"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.d29ya3NwYWNlX2lk.display_name": {
           "source": "Workspace ID",
@@ -3452,12 +3452,12 @@
           "message": "Fecha de inicio"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Detectar solo los registros creados después de esta fecha"
+          "source": "Only detect orders completed after this date",
+          "message": "Detectar solo los pedidos completados después de esta fecha"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Detectar solo los registros creados después de esta fecha y hora"
+          "source": "Only detect orders completed after this date/time",
+          "message": "Detectar solo los pedidos completados después de esta fecha y hora"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.display_name": {
           "source": "Form submission created",

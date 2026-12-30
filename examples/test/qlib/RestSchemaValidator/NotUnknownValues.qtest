@@ -13,7 +13,7 @@
 
 %exec-class NotUnknownValuesTest
 
-#! Values for a "not" whose text in the request or response is not known: raw bytes, and dates in an alternative
+#! Values for a "not" whose text in the request or response is not known: raw bytes, contrasted with dates in an alternative
 class NotUnknownValuesTest inherits QUnit::Test {
     private {
         const Valid = NotSchemaRows::Valid;
@@ -50,19 +50,19 @@ class NotUnknownValuesTest inherits QUnit::Test {
 
             ("date, any text", Day, {"type": "string"}, Invalid, Valid),
             ("date, number", Day, {"type": "number"}, Valid, Invalid),
-            ("date, its day", Day, DayText, Valid, Valid),
-            ("date, its time", Day, Midnight, Valid, Valid),
+            ("date, its day", Day, DayText, Invalid, Valid),
+            ("date, its time", Day, Midnight, Valid, Invalid),
             ("date, another day", Day, {"enum": ("2026-01-03",)}, Valid, Invalid),
             ("date, another text", Day, Never, Valid, Invalid),
-            ("date, length", Day, {"maxLength": 10}, Valid, Valid),
-            ("date, pattern", Day, {"pattern": "^2026-01-02$"}, Valid, Valid),
+            ("date, length", Day, {"maxLength": 10}, Invalid, Valid),
+            ("date, pattern", Day, {"pattern": "^2026-01-02$"}, Invalid, Valid),
 
             # two places in one "not" that depend on the text, where the two results are not the same
             ("bytes, one text and not the other", Bytes, {"allOf": (Base64, {"not": Content})}, Valid, Valid),
             ("bytes, exactly one of two texts", Bytes, {"oneOf": (Base64, Content)}, Valid, Valid),
             ("bytes, one of two texts", Bytes, {"anyOf": (Base64, Content)}, Valid, Valid),
-            ("date, one text and not the other", Day, {"allOf": (DayText, {"not": Midnight})}, Valid, Valid),
-            ("date, exactly one of two texts", Day, {"oneOf": (DayText, Midnight)}, Valid, Valid),
+            ("date, one text and not the other", Day, {"allOf": (DayText, {"not": Midnight})}, Invalid, Valid),
+            ("date, exactly one of two texts", Day, {"oneOf": (DayText, Midnight)}, Invalid, Valid),
 
             # the other place decides the result
             ("bytes, a text and another one", Bytes, {"allOf": (Base64, Never)}, Valid, Invalid),
@@ -80,8 +80,8 @@ class NotUnknownValuesTest inherits QUnit::Test {
             ("bytes beside equal numbers", (Bytes, 5, 5), Valid, Invalid),
             ("bytes between equal numbers", (5, Bytes, 5), Valid, Invalid),
             ("bytes alone", (Bytes,), Invalid, Valid),
-            ("date twice", (Day, Day), Valid, Valid),
-            ("dates", (Day, Time), Valid, Valid),
+            ("date twice", (Day, Day), Valid, Invalid),
+            ("dates", (Day, Time), Valid, Invalid),
             ("date beside equal numbers", (Day, 5, 5), Valid, Invalid),
             ("date between equal numbers", (5, Day, 5), Valid, Invalid),
             ("date alone", (Day,), Invalid, Valid),
@@ -99,14 +99,14 @@ class NotUnknownValuesTest inherits QUnit::Test {
                 (Valid, Invalid, Valid, Invalid, Valid, Invalid)),
             ("another text", Never, (Valid, Invalid, Valid, Invalid, Valid, Invalid),
                 (Valid, Invalid, Valid, Invalid, Valid, Invalid)),
-            ("text of the day", DayText, (Valid, Undecided, Valid, Invalid, Valid, Invalid),
-                (Valid, Valid, Valid, Invalid, Valid, Invalid)),
+            ("text of the day", DayText, (Invalid, Valid, Valid, Invalid, Valid, Invalid),
+                (Invalid, Valid, Valid, Invalid, Valid, Invalid)),
             ("base64 text", Base64, (Valid, Invalid, Valid, Undecided, Undecided, Undecided),
                 (Valid, Invalid, Valid, Valid, Valid, Valid)),
-            ("length", {"maxLength": 3}, (Valid, Undecided, Valid, Undecided, Undecided, Undecided),
-                (Valid, Valid, Valid, Valid, Valid, Valid)),
-            ("format", {"format": "date"}, (Undecided, Undecided, Valid, Undecided, Undecided, Undecided),
-                (Valid, Valid, Valid, Valid, Valid, Valid)),
+            ("length", {"maxLength": 3}, (Valid, Invalid, Valid, Undecided, Undecided, Undecided),
+                (Valid, Invalid, Valid, Valid, Valid, Valid)),
+            ("format", {"format": "date"}, (Invalid, Valid, Valid, Undecided, Undecided, Undecided),
+                (Invalid, Valid, Valid, Valid, Valid, Valid)),
         );
     }
 
@@ -150,7 +150,7 @@ class NotUnknownValuesTest inherits QUnit::Test {
     }
 
     #! Returns a schema for an object with the property "p"
-    /** A date that is sent is in an alternative: its converted value is not used, so that its text is not known
+    /** A date sent through an alternative has a known representation
     */
     private static hash<auto> makeObject(hash<auto> property, bool send, *hash<auto> not_schema) {
         hash<auto> rv = {"type": "object", "properties": {"p": property}, "required": ("p",)};

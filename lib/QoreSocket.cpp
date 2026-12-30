@@ -26055,6 +26055,8 @@ int SocketHttp2SendResponsePollOperation::initLocked(ExceptionSink* xsink) {
     return 0;
 }
 
+static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink, bool* peer_eof = nullptr);
+
 QoreHashNode* SocketHttp2SendResponsePollOperation::continuePoll(ExceptionSink* xsink) {
     auto clear_non_block = [&]() {
         qore_socket_poll_claim::release(this);
@@ -26116,25 +26118,21 @@ QoreHashNode* SocketHttp2SendResponsePollOperation::continuePoll(ExceptionSink* 
             }
 
             case H2S_SENDING: {
-                // Send pending data using proper async I/O (non-blocking)
-                int rv = session->sendPendingData(0, xsink);
-                if (*xsink) {
+                // Send pending data while draining incoming HTTP/2 frames (WINDOW_UPDATE, PING, etc.) so unread
+                // peer traffic cannot fill the TCP receive buffer and stall writes (qore#9967); a half-closed
+                // client (clean peer EOF on input) still receives the rest of the response while writes succeed.
+                int rv = http2_flush_with_input(*session, xsink, &peer_eof);
+                if (*xsink || rv < 0) {
                     return nullptr;
                 }
-                // sendPendingData returns:
-                //   0: success
-                //   SOCK_POLLIN: need to poll for read (TLS renegotiation)
-                //   SOCK_POLLOUT: need to poll for write
-                //   -1: error (exception set)
-                if (rv == SOCK_POLLIN || rv == SOCK_POLLOUT) {
-                    // Need to poll for the direction SSL indicated
+                if (rv > 0) {
                     return getSocketPollInfoHash(xsink, rv);
                 }
 
                 // Check if there's still data in our buffer that wasn't sent yet
                 if (session->hasPendingData()) {
-                    // More data in buffer - poll for POLLOUT and retry
-                    return getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+                    // More data in buffer - poll for POLLOUT (and POLLIN unless peer half-closed) and retry
+                    return getSocketPollInfoHash(xsink, peer_eof ? SOCK_POLLOUT : (SOCK_POLLOUT | SOCK_POLLIN));
                 }
 
                 // Check if nghttp2 has more data to produce
@@ -26145,32 +26143,23 @@ QoreHashNode* SocketHttp2SendResponsePollOperation::continuePoll(ExceptionSink* 
                 // Data has been written to the socket buffer - transition to FLUSHING
                 // to poll for POLLOUT one more time and verify all data is sent
                 h2_state = H2S_FLUSHING;
-                return getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+                return getSocketPollInfoHash(xsink, peer_eof ? SOCK_POLLOUT : (SOCK_POLLOUT | SOCK_POLLIN));
             }
 
             case H2S_FLUSHING: {
-                // After POLLOUT, try to send any remaining buffered data (non-blocking)
-                // Try to send any remaining data (non-blocking)
-                int rv = session->sendPendingData(0, xsink);
-
-                if (*xsink) {
+                // After POLLOUT, try to send any remaining buffered data while draining incoming frames (qore#9967)
+                int rv = http2_flush_with_input(*session, xsink, &peer_eof);
+                if (*xsink || rv < 0) {
                     return nullptr;
                 }
-
-                // sendPendingData returns:
-                //   0: success
-                //   SOCK_POLLIN: need to poll for read (TLS renegotiation)
-                //   SOCK_POLLOUT: need to poll for write
-                //   -1: error (exception set)
-                if (rv == SOCK_POLLIN || rv == SOCK_POLLOUT) {
-                    // SSL/socket would block - need to poll for the indicated direction
+                if (rv > 0) {
                     return getSocketPollInfoHash(xsink, rv);
                 }
 
                 // Check if there's still data in our send buffer that wasn't sent yet
                 if (session->hasPendingData()) {
-                    // More data in buffer - poll for POLLOUT and retry
-                    return getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+                    // More data in buffer - poll for POLLOUT (and POLLIN unless peer half-closed) and retry
+                    return getSocketPollInfoHash(xsink, peer_eof ? SOCK_POLLOUT : (SOCK_POLLOUT | SOCK_POLLIN));
                 }
 
                 if (session->wantWrite()) {
@@ -26423,19 +26412,40 @@ static QoreHashNode* h2_with_input_stream_poll_timeout(QoreHashNode* rv, Http2Se
 
 // Streaming and flush operations also own incoming flow-control frames when driven without
 // a server reader. An unrelated stream can make progress even while our current DATA is blocked.
-static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink) {
+static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink, bool* peer_eof) {
     int write_events = session.sendPendingData(0, xsink);
     if (write_events <= 0) {
         return write_events;
     }
-    int read_events;
-    int rv = session.receiveData(0, xsink, &read_events);
-    if (rv == 1) {
-        xsink->raiseException("HTTP2-ERROR", "connection closed with outstanding HTTP/2 output");
-        return -1;
+    if (peer_eof && *peer_eof) {
+        return write_events;
     }
-    if (rv < 0) {
-        return -1;
+    // Drain incoming frames until both the socket and OpenSSL's decrypted buffer would block (qore#9967).
+    // When peer_eof is provided, temporarily enable keep_open_on_eof (8e4f24ffa6) so a clean half-close
+    // (TCP FIN / TLS close_notify) keeps the socket open while pending output continues to be written;
+    // the RAII guard always restores the previous flag on scope exit (including errors).
+    int read_events = 0;
+    {
+        Http2Session::KeepOpenOnPeerEofGuard keep_open(session.getSocketPriv(), peer_eof != nullptr);
+        constexpr int max_drain_reads = 64;
+        for (int reads = 0; reads < max_drain_reads || session.hasSocketBufferedData(); ++reads) {
+            read_events = 0;
+            int rv = session.receiveData(0, xsink, &read_events);
+            if (rv == 1) {
+                if (peer_eof) {
+                    *peer_eof = true;
+                    break;
+                }
+                xsink->raiseException("HTTP2-ERROR", "connection closed with outstanding HTTP/2 output");
+                return -1;
+            }
+            if (rv < 0) {
+                return -1;
+            }
+            if (read_events) {
+                break;
+            }
+        }
     }
     // output whose TLS write waited for a TLS read is written again now that the read has run, as in
     // SocketHttp2ClientMultiplexPollOperation::continuePoll() (qore#8058)
@@ -26444,6 +26454,9 @@ static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink) {
         if (write_events <= 0) {
             return write_events;
         }
+    }
+    if (peer_eof && *peer_eof) {
+        return write_events;
     }
     return write_events | (read_events ? read_events : SOCK_POLLIN);
 }
@@ -27268,12 +27281,11 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
         }
     };
 
-    // after the peer's GOAWAY the connection ends only when the session is done (RFC 9113 section 6.8): nghttp2
-    // still answers the streams the peer accepted, up to its last stream ID, closes the others with REFUSED_STREAM,
-    // and then wants to neither read nor write; ending the connection on the GOAWAY itself failed every request
-    // still in progress on it, including those the peer was answering
+    // after a GOAWAY (received from the peer or sent by the client), the connection ends once the session is done
+    // (RFC 9113 section 6.8): nghttp2 still finishes streams accepted before a graceful GOAWAY, and wants neither
+    // read nor write once every accepted stream has ended or immediately after flushing a connection-error GOAWAY
     auto goaway_done = [&]() -> bool {
-        return h2_session->isGoawayReceived() && !h2_session->wantRead() && !h2_session->wantWrite();
+        return h2_session->isSessionDone();
     };
 
     // Check if the socket was closed by another thread (e.g., connection

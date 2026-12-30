@@ -1474,11 +1474,14 @@ public:
         return acceptsValuesUnchecked(target, source);
     }
 
-    //! Returns true if the values of the container type @a source are accepted unchecked by the container type
-    //! @a target, or if @a target is not a hash, list or softlist type (issue #5782)
+    //! Returns true if the values of the container or union type @a source are accepted unchecked by @a target,
+    //! or if @a target is not a hash, list, softlist, or union type (issue #5782, #10115)
     /** Called only for two types with the same signature (see acceptsInputUnchecked()).
     */
     DLLLOCAL static bool acceptsValuesUnchecked(const QoreTypeInfo* target, const QoreTypeInfo* source) {
+        if (target && target->isUnion()) {
+            return acceptsUnionUnchecked(target, source);
+        }
         const QoreTypeInfo* target_value = getReturnComplexHashOrNothing(target);
         if (target_value) {
             return acceptsInputUnchecked(target_value, getReturnComplexHashOrNothing(source));
@@ -1493,6 +1496,11 @@ public:
         }
         return true;
     }
+
+    //! Returns true if the union type @a target accepts all values of @a source unchecked, checking member types
+    //! including date subtypes and nested container value types (qore#10115)
+    DLLLOCAL static __attribute__((noinline)) bool acceptsUnionUnchecked(const QoreTypeInfo* target,
+            const QoreTypeInfo* source);
 
     // static version of method, checking for null pointer
     DLLLOCAL static bool isOutputIdentical(const QoreTypeInfo* a, const QoreTypeInfo* b) {

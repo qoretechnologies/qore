@@ -62,24 +62,9 @@ public class UnleashedNewCustomerEventDataProvider inherits UnleashedWatchDataPr
         return "Triggers when a new customer is created or modified";
     }
 
-    #! Poll for customer updates
-    list<hash<auto>> pollOnceImpl() {
-        hash<auto> params = {
-            # the day in UTC
-            "modifiedSince": formatDate(gmtime(since)),
-            "pageSize": MaxPageSize,
-        };
-
-        @debug(log(LoggerLevel::DEBUG, "pollOnce: polling for new customers since %y", since));
-        auto response = doGet("/Customers", params);
-
-        list<hash<auto>> customers;
-        if (response.typeCode() == NT_HASH && response.Items.typeCode() == NT_LIST) {
-            customers = response.Items;
-        }
-
-        @debug(log(LoggerLevel::DEBUG, "pollOnce: found %d new/modified customers", customers.size()));
-        return customers;
+    #! Returns the path of the list
+    private string getListPath() {
+        return "/Customers";
     }
 
     #! Get the unique ID from a customer record

@@ -8785,7 +8785,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
 
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             q_concat_yaml_key(str, hi.getKey());
@@ -8817,7 +8817,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
         ConstHashIterator hi(*h);
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             ++count;
@@ -8864,7 +8864,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             //if (!class_ctx && priv->checkMemberAccessIntern(hi.getKey(), false, false) == QOA_PRIV_ERROR)
             //   continue;
 
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), false)) {
                 break;
             }
             ++count;

@@ -80,6 +80,31 @@ public class KeapProductDataType inherits HashDataType {
                 "desc": "Indicates whether the product is only available as a subscription "
                     "(`True` or `False`)",
             },
+            "name": {
+                "type": StringOrNothingType,
+                "display_name": "Name",
+                "short_desc": "The product name",
+                "desc": "The name of the product",
+                "example_value": "Premium Subscription",
+            },
+            "description": {
+                "type": StringOrNothingType,
+                "display_name": "Description",
+                "short_desc": "The product description",
+                "desc": "A description of the product",
+            },
+            "price": {
+                "type": new KeapCurrencyValueDataType(AutoHashOrNothingType),
+                "display_name": "Price",
+                "short_desc": "The price as Keap gives it",
+                "desc": "The price of the product with its currency",
+            },
+            "active": {
+                "type": BoolOrNothingType,
+                "display_name": "Active",
+                "short_desc": "Whether the product is active",
+                "desc": "Indicates whether the product is active (`True` or `False`)",
+            },
         };
     }
 

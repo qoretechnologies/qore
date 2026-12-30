@@ -577,6 +577,9 @@ public:
         return goaway_error_sent;
     }
 
+    //! Returns a human-readable description (e.g. "PROTOCOL_ERROR (1)") of the connection-error GOAWAY sent, or ""
+    DLLLOCAL std::string getGoawayErrorSentDescription() const;
+
     //! Returns true if startDrain() was called; lock-free, so that the paths that end a stream pay for the
     //! completion check only while draining
     DLLLOCAL bool isDraining() const {
@@ -1402,6 +1405,28 @@ public:
     //! Returns the last stream ID from GOAWAY
     DLLLOCAL int32_t getLastStreamId() const { return last_stream_id; }
 
+    //! Temporarily enables keep_open_on_eof on a socket and restores its previous value on scope exit (qore#9967)
+    class KeepOpenOnPeerEofGuard {
+    public:
+        DLLLOCAL explicit KeepOpenOnPeerEofGuard(qore_socket_private* s, bool enable = true);
+        DLLLOCAL ~KeepOpenOnPeerEofGuard();
+        KeepOpenOnPeerEofGuard(const KeepOpenOnPeerEofGuard&) = delete;
+        KeepOpenOnPeerEofGuard& operator=(const KeepOpenOnPeerEofGuard&) = delete;
+
+    private:
+        qore_socket_private* sock;
+        bool prev;
+    };
+
+    //! Returns the underlying qore_socket_private pointer
+    DLLLOCAL qore_socket_private* getSocketPriv() const { return sock; }
+
+    //! Records a fatal I/O or protocol error seen by a background flush helper so the owning poll operation reports it
+    DLLLOCAL void recordDeferredIoError(ExceptionSink* xsink);
+
+    //! Records peer EOF seen by a background flush helper so the owning poll operation reports closure without hanging
+    DLLLOCAL void recordDeferredPeerEof();
+
     //! Returns true if the session wants to read
     DLLLOCAL bool wantRead() const;
 
@@ -1710,6 +1735,13 @@ private:
     //! true once startDrain() was called; set under m, read without it by isDraining()
     std::atomic<bool> draining{false};
     int32_t last_stream_id = 0;
+
+    //! Deferred error or peer EOF observed by QoreSocketObjectHttp2SessionFlushPollOperation while the owning
+    //! Http2PollOperationPriv was paused at REQUEST_READY; protected by m (qore#9967)
+    std::string deferred_io_err;
+    std::string deferred_io_desc;
+    QoreValue deferred_io_arg;
+    bool deferred_peer_eof = false;
 
     // Request body data for callbacks - owns the data
     struct BodyData {

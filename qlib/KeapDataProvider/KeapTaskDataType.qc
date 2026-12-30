@@ -111,10 +111,40 @@ public class KeapTaskDataType inherits HashDataType {
                 "desc": "The timestamp when the task was last modified",
             },
             "user_id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "User ID",
                 "short_desc": "The assigned user ID",
                 "desc": "The ID of the user assigned to this task",
+            },
+            "contact_id": {
+                "type": SoftIntOrNothingType,
+                "display_name": "Contact ID",
+                "short_desc": "The associated contact ID",
+                "desc": "The ID of the contact this task is associated with",
+            },
+            "assigned_to_user_id": {
+                "type": SoftIntOrNothingType,
+                "display_name": "Assigned user ID",
+                "short_desc": "The assigned user ID",
+                "desc": "The ID of the user assigned to this task",
+            },
+            "create_time": {
+                "type": DateOrNothingType,
+                "display_name": "Create time",
+                "short_desc": "When the task was created",
+                "desc": "The timestamp when the task was created",
+            },
+            "modification_time": {
+                "type": DateOrNothingType,
+                "display_name": "Modification time",
+                "short_desc": "When the task was last modified",
+                "desc": "The timestamp when the task was last modified",
+            },
+            "completion_time": {
+                "type": DateOrNothingType,
+                "display_name": "Completion time",
+                "short_desc": "When the task was completed",
+                "desc": "The timestamp when the task was completed",
             },
         };
     }

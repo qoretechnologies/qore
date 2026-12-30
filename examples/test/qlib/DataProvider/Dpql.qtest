@@ -8785,11 +8785,20 @@ public class DpqlTest inherits QUnit::Test {
         assertEq(1.19n, evalDpql("toNumber(@float_rate)", rec));
         assertEq(5n, evalDpql("toNumber(\"5\")"));
 
-        # float and float, and int and int, are unchanged
-        assertEq(2125.0 * 1.19, evalDpql("2125.0 * 1.19"));
+        # Float arithmetic keeps the type and rounds the decimal result once.
+        assertEq(2528.75, evalDpql("2125.0 * 1.19"));
         assertEq(NT_FLOAT, evalDpql("2125.0 * 1.19").typeCode());
-        assertEq(0.1 + 0.2, evalDpql("0.1 + 0.2"));
-        assertFalse(evalDpql("0.1 + 0.2 == 0.3"));
+        assertTrue(evalDpql("0.1 + 0.2 == 0.3"));
+        assertEq(0.1, evalDpql("1.1 - 1.0"));
+        assertEq(7.0, evalDpql("0.7 / 0.1"));
+        assertEq(0.0, evalDpql("0.3 % 0.1"));
+        assertEq(-0.1, evalDpql("@x % 0.2", {"x": -0.3}));
+        assertEq(0.3, evalDpql("@x * @y", {"x": 0.1, "y": 3.0}));
+        assertEq(-0.3, evalDpql("@x * 3", {"x": -0.1}));
+        assertTrue(evalDpql("3 * @price >= 59.97", {"price": 19.99}));
+        assertEq(3.66666666666606, evalDpql("@x * 3", {"x": 1.22222222222202}));
+        assertEq(1.222222222222202 * 3, evalDpql("@x * 3", {"x": 1.222222222222202}));
+        # Integer arithmetic is unchanged.
         assertEq(6, evalDpql("2 * 3"));
         assertEq(NT_INT, evalDpql("2 * 3").typeCode());
         assertEq(1, evalDpql("7 / 4"));

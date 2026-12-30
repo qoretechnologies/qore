@@ -3094,6 +3094,462 @@
         "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YW5hbHl6ZS1kb2N1bWVudA.option.b3V0cHV0.allowed-value.c3RyaW5nOmZpZ3VyZXM.display_name": {
           "source": "Figures",
           "message": "그림"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iRmlsZUxpc3RTb3VyY2U.display_name": {
+          "source": "Azure blob file list source",
+          "message": "Azure Blob Storage 파일 목록 원본"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iRmlsZUxpc3RTb3VyY2U.short_desc": {
+          "source": "File list in Azure Blob Storage",
+          "message": "Azure Blob Storage 파일 목록"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iRmlsZUxpc3RTb3VyY2U.desc": {
+          "source": "File list in Azure Blob Storage.",
+          "message": "Azure Blob Storage 파일 목록."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.Y29udGFpbmVyVXJs.display_name": {
+          "source": "Container URL",
+          "message": "컨테이너 URL"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.Y29udGFpbmVyVXJs.short_desc": {
+          "source": "Azure Blob Storage container URL",
+          "message": "Azure Blob Storage 컨테이너 URL"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.Y29udGFpbmVyVXJs.desc": {
+          "source": "Azure Blob Storage container URL.",
+          "message": "Azure Blob Storage 컨테이너 URL."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.ZmlsZUxpc3Q.display_name": {
+          "source": "File list",
+          "message": "파일 목록"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.ZmlsZUxpc3Q.short_desc": {
+          "source": "Path to a JSONL file within the container specifying a subset of documents",
+          "message": "컨테이너 내 문서의 하위 집합을 지정하는 JSONL 파일로 가는 경로"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkZpbGVMaXN0Q29udGVudFNvdXJjZSNkOTc2YjAzZmE2Nzc2ZTE5NWRkOTkyNzAzM2QyZWFjNTE3NzM3NTE0MzBkYzEwZDdmYWI3OWE2ZTcxYjZiMzkx.field.ZmlsZUxpc3Q.desc": {
+          "source": "Path to a JSONL file within the container specifying a subset of documents.",
+          "message": "컨테이너 내 문서의 하위 집합을 지정한 JSONL 파일로 가는 경로."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iU291cmNl.display_name": {
+          "source": "Azure blob source",
+          "message": "Azure Blob 소스"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iU291cmNl.short_desc": {
+          "source": "Azure Blob Storage content",
+          "message": "Azure Blob Storage 콘텐츠"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.YXp1cmVCbG9iU291cmNl.desc": {
+          "source": "Azure Blob Storage content.",
+          "message": "Azure Blob Storage 콘텐츠."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.Y29udGFpbmVyVXJs.display_name": {
+          "source": "Container URL",
+          "message": "컨테이너 URL"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.Y29udGFpbmVyVXJs.short_desc": {
+          "source": "Azure Blob Storage container URL",
+          "message": "Azure Blob Storage 컨테이너 URL"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.Y29udGFpbmVyVXJs.desc": {
+          "source": "Azure Blob Storage container URL.",
+          "message": "Azure Blob Storage 컨테이너 URL."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.cHJlZml4.display_name": {
+          "source": "Prefix",
+          "message": "호칭"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.cHJlZml4.short_desc": {
+          "source": "Blob name prefix",
+          "message": "블롭 이름 접두사"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlluVnBiR1F0WTJ4aGMzTnBabWxsY2c6KkF6dXJlQmxvYkNvbnRlbnRTb3VyY2UjZWU4Njk3OGQ5MjMyMTg3YTk1YTk4NjYwNzQxYjVmNjk0NTcxYjk1NjZmMGUyODZiY2NmNDJiNDM0OGY3MjBkYg.field.cHJlZml4.desc": {
+          "source": "Blob name prefix.",
+          "message": "블롭 이름 접두사."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.display_name": {
+          "source": "Source kind",
+          "message": "소스 종류"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.short_desc": {
+          "source": "Type of content source",
+          "message": "콘텐츠 소스 유형"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.desc": {
+          "source": "Type of content source.",
+          "message": "콘텐츠 소스 유형입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOnVybA.display_name": {
+          "source": "url",
+          "message": "url"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOmJhc2U2NA.display_name": {
+          "source": "base64",
+          "message": "base64"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOmF6dXJlQmxvYg.display_name": {
+          "source": "azureBlob",
+          "message": "azureBlob"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.YnVpbGQtY2xhc3NpZmllcg.option.ZG9jVHlwZXM.field.c291cmNlS2luZA.allowed-value.c3RyaW5nOmF6dXJlQmxvYkZpbGVMaXN0.display_name": {
+          "source": "azureBlobFileList",
+          "message": "azureBlobFileList"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.display_name": {
+          "source": "Build mode",
+          "message": "빌드 모드"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.short_desc": {
+          "source": "Custom document model build mode",
+          "message": "사용자 지정 문서 모델 빌드 모드"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.desc": {
+          "source": "Custom document model build mode.",
+          "message": "커스텀 문서 모델 빌드 모드."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.allowed-value.c3RyaW5nOnRlbXBsYXRl.display_name": {
+          "source": "template",
+          "message": "템플릿"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.YnVpbGRNb2Rl.allowed-value.c3RyaW5nOm5ldXJhbA.display_name": {
+          "source": "neural",
+          "message": "신경망"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.Y29uZmlkZW5jZVRocmVzaG9sZA.display_name": {
+          "source": "Confidence threshold",
+          "message": "신뢰도 임계값"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.Y29uZmlkZW5jZVRocmVzaG9sZA.short_desc": {
+          "source": "Only perform analysis if docType confidence is above threshold",
+          "message": "docType 신뢰도가 임계값을 초과하는 경우에만 분석 수행"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.Y29uZmlkZW5jZVRocmVzaG9sZA.desc": {
+          "source": "Only perform analysis if docType confidence is above threshold.",
+          "message": "docType 신뢰도가 임계값을 초과하는 경우에만 분석을 수행합니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "설명"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Document model description",
+          "message": "문서 모델 설명"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Document model description.",
+          "message": "문서 모델 설명."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmVhdHVyZXM.display_name": {
+          "source": "Features",
+          "message": "기능"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmVhdHVyZXM.short_desc": {
+          "source": "List of optional analysis features",
+          "message": "선택적 분석 기능 목록"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmVhdHVyZXM.desc": {
+          "source": "List of optional analysis features.",
+          "message": "선택적 분석 기능 목록."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRDb25maWRlbmNl.display_name": {
+          "source": "Field confidence",
+          "message": "필드 신뢰도"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRDb25maWRlbmNl.short_desc": {
+          "source": "Estimated confidence for each field",
+          "message": "각 필드의 추정 신뢰도"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRDb25maWRlbmNl.desc": {
+          "source": "Estimated confidence for each field.",
+          "message": "각 필드의 추정 신뢰도입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRTY2hlbWE.display_name": {
+          "source": "Field schema",
+          "message": "필드 스키마"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRTY2hlbWE.short_desc": {
+          "source": "Description of the document semantic schema using a JSON Schema style syntax",
+          "message": "JSON Schema 스타일 구문을 사용한 문서 의미 스키마 설명"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.ZmllbGRTY2hlbWE.desc": {
+          "source": "Description of the document semantic schema using a JSON Schema style syntax.",
+          "message": "JSON Schema 스타일 구문을 사용한 문서 의미 스키마 설명입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "설명"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Field description",
+          "message": "필드 설명"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Field description.",
+          "message": "필드 설명입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZXhhbXBsZQ.display_name": {
+          "source": "Example",
+          "message": "예시"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZXhhbXBsZQ.short_desc": {
+          "source": "Example field content",
+          "message": "필드 내용 예시"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.ZXhhbXBsZQ.desc": {
+          "source": "Example field content.",
+          "message": "필드 내용 예시입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.aXRlbXM.display_name": {
+          "source": "Items",
+          "message": "항목"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.aXRlbXM.short_desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax",
+          "message": "JSON Schema 스타일 구문을 사용한 필드 의미 스키마 설명"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.aXRlbXM.desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax.",
+          "message": "JSON Schema 스타일 구문을 사용한 필드 의미 스키마 설명입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "설명"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Field description",
+          "message": "필드 설명"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Field description.",
+          "message": "필드 설명입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZXhhbXBsZQ.display_name": {
+          "source": "Example",
+          "message": "예시"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZXhhbXBsZQ.short_desc": {
+          "source": "Example field content",
+          "message": "필드 내용 예시"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.ZXhhbXBsZQ.desc": {
+          "source": "Example field content.",
+          "message": "필드 내용 예시입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.aXRlbXM.display_name": {
+          "source": "Items",
+          "message": "항목"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.aXRlbXM.short_desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax",
+          "message": "JSON Schema 스타일 구문을 사용한 필드 의미 스키마 설명"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.aXRlbXM.desc": {
+          "source": "Description of the field semantic schema using a JSON Schema style syntax.",
+          "message": "JSON Schema 스타일 구문을 사용한 필드 의미 스키마 설명입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.cHJvcGVydGllcw.display_name": {
+          "source": "Properties",
+          "message": "속성"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.cHJvcGVydGllcw.short_desc": {
+          "source": "Named sub-fields of the object field",
+          "message": "객체 필드의 이름이 지정된 하위 필드"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.cHJvcGVydGllcw.desc": {
+          "source": "Named sub-fields of the object field.",
+          "message": "객체 필드의 이름이 지정된 하위 필드입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.short_desc": {
+          "source": "Semantic data type of the field value",
+          "message": "필드 값의 의미 데이터 유형"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.desc": {
+          "source": "Semantic data type of the field value.",
+          "message": "필드 값의 의미 데이터 유형입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+          "source": "string",
+          "message": "문자열"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmRhdGU.display_name": {
+          "source": "date",
+          "message": "날짜"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnRpbWU.display_name": {
+          "source": "time",
+          "message": "시간"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnBob25lTnVtYmVy.display_name": {
+          "source": "phoneNumber",
+          "message": "phoneNumber"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOm51bWJlcg.display_name": {
+          "source": "number",
+          "message": "숫자"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmludGVnZXI.display_name": {
+          "source": "integer",
+          "message": "정수"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbk1hcms.display_name": {
+          "source": "selectionMark",
+          "message": "selectionMark"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmNvdW50cnlSZWdpb24.display_name": {
+          "source": "countryRegion",
+          "message": "countryRegion"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.display_name": {
+          "source": "signature",
+          "message": "서명"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmFycmF5.display_name": {
+          "source": "array",
+          "message": "배열"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOm9iamVjdA.display_name": {
+          "source": "object",
+          "message": "객체"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmN1cnJlbmN5.display_name": {
+          "source": "currency",
+          "message": "통화"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmFkZHJlc3M.display_name": {
+          "source": "address",
+          "message": "주소"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOmJvb2xlYW4.display_name": {
+          "source": "boolean",
+          "message": "불리언"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQToqRG9jdW1lbnRGaWVsZFNjaGVtYSNkNmRkYjI4ZGYxZTgyMmFiN2E2NjMwNDYwZGZkZjA5NDQ5MDVlMGIyNmQwMWMxNjIxMWEzNjBkMDMzY2QzNjYy.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbkdyb3Vw.display_name": {
+          "source": "selectionGroup",
+          "message": "selectionGroup"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.cHJvcGVydGllcw.display_name": {
+          "source": "Properties",
+          "message": "속성"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.cHJvcGVydGllcw.short_desc": {
+          "source": "Named sub-fields of the object field",
+          "message": "객체 필드의 이름이 지정된 하위 필드"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.cHJvcGVydGllcw.desc": {
+          "source": "Named sub-fields of the object field.",
+          "message": "객체 필드의 이름이 지정된 하위 필드입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.short_desc": {
+          "source": "Semantic data type of the field value",
+          "message": "필드 값의 의미 데이터 유형"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.desc": {
+          "source": "Semantic data type of the field value.",
+          "message": "필드 값의 의미 데이터 유형입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+          "source": "string",
+          "message": "문자열"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmRhdGU.display_name": {
+          "source": "date",
+          "message": "날짜"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnRpbWU.display_name": {
+          "source": "time",
+          "message": "시간"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnBob25lTnVtYmVy.display_name": {
+          "source": "phoneNumber",
+          "message": "phoneNumber"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOm51bWJlcg.display_name": {
+          "source": "number",
+          "message": "숫자"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmludGVnZXI.display_name": {
+          "source": "integer",
+          "message": "정수"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbk1hcms.display_name": {
+          "source": "selectionMark",
+          "message": "selectionMark"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmNvdW50cnlSZWdpb24.display_name": {
+          "source": "countryRegion",
+          "message": "countryRegion"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.display_name": {
+          "source": "signature",
+          "message": "서명"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmFycmF5.display_name": {
+          "source": "array",
+          "message": "배열"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOm9iamVjdA.display_name": {
+          "source": "object",
+          "message": "객체"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmN1cnJlbmN5.display_name": {
+          "source": "currency",
+          "message": "통화"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmFkZHJlc3M.display_name": {
+          "source": "address",
+          "message": "주소"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOmJvb2xlYW4.display_name": {
+          "source": "boolean",
+          "message": "불리언"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.type.YWN0aW9uOlkyOXRjRzl6WlMxdGIyUmxiQTpEb2N1bWVudEZpZWxkU2NoZW1hIzIxMDk2ZDRhOTMxYmNkZThkYWZhNjMxODIzZDA0OTlkODdhZjczNTllY2ZkMGVhNTA4MjlhNjhmMTBmNTY4MGY.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbGVjdGlvbkdyb3Vw.display_name": {
+          "source": "selectionGroup",
+          "message": "selectionGroup"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bWF4RG9jdW1lbnRzVG9BbmFseXpl.display_name": {
+          "source": "Max documents to analyze",
+          "message": "분석할 최대 문서 수"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bWF4RG9jdW1lbnRzVG9BbmFseXpl.short_desc": {
+          "source": "Maximum number of documents of specified type to analyze",
+          "message": "분석할 지정 유형 문서의 최대 수"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bWF4RG9jdW1lbnRzVG9BbmFseXpl.desc": {
+          "source": "Maximum number of documents of specified type to analyze.  Default=all.",
+          "message": "분석할 지정 유형 문서의 최대 수입니다. 기본값=전체."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bW9kZWxJZA.display_name": {
+          "source": "Model ID",
+          "message": "모델 ID"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bW9kZWxJZA.short_desc": {
+          "source": "Document model to use for analyzing documents with specified type",
+          "message": "지정된 유형의 문서를 분석하는 데 사용할 문서 모델"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.bW9kZWxJZA.desc": {
+          "source": "Document model to use for analyzing documents with specified type.",
+          "message": "지정된 유형의 문서를 분석하는 데 사용할 문서 모델입니다."
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.cXVlcnlGaWVsZHM.display_name": {
+          "source": "Query fields",
+          "message": "쿼리 필드"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.cXVlcnlGaWVsZHM.short_desc": {
+          "source": "List of additional fields to extract",
+          "message": "추출할 추가 필드 목록"
+        },
+        "app.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZQ.action.Y29tcG9zZS1tb2RlbA.option.ZG9jVHlwZXM.field.cXVlcnlGaWVsZHM.desc": {
+          "source": "List of additional fields to extract.  Ex. \"NumberOfGuests,StoreNumber\"",
+          "message": "추출할 추가 필드 목록. 예: \"NumberOfGuests,StoreNumber\""
         }
       }
     }

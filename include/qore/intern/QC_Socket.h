@@ -864,4 +864,17 @@ static inline int qore_pollable_server_guard(const QoreObject* obj, AbstractPoll
     return qore_socket_server_guard(const_cast<QoreObject*>(obj), *sock, 0, xsink);
 }
 
+//! gives the body of a message as a string or binary node
+/** @param body the value given by the caller: a string or a binary value, or a member of an enumeration with such a base
+    value; NOTHING gives no node
+    @param holder takes a node made here for a string that the value itself holds
+    @param node the node, valid while \a body and \a holder are, or nullptr
+    @param xsink for a value of another type
+    @param ex_name the error code
+
+    @return 0 = OK, -1 = exception raised
+*/
+DLLLOCAL int qore_socket_get_data_body_node(const QoreValue& body, ValueHolder& holder, const AbstractQoreNode*& node,
+        ExceptionSink* xsink, const char* ex_name);
+
 #endif // _QORE_CLASS_QORESOCKET_H

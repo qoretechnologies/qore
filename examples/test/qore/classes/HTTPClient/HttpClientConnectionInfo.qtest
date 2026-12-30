@@ -459,32 +459,43 @@ public class HttpClientConnectionInfoTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("needs a debug build of the library");
         }
-        (HTTPClient first, Socket first_peer) = resettable();
         (HTTPClient hc, Socket peer) = resettable();
         assertGt(0, hc.getPort());
-        # the I/O thread is held with the end of the first connection, so it does not know the end of the other one: its
-        # socket is open, but has no peer
+        # synchronize with hc's I/O thread so handleConnecting() -> handleIdle() has finished and parked hc in
+        # WAIT_READ before arming "continue-poll" and resetting peer
+        assertNothing(hc.getRemoteCertificate());
+        # hold hc's own poll operation right before continuePoll() processes the peer's reset: hc's operation and
+        # socket are still open while the kernel already reports no peer (ENOTCONN); targeting hc keeps other poll
+        # operations (such as server/other QUIC timers) from stealing the one-shot hold, and resetting only hc's peer
+        # before its I/O thread is held cannot deadlock dbg_reset_socket(peer) on that thread
         Counter held(1);
         Counter release(1);
+        Counter left(1);
+        bool armed = False;
         on_exit {
+            call_function("dbg_http_hold_clear");
             if (release.getCount()) {
                 release.dec();
             }
-            call_function("dbg_http_hold_clear");
+            if (armed) {
+                left.waitForZero(Guard);
+            }
         }
-        call_function("dbg_http_hold_at", "operation-closed", held, release);
-        call_function("dbg_reset_socket", first_peer);
-        assertEq(0, held.waitForZero(Guard), "the I/O thread is held");
+        call_function("dbg_http_hold_at", "continue-poll", held, release, hc, left);
+        armed = True;
         call_function("dbg_reset_socket", peer);
+        assertEq(0, held.waitForZero(Guard), "the I/O thread is held");
         assertEq(-1, hc.getPort());
         assertThrows(Gone, sub () { hc.getPeerInfo(False); });
         assertFalse(hc.isHttp2());
         assertFalse(hc.isQuic());
-        # the I/O thread marks the first connection as closed next: it has left its wait when the counter is deleted
+        # the held I/O thread decrements left after leaving release.waitForZero() and dereferencing release, and
+        # marks hc closed right after
         Counter closed(1);
-        call_function("dbg_http_hold_at", "connection-closed", closed, new Counter());
+        call_function("dbg_http_hold_at", "connection-closed", closed, new Counter(), hc);
         release.dec();
-        assertEq(0, closed.waitForZero(Guard), "the first connection is closed");
+        assertEq(0, left.waitForZero(Guard), "the I/O thread left the hold");
+        assertEq(0, closed.waitForZero(Guard), "the connection is closed");
     }
 
     #! returns the error of the call in a thread that is cancelled

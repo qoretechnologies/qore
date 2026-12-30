@@ -78,11 +78,16 @@ public class Cin7CoreAddSaleAttachmentDataProvider inherits Cin7CoreDataProvider
         hash<auto> body = {
             "SaleID": req.SaleID,
             "FileName": req.FileName,
-            "ContentBase64": req.ContentBase64,
+            "Content": req.ContentBase64,
         };
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: adding attachment %y to sale %y", req.FileName, req.SaleID));
-        hash<auto> response = doPost("/SaleAttachment", body);
+        hash<auto> response = doPost("/sale/attachment", body);
+        if (response.Lines) {
+            # the answer has all attachments of the sale
+            *list<auto> added = select response.Lines, $1.FileName == req.FileName;
+            response = (added ? added.last() : response.Lines.last()) + {"SaleID": req.SaleID};
+        }
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: added attachment %y", response.ID));
         return response;
     }

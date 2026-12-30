@@ -219,6 +219,11 @@ public:
         the I/O thread, which would then use it before the derived object exists
     */
     std::atomic<int> dbg_max_streams{1};
+
+    //! Returns the poll operation object pointer (compared only, never dereferenced) for dbg_http_hold_at()
+    DLLLOCAL const void* dbgPollOpKey() const {
+        return poll_op_obj;
+    }
 #endif
 
     DLLEXPORT int getActiveStreamCount() const override;

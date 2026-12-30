@@ -3,7 +3,7 @@
 # (qore#9135).  A subclass that a tenant declares can put SQL into the statements that the library builds and runs
 # as library code through such a method: a new one needs a decision, to declare it final or private:internal, or to
 # add it here.
-SqlUtil::AbstractTable method doSelectOrderBySqlIntern(hash<::SqlUtil::QueryInfo> info, reference<string> sql, list<auto> coll) private
+SqlUtil::AbstractTable method doSelectOrderBySqlIntern(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, list<auto> coll) private
 SqlUtil::AbstractTable method doSelectOrderByWithOffsetSqlInternImpl(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, list<auto> coll) private
 SqlUtil::AbstractTable method doWhereExpressionIntern(reference<hash<::SqlUtil::QueryInfo>> info, string cn, auto we, *string column_name, *string cprefix) private
 SqlUtil::AbstractTable method execNontransactionalPartitionSql(string sql) private
@@ -256,7 +256,7 @@ MysqlSqlUtil::MysqlDatabase method getAlignSqlImpl(hash schema_hash, *hash opt) 
 MysqlSqlUtil::MysqlDatabase method getCreateSqlImpl(list l) private
 MysqlSqlUtil::MysqlDatabase method getDropSchemaSqlImpl(hash schema_hash, *hash opt) private
 MysqlSqlUtil::MysqlDatabase method getSqlIdentifier(string name) public
-OracleSqlUtilBase::OracleTable method doSelectForUpdateWithLimitSqlIntern(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, string sort, softint limit, softint offset) private
+OracleSqlUtilBase::OracleTable method doSelectForUpdateWithLimitSqlIntern(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, string sort, softint limit, softint offset, *list<auto> sort_args) private
 OracleSqlUtilBase::OracleTable method doSelectOrderByWithOffsetSqlInternImpl(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, list<auto> coll) private
 OracleSqlUtilBase::OracleTable method execSql(softlist lsql) private
 OracleSqlUtilBase::OracleTable method getAddPartitionSqlImpl(hash<::SqlUtil::PartitionSpec> spec, *hash<auto> opt) private

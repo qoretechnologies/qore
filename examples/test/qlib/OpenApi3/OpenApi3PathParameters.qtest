@@ -147,25 +147,19 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
 
         #! Header schemas without a single type, and a value that their check refuses
         const NoSingleType = (
-            (IntOrNull, "5"),
-            (IntOrNull, ("5", "6")),
-            ({"type": ("integer", "string")}, "abc"),
-            ({"type": ("integer", "string")}, "5"),
-            ({"type": ("integer", "string")}, ("a", "b")),
-            ({"type": ("number", "string")}, "1.5"),
-            ({"type": ("boolean", "string")}, "true"),
-            ({"oneOf": ({"type": "number"}, {"type": "boolean"})}, "1.5"),
             ({"anyOf": ({"type": "array", "items": {"type": "integer"}}, {"type": "null"})}, "3,4"),
             ({"anyOf": ({"type": "array", "items": {"type": "integer"}}, {"type": "null"})}, ("3", "4")),
             ({"anyOf": ({"type": "object", "properties": {"R": {"type": "integer"}}}, {"type": "null"})}, "R,1"),
-            ({"type": "array", "items": IntOrNull}, "3,4"),
-            ({"type": "object", "properties": {"R": IntOrNull}}, "R,1"),
             ({"const": 1}, "1"),
             ({"enum": (1, 2)}, "3"),
         );
 
         #! Header parameters declared without items or properties: the schema, the received field and its value
         const NoItems = (
+            (IntOrNull, "5", 5),
+            ({"oneOf": ({"type": "number"}, {"type": "boolean"})}, "1.5", 1.5),
+            ({"type": "array", "items": IntOrNull}, "3,4", (3, 4)),
+            ({"type": "object", "properties": {"R": IntOrNull}}, "R,1", {"R": 1}),
             ({"type": "array"}, "3, 4", ("3", "4")),
             ({"type": "array"}, ("3", "4, 5"), ("3", "4", "5")),
             ({"type": "array"}, "", ()),
@@ -229,43 +223,54 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             (Rgb, {"R=1, on=true": {"R": 1, "on": True}}, ("R,1", "R=x"), True),
         );
 
-        #! Location, schema, the accepted texts with their values, and the refused texts; all as before qore#10342
+        #! Parameter text is tried in declaration order. Only JSON spellings select a non-string scalar.
         const SeveralTypes = (
             ("path", {"type": ("integer", "string")},
-                {"abc": 0, "1abc": 1, "5": 5, "007": 7, "9223372036854775808": 9223372036854775807}, ()),
+                {"abc": "abc", "1abc": "1abc", "5": 5, "007": "007", "9223372036854775808": "9223372036854775808"}, ()),
             ("path", {"type": ("string", "integer")}, {"abc": "abc", "5": "5"}, ()),
-            ("path", {"type": ("number", "string")}, {"abc": 0.0, "1.5x": 1.5}, ()),
-            ("path", {"type": ("number", "null", "string")}, {"abc": 0.0}, ()),
-            ("path", {"type": ("boolean", "string")}, {"auto": False, "true": True}, ()),
-            ("path", {"type": ("boolean", "integer")}, {"1": True, "5": True, "x": False}, ()),
-            ("path", {"type": ("integer", "string"), "minimum": 1}, {"1abc": 1}, ("abc",)),
-            ("path", {"$ref": "#/components/schemas/NumberOrString"}, {"abc": 0.0}, ()),
-            ("path", {"$ref": "#/components/schemas/a~1b"}, {"abc": 0}, ()),
-            ("path", {"allOf": ({"$ref": "#/components/schemas/NumberOrString"},)}, {"abc": 0.0}, ()),
-            ("query", {"type": ("integer", "string")},
-                {"5": 5, "9223372036854775808": 9223372036854775807, "2024-01-02T03:04:05Z": 1704164645}, ("abc", "")),
+            ("path", {"type": ("number", "string")}, {"abc": "abc", "1.5x": "1.5x", "1.5": 1.5}, ()),
+            ("path", {"type": ("number", "null", "string")}, {"null": "null", "abc": "abc"}, ()),
+            ("path", {"type": ("boolean", "string")}, {"auto": "auto", "true": True}, ()),
+            ("path", {"type": ("boolean", "integer")}, {"1": 1, "5": 5, "false": False}, ("x", "null", "007")),
+            ("path", {"type": ("integer", "string"), "minimum": 1}, {"1abc": "1abc", "0": "0"}, ()),
+            ("path", {"$ref": "#/components/schemas/NumberOrString"}, {"abc": "abc"}, ()),
+            ("path", {"$ref": "#/components/schemas/a~1b"}, {"abc": "abc"}, ()),
+            ("path", {"allOf": ({"$ref": "#/components/schemas/NumberOrString"},)}, {"abc": "abc", "5": 5.0}, ()),
+            ("query", {"type": ("integer", "string")}, {"5": 5, "%2B1": "+1", "007": "007",
+                "2024-01-02T03:04:05Z": "2024-01-02T03:04:05Z"}, ()),
             ("query", {"type": ("string", "integer")}, {"abc": "abc", "5": "5"}, ()),
-            ("query", {"type": ("number", "string")}, {"abc": 0.0, "": 0.0}, ()),
-            ("query", {"type": ("boolean", "string")}, {"auto": False, "true": True}, ()),
-            ("query", {"type": ("boolean", "integer")}, {"1": True, "x": False}, ()),
-            ("query", {"$ref": "#/components/schemas/NumberOrString"}, {"abc": 0.0}, ()),
-            ("query", {"type": "array", "items": {"type": ("number", "string")}}, {"1,x": (1.0, 0.0)}, ()),
-            ("query", {"type": "array", "items": {"$ref": "#/components/schemas/NumberOrString"}}, {"x": (0.0,)}, ()),
-            ("query", {"type": ("array", "string"), "items": {"type": "boolean"}}, {"true,x": (True, False)}, ()),
-            ("header", {"type": ("integer", "string")}, {}, ("abc", "5")),
+            ("query", {"type": ("number", "string")}, {"abc": "abc", "1e2": 100.0}, ()),
+            ("query", {"type": ("boolean", "string")}, {"auto": "auto", "true": True}, ()),
+            ("query", {"type": ("boolean", "integer")}, {"1": 1, "false": False}, ("x", "null", "1.5")),
+            ("query", {"$ref": "#/components/schemas/NumberOrString"}, {"abc": "abc"}, ()),
+            ("query", {"type": "array", "items": {"type": ("number", "string")}}, {"1,x": (1.0, "x")}, ()),
+            ("query", {"type": "array", "items": {"$ref": "#/components/schemas/NumberOrString"}}, {"x": ("x",)}, ()),
+            ("query", {"type": ("array", "string"), "items": {"type": "boolean"}}, {"true,x": "true,x"}, ()),
+            ("header", {"type": ("integer", "string")}, {"abc": "abc", "5": 5}, ()),
             ("header", {"type": ("string", "integer")}, {"abc": "abc", "5": "5"}, ()),
-            ("header", {"type": ("number", "string")}, {}, ("abc",)),
-            ("header", {"type": ("boolean", "string")}, {}, ("auto",)),
-            ("header", {"type": ("boolean", "integer")}, {}, ("1",)),
-            ("cookie", {"type": ("integer", "string")}, {"5": 5}, ("abc",)),
+            ("header", {"type": ("number", "string")}, {"abc": "abc", "1.5": 1.5}, ()),
+            ("header", {"type": ("boolean", "string")}, {"auto": "auto", "true": True}, ()),
+            ("header", {"type": ("boolean", "integer")}, {"1": 1}, ("yes",)),
+            ("cookie", {"type": ("integer", "string")}, {"5": 5, "abc": "abc"}, ()),
             ("cookie", {"type": ("string", "integer")}, {"5": "5"}, ()),
-            ("cookie", {"type": ("number", "string")}, {"1.5": 1.5}, ("abc",)),
-            ("cookie", {"type": ("boolean", "string")}, {"true": True}, ("auto",)),
-            ("cookie", {"type": ("boolean", "integer")}, {"1": True}, ("5",)),
+            ("cookie", {"type": ("number", "string")}, {"1.5": 1.5, "abc": "abc"}, ()),
+            ("cookie", {"type": ("boolean", "string")}, {"true": True, "auto": "auto"}, ()),
+            ("cookie", {"type": ("boolean", "integer")}, {"1": 1, "5": 5}, ("yes",)),
+            ("query", {"type": ("integer", "string"), "enum": ("5", 6)}, {"5": "5", "6": 6}, ("7", "bad")),
+            ("query", {"type": ("string", "integer"), "pattern": "^a"}, {"5": 5, "abc": "abc"}, ("bad",)),
+            ("query", {"type": ("boolean", "null", "integer")}, {"0": 0}, ("null", "01", "True")),
         );
     }
 
     constructor() : Test("OpenApi3PathParametersTest", "1.0", \ARGV) {
+        addTestCase("boolean query spelling", \booleanWireTest());
+        addTestCase("override inherited header", \overrideHeaderTest());
+        addTestCase("exploded property named for the query parameter", \ownNameTest());
+        addUnknownKeyCases(False);
+        addUnknownKeyCases(True);
+        addTestCase("semicolon between object arguments", \separatorTest());
+        addTestCase("object query values", \objectQueryTest());
+        addTestCase("scalar alternatives", \alternativeTest());
         addTestCase("path parameters by type", \scalarTest(), "path");
         addTestCase("query parameters by type", \scalarTest(), "query");
         addTestCase("dates for integers", \integerDateTest());
@@ -273,6 +278,8 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         addTestCase("styles, arrays and objects", \styleTest());
         addTestCase("path parameters with content", \contentTest());
         addTestCase("OpenAPI 3.1 types", \nullableTest());
+        addTestCase("formats of listed types", \listedFormatsTest());
+        addTestCase("native values of listed types", \listedBodyTest());
         addTestCase("lists of several types", \severalTypesTest());
         addTestCase("header parameters", \headerTest());
         addTestCase("header fields in several lines", \headerLinesTest());
@@ -373,7 +380,8 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
 
     mixedTest() {
         foreach list<auto> row in (
-            ({"type": "integer"}, "5"), ({"type": "number"}, "1.5"), ({"type": "boolean"}, "true", "1"),
+            ({"type": "integer"}, "5"), ({"type": "number"}, "1.5"),
+            ({"type": "boolean"}, "true"), ({"type": "boolean"}, "false"),
             ({"type": "string"}, "a%2Cb"), ({"type": "string", "format": "date"}, "2026-03-04"),
             ({"type": "string", "format": "date-time"}, "2026-03-04T05:06:07Z",
                 "2026-03-04T05%3A06%3A07%2B00%3A00")
@@ -477,7 +485,60 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             "nullable number");
     }
 
-    #! A text for a list of several types is converted to the first one without a check, as before (qore#10388)
+    #! A format applies to each compatible member, independent of the order of the types
+    listedFormatsTest() {
+        foreach auto row in (("integer", "unix-time", "unix-time", 1726733382, NT_DATE),
+                ("integer", "int32", NOTHING, 2147483648, NT_INT),
+                ("integer", "int64", NOTHING, 7, NT_INT),
+                ("number", "float", NOTHING, 1.5, NT_FLOAT),
+                ("number", "double", NOTHING, 1.5, NT_FLOAT),
+                ("integer", "date-time", "date-time", "2026-01-02T03:04:05Z", NT_DATE)) {
+            foreach auto types in ((row[0], "string"), ("string", row[0])) {
+                auto doc = getSchema("query", {"schema": {"type": types, "format": row[1]}}, "3.1.0");
+                auto obj = doc.paths.match("/a", "get").getOperation("get", "/a").parameters.v.schema;
+                foreach auto branch in (obj.anyOf) {
+                    assertEq(branch.type == "string" ? row[2] : (row[1] == "date-time" ? NOTHING : row[1]),
+                        branch.format, row[1]);
+                }
+                # Like a single integer, int32 is a format hint here. Only explicit limits restrict the range.
+                auto value = row[3];
+                obj.check(False, True, "/a", "post", "v", \value);
+                assertEq(row[4], value.typeCode(), row[1]);
+            }
+        }
+    }
+
+    #! Check native JSON values and the type published for the field
+    listedBodyTest() {
+        foreach auto types in (("string", "integer"), ("integer", "string")) {
+            OpenApi3Schema doc = getSchema("query", {"schema": {"type": types, "minimum": 2, "pattern": "^a"}}, "3.1.0");
+            auto obj = doc.paths.match("/a", "get").getOperation("get", "/a").parameters.v.schema;
+            foreach auto input in (5, "abc") {
+                auto value = input;
+                obj.check(False, True, "/a", "post", "v", \value);
+                assertEq(input, value);
+                assertEq(input, obj.getDataType().acceptsValue(input));
+            }
+            foreach auto input in (1, "bad", False) {
+                auto value = input;
+                assertEq(Refused, getError(sub () { obj.check(False, True, "/a", "post", "v", \value); }));
+            }
+        }
+        auto mixed = getSchema("query", {"schema": {"type": ("object", "string", "null"),
+            "properties": {"x": {"type": "integer"}}, "required": ("x",)}}, "3.1.0");
+        auto schema = mixed.paths.match("/a", "get").getOperation("get", "/a").parameters.v.schema;
+        foreach auto input in ({"x": 1}, "word", NOTHING) {
+            auto value = input;
+            schema.check(False, True, "/a", "post", "v", \value);
+            assertEq(input, value);
+        }
+        foreach auto input in ({"x": "wrong"}, {}, 1) {
+            auto value = input;
+            assertEq(Refused, getError(sub () { schema.check(False, True, "/a", "post", "v", \value); }));
+        }
+    }
+
+    #! Check all four locations and schema copies
     severalTypesTest() {
         foreach list<auto> row in (SeveralTypes) {
             hash<auto> declaration = {"schema": row[1]};
@@ -501,11 +562,11 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             }
         }
 
-        # the rule is kept by a schema restored from serialized data and by a copy of a parameter; its flags are private
+        # the rule is kept by a schema restored from serialized data and by a copy of a parameter
         hash<auto> number = {"type": ("number", "string")};
         foreach hash<auto> i in ({
-            "severalTypes": (number, {"abc": 0.0, "5": 5.0}),
-            "severalItemTypes": ({"type": "array", "items": number}, {"5,x": (5.0, 0.0)}),
+            "severalTypes": (number, {"abc": "abc", "5": 5.0}),
+            "severalItemTypes": ({"type": "array", "items": number}, {"5,x": (5.0, "x")}),
         }.pairIterator()) {
             OpenApi3Schema original = getSchema("query", {"schema": i.value[0]}, "3.1.0");
             check(cast<OpenApi3Schema>(Serializable::deserialize(original.serialize())), "/a?v=", i.value[1], (),
@@ -516,7 +577,6 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
                 auto value = text;
                 obj.check(False, True, "/a", "get", "v", \value);
                 assertEq(i.value[1]{text}, value, i.key);
-                assertThrows("PRIVATE-MEMBER", auto sub () { return obj{i.key}; }, NOTHING, i.key);
             }
         }
 
@@ -529,7 +589,7 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
                 "responses": {"200": {"description": "ok"}},
             }}},
         }, {"try_import": string sub (string name) { return "{\"Id\": {\"type\": [\"integer\", \"string\"]}}"; }});
-        check(schema, "/a/", {"abc": 0, "5": 5}, (), "external reference");
+        check(schema, "/a/", {"abc": "abc", "5": 5}, (), "external reference");
     }
 
     #! Header parameters are converted like path parameters and found without regard to the case of their names
@@ -582,9 +642,8 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             ({"schema": {"type": "boolean"}}, ("true", "true"), Refused),
             ({"schema": {"type": ("string", "null")}}, ("a", "b"), "a, b"),
             ({"schema": {"type": ("string", "integer")}}, ("a", "b"), "a, b"),
-            # the first type decides, as for the text of one line
-            ({"schema": {"type": ("integer", "string")}}, ("a", "b"), Refused),
-            ({"schema": {"type": ("integer", "string")}}, ("a",), Refused),
+            ({"schema": {"type": ("integer", "string")}}, ("a", "b"), "a, b"),
+            ({"schema": {"type": ("integer", "string")}}, ("a",), "a"),
             ({"schema": {"anyOf": ({"type": "string"}, {"type": "null"})}}, ("a", "b"), "a, b"),
             # a schema that accepts a list gets the lines
             ({"schema": {"type": ("array", "string"), "items": {"type": "string"}}}, ("a", "b"), ("a", "b")),
@@ -631,7 +690,7 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
     noSingleTypeClientTest() {
         OpenApi3Schema schema = getSchema("header", {"name": "X-V", "schema": IntOrNull}, "3.1.0");
         assertNothing(getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"x-v": "5"}); }), "case differs");
-        assertEq(Refused, getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"X-V": "5"}); }), "same name");
+        assertNothing(getError(sub () { schema.processRequest("GET", "/a", NOTHING, {"X-V": "5"}); }), "same name");
         OpenApi3Schema single = getSchema("header", {"name": "X-V", "schema": {"type": "integer"}}, "3.1.0");
         assertEq(Refused, getError(sub () { single.processRequest("GET", "/a", NOTHING, {"x-v": "a"}); }),
             "single type");
@@ -842,6 +901,67 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         }
     }
 
+    private ownNameTest() {
+        auto doc = getSchema("query", {"schema": {"type": "object", "properties": {
+            "v": {"type": "string"}, "n": {"type": "integer"},
+        }}});
+        auto param = doc.paths.match("/a", "get").getOperation("get", "/a").parameters.v;
+        hash<auto> hdr;
+        foreach string text in ("hello", "") {
+            hash<auto> obj = {"v": text, "n": 7};
+            string uri = "/a?" + param.writeQueryObject(obj);
+            assertEq({"v": obj}, doc.parseRequest("GET", uri, NOTHING, \hdr).query);
+            string wire = doc.processRequest("GET", "/a?n=7&v=" + text).uri_path;
+            assertEq({"v": obj}, doc.parseRequest("GET", wire, NOTHING, \hdr).query);
+        }
+        auto open = getSchema("query", {"schema": {"type": "object", "additionalProperties": {"type": "integer"}}});
+        assertEq({"v": {}}, open.parseRequest("GET", "/a?v=", NOTHING, \hdr).query);
+        assertEq({"v": {"extra": 7}}, open.parseRequest("GET", "/a?extra=7", NOTHING, \hdr).query);
+    }
+
+    private addUnknownKeyCases(bool client) {
+        string side = client ? "client" : "server";
+        addTestCase(side + " undeclared query key beside a named object",
+            sub () { unknownKeyTest(client, "form", False, True, "v=id,7"); });
+        addTestCase(side + " undeclared query key beside a deep object",
+            sub () { unknownKeyTest(client, "deepObject", True, True, "v%5Bid%5D=7"); });
+        addTestCase(side + " undeclared query key beside a closed form object",
+            sub () { unknownKeyTest(client, "form", True, False, "id=7"); });
+    }
+
+    private unknownKeyTest(bool client, string style, bool explode, bool extra, string args) {
+        auto doc = getSchema("query", {"style": style, "explode": explode, "schema": {"type": "object",
+            "properties": {"id": {"type": "integer"}}, "additionalProperties": extra}});
+        hash<auto> hdr;
+        string uri = "/a?" + args + "&undeclared=99";
+        *string msg;
+        try {
+            if (client) {
+                doc.processRequest("GET", uri);
+            } else {
+                doc.parseRequest("GET", uri, NOTHING, \hdr);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(Refused, ex.err);
+            msg = ex.desc;
+        }
+        assertRegex("No query parameter named .*undeclared", msg ?? "", uri);
+    }
+
+    private separatorTest() {
+        hash<auto> obj = {"in": "query", "explode": False, "schema": {"type": "object"}};
+        OpenApi3Schema doc("", {
+            "openapi": "3.0.3", "info": {"title": "parameters", "version": "1"},
+            "paths": {"/a": {"get": {
+                "parameters": (obj + {"name": "f1"}, obj + {"name": "f2"},
+                    {"name": "x", "in": "query", "schema": {"type": "integer"}}),
+                "responses": {"200": {"description": "ok"}},
+            }}},
+        });
+        string uri = "/a?x=1;f1=a,2;f2=b,3";
+        assertEq(uri, doc.processRequest("GET", uri).uri_path);
+    }
+
     #! A server answers a refused value with 400 without a call of the REST class, and a client does not send it
     serverTest() {
         hash<auto> ok = {"200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object"}}}}};
@@ -885,6 +1005,101 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             assertEq(Refused, getError(sub () {
                 checked.restDoRequestTarget("GET", <RestRequestTarget>{"path": path});
             }), "checked " + path);
+        }
+    }
+
+    booleanWireTest() {
+        hash<auto> flag = {"type": "boolean"};
+        hash<auto> flags = {"type": "array", "items": flag};
+        auto scalar = getSchema("query", {"schema": flag});
+        auto csv = getSchema("query", {"schema": flags, "explode": False});
+        auto repeated = getSchema("query", {"schema": flags});
+        check(scalar, "/a?v=", {"1": True, "0": False}, (), "numeric boolean input");
+        foreach string wire in ("true", "1", "false", "0") {
+            string word = wire == "true" || wire == "1" ? "true" : "false";
+            assertEq("/a?v=" + word, scalar.processRequest("GET", "/a?v=" + wire).uri_path);
+        }
+        assertEq("/a?v=true", csv.processRequest("GET", "/a?v=1").uri_path);
+        assertEq("/a?v=false&v=true", repeated.processRequest("GET", "/a?v=0&v=1").uri_path);
+        assertEq("/a?v=1", getSchema("query", {"schema": {"type": "string"}}).processRequest("GET", "/a?v=1").uri_path);
+    }
+
+    overrideHeaderTest() {
+        OpenApi3Schema schema("", {
+            "openapi": "3.1.0", "info": {"title": "headers", "version": "1"},
+            "paths": {"/a": {
+                "parameters": ({"name": "X-Limit", "in": "header", "required": True, "schema": {"type": "integer"}},),
+                "get": {
+                    "parameters": ({"name": "x-limit", "in": "header", "required": False, "schema": {"type": "integer"}},),
+                    "responses": {"200": {"description": "ok"}},
+                },
+            }},
+        });
+        hash<auto> hdr = {"headers": {}};
+        schema.parseRequest("GET", "/a", NOTHING, \hdr);
+        schema.processRequest("GET", "/a");
+    }
+
+    alternativeTest() {
+        foreach string loc in ("path", "query") {
+            string pfx = loc == "path" ? "/a/" : "/a?v=";
+            foreach string key in ("oneOf", "anyOf") {
+                hash<auto> schema = {key: ({"type": "integer", "minimum": 2}, {"type": "boolean"})};
+                check(getSchema(loc, {"schema": schema}), pfx, {"7": 7, "false": False, "true": True},
+                    ("abc", "7x"), key);
+            }
+            check(getSchema(loc, {"schema": {"type": ("integer", "string")}}, "3.1.0"), pfx,
+                {"5": 5, "007": "007", "%2B1": "+1", "abc": "abc", "null": "null"}, (), "ordered");
+            check(getSchema(loc, {"schema": {"type": ("boolean", "integer")}}, "3.1.0"), pfx,
+                {"true": True, "false": False, "1": 1, "0": 0}, ("null", "007", "yes", "1.5"), "JSON");
+        }
+        foreach string key in ("oneOf", "anyOf") {
+            hash<auto> decl = {key: ({"type": "integer", "minimum": 2}, {"type": "boolean"})};
+            foreach string loc in ("header", "cookie") {
+                auto doc = getSchema(loc, {"schema": decl});
+                auto param = doc.paths.match("/a", "get").getOperation("get", "/a").parameters.v;
+                foreach auto input in (("5", 5), ("true", True), ("false", False)) {
+                    auto value = input[0];
+                    param.check(False, True, "/a", "get", "v", \value);
+                    assertEq(input[1], value);
+                    assertEq(input[1].typeCode(), value.typeCode());
+                }
+            }
+        }
+        foreach auto order in (("integer", "number"), ("number", "integer")) {
+            check(getSchema("query", {"schema": {"oneOf": ({"type": order[0]}, {"type": order[1]})}}),
+                "/a?v=", {"1.5": 1.5}, ("1",), "ambiguous integer");
+        }
+    }
+
+    objectQueryTest() {
+        check(getSchema("query", {"schema": {"type": "object", "properties": {
+            "id": {"type": "integer"}, "note": {"type": "string"},
+        }}, "explode": False}), "/a?v=", {"id,7,note,a%2Cb": {"id": 7, "note": "a,b"}}, (), "object");
+        foreach auto row in (("form", False, "filter=id,7,note,a%2Cb"), ("form", True, "id=7&note=a%2Cb"),
+                ("deepObject", True, "filter%5Bid%5D=7&filter%5Bnote%5D=a%2Cb")) {
+            OpenApi3Schema doc("", {
+                "openapi": "3.0.3", "info": {"title": "parameters", "version": "1"},
+                "paths": {"/a": {"get": {
+                    "parameters": (
+                        {"name": "filter", "in": "query", "style": row[0], "explode": row[1],
+                            "schema": {"type": "object", "properties": {
+                                "id": {"type": "integer"}, "note": {"type": "string"},
+                            }}},
+                        {"name": "other", "in": "query", "explode": False, "schema": {
+                            "type": "object", "properties": {"flag": {"type": "boolean"}},
+                        }},
+                        {"name": "limit", "in": "query", "schema": {"type": "integer"}},
+                    ),
+                    "responses": {"200": {"description": "ok"}},
+                }}},
+            });
+            hash<auto> expected = {"filter": {"id": 7, "note": "a,b"}, "other": {"flag": True}, "limit": 4};
+            hash<auto> hdr = {};
+            string path = "/a?" + row[2] + "&limit=4&other=flag,true";
+            assertEq(expected, doc.parseRequest("GET", path, NOTHING, \hdr).query, path);
+            string wire = doc.processRequest("GET", path).uri_path;
+            assertEq(expected, doc.parseRequest("GET", wire, NOTHING, \hdr).query, wire);
         }
     }
 }

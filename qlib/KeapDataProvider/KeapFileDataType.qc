@@ -50,7 +50,7 @@ public class KeapFileDataType inherits HashDataType {
                 "desc": "The size of the file in bytes",
             },
             "contact_id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Contact ID",
                 "short_desc": "The associated contact ID",
                 "desc": "The ID of the contact this file is associated with",
@@ -91,6 +91,18 @@ public class KeapFileDataType inherits HashDataType {
             "last_updated": {
                 "type": DateOrNothingType,
                 "display_name": "Last updated",
+                "short_desc": "When the file was last updated",
+                "desc": "The timestamp when the file was last updated",
+            },
+            "created_time": {
+                "type": DateOrNothingType,
+                "display_name": "Created time",
+                "short_desc": "When the file was created",
+                "desc": "The timestamp when the file was created",
+            },
+            "updated_time": {
+                "type": DateOrNothingType,
+                "display_name": "Updated time",
                 "short_desc": "When the file was last updated",
                 "desc": "The timestamp when the file was last updated",
             },

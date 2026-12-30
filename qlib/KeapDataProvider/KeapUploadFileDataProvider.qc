@@ -49,6 +49,13 @@ public class KeapUploadFileRequestDataType inherits HashDataType {
                 "short_desc": "The associated contact",
                 "desc": "The unique identifier of the contact to associate the file with",
             },
+            "file_association": {
+                "type": StringOrNothingType,
+                "display_name": "File association",
+                "short_desc": "What the file belongs to",
+                "desc": "The kind of record that the file belongs to. If it is empty and there is a contact, "
+                    "`CONTACT` is used; without a contact, Keap requires a value here",
+            },
             "is_public": {
                 "type": SoftBoolOrNothingType,
                 "display_name": "Public",
@@ -97,7 +104,32 @@ public class KeapUploadFileDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("files", req);
+        *string association = req.file_association.val() ? req.file_association : NOTHING;
+        if (req.contact_id.val()) {
+            association = association ?? "CONTACT";
+        } else if (!association || association == "CONTACT") {
+            throw "KEAP-ERROR", "Keap requires what the file belongs to; fill in the field \"Contact ID\", or "
+                "\"File association\" for something else than a contact";
+        }
+        binary file;
+        try {
+            file = parse_base64_string(req.file_data);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "KEAP-ERROR", sprintf("the field \"File data\" must have the file in Base64 encoding: %s", ex.desc);
+        }
+
+        Mime::MultiPartFormDataMessage msg();
+        msg.addPart(file, "file", req.file_name, get_mime_type_from_ext(req.file_name, MimeTypeOctetStream));
+        msg.addPart(req.file_name, "file_name");
+        msg.addPart(association, "file_association");
+        if (req.contact_id.val()) {
+            msg.addPart(req.contact_id, "contact_id");
+        }
+        if (exists req.is_public) {
+            msg.addPart(req.is_public ? "true" : "false", "is_public");
+        }
+        hash<MessageInfo> info = msg.getMsgAndHeaders();
+        return KeapRecords::read("files", doRestRequest("POST", "files", info.body, info.hdr));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

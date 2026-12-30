@@ -619,6 +619,13 @@ bool sub dp_decimal_pair(int a, int b) {
 
 #! Implements expression add with decimal arithmetic for number operands
 auto sub dp_add(auto a, auto b) {
+    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
+            || b.typeCode() == NT_BUFFER) {
+        auto result = try_decimal_float_op(a, b, "+");
+        if (exists result) {
+            return result;
+        }
+    }
     if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
         return decimal_add(dp_num_operand(a, b), dp_num_operand(b, a));
     }
@@ -627,6 +634,13 @@ auto sub dp_add(auto a, auto b) {
 
 #! Implements expression subtract with decimal arithmetic for number operands
 auto sub dp_sub(auto a, auto b) {
+    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
+            || b.typeCode() == NT_BUFFER) {
+        auto result = try_decimal_float_op(a, b, "-");
+        if (exists result) {
+            return result;
+        }
+    }
     if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
         return decimal_subtract(dp_num_operand(a, b), dp_num_operand(b, a));
     }
@@ -635,6 +649,13 @@ auto sub dp_sub(auto a, auto b) {
 
 #! Implements expression multiply with decimal arithmetic for number operands
 auto sub dp_mul(auto a, auto b) {
+    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
+            || b.typeCode() == NT_BUFFER) {
+        auto result = try_decimal_float_op(a, b, "*");
+        if (exists result) {
+            return result;
+        }
+    }
     if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
         return decimal_multiply(dp_num_operand(a, b), dp_num_operand(b, a));
     }
@@ -643,6 +664,13 @@ auto sub dp_mul(auto a, auto b) {
 
 #! Implements expression divide with decimal arithmetic for number operands
 auto sub dp_div(auto a, auto b) {
+    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
+            || b.typeCode() == NT_BUFFER) {
+        auto result = try_decimal_float_op(a, b, "/");
+        if (exists result) {
+            return result;
+        }
+    }
     if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
         return decimal_divide(dp_num_operand(a, b), dp_num_operand(b, a));
     }
@@ -651,6 +679,13 @@ auto sub dp_div(auto a, auto b) {
 
 #! Implements expression modulus with decimal arithmetic for number operands
 auto sub dp_mod(auto a, auto b) {
+    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
+            || b.typeCode() == NT_BUFFER) {
+        auto result = try_decimal_float_op(a, b, "%");
+        if (exists result) {
+            return result;
+        }
+    }
     if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
         return decimal_modulus(dp_num_operand(a, b), dp_num_operand(b, a));
     }

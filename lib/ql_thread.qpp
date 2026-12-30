@@ -498,7 +498,10 @@ list<int> l = thread_list();
 
     @note code with a restricted view of the process (sandboxed code, and library code that acts for code
     restricted from thread information) gets only the threads that it may see: its own, those that code of its
-    tenant started, and those that run code of its %Program (see @ref sandbox_runtime_introspection)
+    tenant started, and those that run code of its %Program (see @ref sandbox_runtime_introspection).  The latter
+    can be a shared thread of the process: a callback worker of the @ref Qore::AsyncIoController "AsyncIoController"
+    is in the list while it runs a call of an operation of that code, such as \c abort(), which can still run when
+    the call that canceled the operation has returned
 */
 list<int> thread_list() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
     return get_thread_list(xsink);

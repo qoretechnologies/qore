@@ -1,0 +1,41 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file RestClientDataProvider.qm an invented module in the place of the module with the builder of the
+#! make-api-call action: it registers a data provider factory, and its initialization fails
+
+/*  RestClientDataProvider.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+*/
+
+%modern
+
+%requires DataProvider
+
+module RestClientDataProvider {
+    version = "1.0";
+    desc = "registers a data provider factory in an initialization that fails, for tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        DataProvider::registerFactory(new RestClientDataProvider::ModuleFactory());
+        throw "LOAD-FAILED", DataProvider::getFactory("m-builder") ? "registered" : "not registered";
+    };
+}
+
+public namespace RestClientDataProvider {
+    public class ModuleFactory inherits AbstractDataProviderFactory {
+        private hash<DataProviderFactoryInfo> getInfoImpl() {
+            return <DataProviderFactoryInfo>{
+                "name": "m-builder",
+                "desc": "test factory",
+            };
+        }
+
+        private hash<DataProviderInfo> getProviderInfoImpl() {
+            return <DataProviderInfo>{"type": "ModuleFactory"};
+        }
+
+        private Class getClassImpl() {
+            return Class::forName("ModuleFactory");
+        }
+    }
+}

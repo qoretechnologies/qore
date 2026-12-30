@@ -187,12 +187,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                     "reason": "the trigger cannot receive events yet and says so",
                 },
             },
-            "ConstantContact": {
-                "update-custom-field": {
-                    "fault": "requires type",
-                    "reason": "the form does not have the type that the request requires (qore#10353)",
-                },
-            },
         };
 
         #! The modules of the listed actions of applications whose actions are in more than one module

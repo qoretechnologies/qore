@@ -276,14 +276,14 @@ class LemlistWebhooks inherits LemlistDataProviderBase {
     deleteWebhook(string id) {
         try {
             doDelete(sprintf("/hooks/%s", encode_url(id, True)));
-            log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: deleted Lemlist webhook %s", id);
+            log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: deleted Lemlist webhook %s",
+                DataProvider::WebhookTriggerState::getShownRegistration(id));
         } catch (hash<ExceptionInfo> ex) {
             if (DataProvider::WebhookDelivery::isStop(ex)) {
                 # the state of the trigger keeps the webhook for the next stop
                 rethrow;
             }
-            log(LoggerLevel::ERROR, "LemlistBaseEventDataProvider: error deleting Lemlist webhook %s: %s", id,
-                http_get_masked_exception_string(ex));
+            DataProvider::WebhookDelivery::logDeletionError(logger, "LemlistBaseEventDataProvider", id, ex);
         }
     }
 }

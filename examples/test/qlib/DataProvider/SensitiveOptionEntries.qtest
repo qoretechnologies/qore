@@ -566,6 +566,24 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
         }
         assertFalse(SensitiveOptionEntries::holdsCredential(v), "16 levels, a hash inside");
         assertTrue(SensitiveOptionEntries::holdsCredential({"a": v}), "17 levels, a hash inside");
+        # the parts of a value: the list and each element count, and a list counts in each place where it is used
+        list<int> most = (map $1, xrange(SensitiveOptionEntries::MaximumParts - 1));
+        assertFalse(SensitiveOptionEntries::holdsCredential(most), "as many parts as are looked at");
+        assertTrue(SensitiveOptionEntries::holdsCredential(most + (0,)), "one part more");
+        list<int> half = (map $1, xrange(SensitiveOptionEntries::MaximumParts / 2 - 1));
+        assertFalse(SensitiveOptionEntries::holdsCredential((half,)), "a list in one place");
+        assertTrue(SensitiveOptionEntries::holdsCredential((half, half)), "the same list in two places");
+        # headers, whose entries are looked at one by one otherwise
+        *hash<string, hash<SensitiveValueInfo>> info = SensitiveOptionEntries::get(Options,
+            {"azure": {"accept": half}});
+        assertEq(False, info.azure.whole, "headers with a long list");
+        info = SensitiveOptionEntries::get(Options, {"azure": {"accept": half, "accept-language": half}});
+        assertEq(True, info.azure.whole, "headers with too many parts");
+        # the values that are searched for in other options
+        hash<auto> sources = SensitiveOptionEntries::getSources(("password",), {"password": half});
+        assertEq(half.size(), sources.secrets.size() + sources.passwords.size(), "a sensitive list");
+        assertThrows("SENSITIVE-ENTRIES-ERROR", "too many parts", \SensitiveOptionEntries::getSources(),
+            (("password",), {"password": (half, half)}));
         # the parameters of a URL: each name is looked at once, and only so many different ones
         string url = "https://localhost/?" + strmul("a=1&", 2000);
         assertFalse(SensitiveOptionEntries::holdsCredential(url), "one name many times");

@@ -493,6 +493,15 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         }
     }
 
+    #! Called right before the request is handed to the REST client
+    /** Nothing was sent if an error is raised before this call.  This method does nothing; a subclass that has to know
+        if the request can have had an effect can override it
+
+        @since RestSchemaDataProvider 2.15
+    */
+    private onSend() {
+    }
+
     #! Makes a REST request and returns the response
     private *hash<auto> doRequestIntern(auto req, *hash<auto> options) {
         # a caller that has to send this one request to a different host supplies the client to send it
@@ -575,6 +584,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             # The schema owns the namespace; compose it once before explicit absolute dispatch.
             uri_path = RestClient::rest_request_path(<RestClient::RestRequestTarget>{"path": uri_path},
                 options.base_path ?? rest.getValidatorBasePath(schema));
+            onSend();
             info = rest.restDoRawRequestTarget(method, <RestClient::RestRequestTarget>{
                 "mode": RestClient::RestPathMode::OriginAbsolute, "path": uri_path}, body, hdr);
             *hash<auto> rv;

@@ -33,6 +33,11 @@ string sub my_make_yaml(any v) {
     return make_yaml(v);
 }
 
+#! answers one request of a client in this process
+/** The server does not limit the time until the request starts: it waits until its client has a result, which the client
+    reports with done().  The client can take any time to start, and a client that fails before its request ends the
+    wait as well.
+*/
 class HttpTestServer {
     public {
         int port = 0;
@@ -40,10 +45,18 @@ class HttpTestServer {
     }
 
     private {
-        Counter end();
         Counter listener_done();
+        #! released when the connection of the client has been accepted, or when the listener has ended without one
+        Counter accepted();
         string resp;
         Socket s();
+        #! protects the flag
+        Mutex m();
+        #! the connection of the client, open until the client is done
+        *Socket conn;
+        bool client_done = False;
+        #! how far the server came: "no connection", "no request" or "answered"
+        string state;
     }
 
     constructor(string r) {
@@ -52,15 +65,22 @@ class HttpTestServer {
         restart();
     }
 
+    #! called when the client has its result, also if this is an error
     done() {
-        end.dec();
+        {
+            AutoLock al(m);
+            client_done = True;
+        }
+        # ends an accept() that waits in the listener thread
+        s.close();
         # Wait for the listener thread to finish cleanup before returning
         listener_done.waitForZero();
+        remove conn;
     }
 
     restart() {
-        end.inc();
-        listener_done.inc();
+        client_done = False;
+        state = "no connection";
         # start a fake server
         if (s.bind(port, True)) {
             throw "BIND-ERROR", strerror();
@@ -73,22 +93,81 @@ class HttpTestServer {
         if (!port) {
             port = s.getSocketInfo().port;
         }
-        background startListener(s);
+        listener_done.inc();
+        accepted.inc();
+        background startListener();
     }
 
-    private startListener(Socket s) {
-        on_exit listener_done.dec();
-        Socket s1 = TestConnectionCount::acceptOwn(s, 2s);
-        hash<auto> h = s1.readHTTPHeader(2s);
-        if (h."content-length") {
-            body = s1.recv(h."content-length");
-        } else if (h."transfer-encoding" == "chunked") {
-            body = s1.readHTTPChunkedBody().body;
+    private startListener() {
+        on_exit {
+            if (!conn) {
+                accepted.dec();
+            }
+            listener_done.dec();
         }
-        s1.send(resp);
-        end.waitForZero();
-        s.close();
-        s.shutdown();
+        # the client must not wait for a server that has failed
+        on_error {
+            s.close();
+            if (conn) {
+                conn.close();
+            }
+        }
+        *Socket s1 = acceptClient();
+        if (!s1) {
+            return;
+        }
+        conn = s1;
+        state = "no request";
+        accepted.dec();
+        # wait for the start of the request or for the end of the client
+        while (!s1.isDataAvailable(100ms)) {
+            if (isClientDone()) {
+                return;
+            }
+        }
+        # the client sends its request at once, so these limits only end a broken test
+        hash<auto> h = s1.readHTTPHeader(1m);
+        if (h."content-length") {
+            body = s1.recv(h."content-length", 1m);
+        } else if (h."transfer-encoding" == "chunked") {
+            body = s1.readHTTPChunkedBody(1m).body;
+        }
+        s1.send(resp, 1m);
+        state = "answered";
+    }
+
+    #! returns the connection of the client, or nothing if the client is done without one
+    private *Socket acceptClient() {
+        while (True) {
+            Socket s1;
+            try {
+                s1 = s.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                # done() closes the listener before (SOCKET-NOT-OPEN) or while (SOCKET-CLOSED) accept() waits
+                if ((ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-NOT-OPEN") && isClientDone()) {
+                    return NOTHING;
+                }
+                rethrow;
+            }
+            if (!TestConnectionCount::rejectForeign(s1)) {
+                return s1;
+            }
+        }
+    }
+
+    private bool isClientDone() {
+        AutoLock al(m);
+        return client_done;
+    }
+
+    #! returns when the connection of the client has been accepted
+    waitForConnection() {
+        accepted.waitForZero();
+    }
+
+    #! how far the server came; to be called after done()
+    string getState() {
+        return state;
     }
 
     string getBody() {
@@ -392,6 +471,7 @@ public class OpenApi3Test inherits QUnit::Test {
         addTestCase("Test XmlObject", \testXmlObject());
         addTestCase("Test SecuritySchemeObject", \testSecuritySchemeObject());
         addTestCase("Test ScopesObject", \testScopesObject());
+        addTestCase("Test server ends with its client", \testServerEndsWithClient());
         addTestCase("Test validation", \testValidation());
         addTestCase("Test examples", \testExamples());
         addTestCase("Test real msgs", \testRealMessages());
@@ -3055,6 +3135,36 @@ public class OpenApi3Test inherits QUnit::Test {
         assertThrows("INVALID-FIELD-TYPE", loadyaml, my_make_yaml(base + {"components": {"securitySchemes": {"a": sd}}}));
     }
 
+    #! a client that fails early ends the wait of the server, wherever it is
+    testServerEndsWithClient() {
+        HttpTestServer serv(makeBody({"a": 1}));
+        # no client has connected
+        serv.done();
+        assertEq("no connection", serv.getState());
+
+        # a client has connected, but has sent nothing
+        {
+            Socket client();
+            serv.restart();
+            {
+                on_exit serv.done();
+                client.connect("localhost:" + serv.port);
+                serv.waitForConnection();
+            }
+            # the client is still connected
+            assertEq("no request", serv.getState());
+        }
+
+        # the same server answers the next client
+        serv.restart();
+        {
+            on_exit serv.done();
+            HTTPClient client({"url": "http://localhost:" + serv.port});
+            assertEq(make_json({"a": 1}), client.get("/"));
+        }
+        assertEq("answered", serv.getState());
+    }
+
     testValidation() {
         testValidation(OpenApi3::OpenApi3Loader::fromFile(get_script_dir() + DirSep + "PetStore.openapi3.yaml"));
         testValidation(OpenApi3::OpenApi3Loader::fromFile(get_script_dir() + DirSep + "PetStore.openapi3.json"));
@@ -3725,18 +3835,16 @@ public class OpenApi3Test inherits QUnit::Test {
             # a valid Pet object for the response validator to accept it
             hash<auto> petRep = {"id": 1, "name": "OK", "tag": "x"};
             string rep = makeBody(petRep);
-
-            HttpTestServer serv(rep);
-            string url = sprintf("http://localhost:%d", serv.port);
             hash<auto> opts = {
-                "url": url,
                 "openapi3": dirname(get_script_path()) + DirSep + "PetStore.openapi3.yaml",
             };
+
+            HttpTestServer serv(rep);
             {
                 on_exit serv.done();
 
+                opts.url = sprintf("http://localhost:%d", serv.port);
                 RestClient rc(opts);
-                #printf("url: %y\n", url);
                 # GET /pets returns an array schema, so single value gets wrapped in a list
                 hash<auto> h = rc.get("/pets?limit=10");
                 assertEq((petRep,), h.body);
@@ -5634,7 +5742,7 @@ public class OpenApi3Test inherits QUnit::Test {
             assertEq(number(0), numSchema.minimum);
         }
 
-        # Test multiple non-null types in type array (first type used)
+        # Test multiple non-null types in type array
         {
             hash<auto> schema = {
                 "openapi": "3.1.0",
@@ -5651,8 +5759,9 @@ public class OpenApi3Test inherits QUnit::Test {
             OpenApi3::OpenApi3Schema so = new OpenApi3::OpenApi3Schema("", schema);
             OpenApi3::SchemaObject multiSchema = so.components.schemas.MultiType;
 
-            # First non-null type should be used
-            assertEq("string", multiSchema.type);
+            assertEq(("string", "integer"), map $1.type, multiSchema.anyOf);
+            assertEq(5, multiSchema.getDataType().acceptsValue(5));
+            assertEq("abc", multiSchema.getDataType().acceptsValue("abc"));
             assertFalse(multiSchema.nullable);
         }
     }

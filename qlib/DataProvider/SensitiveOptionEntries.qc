@@ -76,6 +76,15 @@ public class SensitiveOptionEntries {
         #! The known rules
         const list<string> Rules = (RuleHttpHeaders, RuleClientOptions);
 
+        #! The most parts of a value that is looked at; a value with more is sensitive as a whole
+        /** As counted by @ref Qore::value_exceeds() "value_exceeds()": a list or hash counts in each place where it is
+            used.  A list of header values can have as many as the redaction of headers looks at (see
+            @ref SensitiveValueForms::MaximumHeaderRedactionWork)
+
+            @since DataProvider 3.74
+        */
+        const int MaximumParts = 65536;
+
         #! The declaration of an option with a hash of HTTP headers
         const hash<SensitiveEntriesInfo> HttpHeaderEntries = <SensitiveEntriesInfo>{
             "rule": RuleHttpHeaders,
@@ -168,7 +177,9 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
             }
             *hash<SensitiveValueInfo> info;
             try {
-                info = SensitiveOptionEntries::judgeOption(i.key, i.value, options{i.key}, \state);
+                info = value_exceeds(i.value, MaximumParts)
+                    ? <SensitiveValueInfo>{"whole": True}
+                    : SensitiveOptionEntries::judgeOption(i.key, i.value, options{i.key}, \state);
             } catch () {
                 # fail closed; the exception is not passed on, as it can hold a part of the value
                 info = <SensitiveValueInfo>{"whole": True};
@@ -241,7 +252,7 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         - the value of an authorization header: \c Basic, \c Bearer, \c Digest or \c Token in any letter case, a space
           and more text, or the name of a less common scheme followed by one word or a parameter
         - any binary value
-        - a list or hash with such a value, or with more than 16 levels
+        - a list or hash with such a value, with more than 16 levels, or with more than @ref MaximumParts parts
         - a text with parameters of more than 1000 different names, which are not all looked at
         - a string that cannot be searched, as it is not valid in its encoding
 
@@ -255,7 +266,8 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         text is found, and not a key in a binary form, for example
     */
     static bool holdsCredential(auto value, bool search_bytes = False) {
-        return SensitiveOptionEntries::valueHoldsCredential(value, 0, search_bytes);
+        return value_exceeds(value, MaximumParts)
+            || SensitiveOptionEntries::valueHoldsCredential(value, 0, search_bytes);
     }
 
     #! Returns @ref True if a value at a level of lists and hashes holds a credential; see holdsCredential()
@@ -1062,7 +1074,7 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
 
         @return the values (see SensitiveValueForms::collectHeaderRedactionSources())
 
-        @throw SENSITIVE-ENTRIES-ERROR a sensitive value has too many levels
+        @throw SENSITIVE-ENTRIES-ERROR a sensitive value has too many levels or parts
     */
     static hash<auto> getSources(list<string> sensitive, *hash<auto> values,
             *hash<auto> url, *list<*hash<auto>> other_values) {
@@ -1098,6 +1110,9 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         }
         if (depth >= MaximumDepth) {
             throw "SENSITIVE-ENTRIES-ERROR", "a sensitive value has too many levels";
+        }
+        if (!depth && value_exceeds(value, MaximumParts)) {
+            throw "SENSITIVE-ENTRIES-ERROR", "a sensitive value has too many parts";
         }
         if (value.typeCode() == NT_HASH) {
             foreach string key in (keys value) {

@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 
 %requires Util
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.74
 %requires(reexport) FileLocationHandler >= 3.6
 
 %modern
@@ -34,7 +34,7 @@
 module EdifactUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module for working with UN/EDIFACT messages";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -632,6 +632,14 @@ auto schema = EdifactSchemaRegistry::loadRelease("D01B", (
     @endverbatim
 */
 /** @page edifactutil_relnotes Release Notes
+
+    @section edifactutil_v1_6 Version 1.6
+    - \c EdifactReadDataProvider asks the object given with
+      @ref DataProvider::AbstractDataProcessor::setKeepLimit() "setKeepLimit()" before it keeps the text that it reads
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - the constructor of \c EdifactReadDataProvider opens a file, but no longer reads it, and it does not read a stream:
+      errors in the data are raised by the search
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
 
     @section edifactutil_v1_5 Version 1.5
     - the preparation time in the \c UNB header of a written interchange has the hour and the minutes; before, the month

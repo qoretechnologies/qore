@@ -26,7 +26,7 @@
 public namespace Cin7CoreDataProvider {
 
 #! Watch provider for new sale payments
-public class Cin7CoreNewPaymentWatchDataProvider inherits Cin7CoreWatchDataProviderBase {
+public class Cin7CoreNewPaymentWatchDataProvider inherits Cin7CoreSaleWatchDataProviderBase {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -40,16 +40,16 @@ public class Cin7CoreNewPaymentWatchDataProvider inherits Cin7CoreWatchDataProvi
 
     #! Creates the object with a REST client
     constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
-            : Cin7CoreWatchDataProviderBase(rest, options) {
+            : Cin7CoreSaleWatchDataProviderBase(rest, options) {
     }
 
     #! Creates the object with a connection
     constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn, *hash<auto> options)
-            : Cin7CoreWatchDataProviderBase(conn, options) {
+            : Cin7CoreSaleWatchDataProviderBase(conn, options) {
     }
 
     #! Creates the object with options
-    constructor(*hash<auto> options) : Cin7CoreWatchDataProviderBase(options) {
+    constructor(*hash<auto> options) : Cin7CoreSaleWatchDataProviderBase(options) {
     }
 
     #! Returns the provider name
@@ -62,22 +62,27 @@ public class Cin7CoreNewPaymentWatchDataProvider inherits Cin7CoreWatchDataProvi
         return "Triggers when a new payment is added to a sale";
     }
 
-    #! Poll for new payments
-    list<hash<auto>> pollOnceImpl() {
-        hash<auto> params = {
-            "ModifiedSince": since,
-            "Page": 1,
-            "Limit": MaxPageSize,
-        };
-
-        @debug(log(LoggerLevel::DEBUG, "pollOnce: polling for payments since %y", since));
-        hash<auto> response = doGet("/SalePayment", params);
-        return response.PaymentList ?? ();
+    #! Returns the values of a sale in the list that change with its payments
+    private *list<auto> getPartValues(hash<auto> sale) {
+        if (!sale.PaidAmount && !sale.CombinedPaymentTotal
+                && inlist(sale.CombinedPaymentStatus, ("UNPAID", "VOIDED"))) {
+            return;
+        }
+        return (sale.PaidAmount, sale.CombinedPaymentTotal, sale.CombinedPaymentStatus);
     }
 
-    #! Get the unique ID from a payment record
-    string getRecordId(hash<auto> record) {
-        return record.ID ?? record.PaymentID ?? "";
+    #! Reads the payments of a sale; a refund is not a payment
+    private list<hash<auto>> getParts(hash<auto> sale) {
+        *list<auto> payments = doGet("/sale/payment", {"SaleID": sale.SaleID});
+        code get = hash<auto> sub (hash<auto> payment) {
+            return {
+                "id": payment.ID,
+                # the time has whole seconds: this is the end of the second
+                "time": payment.DateCreated.val() ? date(payment.DateCreated.substr(0, 19) + "Z") + 1s : NOTHING,
+                "record": payment{keys Cin7CoreSalePaymentDataType::Fields},
+            };
+        };
+        return (map get($1), payments, $1.Type.lwr() != "refund") ?? ();
     }
 
     #! Get the event name
@@ -104,9 +109,8 @@ public class Cin7CoreNewPaymentWatchDataProvider inherits Cin7CoreWatchDataProvi
             "InvoiceNumber": "INV-00001",
             "Reference": "TXN-12345",
             "Amount": 150.00,
-            "DatePaid": "2026-01-15",
-            "PaymentMethod": "Credit Card",
-            "Account": "Cash on Hand",
+            "DatePaid": "2026-01-15T00:00:00",
+            "Account": "718",
             "CurrencyRate": 1.0,
         };
     }
