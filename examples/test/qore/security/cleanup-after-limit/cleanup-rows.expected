@@ -1,0 +1,96 @@
+the first sandbox of the process, in an exit block of the host: SANDBOX-TIMEOUT; cleaned
+wall: on_exit, exception, lock free: SANDBOX-TIMEOUT; cleaned, lock free; in time
+wall: on_exit, exception, lock held: SANDBOX-TIMEOUT; cleaned, lock free; in time
+wall: on_error, exception, lock free: SANDBOX-TIMEOUT; cleaned, lock free; in time
+wall: on_error, exception, lock held: SANDBOX-TIMEOUT; cleaned, lock free; in time
+wall: destructor, exception, lock free: SANDBOX-TIMEOUT; cleaned, lock free; in time
+wall: destructor, exception, lock held: SANDBOX-TIMEOUT; cleaned, lock free; in time
+wall: on_exit, left normally, lock free: returned; cleaned, lock free; in time
+wall: on_exit, left normally, lock held: returned; cleaned, lock free; in time
+wall: on_success, left normally, lock free: returned; cleaned, lock free; in time
+wall: on_success, left normally, lock held: returned; cleaned, lock free; in time
+wall: on_exit, return, lock free: returned; cleaned, lock free; in time
+wall: on_exit, return, lock held: returned; cleaned, lock free; in time
+wall: on_exit, break, lock free: returned; cleaned, lock free; in time
+wall: on_exit, break, lock held: returned; cleaned, lock free; in time
+wall: on_exit in on_exit, lock free: returned; outer cleaned, lock free; in time
+wall: on_exit in on_exit, lock held: returned; outer cleaned, lock free; in time
+wall: lock never given back: SANDBOX-TIMEOUT; nothing, lock free; in time
+wall: destructor, lock never given back: SANDBOX-TIMEOUT; nothing, lock free; in time
+wall: a loop without an end in the cleanup: SANDBOX-TIMEOUT; begun, lock free; in time
+cpu: on_exit, exception, lock free: SANDBOX-TIMEOUT; cleaned, lock free; in time
+cpu: on_exit, exception, lock held: SANDBOX-TIMEOUT; cleaned, lock free; in time
+cpu: on_error, exception, lock free: SANDBOX-TIMEOUT; cleaned, lock free; in time
+cpu: on_error, exception, lock held: SANDBOX-TIMEOUT; cleaned, lock free; in time
+cpu: destructor, exception, lock free: SANDBOX-TIMEOUT; cleaned, lock free; in time
+cpu: destructor, exception, lock held: SANDBOX-TIMEOUT; cleaned, lock free; in time
+cpu: on_exit, left normally, lock free: returned; cleaned, lock free; in time
+cpu: on_exit, left normally, lock held: returned; cleaned, lock free; in time
+cpu: on_success, left normally, lock free: returned; cleaned, lock free; in time
+cpu: on_success, left normally, lock held: returned; cleaned, lock free; in time
+cpu: on_exit, return, lock free: returned; cleaned, lock free; in time
+cpu: on_exit, return, lock held: returned; cleaned, lock free; in time
+cpu: on_exit, break, lock free: returned; cleaned, lock free; in time
+cpu: on_exit, break, lock held: returned; cleaned, lock free; in time
+cpu: on_exit in on_exit, lock free: returned; outer cleaned, lock free; in time
+cpu: on_exit in on_exit, lock held: returned; outer cleaned, lock free; in time
+cpu: lock never given back: SANDBOX-TIMEOUT; nothing, lock free; in time
+cpu: destructor, lock never given back: SANDBOX-TIMEOUT; nothing, lock free; in time
+cpu: a loop without an end in the cleanup: SANDBOX-TIMEOUT; begun, lock free; in time
+memory: on_exit, exception, lock free: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
+memory: on_exit, exception, lock held: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
+memory: on_error, exception, lock free: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
+memory: on_error, exception, lock held: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
+memory: destructor, exception, lock free: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
+memory: destructor, exception, lock held: SANDBOX-MEMORY-LIMIT; cleaned, lock free; in time
+two cleanups share the time: SANDBOX-TIMEOUT; first second, lock free; in time
+a thread of the call shares the time: SANDBOX-TIMEOUT; first, lock free; in time
+the sandbox's own exit block gets nothing: SANDBOX-TIMEOUT; nothing, lock free; in time
+a loop in the sandbox's own exit block gets nothing: SANDBOX-TIMEOUT; nothing, lock free; in time
+the sandbox's own destructor gets nothing: SANDBOX-TIMEOUT; nothing, lock free; in time
+code of the sandbox that the host's exit block calls gets nothing: SANDBOX-TIMEOUT; SANDBOX-TIMEOUT cleaned, lock free; in time
+code of the sandbox that the host's destructor calls gets nothing: SANDBOX-TIMEOUT; SANDBOX-TIMEOUT cleaned, lock free; in time
+the outer one of two sandboxes has the limit: SANDBOX-TIMEOUT; cleaned outer, lock free; in time
+the inner one of two sandboxes has the limit: returned; cleaned SANDBOX-TIMEOUT goes on, lock free; in time
+the next call has its whole limit: SANDBOX-TIMEOUT returned SANDBOX-TIMEOUT; cleaned next, lock free; in time
+the time of the inner sandbox's limit ends, that of the outer one's does not: SANDBOX-TIMEOUT; nothing, lock free; in time
+a thread that the cleanup starts has no time of its own: SANDBOX-TIMEOUT; cleaned, lock free; in time
+a pool task that the cleanup starts has no time of its own: SANDBOX-TIMEOUT; cleaned, lock free; in time
+no time after an exit block that was left by an exception: SANDBOX-TIMEOUT; nothing, lock free; in time
+no time after an exit block that was left by an exception in on_success: SANDBOX-TIMEOUT; nothing, lock free; in time
+no time after an exit block that was left by continue and break: SANDBOX-TIMEOUT; nothing, lock free; in time
+no time after an exit block that was left by return: SANDBOX-TIMEOUT; nothing, lock free; in time
+no time after an exit block that was left by an exception out of the function: SANDBOX-TIMEOUT; nothing, lock free; in time
+a cleanup uses a little memory after a memory limit: SANDBOX-MEMORY-LIMIT; 50 strings, lock free
+a cleanup cannot use much memory after a memory limit: SANDBOX-MEMORY-LIMIT; SANDBOX-MEMORY-LIMIT about 1 MB, lock free
+a second cleanup after the memory was freed: returned; 50 strings SANDBOX-MEMORY-LIMIT 50 strings SANDBOX-MEMORY-LIMIT 50 strings SANDBOX-MEMORY-LIMIT, lock free
+a second cleanup after a higher memory limit: returned; 50 strings SANDBOX-MEMORY-LIMIT 50 strings SANDBOX-MEMORY-LIMIT, lock free
+interrupt: on_exit, exception, lock free: PROGRAM-INTERRUPTED; cleaned, lock free; in time
+interrupt: on_exit, exception, lock held: PROGRAM-INTERRUPTED; cleaned, lock free; in time
+interrupt: on_error, exception, lock free: PROGRAM-INTERRUPTED; cleaned, lock free; in time
+interrupt: on_error, exception, lock held: PROGRAM-INTERRUPTED; cleaned, lock free; in time
+interrupt: destructor, exception, lock free: PROGRAM-INTERRUPTED; cleaned, lock free; in time
+interrupt: destructor, exception, lock held: PROGRAM-INTERRUPTED; cleaned, lock free; in time
+interrupt: on_exit, left normally, lock free: returned; cleaned, lock free; in time
+interrupt: on_exit, left normally, lock held: returned; cleaned, lock free; in time
+interrupt: on_success, left normally, lock free: returned; cleaned, lock free; in time
+interrupt: on_success, left normally, lock held: returned; cleaned, lock free; in time
+interrupt: on_exit, return, lock free: returned; cleaned, lock free; in time
+interrupt: on_exit, return, lock held: returned; cleaned, lock free; in time
+interrupt: on_exit, break, lock free: returned; cleaned, lock free; in time
+interrupt: on_exit, break, lock held: returned; cleaned, lock free; in time
+interrupt: on_exit in on_exit, lock free: returned; outer cleaned, lock free; in time
+interrupt: on_exit in on_exit, lock held: returned; outer cleaned, lock free; in time
+interrupt: lock never given back: PROGRAM-INTERRUPTED; nothing, lock free; in time
+interrupt: the next one gives the time again: PROGRAM-INTERRUPTED PROGRAM-INTERRUPTED; cleaned, lock free; in time
+interrupt: the sandbox's own exit block gets nothing: PROGRAM-INTERRUPTED; nothing, lock free; in time
+wall: destructors up to a stack limit of 256 KB: SANDBOX-TIMEOUT; all, lock free; in time
+wall: destructors up to a stack limit of 260 KB: SANDBOX-TIMEOUT; all, lock free; in time
+wall: destructors up to a stack limit of 300 KB: SANDBOX-TIMEOUT; all, lock free; in time
+cpu: destructors up to a stack limit of 256 KB: SANDBOX-TIMEOUT; all, lock free; in time
+cpu: destructors up to a stack limit of 260 KB: SANDBOX-TIMEOUT; all, lock free; in time
+cpu: destructors up to a stack limit of 300 KB: SANDBOX-TIMEOUT; all, lock free; in time
+interrupt: destructors up to a stack limit of 256 KB: PROGRAM-INTERRUPTED; all, lock free; in time
+interrupt: destructors up to a stack limit of 260 KB: PROGRAM-INTERRUPTED; all, lock free; in time
+interrupt: destructors up to a stack limit of 300 KB: PROGRAM-INTERRUPTED; all, lock free; in time
+a cancelled thread: as before: THREAD-CANCELLED; nothing, lock free; in time

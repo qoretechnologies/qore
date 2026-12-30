@@ -707,7 +707,11 @@ std::atomic<int64> QoreSandboxBudgetTimer::dbg_looks{0};
 
 int64 QoreSandboxCallBudget::onEvent(int64 now) {
     unsigned kind = 0;
-    if (limits.wall_time_ms > 0 && deadline_us <= now) {
+    if (expired.load(std::memory_order_relaxed)) {
+        // the end of the time of the call's cleanups: the waits of the budget's threads end (see cleanupTimeLeft());
+        // the limit that expired the budget stays
+        kind = expired_kind;
+    } else if (limits.wall_time_ms > 0 && deadline_us <= now) {
         kind = QSB_LIMIT_WALL_TIME;
     } else if (limits.hasCpuLimit()) {
         int64 next;
@@ -750,6 +754,27 @@ void QoreSandboxCallBudget::fireEvent() {
     // budgets under the same lock (see QoreThreadList::clearSandboxLimit())
     thread_list.requestSandboxLimit(fire_tids);
     fire_tids.clear();
+}
+
+bool QoreSandboxCallBudget::cleanupTimeLeft() {
+    assert(isExpired());
+    if (lost_kinds) {
+        return false;
+    }
+    int64 end = cleanup_deadline_us.load(std::memory_order_acquire);
+    if (!end) {
+        AutoLocker al(qore_watchdog.lck);
+        end = cleanup_deadline_us.load(std::memory_order_relaxed);
+        if (!end) {
+            end = q_get_monotonic_us() + QORE_SANDBOX_CLEANUP_TIME_US;
+            // without the event that ends a wait of a cleanup, the cleanup gets no time
+            if (qore_watchdog.ensureStartedLocked() || qore_watchdog.scheduleLocked(this, end)) {
+                return false;
+            }
+            cleanup_deadline_us.store(end, std::memory_order_release);
+        }
+    }
+    return q_get_monotonic_us() < end;
 }
 
 int64 QoreSandboxCallBudget::remainingTimeUs() const {
@@ -2297,6 +2322,22 @@ const QoreSandboxCallBudget* QoreSandboxBudgetStack::findExpired() const {
             }
             return frame.budget;
         }
+    }
+    return nullptr;
+}
+
+const QoreSandboxCallBudget* QoreSandboxBudgetStack::findExpiredInCleanup(bool& extra) const {
+    if (lost_owner) {
+        return qore_sandbox_lost_budget(lost_kinds);
+    }
+    for (const Frame& frame : frames) {
+        if (!frame.budget->isExpired()) {
+            continue;
+        }
+        if (!frame.budget->cleanupTimeLeft()) {
+            return frame.budget;
+        }
+        extra = true;
     }
     return nullptr;
 }

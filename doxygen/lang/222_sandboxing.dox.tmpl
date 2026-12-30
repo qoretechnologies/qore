@@ -506,7 +506,7 @@ auto result = p.callFunction("main");
     its own %Program
     |marking a socket as a server's connection (\c Socket::setServerOwned())|allowed|refused
     |cancellation deferral (@ref Qore::defer_thread_cancel() "defer_thread_cancel()", destructors, thread \
-    teardown)|kept, as for trusted code|never deferred
+    teardown) and the time of @ref sandbox_limit_cleanup "cleanups" after a limit|kept, as for trusted code|none
     |uncontrolled APIs (@ref sandbox_uncontrolled_api)|allowed|refused
 
     A manager reaches the later users of what the code that it governs registers in two ways: through the
@@ -6110,8 +6110,8 @@ try {
     - @ref Qore::defer_thread_cancel() "defer_thread_cancel()" in trusted code defers a timeout like any other
       cancellation, so that cleanup code can finish; sandboxed code is never deferred, also when it has the
       \c THREAD_CONTROL functional domain or when trusted code calls it in a cleanup section (see
-      @ref cancel_security).  The destructor of a trusted class, which completes on a cancelled thread, does not defer
-      a timeout or a memory limit; see @ref cancel_destructors.
+      @ref cancel_security).  The destructors and exit blocks of trusted code have a limited time after a timeout; see
+      @ref sandbox_limit_cleanup.
     - If the resources to track a call's limits cannot be allocated, the call fails with \c SANDBOX-ERROR
       instead of running without them: at its next cancellation point, and, if it has a stack limit, at its next
       call.  The exception names the limits that cannot be enforced, and its \c arg hash has a key for each of them
@@ -6152,8 +6152,9 @@ try {
     The limits of the host parts belong to each object: in a deletion and outside of one, the destructors of one object
     have one limit for its classes of the sandbox and one for all of its other classes.  The
     @ref thread_release_passes "passes" in which their code stores new values are counted as for any other code.  The
-    destructor of a host class can end with a limit of the sandbox when the sandbox's code created the object: cleanup
-    that must always be done belongs in an object that the host's code creates.
+    destructor of a host class can end with a limit of the sandbox when the sandbox's code created the object, after the
+    time that @ref sandbox_limit_cleanup "cleanups" have: cleanup that must always be done belongs in an object that
+    the host's code creates.
 
     A deletion takes as long as the destructors that it runs, up to the time limits that are set (see also
     @ref thread_release_passes).
@@ -6306,6 +6307,47 @@ sm.setMemoryLimit(10 * 1024 * 1024);  # 10MB
     - A call charges memory if the sandbox has a memory limit when the call starts; a change of a non-zero limit
       takes effect at once.
     - Hash members are charged with an estimate of their size (the member, its key and its index entries).
+
+    @subsection sandbox_limit_cleanup Cleanup of Trusted Code After a Limit
+
+    Trusted code that sandboxed code calls, such as a method of the host's API, can hold a lock or an open transaction
+    when a limit of the call runs out or the sandbox is interrupted.  Its cleanup can still give them back:
+
+    |!Cleanup of trusted code|!After a time limit|!After the memory limit|!After \c requestInterrupt()|!On a \
+        cancelled thread
+    |an @ref on_exit "on_exit", @ref on_success "on_success" or @ref on_error "on_error" block|goes on for 5 \
+        seconds|can use 1 MB more|goes on for 5 seconds|ends at its next check point
+    |the destructor of a class|goes on for 5 seconds|can use 1 MB more|completes|completes
+
+    - All cleanups of one call share these 5 seconds, also those in the threads and tasks that the call started; they
+      start with the first cleanup that reaches a check point after the limit.  An interrupt gives 5 seconds of its
+      own, which all of the calls that it ends share.  The cleanup then ends at its next check point, with the
+      exception that it would have raised without the time.  A thread or task that a cleanup starts has no time of
+      its own.
+    - The time counts for all nested sandboxes: a cleanup ends when the first of the times that apply to it ends.
+    - An operation that a cleanup began in this time and that makes no check while it waits, such as a rollback, runs to
+      its own end, also when the time ends meanwhile.  After an interrupt, the database driver that can cancel the
+      operation cancels it at the end of the 5 seconds instead of at once.
+    - The memory is counted from what the call uses at the first cleanup after the limit, until the call is below its
+      limit again.  A call with a memory limit and no time limit has no limit for the time of its cleanups.
+    - Only the code of the cleanup itself has this time.  Sandboxed code that it calls, and the exit blocks and
+      destructors of sandboxed code, end at their next check point.
+    - The @ref sandbox_stack_limit "stack size limit" has rules of its own.
+
+    The code that follows the block that was left has no time left: it raises the exception of the limit at its next
+    check point.  To protect a longer cleanup of trusted code from every cancellation and limit, use
+    @ref Qore::defer_thread_cancel() "defer_thread_cancel()", which has no limit for the time.
+
+    @code{.py}
+# host code, called by sandboxed code: the lock is given back also if the limit runs out in update()
+sub hostUpdate(hash<auto> data) {
+    lock.lock();
+    on_exit lock.unlock();
+    on_error ds.rollback();
+    on_success ds.commit();
+    update(ds, data);
+}
+    @endcode
 
     @subsection sandbox_stack_limit Stack Size Limit
 

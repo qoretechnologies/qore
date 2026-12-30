@@ -21946,6 +21946,8 @@ struct JITOnBlockExitHandler {
     size_t catch_depth = 0;
     //! the number of exit blocks that the functions of the entries up to this one are running as part of their code
     unsigned running = 0;
+    //! the number of those that are marked as the cleanup of trusted code (qore_exit_block_cleanup_begin())
+    unsigned cleanups = 0;
     //! true if the entry is not a handler: it says that its function runs an exit block as part of its code
     bool inline_run = false;
 };
@@ -21953,6 +21955,27 @@ struct JITOnBlockExitHandler {
 //! Returns the number of exit blocks that native code runs as part of its functions
 static inline unsigned native_exit_blocks_running(const std::vector<JITOnBlockExitHandler>& handlers) {
     return handlers.empty() ? 0 : handlers.back().running;
+}
+
+//! Returns the number of them that are marked as the cleanup of trusted code
+static inline unsigned native_exit_block_cleanups(const std::vector<JITOnBlockExitHandler>& handlers) {
+    return handlers.empty() ? 0 : handlers.back().cleanups;
+}
+
+//! Drops the entries from \a keep on, and ends the marks of the exit blocks among them that native code was running
+/** Every way out of a scope or a function comes here
+*/
+static inline void drop_native_exit_blocks(std::vector<JITOnBlockExitHandler>& handlers, size_t keep) {
+    assert(handlers.size() >= keep);
+    const unsigned cleanups = native_exit_block_cleanups(handlers);
+    handlers.resize(keep);
+    if (cleanups) {
+        const unsigned rest = native_exit_block_cleanups(handlers);
+        if (rest != cleanups) {
+            assert(rest < cleanups);
+            qore_exit_block_cleanup_end(cleanups - rest);
+        }
+    }
 }
 
 namespace {
@@ -22078,7 +22101,7 @@ extern "C" DLLEXPORT void qore_rt_push_compiled_handler(int type, uint64_t (*com
     assert(compiled_fn);
     std::vector<JITOnBlockExitHandler>& handlers = jit_obe_handlers_tls::get();
     handlers.push_back({static_cast<obe_type_e>(type), compiled_fn, handler_func, nullptr, nullptr,
-        qore_catch_stack_depth(), native_exit_blocks_running(handlers)});
+        qore_catch_stack_depth(), native_exit_blocks_running(handlers), native_exit_block_cleanups(handlers)});
     // nullptr: another exit block checks the stack for this one, too (OnBlockExitStatement::checksStack())
     if (xsink) {
         qore_exit_block_check_stack(xsink);
@@ -22090,7 +22113,7 @@ extern "C" DLLEXPORT void qore_rt_push_compiled_handler_aot(QoreAOTContext* ctx,
     assert(ctx && aot_fn);
     std::vector<JITOnBlockExitHandler>& handlers = jit_obe_handlers_tls::get();
     handlers.push_back({static_cast<obe_type_e>(type), nullptr, nullptr, aot_fn, ctx, qore_catch_stack_depth(),
-        native_exit_blocks_running(handlers)});
+        native_exit_blocks_running(handlers), native_exit_block_cleanups(handlers)});
 }
 
 extern "C" DLLEXPORT void qore_rt_register_exit_block_aot(QoreAOTContext* ctx, int type,
@@ -22288,7 +22311,7 @@ static inline __attribute__((always_inline)) int8_t qore_rt_exec_on_block_exit_i
     // handlers lowered inline (or discarded by a deopt) are only dropped: nothing runs, so no sink and no slot cache
     // state are needed (qore#5927)
     if (inline_lowered) {
-        jit_obe_handlers.resize(start);
+        drop_native_exit_blocks(jit_obe_handlers, start);
         return 0;
     }
 
@@ -22460,7 +22483,7 @@ static inline __attribute__((always_inline)) int8_t qore_rt_exec_on_block_exit_i
     }
 
     // Remove handlers for this function scope
-    jit_obe_handlers.resize(start);
+    drop_native_exit_blocks(jit_obe_handlers, start);
     return hold ? hold->held : 0;
 }
 
@@ -22484,12 +22507,17 @@ extern "C" DLLEXPORT void qore_rt_discard_on_block_exit(int64_t saved_count) {
 extern "C" DLLEXPORT void qore_rt_start_inline_exit_block(int64_t keep) {
     std::vector<JITOnBlockExitHandler>& handlers = jit_obe_handlers_tls::get();
     if (handlers.size() > static_cast<size_t>(keep)) {
-        handlers.resize(keep);
+        drop_native_exit_blocks(handlers, keep);
     }
     JITOnBlockExitHandler run{OBE_Unconditional};
     run.running = native_exit_blocks_running(handlers) + 1;
+    run.cleanups = native_exit_block_cleanups(handlers);
     run.inline_run = true;
     handlers.push_back(run);
+    // marked when the entry that ends the mark is in the list
+    if (qore_exit_block_cleanup_begin()) {
+        ++handlers.back().cleanups;
+    }
 }
 
 // --- AOT context-based helpers (Phase 7b) ---
