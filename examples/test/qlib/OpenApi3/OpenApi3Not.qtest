@@ -62,6 +62,7 @@ class OpenApi3NotTest inherits QUnit::Test {
     }
 
     constructor() : Test("OpenApi3 not", "1.0", \ARGV) {
+        addTestCase("published types with not", \typedNotTest());
         addTestCase("values", \valueTest());
         addTestCase("not in not", \nestedTest());
         addTestCase("values as they are sent and received", \convertedTest());
@@ -114,6 +115,35 @@ class OpenApi3NotTest inherits QUnit::Test {
             }
         });
         assertEq((), wrong);
+    }
+
+    private typedNotTest() {
+        # The constraint changes the accepted values, while both published types keep the declared shape.
+        hash<auto> text = {"type": "string"};
+        hash<auto> array = {"type": "array", "items": text};
+        list<auto> rows = (
+            (array, {"minItems": 2}, ("a",), ("a", "b")),
+            (text, {"enum": ("x",)}, "a", "x"),
+            ({"type": "integer"}, {"enum": (2,)}, 1, 2),
+            ({"type": "number"}, {"enum": (2.5,)}, 1.5, 2.5),
+            ({"type": "boolean"}, {"enum": (False,)}, True, False),
+            ({"type": ("integer", "string")}, {"enum": ("x",)}, 1, "x"),
+            (array, NOTHING, ("a",), ("x",)),
+        );
+        foreach auto row in (rows) {
+            hash<auto> constrained = row[1] ? row[0] + {"not": row[1]}
+                : {"type": "array", "items": text + {"not": {"enum": ("x",)}}};
+            OpenApi3Schema doc = load({"base": row[0], "limited": constrained});
+            SchemaObject base = doc.components.schemas.base;
+            SchemaObject limited = doc.components.schemas.limited;
+            foreach bool request in (True, False) {
+                assertEq(NotSchemaRows::Valid, check(limited, request, row[2]), make_json(constrained));
+                assertEq(NotSchemaRows::Invalid, check(limited, request, row[3]), make_json(constrained));
+            }
+            assertEq(base.getDataType(True).getName(), limited.getDataType(True).getName(), make_json(constrained));
+            assertEq(base.getAlternativeDataType().getName(), limited.getAlternativeDataType().getName(),
+                make_json(constrained));
+        }
     }
 
     private valueTest() {
