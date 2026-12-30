@@ -282,21 +282,32 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         RecordingObserver observer();
         provider.registerObserver(observer);
         provider.observersReady();
-        checkMessage(observer, path);
+        checkMessage(observer, path, 1);
         return observer;
     }
 
-    #! The new connections of the server have the path, and the messages of the last one reach the observer
-    /** A provider whose observers are ready connects its new client twice
+    #! The new connections of the server have the path, and the messages of the open one reach the observer
+    /** The server makes the object of a connection after its answer to the client, in a thread for each connection: the
+        test waits for all of them, and they can come in any order.  A provider that is started connects once, and a
+        provider whose observers are ready connects its new client twice; the first connection has ended then, so only
+        the message of the second one arrives.
     */
-    private checkMessage(RecordingObserver observer, string path) {
-        RecordedConnection conn;
-        do {
-            conn = handler.opened.get(20s);
+    private checkMessage(RecordingObserver observer, string path, int connections) {
+        list<RecordedConnection> opened();
+        for (int i = 0; i < connections; ++i) {
+            RecordedConnection conn = handler.opened.get(20s);
             assertEq(path, conn.path);
-        } while (handler.opened.size());
-        conn.send("message to " + path);
+            opened += conn;
+        }
+        foreach RecordedConnection conn in (opened) {
+            try {
+                conn.send("message to " + path);
+            } catch (hash<ExceptionInfo> ex) {
+                # the connection that has ended
+            }
+        }
         assertEq("message to " + path, observer.messages.get(20s));
+        assertEq(0, handler.opened.size());
     }
 
     #! Waits until a connection with the path has ended
@@ -314,7 +325,7 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         assertTrue(new_client.isOpen());
         assertTrue(provider.isConnected());
         assertEq(1, new_client.getObserverCount());
-        checkMessage(observer, new_path);
+        checkMessage(observer, new_path, 2);
         assertEq(0, observer.messages.size());
     }
 
@@ -420,7 +431,7 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         # the next change repairs the provider
         WebSocketClientWithSerialization third = client("three");
         provider.updateConnectionObjects(third, third);
-        checkMessage(observer, "three");
+        checkMessage(observer, "three", 2);
         stop(third, "three");
     }
 
