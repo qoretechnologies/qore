@@ -34133,6 +34133,21 @@ QoreDestructorCancelHelper::~QoreDestructorCancelHelper() {
     }
 }
 
+QoreProcessEndCancelDeferralHelper::QoreProcessEndCancelDeferralHelper() : td(thread_data.get()) {
+    if (td) {
+        ++td->dtor_cancel_defer_count;
+    }
+}
+
+QoreProcessEndCancelDeferralHelper::~QoreProcessEndCancelDeferralHelper() {
+    if (td) {
+        assert(td->dtor_cancel_defer_count);
+        if (td->dtor_cancel_defer_count) {
+            --td->dtor_cancel_defer_count;
+        }
+    }
+}
+
 #ifdef HAVE_POLL
 //! the remaining part of a poll timeout in milliseconds: -1 for none, 0 if the deadline has passed
 static int qore_poll_remaining_ms(int timeout_ms, int64 deadline_us) {
