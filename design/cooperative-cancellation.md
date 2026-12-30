@@ -871,9 +871,9 @@ exception sink either, and an answer at the limit would be a wrong answer.  `Qor
 for each container and element type after 1000 containers, so a container that is in the value more than once is matched
 once with each type.
 
-A search for a sequence in a text (`qore_string_private::memmem_aligned()`) compares the first 16 places with the first
-byte one by one, as the setup of `memmem(3)` costs more than the pieces of a text that is split, and calls `memmem(3)`
-after them.
+A search for a sequence in a text (`qore_string_private::memmem_aligned()`) looks for the first byte
+with `memchr(3)`, compares the first two places that have it, as the setup of `memmem(3)` costs more than the pieces of
+a text that is split, and calls `memmem(3)` after them.
 
 **Regular expressions.**  A match in a call that a sandbox governs (`qore_sandbox_governs_call()`) goes through
 `QoreRegexBase::matchLimited()`; any other match is unchanged.  PCRE2 can be stopped only by a callout, and callouts
