@@ -2610,6 +2610,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       "DataProviderActionCatalog::publishQualifiedDiscovery()" runs with the lock of the catalog (trusted code) does
       not wait for the static initializers of modules while another thread runs them, nor for code of a sandboxed
       %Program that needs them: a data provider created there then is made without them
+    - static initializers of modules that have not begun when
+      @ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()" ends early, also because its
+      thread is cancelled, run at the next check, in their order and before those registered in the meantime
 
     @section dataprovider_v3_75 DataProvider v3.75
     - @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction()
