@@ -24545,6 +24545,18 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             if (uses_it == uses.end() || uses_it->second.empty()) {
                 continue;
             }
+            // The AST borrows a plain local until the lookup has taken its own reference to the element.
+            // Keeping the read across the right arm of h{k} ?? (h{k} = v) forces a copy at each store (#9234).
+            // Only take a single use in this block: a load outside a loop can feed a lookup on every iteration.
+            const auto* only_use = uses_it->second.size() == 1 ? uses_it->second.front() : nullptr;
+            bool index_read = !top_level && qore_ir_is_plain_local_read(*load) && only_use
+                && positions.count(only_use) && only_use->temp_scope_id == inst->temp_scope_id
+                && !only_use->operands.empty() && only_use->operands.front().id == load->result.id
+                && (only_use->opcode == QoreIROpcode::HashDerefDynamic
+                    || only_use->opcode == QoreIROpcode::ListIndexDynamic
+                    || only_use->opcode == QoreIROpcode::ListIndexAccess
+                    || only_use->opcode == QoreIROpcode::HashKeyAccessHash
+                    || only_use->opcode == QoreIROpcode::HashKeyAccessHashGuarded);
             bool size_read = false;
             if (!in_place_read && (top_level || load->local->isTopLevel())) {
                 // A top-level list can hold objects with destructors. Only drop the extra read when its sole
@@ -24622,7 +24634,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                     }
                 } else if (checks_target(use, load->result)) {
                     receiver_target = true;
-                } else if (!takes_value(use) && !receives(use, load->result, occurrences)
+                } else if (!index_read && !takes_value(use) && !receives(use, load->result, occurrences)
                         && !invoke_continuation(use, load->result, occurrences)) {
                     eligible = false;
                     break;

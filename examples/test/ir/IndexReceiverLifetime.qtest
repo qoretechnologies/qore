@@ -1,0 +1,62 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# A lookup before an assignment in the same statement must not force a copy per insertion (#9234).
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%exec-class IndexReceiverLifetime
+
+class IndexReceiverLifetime inherits QUnit::Test {
+    constructor() : QUnit::Test("IndexReceiverLifetime", "1.0", \ARGV) {
+        addTestCase("local receiver copies", \localCopies());
+        addTestCase("repeated reads and writes", \reads());
+        set_return_value(main());
+    }
+
+    localCopies() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("container copy counts require a debug library");
+        }
+        foreach string receiver in ("h{k}", "l[i]") {
+            foreach string op in ("??", "?:", "||") {
+                string expr = sprintf("%s %s (%s = \"x\")", receiver, op, receiver);
+                foreach auto mode in (EM_AST, EM_IR, EM_JIT, EM_TIERED) {
+                    Program p();
+                    p.setExecMode(mode);
+                    p.parse("%modern
+                        int sub countCopies() {
+                            hash<string, string> h;
+                            list<string> l;
+                            int before = dbg_get_container_copy_count();
+                            for (int i = 0; i < 32; ++i) {
+                                string k = \"key\" + i;
+                                auto value = " + expr + ";
+                                if (!value) {
+                                    throw \"BAD-RESULT\", i;
+                                }
+                            }
+                            return dbg_get_container_copy_count() - before;
+                        }
+                    ", "index-receiver");
+                    assertEq(0, p.callFunction("countCopies"), expr);
+                }
+            }
+        }
+    }
+
+    reads() {
+        hash<string, string> h = {"b": "hit"};
+        string k = "a";
+        for (int i = 0; i < 32; ++i) {
+            string value = h{k} ?? h{"b"} ?? (h{k} = "miss");
+            assertEq("hit", value);
+        }
+        assertFalse(exists h{k});
+        hash<string, string> snapshot = h;
+        string value = h{k} ?? (h{k} = "miss");
+        assertEq("miss", value);
+        assertFalse(exists snapshot{k});
+        assertEq("miss", h{k});
+    }
+}
