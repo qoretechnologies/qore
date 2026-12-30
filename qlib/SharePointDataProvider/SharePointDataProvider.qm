@@ -30,8 +30,8 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.72
-%requires OneDriveRestClient
+%requires(reexport) DataProvider >= 3.74
+%requires OneDriveRestClient >= 1.3
 %requires(reexport) OneDriveDataProvider
 %requires RestClientIo
 

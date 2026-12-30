@@ -41,6 +41,10 @@
     - @ref Qore::decimal_add() "decimal_add()", decimal_subtract(), decimal_multiply(), decimal_divide() and
       decimal_modulus() calculate with the decimal values of numbers, rounding recurring quotients to 38 significant
       digits
+    - @ref Qore::try_decimal_float_op() "try_decimal_float_op()" evaluates float arithmetic on scalars
+      and columns in decimal through 15 significant input digits and rounds the result once to a float
+    - @ref Qore::try_decimal_buffer_op() "try_decimal_buffer_op()" adds, subtracts or multiplies decimal128
+      and int64 columns with each other or a scalar, preserving missing values
     - values are NaN-boxed in 8 bytes with short strings stored inline, transparently to code
       (<a href="https://github.com/qoretechnologies/qore/issues/5084">issue 5084</a>)
     - HTTP/2 and HTTP/3 with fully asynchronous I/O, used by @ref Qore::HTTPClient "HTTPClient" without code changes
@@ -856,6 +860,12 @@
     was created while a sandbox governed its creating code, without looking at its members or its class, and fails
     closed (see @ref Qore::Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY "HAVE_SANDBOX_GOVERNED_OBJECT_QUERY";
     <a href="https://github.com/qoretechnologies/qore/issues/9328">issue 9328</a>).
+
+    @par Finding Out Whether Trusted Code Raised an Error
+    @ref Qore::SandboxManager::createExceptionOriginCall() "SandboxManager::createExceptionOriginCall()" gives a fixed
+    callback of the host the places of an error in trusted code, which the host's catch blocks do not see while
+    sandboxed code runs (see @ref sandbox_exception_origin and
+    @ref Qore::Option::HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL "HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL").
 
     @par Fail-Closed Attestation of the Host Context
     Host services check with @ref Qore::HostAttestation "HostAttestation" that their caller runs for the host, and with

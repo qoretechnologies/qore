@@ -40,6 +40,7 @@
 #include <cerrno>
 #include <cctype>
 #include <climits>
+#include "qore/intern/QoreAllocFailure.h"
 #include <algorithm>
 #include <typeinfo>
 #include <thread>
@@ -1018,11 +1019,12 @@ int qore_socket_append_http_body(ExceptionSink* xsink, BinaryNode* body_bin, Qor
     if (must_fail) {
         // nothing is appended
     } else if (body_bin) {
-        size_t old_size = body_bin->size();
         // the body is unchanged if the memory cannot be allocated
-        body_bin->append(data, size);
-        if (body_bin->size() == old_size + size) {
+        try {
+            body_bin->append(data, size);
             return 0;
+        } catch (const std::bad_alloc&) {
+            // handled below: raise SOCKET-RECV-ERROR
         }
     } else {
         // the memory for the data and the terminator is allocated first, so that the concatenation does not grow the
@@ -6642,6 +6644,8 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
     }
 
     SSL_set_ex_data(ssl, qore_ssl_data_index, &qs);
+    // for the verification callbacks: a layered connection has the same socket as the connection that carries it
+    SSL_set_app_data(ssl, this);
     // a handshake can change the cipher of the connection
     SSL_set_info_callback(ssl, infoCallback);
 
@@ -7906,14 +7910,24 @@ static int q_ssl_verify_accept_all(int preverify_ok, X509_STORE_CTX* x509_ctx) {
     return 1;
 }
 
-static int q_ssl_verify_accept_default(int preverify_ok, X509_STORE_CTX* x509_ctx) {
-    printd(5, "q_ssl_verify_accept_default() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
+void SSLSocketHelper::recordVerifyError(X509_STORE_CTX* x509_ctx) {
+    SSL* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
+    SSLSocketHelper* helper = ssl ? static_cast<SSLSocketHelper*>(SSL_get_app_data(ssl)) : nullptr;
+    if (helper) {
+        helper->verify_error = X509_STORE_CTX_get_error(x509_ctx);
+        helper->verify_error_depth = X509_STORE_CTX_get_error_depth(x509_ctx);
+    }
+}
+
+int SSLSocketHelper::verifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+    printd(5, "SSLSocketHelper::verifyCallback() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
 
     // issue #3512: get remote certificate if applicable
     qore_socket_private::captureRemoteCert(x509_ctx);
 
     // issue #3818: get verbose info for SSL error
     if (!preverify_ok) {
+        recordVerifyError(x509_ctx);
         SSL* ssl = reinterpret_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
         qore_socket_private* qs = reinterpret_cast<qore_socket_private*>(SSL_get_ex_data(ssl, qore_ssl_data_index));
         qs->setSslErrorString(q_ssl_get_verify_error_desc(x509_ctx));
@@ -8058,6 +8072,7 @@ int SSLSocketHelper::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* ar
     }
     int rc = q_ssl_check_pinned_cert(x509_ctx, helper->pinned_cert_der);
     if (!rc) {
+        recordVerifyError(x509_ctx);
         try {
             // the reason, without the contents of either certificate, is added to the exception of the handshake
             helper->qs.setSslErrorString(new QoreStringNode(QORE_SSL_PINNED_CERT_MISMATCH));
@@ -8068,8 +8083,8 @@ int SSLSocketHelper::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* ar
     return rc;
 }
 
-static int q_ssl_verify_reject_setup_error(int preverify_ok, X509_STORE_CTX* x509_ctx) {
-    printd(5, "q_ssl_verify_reject_setup_error() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
+int SSLSocketHelper::rejectSetupErrorCallback(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+    printd(5, "SSLSocketHelper::rejectSetupErrorCallback() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
 
     // issue #3512: get remote certificate if applicable
     qore_socket_private::captureRemoteCert(x509_ctx);
@@ -8077,6 +8092,7 @@ static int q_ssl_verify_reject_setup_error(int preverify_ok, X509_STORE_CTX* x50
     if (preverify_ok) {
         X509_STORE_CTX_set_error(x509_ctx, X509_V_ERR_APPLICATION_VERIFICATION);
     }
+    recordVerifyError(x509_ctx);
 
     SSL* ssl = reinterpret_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
     if (ssl) {
@@ -8162,9 +8178,9 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
     if (rc) {
         // fail closed: refuse any subsequent certificate verification on this session rather than verifying without
         // the requested host name or CA configuration (qore#8538)
-        SSL_set_verify(ssl, mode, q_ssl_verify_reject_setup_error);
+        SSL_set_verify(ssl, mode, rejectSetupErrorCallback);
     } else {
-        SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : q_ssl_verify_accept_default);
+        SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : verifyCallback);
     }
     return rc;
 }
@@ -8209,7 +8225,7 @@ int SSLSocketHelper::reapplyVerifyMode(ExceptionSink* xsink, const char* mname) 
             // fail closed, as when the settings cannot be applied (qore#8538): the session must not keep a
             // verification that the settings of the socket refuse
             verify_setup_failed.store(true, std::memory_order_release);
-            SSL_set_verify(ssl, SSL_VERIFY_PEER, q_ssl_verify_reject_setup_error);
+            SSL_set_verify(ssl, SSL_VERIFY_PEER, rejectSetupErrorCallback);
             return -1;
         }
     }
@@ -12329,7 +12345,13 @@ SocketRecvPacketPollState::SocketRecvPacketPollState(ExceptionSink* xsink, qore_
     // first take any data in the socket buffer
     if (sock->buflen) {
         size_t read_size = max_size ? QORE_MIN(sock->buflen, max_size) : sock->buflen;
-        bin->append(sock->rbuf + sock->bufoffset, read_size);
+        try {
+            bin->append(sock->rbuf + sock->bufoffset, read_size);
+        } catch (const std::bad_alloc&) {
+            xsink->raiseException("SOCKET-RECV-ERROR", "the memory for the data to receive could not be allocated "
+                "(%zu bytes)", start_size + read_size);
+            return;
+        }
         sock->buflen -= read_size;
         // the data after the maximum stays in the buffer for the next read
         sock->bufoffset = sock->buflen ? sock->bufoffset + read_size : 0;
@@ -15048,6 +15070,14 @@ bool SSLSocketHelper::sslError(ExceptionSink* xsink, const char* mname, const ch
     return *xsink || !qs.isOpen();
 }
 
+QoreHashNode* SSLSocketHelper::getVerifyErrorArg(ExceptionSink* xsink) const {
+    assert(verify_error != X509_V_OK);
+    ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
+    arg->setKeyValue("ssl_verify_error", static_cast<int64>(verify_error), xsink);
+    arg->setKeyValue("ssl_verify_depth", static_cast<int64>(verify_error_depth), xsink);
+    return arg.release();
+}
+
 void SSLSocketHelper::handleErrorIntern(ExceptionSink* xsink, unsigned long e, int sockerr, const char* mname,
         const char* func, bool always_error, SslCall call) {
     if (!e && call == SslCall::Setup) {
@@ -15119,8 +15149,13 @@ void SSLSocketHelper::handleErrorIntern(ExceptionSink* xsink, unsigned long e, i
             qs.ssl_err_str = nullptr;
         }
         // Preserve the verification result as data: callers must distinguish a refused certificate from a
-        // connection dropped during the handshake without parsing OpenSSL's diagnostic text.
-        if (ssl && ERR_GET_LIB(e) == ERR_LIB_SSL && ERR_GET_REASON(e) == SSL_R_CERTIFICATE_VERIFY_FAILED) {
+        // connection dropped during the handshake without parsing OpenSSL's diagnostic text.  OpenSSL can report a
+        // refused certificate with other errors as well, or only with them, such as the one of the wrong signature
+        // (qore#10219).
+        if (verify_error != X509_V_OK) {
+            xsink->raiseExceptionArg("SOCKET-SSL-ERROR", getVerifyErrorArg(xsink), errstr.release());
+        } else if (ssl && ERR_GET_LIB(e) == ERR_LIB_SSL && ERR_GET_REASON(e) == SSL_R_CERTIFICATE_VERIFY_FAILED) {
+            // refused without a call of a verification callback
             ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
             arg->setKeyValue("ssl_verify_error", static_cast<int64>(SSL_get_verify_result(ssl)), xsink);
             xsink->raiseExceptionArg("SOCKET-SSL-ERROR", arg.release(), errstr.release());
@@ -15640,13 +15675,25 @@ long QoreSocket::verifyPeerCertificate() const {
     }
 
     ExceptionSink xsink;
-    int64 rv = qore_socket_exec_tls_state_int(const_cast<QoreSocket*>(this),
-        QoreSocketControllerTlsStatePollOperation::Action::VerifyPeerCertificate, "verifyPeerCertificate", &xsink);
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
+    long rv = qore_socket_ops(this).verifyPeerCertificate(&xsink);
     if (xsink) {
         xsink.clear();
         return -1;
     }
-    return static_cast<long>(rv);
+    return rv;
+}
+
+long qore_socket_ops::verifyPeerCertificateImpl(QoreSocket* b, ExceptionSink* xsink) {
+    if (qore_on_async_io_thread()) {
+        qore_socket_private::SslRef ssl = b->priv->getSsl();
+        return ssl ? ssl->verifyPeerCertificate() : -1;
+    }
+
+    int64 rv = qore_socket_exec_tls_state_int(b,
+        QoreSocketControllerTlsStatePollOperation::Action::VerifyPeerCertificate, "verifyPeerCertificate", xsink);
+    return *xsink ? -1 : static_cast<long>(rv);
 }
 
 // hardcoded to SOCK_STREAM (tcp only)
@@ -18951,6 +18998,8 @@ void QoreSocket::setSslVerifyMode(int mode) {
 }
 
 int QoreSocket::getSslVerifyMode() const {
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     return qore_socket_exec_setup_no_exception(const_cast<QoreSocket*>(this),
         new QoreSocketControllerSetupPollOperation(const_cast<QoreSocket*>(this),
             QoreSocketControllerSetupPollOperation::ConfigAction::GetSslVerifyMode),
@@ -18972,6 +19021,8 @@ void QoreSocket::acceptAllCertificates(bool accept_all) {
 }
 
 bool QoreSocket::getAcceptAllCertificates() const {
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     return qore_socket_exec_setup_no_exception(const_cast<QoreSocket*>(this),
         new QoreSocketControllerSetupPollOperation(const_cast<QoreSocket*>(this),
             QoreSocketControllerSetupPollOperation::ConfigAction::GetAcceptAllCertificates),
@@ -19521,14 +19572,19 @@ QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, Exceptio
         report.terminal = terminal;
     }
     QorePollStepRefusalScope scope(report);
-    if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
-        qore_socket_poll_socket_operation_base_ops ops(*sock_op);
-        return qore_socket_poll_op_step(op, ops, xsink, report.rejected, report.terminal);
+    try {
+        if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
+            qore_socket_poll_socket_operation_base_ops ops(*sock_op);
+            return qore_socket_poll_op_step(op, ops, xsink, report.rejected, report.terminal);
+        }
+        if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
+            return qore_socket_poll_op_step(op, *accept_op, xsink, report.rejected, report.terminal);
+        }
+        return op->continuePoll(xsink);
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "socket poll operation");
+        return nullptr;
     }
-    if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
-        return qore_socket_poll_op_step(op, *accept_op, xsink, report.rejected, report.terminal);
-    }
-    return op->continuePoll(xsink);
 }
 
 void ServerInnerAbortGate::wait(QoreThreadLock& lock, const void* self) {
@@ -26000,6 +26056,8 @@ int SocketHttp2SendResponsePollOperation::initLocked(ExceptionSink* xsink) {
     return 0;
 }
 
+static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink, bool* peer_eof = nullptr);
+
 QoreHashNode* SocketHttp2SendResponsePollOperation::continuePoll(ExceptionSink* xsink) {
     auto clear_non_block = [&]() {
         qore_socket_poll_claim::release(this);
@@ -26061,25 +26119,21 @@ QoreHashNode* SocketHttp2SendResponsePollOperation::continuePoll(ExceptionSink* 
             }
 
             case H2S_SENDING: {
-                // Send pending data using proper async I/O (non-blocking)
-                int rv = session->sendPendingData(0, xsink);
-                if (*xsink) {
+                // Send pending data while draining incoming HTTP/2 frames (WINDOW_UPDATE, PING, etc.) so unread
+                // peer traffic cannot fill the TCP receive buffer and stall writes (qore#9967); a half-closed
+                // client (clean peer EOF on input) still receives the rest of the response while writes succeed.
+                int rv = http2_flush_with_input(*session, xsink, &peer_eof);
+                if (*xsink || rv < 0) {
                     return nullptr;
                 }
-                // sendPendingData returns:
-                //   0: success
-                //   SOCK_POLLIN: need to poll for read (TLS renegotiation)
-                //   SOCK_POLLOUT: need to poll for write
-                //   -1: error (exception set)
-                if (rv == SOCK_POLLIN || rv == SOCK_POLLOUT) {
-                    // Need to poll for the direction SSL indicated
+                if (rv > 0) {
                     return getSocketPollInfoHash(xsink, rv);
                 }
 
                 // Check if there's still data in our buffer that wasn't sent yet
                 if (session->hasPendingData()) {
-                    // More data in buffer - poll for POLLOUT and retry
-                    return getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+                    // More data in buffer - poll for POLLOUT (and POLLIN unless peer half-closed) and retry
+                    return getSocketPollInfoHash(xsink, peer_eof ? SOCK_POLLOUT : (SOCK_POLLOUT | SOCK_POLLIN));
                 }
 
                 // Check if nghttp2 has more data to produce
@@ -26090,32 +26144,23 @@ QoreHashNode* SocketHttp2SendResponsePollOperation::continuePoll(ExceptionSink* 
                 // Data has been written to the socket buffer - transition to FLUSHING
                 // to poll for POLLOUT one more time and verify all data is sent
                 h2_state = H2S_FLUSHING;
-                return getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+                return getSocketPollInfoHash(xsink, peer_eof ? SOCK_POLLOUT : (SOCK_POLLOUT | SOCK_POLLIN));
             }
 
             case H2S_FLUSHING: {
-                // After POLLOUT, try to send any remaining buffered data (non-blocking)
-                // Try to send any remaining data (non-blocking)
-                int rv = session->sendPendingData(0, xsink);
-
-                if (*xsink) {
+                // After POLLOUT, try to send any remaining buffered data while draining incoming frames (qore#9967)
+                int rv = http2_flush_with_input(*session, xsink, &peer_eof);
+                if (*xsink || rv < 0) {
                     return nullptr;
                 }
-
-                // sendPendingData returns:
-                //   0: success
-                //   SOCK_POLLIN: need to poll for read (TLS renegotiation)
-                //   SOCK_POLLOUT: need to poll for write
-                //   -1: error (exception set)
-                if (rv == SOCK_POLLIN || rv == SOCK_POLLOUT) {
-                    // SSL/socket would block - need to poll for the indicated direction
+                if (rv > 0) {
                     return getSocketPollInfoHash(xsink, rv);
                 }
 
                 // Check if there's still data in our send buffer that wasn't sent yet
                 if (session->hasPendingData()) {
-                    // More data in buffer - poll for POLLOUT and retry
-                    return getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+                    // More data in buffer - poll for POLLOUT (and POLLIN unless peer half-closed) and retry
+                    return getSocketPollInfoHash(xsink, peer_eof ? SOCK_POLLOUT : (SOCK_POLLOUT | SOCK_POLLIN));
                 }
 
                 if (session->wantWrite()) {
@@ -26364,19 +26409,40 @@ static QoreHashNode* h2_with_input_stream_poll_timeout(QoreHashNode* rv, Http2Se
 
 // Streaming and flush operations also own incoming flow-control frames when driven without
 // a server reader. An unrelated stream can make progress even while our current DATA is blocked.
-static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink) {
+static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink, bool* peer_eof) {
     int write_events = session.sendPendingData(0, xsink);
     if (write_events <= 0) {
         return write_events;
     }
-    int read_events;
-    int rv = session.receiveData(0, xsink, &read_events);
-    if (rv == 1) {
-        xsink->raiseException("HTTP2-ERROR", "connection closed with outstanding HTTP/2 output");
-        return -1;
+    if (peer_eof && *peer_eof) {
+        return write_events;
     }
-    if (rv < 0) {
-        return -1;
+    // Drain incoming frames until both the socket and OpenSSL's decrypted buffer would block (qore#9967).
+    // When peer_eof is provided, temporarily enable keep_open_on_eof (8e4f24ffa6) so a clean half-close
+    // (TCP FIN / TLS close_notify) keeps the socket open while pending output continues to be written;
+    // the RAII guard always restores the previous flag on scope exit (including errors).
+    int read_events = 0;
+    {
+        Http2Session::KeepOpenOnPeerEofGuard keep_open(session.getSocketPriv(), peer_eof != nullptr);
+        constexpr int max_drain_reads = 64;
+        for (int reads = 0; reads < max_drain_reads || session.hasSocketBufferedData(); ++reads) {
+            read_events = 0;
+            int rv = session.receiveData(0, xsink, &read_events);
+            if (rv == 1) {
+                if (peer_eof) {
+                    *peer_eof = true;
+                    break;
+                }
+                xsink->raiseException("HTTP2-ERROR", "connection closed with outstanding HTTP/2 output");
+                return -1;
+            }
+            if (rv < 0) {
+                return -1;
+            }
+            if (read_events) {
+                break;
+            }
+        }
     }
     // output whose TLS write waited for a TLS read is written again now that the read has run, as in
     // SocketHttp2ClientMultiplexPollOperation::continuePoll() (qore#8058)
@@ -26385,6 +26451,9 @@ static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink) {
         if (write_events <= 0) {
             return write_events;
         }
+    }
+    if (peer_eof && *peer_eof) {
+        return write_events;
     }
     return write_events | (read_events ? read_events : SOCK_POLLIN);
 }
@@ -27209,12 +27278,11 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
         }
     };
 
-    // after the peer's GOAWAY the connection ends only when the session is done (RFC 9113 section 6.8): nghttp2
-    // still answers the streams the peer accepted, up to its last stream ID, closes the others with REFUSED_STREAM,
-    // and then wants to neither read nor write; ending the connection on the GOAWAY itself failed every request
-    // still in progress on it, including those the peer was answering
+    // after a GOAWAY (received from the peer or sent by the client), the connection ends once the session is done
+    // (RFC 9113 section 6.8): nghttp2 still finishes streams accepted before a graceful GOAWAY, and wants neither
+    // read nor write once every accepted stream has ended or immediately after flushing a connection-error GOAWAY
     auto goaway_done = [&]() -> bool {
-        return h2_session->isGoawayReceived() && !h2_session->wantRead() && !h2_session->wantWrite();
+        return h2_session->isSessionDone();
     };
 
     // Check if the socket was closed by another thread (e.g., connection

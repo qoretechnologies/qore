@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore ElasticSearchDataProvider module definition
 
-/** ElasticSearchIndexTableDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* ElasticSearchIndexTableDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -50,6 +50,10 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
                 "`_score` (query match score) values, which are read-only.\n\n"
                 "Updating and deleting can be performed, but the 'where clause hash` must contain only a single "
                 "`_id` key to identify the document by its ID.\n\n"
+                "Searches read all pages by default, requesting an exact count and up to 1000 hits per request. "
+                "This can cost extra server time and requests. Set `limit` to cap the result count. Fetch the "
+                "next page within one minute or the scroll can expire. Releasing the iterator early asks the "
+                "server to close the scroll.\n\n"
                 "Searches are performed with `match`; for more flexible searching, use the index search API data "
                 "provider, `index/search`",
             "type": "ElasticSearchIndexTableDataProvider",
@@ -176,7 +180,7 @@ public class ElasticSearchIndexTableDataProvider inherits ElasticSearchDataProvi
                     "desc": "If `true`, the destination must be an index alias",
                 },
             },
-            "search_options": GenericRecordSearchOptions{"requires_result", "max_records"} + {
+            "search_options": GenericRecordSearchOptions{"requires_result", "max_records", "limit"} + {
                 "if_seq_no": <DataProviderOptionInfo>{
                     "display_name": "Only if sequence",
                     "short_desc": "Only perform the operation if the document has this sequence number",

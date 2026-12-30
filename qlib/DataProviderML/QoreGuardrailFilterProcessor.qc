@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreGuardrailFilterProcessor class definition
 
-/** QoreGuardrailFilterProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QoreGuardrailFilterProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

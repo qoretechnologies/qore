@@ -68,13 +68,34 @@ public class CloseWatchDataProviderBase inherits CloseDataProviderBase,
 
     #! Fetches every record changed at or after the given timestamp
     private list<hash<auto>> fetchRecords(date since) {
+        list<hash<auto>> rv = ();
         hash<auto> params = {
             "object_type": getObjectType(),
             "action": getAction(),
-            "date_updated__gte": CloseDataProviderBase::formatDateTime(since),
             "_limit": 50,
         };
-        return fetchEventPages(params, 1000);
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
+        hash<auto> response = doGet("event", params + {
+            "date_updated__gte": CloseDataProviderBase::formatDateTime(since),
+        });
+        while (True) {
+            # the service returns the newest events first
+            foreach hash<auto> event in (response.data) {
+                *date ts = getWatchRecordTimestamp(event);
+                if (exists ts && ts < since) {
+                    return rv;
+                }
+                push rv, event;
+            }
+            *string cursor = response.cursor_next;
+            if (!cursor.val()) {
+                return rv;
+            }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, cursor, ++page_num);
+            # the service wants all filters again with a cursor, but not the one of the time
+            response = doGet("event", params + {"_cursor": cursor});
+        }
     }
 
     #! Returns the record field holding the record's position in the feed

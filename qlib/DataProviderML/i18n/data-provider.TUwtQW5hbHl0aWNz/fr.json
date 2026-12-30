@@ -3979,6 +3979,18 @@
           "source": "The number of highest-scoring records to emit after re-ranking. Records below this threshold are dropped.",
           "message": "Le nombre d'enregistrements ayant les scores les plus élevés à émettre après le reclassement. Les enregistrements inférieurs à ce seuil sont ignorés."
         },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.display_name": {
+          "source": "Max records",
+          "message": "Nombre maximal d'enregistrements"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.short_desc": {
+          "source": "Maximum number of records to rank together",
+          "message": "Nombre maximal d'enregistrements à classer ensemble"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X3JlY29yZHM.desc": {
+          "source": "The maximum number of records that are kept and ranked together. A record that exceeds it raises an error; the records before it stay kept until the next flush. The rows of a block count as well. The value must be at least 1 and not less than `top_k`. The default is 10,000, or `top_k` if that is larger.",
+          "message": "Le nombre maximal d'enregistrements conservés et classés ensemble. Un enregistrement qui le dépasse provoque une erreur ; les enregistrements précédents sont conservés jusqu'au prochain vidage. Les lignes d'un bloc comptent également. La valeur doit être au moins 1 et ne pas être inférieure à `top_k`. La valeur par défaut est 10 000, ou `top_k` si cette valeur est plus grande."
+        },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfdXJs.display_name": {
           "source": "Reranker URL",
           "message": "URL du reclasseur"

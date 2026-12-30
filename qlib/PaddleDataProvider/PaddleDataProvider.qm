@@ -30,10 +30,10 @@
 
 %requires Logger >= 1.12
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.72
+%requires(reexport) DataProvider >= 3.74
 %requires(reexport) RestSchemaActions >= 1.12
 %requires PaddleRestClient
-%requires RestClientIo >= 1.36
+%requires RestClientIo >= 1.42
 
 %requires json >= 3.0
 

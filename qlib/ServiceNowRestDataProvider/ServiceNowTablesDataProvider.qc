@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore ServiceNowRestDataProvider module definition
 
-/** ServiceNowTablesDataProvider.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
+/* ServiceNowTablesDataProvider.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

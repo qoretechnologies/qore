@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.72
+%requires(reexport) DataProvider >= 3.74
 
-%requires RestClientIo >= 1.36
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 %requires(reexport) JotformRestClient
 # masks the request and response data in debug output
@@ -42,7 +42,7 @@
 module JotformDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for JotForm form and submission management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -438,11 +438,15 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
 
     @section jotformdataproviderrelnotes Release Notes
 
-    @subsection jotformdataproviderv1_8 JotformDataProvider v1.8
+    @subsection jotformdataproviderv1_9 JotformDataProvider v1.9
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
       raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "webhook", as the webhook was registered with the
       client of the start; a renewed token is taken over with
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+
+    @subsection jotformdataproviderv1_8 JotformDataProvider v1.8
+    - with a server that has a queue for deliveries, JotForm gets its answer before the submission is read; it is read
+      again later if it cannot be read for a moment
 
     @subsection jotformdataproviderv1_7 JotformDataProvider v1.7
     - the description of the trigger for a new payment says that it fires for each submission with a payment: the

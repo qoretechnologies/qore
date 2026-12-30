@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file ConnectionSchemeOptionAudit.qc the audit of the sensitive options of connection schemes
 
-/** ConnectionSchemeOptionAudit.qc Copyright 2026 Qore Technologies, s.r.o.
+/* ConnectionSchemeOptionAudit.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

@@ -356,6 +356,10 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         addTestCase("a borrower's reconnect after an automatic one could not be started", \notStartedTest());
         addTestCase("a borrower's reconnect after a disconnect in the closing callback", \disconnectInClosingTest(),
             False);
+        addTestCase("a borrower's reconnect after a disconnect and a connect that fails once it has a connection",
+            \failedConnectInClosingTest(), True);
+        addTestCase("a borrower's reconnect after a disconnect and a connect that gets no connection",
+            \failedConnectInClosingTest(), False);
         addTestCase("a borrower's reconnect that ends in the closing callback after a disconnect",
             \disconnectInClosingTest(), True);
         addTestCase("the time of a call ends while its reconnect that failed waits for the client",
@@ -1038,6 +1042,41 @@ sub finish() {
         assertFalse(ws.isReconnecting());
         assertFalse(ws.isOpen());
         assertFalse(ws.getReconnect());
+    }
+
+    #! The failed connect opens a run of the close contract, in which only the borrower's call makes a reconnect
+    failedConnectInClosingTest(bool connected) {
+        SteppedClient ws(url, True);
+        ws.connect();
+        SandboxManager sm();
+        Program borrower = getBorrower(sm, True);
+        Queue errors();
+        ws.on_closing = sub () {
+            ws.disconnect();
+            if (connected) {
+                ws.fail_start = True;
+            } else {
+                ws.dropCertificate();
+                ws.fail = True;
+            }
+            try {
+                ws.connect();
+                errors.push("connected");
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex.err);
+            }
+            ws.fail = False;
+            ws.fail_start = False;
+            borrower.callFunction("do_reconnect", ws);
+        };
+        # the server closes the connection
+        ws.send("end");
+        assertNeq("connected", errors.get(HangGuard));
+        assertEq(1, ws.reconnected.get(HangGuard));
+        assertTrue(ws.isOpen());
+        # the borrower's call did not enable the automatic reconnects again
+        assertFalse(ws.getReconnect());
+        ws.disconnect();
     }
 
     #! The reconnect that failed does not count as running, so that the next call makes one

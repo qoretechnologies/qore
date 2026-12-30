@@ -99,7 +99,9 @@ public namespace CsvUtil {
         - a @ref float_type "float" without a number format is written with as many digits as are needed to read the
           same value back, and with an exponent only if it has more than 15 digits before the decimal point or is
           smaller than <tt>1e-15</tt>
-        - a @ref number_type "number" without a number format is written with all its digits
+        - a @ref number_type "number" without a number format is written with the digits needed to read the
+          same number back. If the last binary digits of a calculation are a rounding error, as in <tt>1n / 3n</tt>,
+          the result is rounded to 36 or 37 digits
         - infinite and undefined numbers are an error
 
         @note the CSV readers of this module read an empty quoted field and an empty unquoted field the same way: as an
@@ -759,7 +761,7 @@ public namespace CsvUtil {
             return s.find(".") < 0 ? s + ".0" : s;
         }
 
-        #! Returns the text of an arbitrary-precision number with all its digits
+        #! Returns the text of an arbitrary-precision number without a number format
         /** The default text leaves out everything after ten zeros or nines in a row, so that \c 1.00000000000001 would
             be written as \c 1
 

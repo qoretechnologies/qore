@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.72
+%requires(reexport) DataProvider >= 3.74
 %requires(reexport) GoogleDataProvider >= 2.9
-%requires(reexport) GoogleRestClient
+%requires(reexport) GoogleRestClient >= 1.3.0
 %requires MailMessage >= 1.5.1
 
 module GmailDataProvider {

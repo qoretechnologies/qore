@@ -94,7 +94,7 @@
       - event-source providers now refuse @ref DataProvider::AbstractDataProvider::updateConnectionObjects()
         "updateConnectionObjects()" by default, support in-place token renewal via
         @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()", and support
-        account-marked watch checkpoints (see @ref dataprovider_v3_72 "DataProvider v3.72")
+        account-marked watch checkpoints (see @ref dataprovider_v3_74 "DataProvider v3.74")
       - a pipeline's threads belong to the code that created the pipeline, and each record is processed under the
         sandbox of the code that submitted it (see @ref dataprovider_pipeline_threads "Data Provider Pipeline Threads";
         <a href="https://github.com/qoretechnologies/qore/issues/7002">issue 7002</a>)
@@ -561,7 +561,7 @@
     - @ref restclientintro "RestClient" module
       - added atomic monotonic @ref RestClient::RestClient::updateToken() "RestClient::updateToken()" and updated
         @ref RestClient::RestClient::setToken() "RestClient::setToken()" for \c token_api_key_header and custom
-        \c Authorization headers (see @ref restclientv2_52 "RestClient v2.52")
+        \c Authorization headers (see @ref restclientv2_56 "RestClient v2.56")
       - request headers replace default headers regardless of letter case (see @ref restclientv2_44 "RestClient v2.44")
       - a request header set to \c NOTHING now suppresses the default header regardless of letter case
         (@ref restclientv2_40 "RestClient v2.40"; <a href="https://github.com/qoretechnologies/qore/issues/10209">issue

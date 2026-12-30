@@ -31,7 +31,7 @@
 %requires Util >= 3.11
 %requires(reexport) FtpPollerUtil >= 1.1
 %requires ProducerClose >= 1.2
-%requires(reexport) DataProvider >= 3.72
+%requires(reexport) DataProvider >= 3.74
 %requires Logger >= 1.12
 %requires FileLocationHandler >= 3.0
 %requires HttpClientIo >= 1.6
@@ -39,7 +39,7 @@
 module FtpPoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.14";
+    version = "2.15";
     desc = "user module providing FTP polling functionality";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>";
     url = "http://qore.org";
@@ -280,10 +280,14 @@ poller.waitStop();
 
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
-    @section ftppollerv2_14 Version 2.14
+    @section ftppollerv2_15 Version 2.15
     - a running event source takes over a changed connection with
       @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()"
     - calls that change the connection of a data provider at the same time are made one after the other
+
+    @section ftppollerv2_14 Version 2.14
+    - the FTP poller data providers cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
 
     @section ftppollerv2_13 Version 2.13
     - the polling thread checks for an expired weak reference and the default background thread ends after
@@ -2902,12 +2906,21 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
         transient Mutex update_lock();
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the object from constructor options
     /** @param options the options in @ref ConstructorOptions, and \c ssl_trust_store: an
         @ref Qore::SSLTrustStore "SSLTrustStore" object as for @ref FtpPoller::constructor(hash<auto>); it is not in
         @ref ConstructorOptions, as only code can give an object
     */
     constructor(*hash<auto> options) {
+        holder_id = get_object_unique_hash(self);
         # an FTP connection gives the CA certificates that it read itself (qore#10227)
         auto ssl_trust_store = options.ssl_trust_store;
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options - "ssl_trust_store");
@@ -2980,7 +2993,19 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
         poller = new EmbeddedFtpPoller(self, copts);
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the poller with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         delete poller;
     }
 

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractODataRecordIterator class definition
 
-/** AbstractODataRecordIterator.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
+/* AbstractODataRecordIterator.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -125,7 +125,7 @@ public class AbstractODataRecordIterator inherits AbstractDataProviderRecordIter
         @param where_cond the where condition (can be legacy hash format or DataProviderExpression)
         @param search_options search options
 
-        @return the query options (\c "$select", \c "$filter", \c "$groupby", \c "$orderby", \c "$top") and their
+        @return the query options (\c "$select", \c "$filter", \c "$apply", \c "$orderby", \c "$top") and their
         values, as they are written in OData
 
         @throw VALUE-ERROR a value cannot be written as an OData literal: a string whose encoding is invalid or that
@@ -150,13 +150,11 @@ public class AbstractODataRecordIterator inherits AbstractDataProviderRecordIter
             }
         }
         if (search_options.groupby) {
-            rv."$groupby" = getColumnNames(search_options.groupby);
+            string group = "groupby((" + getColumnNames(search_options.groupby) + "))";
+            rv."$apply" = rv."$filter" ? "filter(" + (remove rv."$filter") + ")/" + group : group;
         }
         if (search_options.orderby) {
-            rv."$orderby" = getOrderBy(search_options.orderby);
-            if (search_options.orderby_desc) {
-                rv."$orderby" += " desc";
-            }
+            rv."$orderby" = getOrderBy(search_options.orderby, search_options.orderby_desc ?? False);
         }
         if (search_options.limit) {
             rv."$top" = sprintf("%d", search_options.limit);
@@ -567,8 +565,8 @@ string literal = AbstractODataRecordIterator::getODataLiteral("O'Brien");
         return AbstractODataRecordIterator::getODataLiteral(value, record_info.field_types{key});
     }
 
-    private string getOrderBy(softlist<string> coll) {
-        return (map $1, coll, checkColumnName($1)).join(",");
+    private string getOrderBy(softlist<string> coll, bool descending) {
+        return (map descending ? $1 + " desc" : $1, coll, checkColumnName($1)).join(",");
     }
 
     private bool checkColumnName(string col) {

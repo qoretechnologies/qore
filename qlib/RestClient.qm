@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.52";
+    version = "2.56";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -394,7 +394,7 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
-    @section restclientv2_52 RestClient v2.52
+    @section restclientv2_56 RestClient v2.56
     - added @ref RestClient::RestClient::updateToken() "RestClient::updateToken()" for atomic, monotonic in-place
       token updates serialized with OAuth2 refreshes, and updated
       @ref RestClient::RestClient::setToken() "RestClient::setToken()" to respect \c token_api_key_header and
@@ -5713,7 +5713,7 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
 
         @return @ref True if the client holds this token or a newer one
 
-        @since %RestClient 2.52
+        @since %RestClient 2.56
     */
     bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
         setToken(token_type, token, refresh_token, token_expiry);
@@ -9594,7 +9594,7 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
 
         @return @ref True if the client holds this token or a newer one
 
-        @since %RestClient 2.52
+        @since %RestClient 2.56
     */
     bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
         AutoLock al(token_update_lock);

@@ -340,16 +340,12 @@ class DeliveryPools {
         process does.
 
         The data of the modules is destroyed afterwards, and a destructor can still use a client: its deliveries get
-        new threads, too
+        new threads, too.
 
-        The process can end while a cancellation of the main thread is pending: it is deferred for the whole method, as
-        it would end the loop and the waits, and the threads would then use data of the module that is destroyed
+        Called from the module's \c del closure during \c qore_cleanup(), which defers any pending cancellation of the
+        main thread while process-end teardown runs (qore#10197).
     */
     static stop() {
-        defer_thread_cancel(\DeliveryPools::stopIntern());
-    }
-
-    private:internal static stopIntern() {
         int end_us = clock_getmicros_monotonic() + MaxStopTime.durationMicroseconds();
         do {
             list<ThreadPool> l = DeliveryPools::takeThreads();

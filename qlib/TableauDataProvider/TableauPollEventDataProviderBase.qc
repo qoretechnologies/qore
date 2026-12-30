@@ -40,11 +40,16 @@ public class TableauPollEventDataProviderBase inherits TableauDataProviderBase,
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Only detect records created after this date",
+                "short_desc": "Only detect records created at or after this date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only detect records created after this date/time",
+                "desc": "Only detect records created at or after this date/time",
             },
         };
+
+        #! The highest number of records that one look reads; the next look goes on with the newer ones
+        /** @since TableauDataProvider 1.8
+        */
+        const MaxLookRecords = 10000;
     }
 
     #! Creates the object with a REST client
@@ -86,11 +91,12 @@ public class TableauPollEventDataProviderBase inherits TableauDataProviderBase,
         log(LoggerLevel::INFO, "%s", vsprintf(fmt, argv));
     }
 
-
-    #! Returns the timestamp from a record for deduplication
+    #! Returns the time when the record was created, which is its position in the feed
+    /** The requests select the records by this time. The time of a change cannot be the position: it would pass by
+        records that were created before it.
+    */
     private *date getRecordTimestamp(hash<auto> record) {
-        *string ts = record.updatedAt ?? record.createdAt;
-        if (ts) {
+        if (*string ts = record.createdAt) {
             return date(ts);
         }
     }
@@ -139,7 +145,27 @@ public class TableauPollEventDataProviderBase inherits TableauDataProviderBase,
         };
     }
 
-    #! Fetches records created/updated since the given date
+    #! Returns the records created at or after the given date, the oldest first
+    /** @param path the API path
+        @param result_key the path of the records in the response
+        @param since the date
+
+        @return at most @ref MaxLookRecords records. The oldest come first, so that the next look finds the rest. A
+        request for example data returns the newest records of the site instead, with one request.
+
+        @since TableauDataProvider 1.8
+    */
+    private list<hash<auto>> fetchCreatedRecords(string path, string result_key, date since) {
+        if (AbstractTimestampWatchDataProvider::isExampleRequest()) {
+            return fetchAllPages(path, result_key, {"sort": "createdAt:desc"}, DefaultPageSize);
+        }
+        return fetchAllPages(path, result_key, {
+            "filter": "createdAt:gte:" + gmtime(since).format("YYYY-MM-DDTHH:mm:SS") + "Z",
+            "sort": "createdAt:asc",
+        }, MaxLookRecords);
+    }
+
+    #! Fetches the records created at or after the given date
     /** Subclasses must implement this to poll their specific Tableau API endpoint
     */
     abstract private list<hash<auto>> fetchRecords(date since);

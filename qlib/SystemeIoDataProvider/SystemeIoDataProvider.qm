@@ -27,15 +27,15 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.72
+%requires(reexport) DataProvider >= 3.74
 %requires(reexport) SystemeIoRestClient
-%requires RestClientIo >= 1.36
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 
 module SystemeIoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Systeme.io";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -744,7 +744,8 @@ module SystemeIoDataProvider {
             "groups": "Events",
             "display_name": "New tag",
             "short_desc": "Trigger when a new tag is created",
-            "desc": "Fires when a new tag is created in Systeme.io",
+            "desc": "Fires when a new tag is created in Systeme.io. The tags that are there at the first look are not "
+                "reported; at most 10,000 tags can be watched.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_TAG,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -770,11 +771,18 @@ module SystemeIoDataProvider {
 
     @section systemeio_dataprovider_relnotes Release Notes
 
-    @subsection systemeio_dataprovider_v1_6 SystemeIoDataProvider v1.6
+    @subsection systemeio_dataprovider_v1_7 SystemeIoDataProvider v1.7
     - a running event source takes over a changed connection with
       @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
       position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
       "updateConnectionToken()"
+
+    @subsection systemeio_dataprovider_v1_6 SystemeIoDataProvider v1.6
+    - the event for new tags compares the complete list of tags, as a tag has no time, and so has no option
+      \c start_date; before, no tag was reported
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the event for new contacts also reports a contact that is registered in the second of the last one that was
+      reported
 
     @subsection systemeio_dataprovider_v1_5 SystemeIoDataProvider v1.5
     - the event actions declare the options of their events, and the values that are set on an action reach its event

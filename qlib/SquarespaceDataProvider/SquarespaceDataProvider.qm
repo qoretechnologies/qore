@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.72
+%requires(reexport) DataProvider >= 3.74
 
-%requires RestClientIo >= 1.36
+%requires RestClientIo >= 1.42
 %requires(reexport) SquarespaceRestClient
 %requires Logger >= 1.12
 %try-module uuid

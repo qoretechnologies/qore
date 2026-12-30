@@ -140,6 +140,8 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     constructor() : Test("HttpServerHttp2BodyAppendFailureTest", "1.0") {
         addTestCase("an HTTP/2 request body whose memory cannot be allocated fails the request", \appendFailureTest());
+        addTestCase("DeferredRequestBody::add() records HTTP-BODY-MEMORY-ERROR and dispatches on allocation failure",
+            \deferredRequestBodyAddFailureTest());
         set_return_value(main());
     }
 
@@ -190,6 +192,28 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq(sprintf("served %d", PartSize), r.resp.body);
     }
 
+    deferredRequestBodyAddFailureTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        DeferredTestListener listener();
+        DeferredRequestBody deferred(listener);
+        binary p1 = binary(strmul("a", 12));
+        binary p2 = binary(strmul("b", 12));
+
+        # first part fits under the limit
+        call_function("dbg_fail_binary_reserve_over", 16);
+        on_exit call_function("dbg_fail_binary_reserve_over", 0);
+        assertFalse(deferred.add(p1));
+        assertFalse(deferred.isDispatched());
+
+        # second part exceeds the limit: add() must catch MEMORY-ALLOCATION-ERROR, record
+        # HTTP-BODY-MEMORY-ERROR, and return True to dispatch the request with that error
+        assertTrue(deferred.add(p2));
+        assertTrue(deferred.isDispatched());
+        assertThrows("HTTP-BODY-MEMORY-ERROR", \deferred.hasEnded());
+    }
+
     #! sends a request with a body of the given size over HTTP/2
     /** The HTTP/2 client refuses the data of the send callback with HTTP2-FLOW-CONTROL when more than 1 MiB of it
         waits for the server (as a server that reads slowly under load can make it), so the request is sent again on
@@ -238,5 +262,16 @@ l50Xb2GWQesIt9k5jF5IOw==
             }
             return rv;
         }
+    }
+}
+
+class DeferredTestListener inherits HttpServer::HttpListenerInterface {
+    log(string fmt, ...) {
+    }
+    logError(string fmt, ...) {
+    }
+    addUserThreadContext(hash<auto> uctx) {
+    }
+    auto removeUserThreadContext(*string k) {
     }
 }
