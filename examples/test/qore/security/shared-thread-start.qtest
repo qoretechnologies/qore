@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SharedThreadStartTest
+
+#! the code of a tenant
+const TenantCode = "%modern
+
+# an object that this tenant's call creates with the given factory
+object sub make(code factory) {
+    return factory();
+}
+
+# calls a method of an object
+auto sub call(object o, string name, *softlist<auto> args) {
+    return call_object_method_args(o, name, args);
+}
+";
+
+#! trusted code: when another tenant calls a method of an object that a tenant's call created, both sandboxes govern it
+class Calls {
+    #! a call that the async I/O controller serves
+    bool socketCall() {
+        Socket s();
+        return s.isSslVerifyModeSet();
+    }
+
+    #! a task of the controller's own pool
+    string controllerTask() {
+        Queue q();
+        AsyncIoController::submitTask(sub () { q.push(SharedThreadStartTest::rights()); });
+        return q.get(SharedThreadStartTest::HangGuard);
+    }
+
+    #! a task of a pool of the host
+    submit(ThreadPool pool, Queue q) {
+        pool.submit(sub () { q.push({"tid": gettid(), "rights": SharedThreadStartTest::rights()}); });
+    }
+
+    string ownRights() {
+        return SharedThreadStartTest::rights();
+    }
+
+    #! what starts a thread for the caller, or keeps its sandbox
+    string refused(string kind) {
+        try {
+            switch (kind) {
+                case "background": {
+                    Counter c(1);
+                    background c.dec();
+                    c.waitForZero();
+                    break;
+                }
+                case "call_async": {
+                    Counter c(1);
+                    call_async(sub () { c.dec(); });
+                    c.waitForZero();
+                    break;
+                }
+                case "ThreadPool": {
+                    ThreadPool pool(1);
+                    pool.stopWait();
+                    break;
+                }
+                case "Program": {
+                    Program p(PO_NEW_STYLE);
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "passed";
+    }
+}
+
+#! Whether code can use a thread that serves every caller does not depend on whether the thread is running
+/** Code that the sandboxes of more than one isolation domain govern together cannot start a thread that runs for it
+    (qore#7009), but a thread that serves every caller keeps nothing of the code that starts it.
+*/
+public class SharedThreadStartTest inherits QUnit::Test {
+    public {
+        const HangGuard = 60s;
+    }
+
+    private {
+        hash<string, Program> tenants;
+    }
+
+    constructor() : QUnit::Test("SharedThreadStart", "1.0", \ARGV) {
+        tenants = map {$1: tenant($1)}, ("A", "B");
+        addTestCase("the first task of the controller", \controllerTaskTest());
+        addTestCase("a call that the I/O thread serves", \socketTest());
+        addTestCase("a task on a new worker", \poolTest());
+        addTestCase("a thread for the caller is refused", \refusedTest());
+        set_return_value(main());
+    }
+
+    private static Program tenant(string name) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setIsolationDomain("shared-thread-start-" + name);
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.setSandboxManager(sm);
+        p.parse(TenantCode, "tenant-" + name);
+        return p;
+    }
+
+    #! an object that a call of tenant A creates
+    private object makeCalls() {
+        return tenants.A.callFunction("make", Calls sub () { return new Calls(); });
+    }
+
+    #! the isolation domain of the calling code, or the error, and whether it can read a file
+    static string rights() {
+        string rv;
+        try {
+            rv = SandboxManager::getCallerIsolationDomain() ?? "none";
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+        try {
+            ReadOnlyFile f(get_script_path());
+            return rv + ", reads";
+        } catch (hash<ExceptionInfo> ex) {
+            return rv + ", " + ex.err;
+        }
+    }
+
+    #! the rights of code that both tenants' sandboxes govern
+    private string mixedRights() {
+        string rv = tenants.B.callFunction("call", makeCalls(), "ownRights");
+        assertRegex("^SANDBOX-ISOLATION-ERROR, [A-Z-]+$", rv, "the code is governed by both sandboxes");
+        return rv;
+    }
+
+    #! stops the shared I/O threads, which otherwise stop when they have had no work for some time
+    private stopIoThreads() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        call_function("dbg_async_io_stop");
+    }
+
+    # the first test case: the controller creates its pool for the first task
+    controllerTaskTest() {
+        string mixed = mixedRights();
+        assertEq(mixed, tenants.B.callFunction("call", makeCalls(), "controllerTask"));
+        # nothing of the first caller is left for the host
+        Calls host();
+        assertEq("none, reads", host.controllerTask());
+    }
+
+    socketTest() {
+        object calls = makeCalls();
+        # with the I/O thread stopped, and then with the thread that the first call started
+        foreach string name in ("A", "B") {
+            stopIoThreads();
+            assertFalse(tenants{name}.callFunction("call", calls, "socketCall"), name + ": thread stopped");
+            assertFalse(tenants{name}.callFunction("call", calls, "socketCall"), name + ": thread running");
+        }
+        # nothing of the caller that started the thread is left for the host
+        Queue q();
+        AsyncIoController::addTimerDelay(1ms, sub () { q.push(rights()); });
+        assertEq("none, reads", q.get(HangGuard));
+    }
+
+    poolTest() {
+        string mixed = mixedRights();
+        object calls = makeCalls();
+        # one worker, which starts for the first task
+        ThreadPool pool(1, 0, 1, 60s);
+        on_exit pool.stopWait();
+        Queue q();
+        tenants.B.callFunction("call", calls, "submit", (pool, q));
+        hash<auto> first = q.get(HangGuard);
+        assertEq(mixed, first.rights, "the task has the rights of the code that submitted it");
+        Calls host();
+        host.submit(pool, q);
+        assertEq({"tid": first.tid, "rights": "none, reads"}, q.get(HangGuard), "the same worker, for the host");
+        tenants.B.callFunction("call", calls, "submit", (pool, q));
+        assertEq(first, q.get(HangGuard), "the same worker, for the first caller again");
+    }
+
+    refusedTest() {
+        object calls = makeCalls();
+        foreach string kind in ("background", "call_async", "ThreadPool", "Program") {
+            assertEq("SANDBOX-ISOLATION-ERROR", tenants.B.callFunction("call", calls, "refused", kind), kind);
+            assertEq("passed", tenants.A.callFunction("call", calls, "refused", kind), kind + ": one tenant");
+        }
+    }
+}

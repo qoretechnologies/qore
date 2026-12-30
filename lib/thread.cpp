@@ -29211,10 +29211,7 @@ QoreValue do_op_background(const QoreValue left, ExceptionSink* xsink) {
     reaper; Qore code that runs afterwards (the destructors of the objects of a Program that outlives the modules: see
     qore_program_private::clearRemainingPrograms()) cannot start a thread at all (qore#6045)
 */
-//! raises SANDBOX-ISOLATION-ERROR if the sandboxes of different tenants govern the code that starts a thread
-/** Such code belongs to no tenant, and the thread would keep their composite for good (qore#7009)
-*/
-static int q_check_thread_start_isolation(ExceptionSink* xsink) {
+int qore_check_thread_start_isolation(ExceptionSink* xsink) {
     if (QoreSandboxComposition::callerIsMixed()) {
         xsink->raiseException("SANDBOX-ISOLATION-ERROR", "code that the sandboxes of more than one isolation domain "
             "govern together cannot start a thread");
@@ -29230,10 +29227,15 @@ static int q_check_thread_start_allowed(ExceptionSink* xsink, int flags) {
             "up");
         return -1;
     }
-    if (!(flags & QTF_NO_SANDBOX_INHERIT) && qore_sandbox_check_post_expiry_thread(xsink)) {
+    // a thread that serves every caller keeps nothing of the code that happens to start it: whether that code can use
+    // it must not depend on whether the thread is running already
+    if (flags & QTF_NO_SANDBOX_INHERIT) {
+        return 0;
+    }
+    if (qore_sandbox_check_post_expiry_thread(xsink)) {
         return -1;
     }
-    return q_check_thread_start_isolation(xsink);
+    return qore_check_thread_start_isolation(xsink);
 }
 
 //! raises THREAD-CREATION-FAILURE if a background thread cannot be started because the library is being cleaned up
@@ -29250,7 +29252,7 @@ static int q_check_background_start_allowed(ExceptionSink* xsink) {
     if (qore_sandbox_check_post_expiry_thread(xsink)) {
         return -1;
     }
-    return q_check_thread_start_isolation(xsink);
+    return qore_check_thread_start_isolation(xsink);
 }
 
 //! creates the parameters of a background thread with the arguments given

@@ -965,6 +965,11 @@ ThreadPool::constructor(int max_threads = 0, int min_idle_threads = 0, int max_i
         return;
     }
 
+    // the pool keeps the sandbox of its creator, which code of more than one isolation domain does not have
+    if (qore_check_thread_start_isolation(xsink)) {
+        return;
+    }
+
     // the workers count against the thread limit of the sandbox of the Program that creates the pool, if it has one
     // (its own manager combined with the sandbox that it keeps of the code that created it)
     // a pool that the code of a shared module creates for a sandboxed caller (ex: the pool of an HttpServer) is
