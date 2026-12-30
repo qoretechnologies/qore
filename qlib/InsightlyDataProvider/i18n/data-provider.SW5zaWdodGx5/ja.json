@@ -6288,12 +6288,12 @@
           "message": "リマインダー日"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "リマインダーのタイムスタンプ（UTC）"
+          "source": "Reminder timestamp",
+          "message": "リマインダーのタイムスタンプ"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "タスクリマインダーのUTCタイムスタンプ"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "タスクリマインダーのタイムスタンプ。タイムゾーンのない時刻はサーバーのタイムゾーンの時刻として扱われます"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -6660,12 +6660,12 @@
           "message": "リマインダー日"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "リマインダーのタイムスタンプ（UTC）"
+          "source": "Reminder timestamp",
+          "message": "リマインダーのタイムスタンプ"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "タスクリマインダーのUTCタイムスタンプ"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "タスクリマインダーのタイムスタンプ。タイムゾーンのない時刻はサーバーのタイムゾーンの時刻として扱われます"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -7392,24 +7392,24 @@
           "message": "開始日"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "イベント開始日時（UTC）"
+          "source": "Event start date/time",
+          "message": "イベント開始日時"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "イベントのUTC開始日時（必須）"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "イベントの開始日時（必須）。タイムゾーンのない時刻はサーバーのタイムゾーンの時刻として扱われます"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "終了日"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "イベント終了日時（UTC）"
+          "source": "Event end date/time",
+          "message": "イベント終了日時"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "イベントのUTC終了日時（必須）"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "イベントの終了日時（必須）。タイムゾーンのない時刻はサーバーのタイムゾーンの時刻として扱われます"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7440,12 +7440,12 @@
           "message": "リマインダー日"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "リマインダーのタイムスタンプ（UTC）"
+          "source": "Reminder timestamp",
+          "message": "リマインダーのタイムスタンプ"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "イベントリマインダーのUTCタイムスタンプ"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "イベントリマインダーのタイムスタンプ。タイムゾーンのない時刻はサーバーのタイムゾーンの時刻として扱われます"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",
@@ -7524,24 +7524,24 @@
           "message": "開始日"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "イベント開始日時（UTC）"
+          "source": "Event start date/time",
+          "message": "イベント開始日時"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "イベントのUTC開始日時（必須）"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "イベントの開始日時（必須）。タイムゾーンのない時刻はサーバーのタイムゾーンの時刻として扱われます"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "終了日"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "イベント終了日時（UTC）"
+          "source": "Event end date/time",
+          "message": "イベント終了日時"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "イベントのUTC終了日時（必須）"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "イベントの終了日時（必須）。タイムゾーンのない時刻はサーバーのタイムゾーンの時刻として扱われます"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7572,12 +7572,12 @@
           "message": "リマインダー日"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "リマインダーのタイムスタンプ（UTC）"
+          "source": "Reminder timestamp",
+          "message": "リマインダーのタイムスタンプ"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "イベントリマインダーのUTCタイムスタンプ"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "イベントリマインダーのタイムスタンプ。タイムゾーンのない時刻はサーバーのタイムゾーンの時刻として扱われます"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",

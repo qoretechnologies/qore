@@ -6288,12 +6288,12 @@
           "message": "알림 날짜"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "알림 타임스탬프(UTC)"
+          "source": "Reminder timestamp",
+          "message": "알림 타임스탬프"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "작업 알림의 UTC 타임스탬프"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "작업 알림의 타임스탬프. 시간대가 없는 시간은 서버의 시간대로 간주됩니다"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -6660,12 +6660,12 @@
           "message": "알림 날짜"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "알림 타임스탬프(UTC)"
+          "source": "Reminder timestamp",
+          "message": "알림 타임스탬프"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "작업 알림의 UTC 타임스탬프"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "작업 알림의 타임스탬프. 시간대가 없는 시간은 서버의 시간대로 간주됩니다"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -7392,24 +7392,24 @@
           "message": "시작일"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "이벤트 시작 날짜/시간(UTC)"
+          "source": "Event start date/time",
+          "message": "이벤트 시작 날짜/시간"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "이벤트의 UTC 시작 날짜 및 시간(필수)"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "이벤트의 시작 날짜 및 시간(필수). 시간대가 없는 시간은 서버의 시간대로 간주됩니다"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "종료 날짜"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "이벤트 종료 날짜/시간(UTC)"
+          "source": "Event end date/time",
+          "message": "이벤트 종료 날짜/시간"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "이벤트의 UTC 종료 날짜 및 시간(필수)"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "이벤트의 종료 날짜 및 시간(필수). 시간대가 없는 시간은 서버의 시간대로 간주됩니다"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7440,12 +7440,12 @@
           "message": "알림 날짜"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "알림 타임스탬프(UTC)"
+          "source": "Reminder timestamp",
+          "message": "알림 타임스탬프"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "이벤트 알림의 UTC 타임스탬프"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "이벤트 알림의 타임스탬프. 시간대가 없는 시간은 서버의 시간대로 간주됩니다"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",
@@ -7524,24 +7524,24 @@
           "message": "시작일"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "이벤트 시작 날짜/시간(UTC)"
+          "source": "Event start date/time",
+          "message": "이벤트 시작 날짜/시간"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "이벤트의 UTC 시작 날짜 및 시간(필수)"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "이벤트의 시작 날짜 및 시간(필수). 시간대가 없는 시간은 서버의 시간대로 간주됩니다"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "종료 날짜"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "이벤트 종료 날짜/시간(UTC)"
+          "source": "Event end date/time",
+          "message": "이벤트 종료 날짜/시간"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "이벤트의 UTC 종료 날짜 및 시간(필수)"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "이벤트의 종료 날짜 및 시간(필수). 시간대가 없는 시간은 서버의 시간대로 간주됩니다"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7572,12 +7572,12 @@
           "message": "알림 날짜"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "알림 타임스탬프(UTC)"
+          "source": "Reminder timestamp",
+          "message": "알림 타임스탬프"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "이벤트 알림의 UTC 타임스탬프"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "이벤트 알림의 타임스탬프. 시간대가 없는 시간은 서버의 시간대로 간주됩니다"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",

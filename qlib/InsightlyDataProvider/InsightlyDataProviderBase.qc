@@ -385,6 +385,20 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
         return gmtime(d).format("YYYY-MM-DDTHH:mm:SS") + "Z";
     }
 
+    #! Returns the body of a request with its UTC dates in the form that Insightly documents
+    /** Insightly documents the form \c "yyyy-MM-dd HH:mm:ss" for the dates in the data of a record, without a word on a
+        time zone.  Each date in a field whose name ends in \c _UTC is sent in this form, in UTC and without fractions
+        of a second; the other fields are not changed
+
+        @param body the body of a request that creates or updates a record
+
+        @return the body with its UTC dates as strings
+    */
+    static hash<auto> serializeUtcDates(hash<auto> body) {
+        return body + (map {$1: gmtime(body{$1}).format("YYYY-MM-DD HH:mm:SS")}, keys body,
+            $1 =~ /_UTC$/ && body{$1}.typeCode() == NT_DATE);
+    }
+
     #! Builds list/search query parameters from a SearchOptions hash
     /** Translates SearchOptions keys to Insightly's expected query string parameters.
         Booleans are stringified to \c "true"/\c "false"; \c updated_after_utc is formatted

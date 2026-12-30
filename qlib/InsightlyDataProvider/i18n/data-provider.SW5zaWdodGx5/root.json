@@ -6288,12 +6288,12 @@
           "message": "Reminder date"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Reminder timestamp (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Reminder timestamp"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "The UTC timestamp for the task reminder"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "The timestamp for the task reminder; a time without a time zone is in the server's time zone"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -6660,12 +6660,12 @@
           "message": "Reminder date"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Reminder timestamp (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Reminder timestamp"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "The UTC timestamp for the task reminder"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "The timestamp for the task reminder; a time without a time zone is in the server's time zone"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -7392,24 +7392,24 @@
           "message": "Start date"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "Event start date/time (UTC)"
+          "source": "Event start date/time",
+          "message": "Event start date/time"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "The UTC start date and time of the event (required)"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "The start date and time of the event (required); a time without a time zone is in the server's time zone"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "End date"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "Event end date/time (UTC)"
+          "source": "Event end date/time",
+          "message": "Event end date/time"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "The UTC end date and time of the event (required)"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "The end date and time of the event (required); a time without a time zone is in the server's time zone"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7440,12 +7440,12 @@
           "message": "Reminder date"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Reminder timestamp (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Reminder timestamp"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "The UTC timestamp for the event reminder"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "The timestamp for the event reminder; a time without a time zone is in the server's time zone"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",
@@ -7524,24 +7524,24 @@
           "message": "Start date"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "Event start date/time (UTC)"
+          "source": "Event start date/time",
+          "message": "Event start date/time"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "The UTC start date and time of the event (required)"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "The start date and time of the event (required); a time without a time zone is in the server's time zone"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "End date"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "Event end date/time (UTC)"
+          "source": "Event end date/time",
+          "message": "Event end date/time"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "The UTC end date and time of the event (required)"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "The end date and time of the event (required); a time without a time zone is in the server's time zone"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7572,12 +7572,12 @@
           "message": "Reminder date"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Reminder timestamp (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Reminder timestamp"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "The UTC timestamp for the event reminder"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "The timestamp for the event reminder; a time without a time zone is in the server's time zone"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",

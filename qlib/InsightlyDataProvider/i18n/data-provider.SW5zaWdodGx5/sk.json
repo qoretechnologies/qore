@@ -6288,12 +6288,12 @@
           "message": "Dátum pripomienky"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Časová pečiatka pripomenutia (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Časová pečiatka pripomenutia"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "Časová pečiatka UTC pre pripomenutie úlohy"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "Časová pečiatka pre pripomenutie úlohy; čas bez časového pásma je v časovom pásme servera"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -6660,12 +6660,12 @@
           "message": "Dátum pripomienky"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Časová pečiatka pripomenutia (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Časová pečiatka pripomenutia"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "Časová pečiatka UTC pre pripomenutie úlohy"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "Časová pečiatka pre pripomenutie úlohy; čas bez časového pásma je v časovom pásme servera"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -7392,24 +7392,24 @@
           "message": "Dátum začiatku"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "Dátum/čas začiatku udalosti (UTC)"
+          "source": "Event start date/time",
+          "message": "Dátum/čas začiatku udalosti"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "Dátum a čas začiatku udalosti v UTC (povinné)"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Dátum a čas začiatku udalosti (povinné); čas bez časového pásma je v časovom pásme servera"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "Koncový dátum"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "Dátum/čas ukončenia udalosti (UTC)"
+          "source": "Event end date/time",
+          "message": "Dátum/čas ukončenia udalosti"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "Dátum a čas ukončenia udalosti v UTC (povinné)"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Dátum a čas ukončenia udalosti (povinné); čas bez časového pásma je v časovom pásme servera"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7440,12 +7440,12 @@
           "message": "Dátum pripomienky"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Časová pečiatka pripomenutia (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Časová pečiatka pripomenutia"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "Časová pečiatka v UTC pre pripomenutie udalosti"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "Časová pečiatka pre pripomenutie udalosti; čas bez časového pásma je v časovom pásme servera"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",
@@ -7524,24 +7524,24 @@
           "message": "Dátum začiatku"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "Dátum/čas začiatku udalosti (UTC)"
+          "source": "Event start date/time",
+          "message": "Dátum/čas začiatku udalosti"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "Dátum a čas začiatku udalosti v UTC (povinné)"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Dátum a čas začiatku udalosti (povinné); čas bez časového pásma je v časovom pásme servera"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "Koncový dátum"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "Dátum/čas ukončenia udalosti (UTC)"
+          "source": "Event end date/time",
+          "message": "Dátum/čas ukončenia udalosti"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "Dátum a čas ukončenia udalosti v UTC (povinné)"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Dátum a čas ukončenia udalosti (povinné); čas bez časového pásma je v časovom pásme servera"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7572,12 +7572,12 @@
           "message": "Dátum pripomienky"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Časová pečiatka pripomenutia (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Časová pečiatka pripomenutia"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "Časová pečiatka v UTC pre pripomenutie udalosti"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "Časová pečiatka pre pripomenutie udalosti; čas bez časového pásma je v časovom pásme servera"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",

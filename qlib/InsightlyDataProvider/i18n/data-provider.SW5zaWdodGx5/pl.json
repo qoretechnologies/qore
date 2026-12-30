@@ -6288,12 +6288,12 @@
           "message": "Data przypomnienia"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Znacznik czasu przypomnienia (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Znacznik czasu przypomnienia"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "Znacznik czasu UTC przypomnienia o zadaniu"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "Znacznik czasu przypomnienia o zadaniu; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -6660,12 +6660,12 @@
           "message": "Data przypomnienia"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Znacznik czasu przypomnienia (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Znacznik czasu przypomnienia"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "Znacznik czasu UTC przypomnienia o zadaniu"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "Znacznik czasu przypomnienia o zadaniu; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -7392,24 +7392,24 @@
           "message": "Data rozpoczęcia"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "Data/godzina rozpoczęcia wydarzenia (UTC)"
+          "source": "Event start date/time",
+          "message": "Data/godzina rozpoczęcia wydarzenia"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "Data i godzina rozpoczęcia wydarzenia w formacie UTC (wymagane)"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Data i godzina rozpoczęcia wydarzenia (wymagane); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "Data końcowa"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "Data/godzina zakończenia wydarzenia (UTC)"
+          "source": "Event end date/time",
+          "message": "Data/godzina zakończenia wydarzenia"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "Data i godzina zakończenia wydarzenia w formacie UTC (wymagane)"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Data i godzina zakończenia wydarzenia (wymagane); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7440,12 +7440,12 @@
           "message": "Data przypomnienia"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Znacznik czasu przypomnienia (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Znacznik czasu przypomnienia"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "Znacznik czasu UTC dla przypomnienia o wydarzeniu"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "Znacznik czasu dla przypomnienia o wydarzeniu; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",
@@ -7524,24 +7524,24 @@
           "message": "Data rozpoczęcia"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "Data/godzina rozpoczęcia wydarzenia (UTC)"
+          "source": "Event start date/time",
+          "message": "Data/godzina rozpoczęcia wydarzenia"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "Data i godzina rozpoczęcia wydarzenia w formacie UTC (wymagane)"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Data i godzina rozpoczęcia wydarzenia (wymagane); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "Data końcowa"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "Data/godzina zakończenia wydarzenia (UTC)"
+          "source": "Event end date/time",
+          "message": "Data/godzina zakończenia wydarzenia"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "Data i godzina zakończenia wydarzenia w formacie UTC (wymagane)"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "Data i godzina zakończenia wydarzenia (wymagane); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7572,12 +7572,12 @@
           "message": "Data przypomnienia"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "Znacznik czasu przypomnienia (UTC)"
+          "source": "Reminder timestamp",
+          "message": "Znacznik czasu przypomnienia"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "Znacznik czasu UTC dla przypomnienia o wydarzeniu"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "Znacznik czasu dla przypomnienia o wydarzeniu; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",

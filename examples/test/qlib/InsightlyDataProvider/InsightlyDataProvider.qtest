@@ -953,7 +953,15 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         foreach date d in ((2026-07-01T10:30:15Z, 2026-07-01T12:30:15+02:00, 2026-06-30T23:30:15-11:00)) {
             assertEq("2026-07-01T10:30:15Z", InsightlyDataProvider::InsightlyDataProviderBase::formatUtcIso8601(d),
                 d.format("Z"));
+            # the dates of a record, in a hash that has only dates and in one with other values
+            assertEq({"A_UTC": "2026-07-01 10:30:15"},
+                InsightlyDataProvider::InsightlyDataProviderBase::serializeUtcDates({"A_UTC": d}), d.format("Z"));
+            hash<auto> other = {"TITLE": "x", "DUE_DATE": d, "B_UTC": "text", "C_UTC": NOTHING, "UTC_DATE": d};
+            assertEq(other + {"A_UTC": "2026-07-01 10:30:15"},
+                InsightlyDataProvider::InsightlyDataProviderBase::serializeUtcDates(other + {"A_UTC": d}),
+                d.format("Z"));
         }
+        assertEq({}, InsightlyDataProvider::InsightlyDataProviderBase::serializeUtcDates({}));
     }
 
     #! The texts say what a time without a time zone is
@@ -971,6 +979,24 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
             assertRegex("A time without a time zone is in the server's time zone$", option.desc, action.action);
         }
         assertEq(10, checked);
+
+        # the dates that are sent in UTC
+        hash<string, list<string>> fields = {
+            "create-calendar-event": ("START_DATE_UTC", "END_DATE_UTC", "REMINDER_DATE_UTC"),
+            "update-calendar-event": ("START_DATE_UTC", "END_DATE_UTC", "REMINDER_DATE_UTC"),
+            "create-task": ("REMINDER_DATE_UTC",),
+            "update-task": ("REMINDER_DATE_UTC",),
+        };
+        foreach hash<auto> i in (fields.pairIterator()) {
+            hash<auto> options = DataProviderActionCatalog::getAppActionEx("Insightly", i.key).options;
+            assertEq(sort(i.value), sort((select keys options, $1 =~ /_UTC$/)), i.key);
+            foreach string field in (i.value) {
+                assertNRegex("UTC", options{field}.short_desc, i.key + ": " + field);
+                assertNRegex("UTC", options{field}.desc, i.key + ": " + field);
+                assertRegex("a time without a time zone is in the server's time zone$", options{field}.desc,
+                    i.key + ": " + field);
+            }
+        }
         hash<auto> option = InsightlyDataProvider::InsightlyDataProviderBase::CommonSearchOptions.updated_after_utc;
         assertEq("Updated after", option.display_name);
         assertNRegex("UTC", option.short_desc);

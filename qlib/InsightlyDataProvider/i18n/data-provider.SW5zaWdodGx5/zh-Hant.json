@@ -6288,12 +6288,12 @@
           "message": "提醒日期"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "提醒時間戳記 (UTC)"
+          "source": "Reminder timestamp",
+          "message": "提醒時間戳記"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "任務提醒的 UTC 時間戳記"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "任務提醒的時間戳記；沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -6660,12 +6660,12 @@
           "message": "提醒日期"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "提醒時間戳記 (UTC)"
+          "source": "Reminder timestamp",
+          "message": "提醒時間戳記"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the task reminder",
-          "message": "任務提醒的 UTC 時間戳記"
+          "source": "The timestamp for the task reminder; a time without a time zone is in the server's time zone",
+          "message": "任務提醒的時間戳記；沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVDVVJSRU5DRQ.display_name": {
           "source": "Recurrence",
@@ -7392,24 +7392,24 @@
           "message": "開始日期"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "活動開始日期/時間 (UTC)"
+          "source": "Event start date/time",
+          "message": "活動開始日期/時間"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "活動的 UTC 開始日期與時間（必填）"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "活動的開始日期與時間（必填）；沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "結束日期"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "活動結束日期/時間 (UTC)"
+          "source": "Event end date/time",
+          "message": "活動結束日期/時間"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "活動的 UTC 結束日期與時間（必填）"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "活動的結束日期與時間（必填）；沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7440,12 +7440,12 @@
           "message": "提醒日期"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "提醒時間戳記 (UTC)"
+          "source": "Reminder timestamp",
+          "message": "提醒時間戳記"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "活動提醒的 UTC 時間戳記"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "活動提醒的時間戳記；沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",
@@ -7524,24 +7524,24 @@
           "message": "開始日期"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
-          "source": "Event start date/time (UTC)",
-          "message": "活動開始日期/時間 (UTC)"
+          "source": "Event start date/time",
+          "message": "活動開始日期/時間"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.desc": {
-          "source": "The UTC start date and time of the event (required)",
-          "message": "活動的 UTC 開始日期與時間（必填）"
+          "source": "The start date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "活動的開始日期與時間（必填）；沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
           "source": "End date",
           "message": "結束日期"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
-          "source": "Event end date/time (UTC)",
-          "message": "活動結束日期/時間 (UTC)"
+          "source": "Event end date/time",
+          "message": "活動結束日期/時間"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.desc": {
-          "source": "The UTC end date and time of the event (required)",
-          "message": "活動的 UTC 結束日期與時間（必填）"
+          "source": "The end date and time of the event (required); a time without a time zone is in the server's time zone",
+          "message": "活動的結束日期與時間（必填）；沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
           "source": "All day",
@@ -7572,12 +7572,12 @@
           "message": "提醒日期"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
-          "source": "Reminder timestamp (UTC)",
-          "message": "提醒時間戳記 (UTC)"
+          "source": "Reminder timestamp",
+          "message": "提醒時間戳記"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.desc": {
-          "source": "The UTC timestamp for the event reminder",
-          "message": "活動提醒的 UTC 時間戳記"
+          "source": "The timestamp for the event reminder; a time without a time zone is in the server's time zone",
+          "message": "活動提醒的時間戳記；沒有時區的時間視為伺服器時區的時間"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
           "source": "Owner user ID",
