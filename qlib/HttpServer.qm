@@ -5908,8 +5908,9 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         @param name the name of the dynamic handler
         @param expected the handler that the caller expects in the place; compared by identity
         @param info the new configuration: \c handler is the new handler; \c path must be the path of the place, as
-        given to setDynamicHandler() (a leading \c "/" is ignored, as there), and \c isregex must be @ref False;
-        \c content_types and \c headers are taken from it
+        given to setDynamicHandler() (a leading \c "/" is ignored, as there), and \c isregex must be @ref False, which
+        is its default in an @ref HttpServer::HttpHandlerConfigInfo "HttpHandlerConfigInfo" hash: a configuration
+        that does not give it is one with a literal path; \c content_types and \c headers are taken from it
 
         @return @ref True if the handler was replaced; @ref False if there is no dynamic handler with the name, or
         another handler than \a expected is in its place (it was replaced or removed meanwhile); nothing is changed
@@ -21530,9 +21531,8 @@ class HttpHandlerList {
             throw "INVALID-HANDLER-ERROR", sprintf("handler with name %y is not present", handler_name);
         }
 
-        HandlerInfo hi = handlers{handler_name};
-        treeMap.take(hi.path);
-        remove handlers{handler_name};
+        HandlerInfo hi = remove handlers{handler_name};
+        takePathEntry(hi);
         hi.stop();
     }
 
@@ -21552,10 +21552,36 @@ class HttpHandlerList {
             throw "INVALID-HANDLER-ERROR", "handler not present";
         }
 
-        HandlerInfo hi = handlers{name};
-        treeMap.take(hi.path);
-        remove handlers{name};
+        HandlerInfo hi = remove handlers{name};
+        takePathEntry(hi);
         hi.stop();
+    }
+
+    #! Takes the entry of the path map of a handler with a literal path that was removed from the list, if it is its own
+    /** Two handlers can have the same literal path; the entry of the path map is that of the one set last.  If the
+        removed handler has it, the handler with the same path that remains and was set last gets it, so that its path
+        finds it again; if another handler has it, it is not changed.
+    */
+    private takePathEntry(HandlerInfo hi) {
+        if (hi.isregex || !hi.path) {
+            return;
+        }
+        # an exact match leaves no unmatched part of the path
+        *string unmatched;
+        if (treeMap.get(hi.path, \unmatched) != hi || unmatched) {
+            return;
+        }
+        *HandlerInfo next;
+        foreach HandlerInfo other in (handlers.values()) {
+            if (!other.isregex && other.path == hi.path) {
+                next = other;
+            }
+        }
+        if (next) {
+            treeMap.put(hi.path, next);
+        } else {
+            treeMap.take(hi.path);
+        }
     }
 
     # matches a handler to the request
@@ -21749,9 +21775,8 @@ class DynamicHttpHandlerList inherits HttpHandlerList {
             # remove the handler from the list
             DynamicHandlerInfo dhi = remove handlers{name};
 
-            # remove handler from treemap if applicable
-            if (!dhi.isregex && exists dhi.path)
-                treeMap.take(dhi.path);
+            # the entry of the path map, if it is the handler's own (see takePathEntry())
+            takePathEntry(dhi);
 
             # take a copy of a reference to the WaitGroup
             c = dhi.counter;

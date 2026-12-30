@@ -109,6 +109,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("a regex configuration, a regex handler or another path is refused", \invalidTest());
         addTestCase("a disabled handler stays disabled", \disabledTest());
         addTestCase("a removal waits for the calls of both handlers", \removalTest());
+        addTestCase("a removal takes only the path entry of its own handler", \sharedPathRemovalTest());
         set_return_value(main());
     }
 
@@ -295,6 +296,43 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq("default", get("/" + name));
         assertTrue(server.replaceDynamicHandler(name, a1, conf(name, a2)));
         assertEq("default", get("/" + name), "the place stays disabled");
+    }
+
+    #! two handlers with the same literal path: the path finds the one set last; a removal of the other one leaves it,
+    #! and a removal of it gives the path to the one that remains
+    sharedPathRemovalTest() {
+        # dynamic handlers: the first one removed
+        {
+            string path = sprintf("hook-%d", ++seq);
+            server.setDynamicHandler(path + "-1", path, NOTHING, new TagHandler("first"), NOTHING, False);
+            server.setDynamicHandler(path + "-2", path, NOTHING, new TagHandler("second"), NOTHING, False);
+            on_exit server.removeDynamicHandler(path + "-2");
+            assertEq("second", get("/" + path));
+            server.removeDynamicHandler(path + "-1");
+            assertEq("second", get("/" + path), "dynamic: the removal of the first one leaves the second");
+        }
+        # dynamic handlers: the one that the path finds removed
+        {
+            string path = sprintf("hook-%d", ++seq);
+            server.setDynamicHandler(path + "-1", path, NOTHING, new TagHandler("first"), NOTHING, False);
+            on_exit server.removeDynamicHandler(path + "-1");
+            server.setDynamicHandler(path + "-2", path, NOTHING, new TagHandler("second"), NOTHING, False);
+            server.removeDynamicHandler(path + "-2");
+            assertEq("first", get("/" + path), "dynamic: the path finds the handler that remains");
+        }
+        # handlers of the server: the first one removed, then the one that the path finds
+        {
+            string path = sprintf("static-%d", ++seq);
+            server.setHandler(path + "-1", path, NOTHING, new TagHandler("first"), NOTHING, False);
+            server.setHandler(path + "-2", path, NOTHING, new TagHandler("second"), NOTHING, False);
+            server.setHandler(path + "-3", path, NOTHING, new TagHandler("third"), NOTHING, False);
+            on_exit server.removeHandler(path + "-2");
+            assertEq("third", get("/" + path));
+            server.removeHandler(path + "-1");
+            assertEq("third", get("/" + path), "static: the removal of the first one leaves the last");
+            server.removeHandler(path + "-3");
+            assertEq("second", get("/" + path), "static: the path finds the handler that remains");
+        }
     }
 
     removalTest() {
