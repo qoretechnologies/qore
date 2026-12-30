@@ -1,0 +1,297 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - resets of HTTP/2 and HTTP/3 (QUIC) client streams from workers of the I/O controller
+
+/*  HttpClientWorkerReset.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The step of a poll operation runs on a worker of the async I/O controller, which cannot wait for the I/O thread.
+    An asynchronous request that reaches its time limit there still resets its stream: the server sees that the
+    client gave the request up, and the connection serves the next request.  The shutdown of an HTTP/3 session can be
+    submitted there as well.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientWorkerResetTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! the time limit of a request; the server has to get the request before it is over
+const RequestLimit = 4s;
+
+#! Reports the end of the stream of a request that the client gave up
+/** The server runs the callback when it has processed the client's reset or the end of the connection.  Nothing is
+    sent through this object.
+*/
+class StreamEndProbe inherits AbstractSseConnection {
+    constructor(Queue ended) {
+        setPeerCloseCallback(sub () {
+            ended.push(True);
+        });
+    }
+
+    string getProtocol() {
+        return "probe";
+    }
+
+    queueEvent(*string event_type, string data, *string id, *int retry) {
+        throw "PROBE-ERROR", "the probe does not send events";
+    }
+
+    queueRawEvent(hash<auto> event) {
+        throw "PROBE-ERROR", "the probe does not send events";
+    }
+
+    queueRawString(string data) {
+        throw "PROBE-ERROR", "the probe does not send events";
+    }
+
+    setHeartbeat(int interval_ms, string msg = DefaultSseHeartbeatMsg) {
+    }
+
+    bool isOpen() {
+        return False;
+    }
+
+    bool isDisconnected() {
+        return False;
+    }
+
+    int getQueueSize() {
+        return 0;
+    }
+
+    close() {
+    }
+
+    abort() {
+    }
+}
+
+#! Answers "/wait" only when the test allows it, and everything else at once
+class WaitHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue started();
+        Queue ended();
+        Queue release();
+        Queue released();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /wait/) {
+            code<nothing(object)> watch = cx."header-info".register_sse_close_notify;
+            watch(new StreamEndProbe(ended));
+            started.push(True);
+            release.get(HangGuard);
+            released.push(True);
+        }
+        return makeResponse(200, "done");
+    }
+}
+
+#! Makes one call in its step
+class StepOperation inherits AbstractPollOperation {
+    private {
+        code<nothing()> call;
+        bool done = False;
+    }
+
+    constructor(code<nothing()> call) {
+        self.call = call;
+    }
+
+    string getGoal() {
+        return "call";
+    }
+
+    string getState() {
+        return done ? "done" : "pending";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        done = True;
+        call();
+        return NOTHING;
+    }
+}
+
+class HttpClientWorkerResetTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        WaitHandler handler;
+        HttpClientConnectionManager mgr;
+        string url;
+    }
+
+    constructor() : QUnit::Test("HttpClientWorkerReset", "1.0") {
+        foreach string protocol in (("h2", "h3")) {
+            addTestCase(protocol + ": time limit of an asynchronous request", \timeLimitTest(), protocol);
+        }
+        addTestCase("h3: calls in a step", \stepTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        handler = new WaitHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        server.setDefaultHandler("wait", handler);
+        url = sprintf("https://127.0.0.1:%d/", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        }).port);
+        server.waitForAsyncIo();
+    }
+
+    tearDown() {
+        if (server) {
+            handler.release.push(True);
+            delete mgr;
+            server.stop();
+            remove server;
+        }
+    }
+
+    private setManager(string protocol) {
+        mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+    }
+
+    #! Returns the connection of the pool after a request on it
+    private HttpClientConnection getConnection() {
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.waitForConnection();
+        HttpClientConnection conn = stream.getConnection();
+        stream.cancel();
+        return conn;
+    }
+
+    #! The server sees the end of a request that reached its time limit on a worker of the controller
+    timeLimitTest(string protocol) {
+        setManager(protocol);
+        assertEq("done", mgr.request(url, "GET", "/").body);
+        HttpClientConnection conn = getConnection();
+
+        HttpClientRequestPollOperation op(mgr, url + "wait", "GET", NOTHING, NOTHING,
+            <HttpClientRequestPollOptions>{"timeout": RequestLimit});
+        HttpCancellableFuture f = op.startAsync();
+        assertTrue(handler.started.get(HangGuard), "the server has the request");
+        assertThrows("HTTPCLIENT-TIMEOUT", \f.get(), HangGuard);
+        # no other call resets the stream: neither the operation nor the manager is closed
+        assertTrue(handler.ended.get(HangGuard), "the server sees the end of the request");
+        handler.release.push(True);
+
+        assertEq("done", mgr.request(url, "GET", "/").body);
+        if (protocol == "h3") {
+            # the same connection serves the next request; an HTTP/2 connection with a request that reached its limit
+            # takes no new requests
+            assertFalse(conn.isClosed());
+            assertEq(conn.uniqueHash(), getConnection().uniqueHash());
+        }
+    }
+
+    #! Calls that submit a frame for an HTTP/3 session need no other thread in the step of an operation
+    stepTest() {
+        setManager("h3");
+        assertEq("done", mgr.request(url, "GET", "/").body);
+        HttpClientConnection conn = getConnection();
+        Socket sock = conn.getSocket();
+        int sid = sock.getQuicSessionId();
+
+        # a session that is gone is reported as in any other thread
+        int unknown = sid + 1000;
+        foreach code<nothing(int, int)> call in ((\sock.cancelQuicStream(), \sock.resetQuicStream(),
+            \sock.cleanupQuicStream())) {
+            assertEq("QUIC-ERROR", getStepError(sub () { call(unknown, 0); }));
+            assertThrows("QUIC-ERROR", call, (unknown, 0));
+
+            # the stream of a request that the server has not answered is gone after the call
+            int stream_id = sock.submitQuicRequest("GET", "/wait", {"host": "127.0.0.1"});
+            assertTrue(handler.started.get(HangGuard));
+            assertFalse(sock.isQuicStreamComplete(sid, stream_id));
+            assertNothing(getStepError(sub () { call(sid, stream_id); }));
+            assertTrue(sock.isQuicStreamComplete(sid, stream_id));
+            # the server sees the end of a stream that is reset; the cleanup only releases it here
+            if ($# < 2) {
+                assertTrue(handler.ended.get(HangGuard));
+            }
+            # the handler has taken its entry before the next request comes
+            handler.release.push(True);
+            assertTrue(handler.released.get(HangGuard));
+        }
+        # the connection serves the next request
+        assertEq("done", mgr.request(url, "GET", "/").body);
+        assertEq(conn.uniqueHash(), getConnection().uniqueHash());
+        foreach code<nothing(int)> call in ((\sock.submitQuicShutdownNotice(), \sock.submitQuicShutdown())) {
+            assertEq("QUIC-SESSION-ERROR", getStepError(sub () { call(unknown); }));
+            assertThrows("QUIC-SESSION-ERROR", call, unknown);
+        }
+        assertFalse(sock.getQuicSessionGoawayState(sid).goaway_sent);
+
+        assertNothing(getStepError(sub () { sock.submitQuicShutdownNotice(sid); }));
+        assertFalse(sock.getQuicSessionGoawayState(sid).goaway_sent);
+        assertNothing(getStepError(sub () { sock.submitQuicShutdown(sid); }));
+        assertTrue(sock.getQuicSessionGoawayState(sid).goaway_sent);
+    }
+
+    #! Makes the call in the step of an operation and returns the error code, if any
+    private static *string getStepError(code<nothing()> call) {
+        Queue results();
+        StepOperation op(sub () {
+            try {
+                call();
+                results.push({});
+            } catch (hash<ExceptionInfo> ex) {
+                results.push({"err": ex.err});
+            }
+        });
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": new EventNotifier(),
+            "spop": op,
+            "owner": get_random_string(20),
+            "to": HangGuard,
+        });
+        return results.get(HangGuard).err;
+    }
+}

@@ -8498,13 +8498,6 @@ int qore_socket_object_wait_stream_flushed(QoreSocketObject* s, bool http2, int6
     return qore_socket_object_exec_stream_drain(s, op, timeout_ms, owner_name.c_str(), xsink);
 }
 
-void QoreSocketObject::cancelQuicStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
-    qore_socket_object_exec_quic_enqueue_int(this,
-        new QoreSocketObjectQuicEnqueuePollOperation(this,
-            QoreSocketObjectQuicEnqueuePollOperation::Action::Cancel, session_id, stream_id),
-        "cancelQuicStream", xsink);
-}
-
 int qore_socket_object_private::setHttp2StreamSendLimit(int32_t stream_id, int64_t limit, ExceptionSink* xsink) {
     // the session's own lock serializes the limit with the sends and the I/O thread, so so needs no controller
     // round trip
@@ -8618,6 +8611,16 @@ static int qore_cancel_quic_stream(QoreSocketObject* so, int64_t session_id, int
         "cancelQuicStream", xsink));
 }
 
+void QoreSocketObject::cancelQuicStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
+    // cancelQuicStreamAsync() takes a session that is gone as success; this call raises the documented exception in
+    // every thread
+    if (SocketSyncPoll::onIoExecutionPath() && !qore_socket_object_get_quic_session(this, session_id)) {
+        qore_socket_object_raise_no_quic_session(session_id, xsink);
+        return;
+    }
+    qore_cancel_quic_stream(this, session_id, stream_id, false, xsink);
+}
+
 int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
     return qore_cancel_quic_stream(so, session_id, stream_id, false, xsink);
 }
@@ -8667,18 +8670,36 @@ int64_t QoreSocketObject::getFirstQuicSessionId(ExceptionSink* xsink) const {
     return rv->getAsBigInt();
 }
 
+//! Submits the notice of a shutdown or the final GOAWAY of a session
+static void qore_submit_quic_shutdown(QoreSocketObject* so, int64_t session_id, bool notice, const char* name,
+        ExceptionSink* xsink) {
+    // the step of an operation, such as the end of a server's drain, cannot wait for the controller; the session's own
+    // lock serializes the call with the I/O thread, which sends the frame (as qore_cancel_quic_stream())
+    if (SocketSyncPoll::onIoExecutionPath()) {
+        std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
+        if (!session) {
+            xsink->raiseException("QUIC-SESSION-ERROR", "session %lld not found", (long long)session_id);
+            return;
+        }
+        if (!(notice ? session->submitShutdownNotice(xsink) : session->submitShutdown(xsink))) {
+            // does nothing on the I/O thread
+            qore_socket_object_wake_async_controller(so, xsink);
+        }
+        return;
+    }
+
+    qore_socket_object_exec_quic_enqueue_int(so,
+        new QoreSocketObjectQuicEnqueuePollOperation(so,
+            notice ? QoreSocketObjectQuicEnqueuePollOperation::Action::ShutdownNotice
+                : QoreSocketObjectQuicEnqueuePollOperation::Action::Shutdown, session_id), name, xsink);
+}
+
 void QoreSocketObject::submitQuicShutdownNotice(int64_t session_id, ExceptionSink* xsink) {
-    qore_socket_object_exec_quic_enqueue_int(this,
-        new QoreSocketObjectQuicEnqueuePollOperation(this,
-            QoreSocketObjectQuicEnqueuePollOperation::Action::ShutdownNotice, session_id),
-        "submitQuicShutdownNotice", xsink);
+    qore_submit_quic_shutdown(this, session_id, true, "submitQuicShutdownNotice", xsink);
 }
 
 void QoreSocketObject::submitQuicShutdown(int64_t session_id, ExceptionSink* xsink) {
-    qore_socket_object_exec_quic_enqueue_int(this,
-        new QoreSocketObjectQuicEnqueuePollOperation(this,
-            QoreSocketObjectQuicEnqueuePollOperation::Action::Shutdown, session_id),
-        "submitQuicShutdown", xsink);
+    qore_submit_quic_shutdown(this, session_id, false, "submitQuicShutdown", xsink);
 }
 
 QoreHashNode* QoreSocketObject::getQuicSessionGoawayState(int64_t session_id, ExceptionSink* xsink) {
@@ -8929,6 +8950,21 @@ QoreHashNode* qore_socket_object_private::getQuicStreamTrailers(int64_t session_
 
 void QoreSocketObject::cleanupQuicStream(int64_t session_id, int64_t stream_id,
         ExceptionSink* xsink) {
+    // the step of an operation cannot wait for the controller (as cancelQuicStream(), cleanupHttp2StreamAsync())
+    if (SocketSyncPoll::onIoExecutionPath()) {
+        std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(this, session_id);
+        if (!session) {
+            qore_socket_object_raise_no_quic_session(session_id, xsink);
+            return;
+        }
+        // the I/O thread sends the STOP_SENDING of an unfinished request, and ends a drain with the last stream
+        if (session->cleanupStream(stream_id) || qore_socket_object_private(this).isHttpDraining()) {
+            // does nothing on the I/O thread
+            qore_socket_object_wake_async_controller(this, xsink);
+        }
+        return;
+    }
+
     qore_socket_object_exec_quic_enqueue_int(this,
         new QoreSocketObjectQuicEnqueuePollOperation(this,
             QoreSocketObjectQuicEnqueuePollOperation::Action::Cleanup, session_id, stream_id),
@@ -8981,6 +9017,21 @@ int qore_socket_object_private::watchQuicResponseSend(int64_t session_id, int64_
 
 int QoreSocketObject::resetQuicStream(int64_t session_id, int64_t stream_id,
         ExceptionSink* xsink) {
+    // the step of an operation cannot wait for the controller (as cancelQuicStream(), resetHttp2StreamAsync())
+    if (SocketSyncPoll::onIoExecutionPath()) {
+        std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(this, session_id);
+        if (!session) {
+            qore_socket_object_raise_no_quic_session(session_id, xsink);
+            return -1;
+        }
+        const int rv = session->resetStream(stream_id);
+        // before the I/O thread is woken, which removes a closed session that no handler uses (qore#9740)
+        session->noteHandlerDone(stream_id);
+        // also after a failed reset: a read that waits for the datagrams of the stream runs again
+        qore_socket_object_wake_async_controller(this, xsink);
+        return *xsink ? -1 : rv;
+    }
+
     return static_cast<int>(qore_socket_object_exec_quic_enqueue_int(this,
         new QoreSocketObjectQuicEnqueuePollOperation(this,
             QoreSocketObjectQuicEnqueuePollOperation::Action::Reset, session_id, stream_id),
