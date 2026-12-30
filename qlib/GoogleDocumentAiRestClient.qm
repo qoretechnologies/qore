@@ -182,8 +182,6 @@ public class GoogleDocumentAiRestClientBase {
         # the TLS options of the token exchange (see RestClient::rest_credential_tls_options()), if any: the trust options
         # of the client and a setting that turns verification on, which a pinned client always has
         *hash<auto> tls_trust;
-        # the proxy option of the client, if any; the async client takes the proxy of its connection manager
-        *hash<auto> token_proxy;
     }
 
     constructor(hash<auto> opts) {
@@ -193,7 +191,6 @@ public class GoogleDocumentAiRestClientBase {
         # the token exchange carries credentials to another server: it takes the trust options and a setting that
         # turns verification on, never an opt-out, the pin or the client certificate (qore#8724)
         tls_trust = RestClient::rest_credential_tls_options(opts);
-        token_proxy = opts{("proxy",)};
     }
 
     #! Builds the per-region Document AI URL
@@ -295,9 +292,9 @@ public class GoogleDocumentAiRestClientBase {
         return headers;
     }
 
-    #! Returns a hash with the \c proxy option of the token exchange, if any
+    #! Returns a hash with the \c proxy option of the token exchange, if any; the clients return their proxy
     private *hash<auto> getTokenProxy() {
-        return token_proxy;
+        return NOTHING;
     }
 
     #! Prevents copies from forwarding credentials to another origin
@@ -353,9 +350,13 @@ public class GoogleDocumentAiRestClientIo inherits RestClientIo::RestClientIo,
             : GoogleDocumentAiRestClientBase(opts),
             RestClientIo(GoogleDocumentAiRestClientBase::getOptions(opts), shared_mgr) {
         # the token exchange is verified for a client whose connection manager pins a certificate, also a shared
-        # manager (qore#8723), and goes through the proxy of the manager
+        # manager (qore#8723)
         tls_trust = getCredentialTlsOptions();
-        token_proxy = getCredentialProxyOptions();
+    }
+
+    #! Returns a hash with the proxy of the connection manager of the client, also of a shared one
+    private *hash<auto> getTokenProxy() {
+        return getCredentialProxyOptions();
     }
 
     private hash<auto> prepareRequest(string method, reference<string> path, auto body,

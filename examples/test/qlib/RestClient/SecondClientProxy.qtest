@@ -389,6 +389,132 @@ class TestDiscordConnection inherits DiscordWebSocketClient::DiscordWebSocketCon
     }
 }
 
+#! The code of a restricted Program that makes its own clients; each function returns what it got, or the error
+const OwnClientSource = "%new-style
+%require-types
+%strict-args
+%requires AwsRestClient
+%requires AzureOpenAiRestClient
+%requires GoogleDocumentAiRestClient
+%requires VertexAiDataProvider
+%requires BflRestClient
+
+class Vertex inherits VertexAiDataProvider::VertexAiDataProviderCommon {
+    constructor(object rest, string key) : VertexAiDataProviderCommon(rest, \"test\", NOTHING, NOTHING, NOTHING, key) {}
+    string login() { return getAuthHeader().Authorization; }
+    string getName() { return \"test\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{\"name\": \"test\", \"desc\": \"test\", \"type\": \"test\"};
+    }
+}
+
+string sub call(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        # the description of an error that no row expects
+        return inlist(ex.err, (\"AZURE-AUTH-ERROR\", \"BFL-DOWNLOAD-ERROR\")) ? ex.err : ex.err + \": \" + ex.desc;
+    }
+}
+
+# the constructor makes the request for the credentials of the role
+string sub aws(string url, hash<auto> opts, string key) {
+    return call(string sub () {
+        AwsRestClient::AwsRestClientIo c({\"url\": \"https://test.us-east-1.amazonaws.com\", \"aws_keyid\": \"test\",
+            \"aws_secret\": \"test\", \"aws_region\": \"us-east-1\", \"aws_service\": \"test\",
+            \"aws_role_arn\": \"arn:aws:iam::1:role/test\", \"aws_sts_endpoint\": url} + opts);
+        c.close();
+        return \"ok\";
+    });
+}
+
+# the token endpoint is fixed: a request is made only through the proxy
+string sub azure(string url, hash<auto> opts, string key) {
+    return call(string sub () {
+        AzureOpenAiRestClient::AzureOpenAiRestClientIo c({\"url\": url,
+            \"azure_auth_mode\": \"entra_client_credentials\", \"azure_tenant_id\": \"test\", \"azure_client_id\": \"test\",
+            \"azure_client_secret\": \"test\"} + opts);
+        on_exit c.close();
+        if (opts.proxy) {
+            c.restGet(\"test\");
+        }
+        return \"ok\";
+    });
+}
+
+# the credential is a file, which code restricted from the file system cannot read: only the constructor
+string sub document_ai(string url, hash<auto> opts, string key) {
+    return call(string sub () {
+        GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo c({\"url\": url} + opts);
+        c.close();
+        return \"ok\";
+    });
+}
+
+string sub vertex(string url, hash<auto> opts, string key) {
+    return call(string sub () {
+        RestClientIo::RestClientIo c({\"url\": \"https://test.example.invalid\"} + opts);
+        on_exit c.close();
+        Vertex p(c, key);
+        return p.login();
+    });
+}
+
+# the addresses are fixed: a request is made only through the proxy; without one, the address is refused
+string sub bfl(string url, hash<auto> opts, string key) {
+    return call(string sub () {
+        BflRestClient::BflRestClientIo c({\"apikey\": \"test\"} + opts);
+        on_exit c.close();
+        return BflRestClient::downloadClientMedia(c, opts.proxy ? \"https://delivery.test.bfl.ai/x.png\" : url, 20s)
+            .content_type;
+    });
+}
+";
+
+#! The code of a Program that clients are lent to; each function returns the URL of the proxy
+const BorrowerSource = "%new-style
+%require-types
+%strict-args
+%requires AzureOpenAiRestClient
+%requires GoogleDocumentAiRestClient
+%requires GoogleCloudStorageDataProvider
+
+class Azure inherits AzureOpenAiRestClient::AzureOpenAiRestClientIo {
+    constructor(string url, object mgr) : AzureOpenAiRestClientIo({\"url\": url, \"api_key\": \"test\"}, mgr) {}
+    auto get() { return getTokenProxy().proxy; }
+}
+
+class DocumentAi inherits GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo {
+    constructor(string url, object mgr) : GoogleDocumentAiRestClientIo({\"url\": url}, mgr) {}
+    auto get() { return getTokenProxy().proxy; }
+}
+
+class CloudStorage inherits GoogleCloudStorageDataProvider::GoogleCloudStorageCreateSignedUrlDataProvider {
+    constructor(object rest) : GoogleCloudStorageCreateSignedUrlDataProvider({\"gcp_project_id\": \"test\",
+        \"restclient\": rest}) {}
+    auto get() { return getProxyOption().proxy; }
+}
+
+auto sub client(object client, string url) { return client.getCredentialProxyOptions().proxy; }
+auto sub manager(object client, string url) { return client.getConnectionManager().getProxyUrl(); }
+auto sub reference(object client, string url) {
+    code call = \\client.getCredentialProxyOptions();
+    return call().proxy;
+}
+auto sub azure_subclass(object client, string url) {
+    Azure c(url, client.getConnectionManager());
+    on_exit c.close();
+    return c.get();
+}
+auto sub document_ai_subclass(object client, string url) {
+    DocumentAi c(url, client.getConnectionManager());
+    on_exit c.close();
+    return c.get();
+}
+auto sub cloud_storage_subclass(object client, string url) { return (new CloudStorage(client)).get(); }
+auto sub request(object client, string url) { return client.restGet(\"test\").body.ok; }
+";
+
 #! The clients that a client, connection or data provider creates for another address use its proxy option
 class SecondClientProxyTest inherits QUnit::Test {
     private {
@@ -418,7 +544,8 @@ class SecondClientProxyTest inherits QUnit::Test {
         addTestCase("a plain-HTTP endpoint on this host and a proxy on another", \plainEndpointTest());
         addTestCase("a cached token needs access to the proxy", \proxyAccessTest());
         addTestCase("the proxy of a shared connection manager", \sharedManagerTest());
-        addTestCase("restricted code does not get the proxy of a lent client", \restrictedCallerTest());
+        addTestCase("a lent client gives its proxy to the borrower", \borrowerTest());
+        addTestCase("the own clients of restricted code", \ownClientTest());
         addTestCase("a proxy set later on a synchronous client", \setProxyTest());
         addTestCase("the proxy of a lent connection", \lentTest());
         addTestCase("a proxy option that is not a string", \proxyTypeTest());
@@ -1030,46 +1157,108 @@ class SecondClientProxyTest inherits QUnit::Test {
         }
     }
 
-    #! Restricted code that a client is lent to uses its proxy, but cannot read the URL, which can have a login
-    restrictedCallerTest() {
+    #! The restrictions of the Programs in borrowerTest() and ownClientTest()
+    const Restrictions = {
+        "no file system": PO_NO_FILESYSTEM,
+        "no external information": PO_NO_EXTERNAL_INFO,
+        "no network": PO_NO_NETWORK,
+    };
+
+    #! A client that is lent to code gives it what the client holds: also the URL of its proxy, with the login
+    borrowerTest() {
         checkPki();
         string url = sprintf("http://%s:%s@127.0.0.1:%d", ProxyUser, ProxyWord, proxy.port);
-        (HttpClientIo::HttpClientConnectionManager mgr, hash<auto> copts) = share({"ssl_ca_file": pki.ca_file,
-            "proxy": url});
+        (HttpClientIo::HttpClientConnectionManager mgr, hash<auto> copts) = share({"proxy": url});
         on_exit mgr.closeAll();
-        GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo c({"url": LookupUrl,
-            "gcp_sa_json_path": serviceAccount()} + copts, mgr);
+        GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo c(copts, mgr);
         on_exit c.close();
         assertEq({"proxy": url}, c.getCredentialProxyOptions(), "the host");
         assertEq(url, mgr.getProxyUrl(), "the host: manager");
 
-        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
-        p.parse("auto sub client_proxy(object c) { return c.getCredentialProxyOptions(); }
-auto sub manager_proxy(object c) { return c.getConnectionManager().getProxyUrl(); }
-auto sub reference_proxy(object c) { code call = \\c.getCredentialProxyOptions(); return call(); }
-auto sub request(object c) { return c.restGet(\"test\").body.ok; }", "borrower");
-        SandboxManager sm();
-        sm.setFilesystemDefaultPolicy(True);
-        sm.setNetworkDefaultPolicy(False);
-        sm.addNetworkAllowedHost("127.0.0.1");
-        sm.addNetworkAllowedPort(service.port);
-        sm.addNetworkAllowedPort(proxy.port);
-        p.setSandboxManager(sm);
-        foreach string name in ("client_proxy", "manager_proxy", "reference_proxy") {
-            string error = "no error";
+        list<string> calls = ("client", "manager", "reference", "azure_subclass", "document_ai_subclass",
+            "cloud_storage_subclass");
+        hash<auto> got = {};
+        foreach hash<auto> i in (({"sandbox": 0} + Restrictions).pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | i.value);
             try {
-                p.callFunction(name, c);
+                p.parse(BorrowerSource, "borrower");
             } catch (hash<ExceptionInfo> ex) {
-                error = ex.err;
-                assertEq(-1, sprintf("%y", ex).find(ProxyWord), name + ": the error has no login");
+                got{i.key} = ex.err + ": " + ex.desc;
+                continue;
             }
-            assertEq("PERMISSION-DENIED", error, name);
+            if (!i.value) {
+                p.setSandboxManager(new SandboxManager());
+            }
+            foreach string name in (calls) {
+                try {
+                    got{i.key}{name} = p.callFunction(name, c, LookupUrl);
+                } catch (hash<ExceptionInfo> ex) {
+                    got{i.key}{name} = ex.err + ": " + ex.desc;
+                }
+            }
         }
-        GcpAuth::clearTokenCache();
-        reset();
-        assertTrue(p.callFunction("request", c), "request of the borrower");
-        assertEq((NOTHING, "Bearer found"), getLogins(proxy), "request of the borrower: through the proxy");
-        assertEq((), service.getRequests(), "request of the borrower: nothing directly");
+        hash<auto> all = map {$1: url}, calls;
+        hash<auto> expected = map {$1: all}, ("sandbox", "no file system", "no external information", "no network");
+        assertEq(expected, got);
+    }
+
+    #! The clients that restricted code creates itself work without a proxy, and make the second request through one
+    /** Library code that calls a method of an object that code restricted from the file system, the network or external
+        information created counts as restricted code (see SandboxManager::getImmediateCaller()); the code of a sandbox
+        alone does not show that.  Code restricted from the network makes no client of its own
+    */
+    ownClientTest() {
+        checkPki();
+        string key = ReadOnlyFile::readTextFile(serviceAccount());
+        # code restricted from the file system cannot give a CA file
+        hash<auto> tls = {"ssl_trust_store": SSLTrustStore::fromFile(pki.ca_file)};
+        hash<auto> with_proxy = tls + {
+            "proxy": sprintf("http://%s:%s@127.0.0.1:%d", ProxyUser, ProxyWord, proxy.port),
+        };
+        string service_host = sprintf("127.0.0.1:%d", service.port);
+        # the result and the hosts of the requests through the proxy, and the result without a proxy; there the last
+        # value is True if the service gets a request
+        hash<auto> expected = {
+            "aws": (("ok", (service_host,)), ("ok", True)),
+            "azure": (("AZURE-AUTH-ERROR", ("login.microsoftonline.com:443",)), ("ok", False)),
+            "document_ai": (("ok", ()), ("ok", False)),
+            "vertex": (("Bearer found", (service_host,)), ("Bearer found", True)),
+            "bfl": (("image/png", ("delivery.test.bfl.ai:443",)), ("BFL-DOWNLOAD-ERROR", False)),
+        };
+        hash<auto> all = {};
+        foreach hash<auto> i in (Restrictions.pairIterator()) {
+            hash<auto> got = {};
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | i.value);
+            p.parse(OwnClientSource, "own clients");
+            foreach string name in (keys expected) {
+                GcpAuth::clearTokenCache();
+                AzureAuth::clearTokenCache();
+                reset(name == "azure" ? 403 : 200);
+                string result = p.callFunction(name, LookupUrl, with_proxy, key);
+                got{name} = ((result, keys (map {$1.path: True}, proxy.getConnects()) ?? ()),);
+                assertEq((), service.getRequests(), i.key + ", " + name + ": proxy: nothing directly");
+                assertEq((), (map $1, proxy.getConnects(), $1."proxy-authorization" != "Basic " + ProxyBasic),
+                    i.key + ", " + name + ": the login of the proxy");
+
+                GcpAuth::clearTokenCache();
+                AzureAuth::clearTokenCache();
+                reset();
+                result = p.callFunction(name, LookupUrl, tls, key);
+                push got{name}, (result, service.getRequests().size() > 0);
+                assertEq((), proxy.getConnects(), i.key + ", " + name + ": no proxy: nothing at the proxy");
+            }
+            assertEq(-1, sprintf("%y", got).find(ProxyWord), i.key + ": no error has the login");
+            all{i.key} = got;
+        }
+        hash<auto> refused = remove all."no network";
+        assertEq({"no file system": expected, "no external information": expected}, all);
+        foreach hash<auto> i in (refused.pairIterator()) {
+            string label = "no network, " + i.key;
+            assertRegex("^PERMISSION-DENIED: .*NETWORK", i.value[0][0], label + ": proxy");
+            assertEq((), i.value[0][1], label + ": proxy: CONNECT");
+            assertRegex("^PERMISSION-DENIED: .*NETWORK", i.value[1][0], label);
+            assertFalse(i.value[1][1], label + ": no request");
+        }
     }
 
     #! The token request of a synchronous client goes through the proxy that is set when it is made

@@ -2714,21 +2714,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             @ref HttpClientIo::HttpClientConnectionManager::getProxyUrl()
             "HttpClientConnectionManager::getProxyUrl()"); a client that makes a credential exchange or another request
             to a server that is not its own takes the proxy with this method, as it takes the TLS options with
-            @ref getCredentialTlsOptions()
+            @ref getCredentialTlsOptions().  Code that holds the client, also restricted code that it is lent to, can
+            read the proxy URL with any login in it (see @ref sandbox_lent_ownership).
 
             @return a hash with the \c proxy option, or @ref nothing if the requests of this client use no proxy
-
-            @throw PERMISSION-DENIED the immediate caller is restricted code, or is not known: the URL can have the login
-            for the proxy; restricted code that a client is lent to makes the client's requests without this method
 
             @since %RestClientIo 1.37
         */
         *hash<auto> getCredentialProxyOptions() {
-            # the immediate caller is read in this method, as the check needs the frame of its caller
-            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
-            if (!caller || caller.restricted) {
-                throw "PERMISSION-DENIED", "restricted code cannot read the proxy options of a client";
-            }
             *string proxy = mgr.getProxyUrl();
             return proxy ? {"proxy": proxy} : NOTHING;
         }

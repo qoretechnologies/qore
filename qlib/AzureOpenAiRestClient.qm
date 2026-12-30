@@ -221,9 +221,6 @@ public class AzureOpenAiRestClientBase {
         */
         *hash<auto> tls_trust;
 
-        #! The \c proxy option of the client, if any; the asynchronous client takes the proxy of its connection manager
-        *hash<auto> token_proxy;
-
         #! Default audience for this client's endpoint; recalculated when a client is copied to another URL
         string default_entra_scope;
     }
@@ -235,7 +232,6 @@ public class AzureOpenAiRestClientBase {
         # the Entra token exchange carries the client secret to another server: it takes the trust options and a
         # setting that turns verification on, never an opt-out, the pin or the client certificate (qore#8724)
         tls_trust = RestClient::rest_credential_tls_options(options);
-        token_proxy = options{("proxy",)};
         default_entra_scope = options.url.val() && AzureOpenAiRestClientBase::getProjectPath(options.url).val()
             ? DefaultFoundryEntraScope : DefaultEntraScope;
     }
@@ -318,9 +314,9 @@ public class AzureOpenAiRestClientBase {
         return {"authorization": "Bearer " + token};
     }
 
-    #! Returns a hash with the \c proxy option of the Entra token exchange, if any
+    #! Returns a hash with the \c proxy option of the Entra token exchange, if any; the clients return their proxy
     private *hash<auto> getTokenProxy() {
-        return token_proxy;
+        return NOTHING;
     }
 
     #! Returns an explicit audience override or the default for this endpoint
@@ -382,13 +378,17 @@ public class AzureOpenAiRestClientIo inherits RestClientIo::RestClientIo, AzureO
             : RestClientIo(AzureOpenAiRestClientBase::getOptions(options), shared_mgr),
             AzureOpenAiRestClientBase(options) {
         # the Entra token exchange is verified for a client whose connection manager pins a certificate, also a
-        # shared manager (qore#8723), and goes through the proxy of the manager
+        # shared manager (qore#8723)
         tls_trust = getCredentialTlsOptions();
-        token_proxy = getCredentialProxyOptions();
         *string project = AzureOpenAiRestClientBase::getProjectPath(getUrl());
         if (project) {
             setConnectionPath(project);
         }
+    }
+
+    #! Returns a hash with the proxy of the connection manager of the client, also of a shared one
+    private *hash<auto> getTokenProxy() {
+        return getCredentialProxyOptions();
     }
 
     private hash<auto> prepareRequestIntern(string method, reference<string> path, auto body,
