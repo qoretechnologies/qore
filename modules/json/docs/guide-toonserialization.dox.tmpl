@@ -10,9 +10,10 @@
     declared once in a header rather than repeated on every row).  TOON is commonly used to encode structured data
     for LLM prompt context.
 
-    TOON is a regular, fully supported feature of the json module (this implementation targets the TOON Core Profile
-    of TOON specification version 3.0).  Key folding and path expansion are not enabled; dotted keys (ex:
-    \c user.name) are treated as single literal keys, which is the specification default.
+    TOON is a regular, fully supported feature of the json module.  This implementation supports
+    <a href="https://github.com/toon-format/spec">TOON specification</a> versions \c "3.0" (Working Draft,
+    2025-11-24) and \c "4.4" (Working Draft, 2026-10-08).  Because the TOON specification is a Working Draft,
+    later drafts may differ.  Dotted keys (ex: \c user.name) are always treated as single literal keys.
 
     <b>TOON Serialization (@ref Qore::Json::make_toon() "make_toon()")</b>
 
@@ -20,51 +21,75 @@
     does, so that \c parse_toon(make_toon(x)) matches \c parse_json(make_json(x)):
 
     |!%Qore Type|!TOON Representation|!Description
-    |\c string|string|quoted only when required by the TOON specification (§7.2)
+    |\c string|string|quoted only when required by the TOON specification (§7.2); strings starting with \c "#", \
+        leading-\c "+" numeric-like strings, and root strings starting with U+FEFF are always quoted so newer \
+        readers do not lose data
     |\c int|number|canonical decimal
-    |\c float|number|canonical decimal (no exponent, no trailing zeros); \c \@nan\@ / \c \@inf\@ are serialized as \
-        \c null
+    |\c float|number|canonical decimal (no exponent for \c 0 and \c 1e-6 <= |n| < 1e21, no trailing zeros; shortest \
+        round-trip digits in \c "4.4"); \c \@nan\@ / \c \@inf\@ are serialized as \c null
     |\c number|number|canonical decimal; non-ordinary values (\c \@nan\@, \c \@inf\@) are serialized as \c null
     |\c bool|boolean|direct conversion
     |\c date|string|absolute dates as ISO-8601 datetime strings; relative dates (durations) as ISO-8601 duration \
         strings
     |\c binary|string|base64-encoded string
-    |\c list|array|inline primitive arrays, tabular arrays of uniform objects, or expanded list form
-    |\c hash|object|indentation-based key nesting
+    |\c list|array|inline primitive arrays, empty arrays (\c key[0]: / \c [0]: in \c "3.0"; \c key: \c [] / \c [] in \
+        \c "4.4"), tabular arrays of uniform objects (including nested field groups up to 32 levels in \c "4.4"), or \
+        expanded list form
+    |\c hash|object|indentation-based key nesting, or keyed tabular form (\c key[N:]{...}:) for objects of two or \
+        more uniform non-empty objects in \c "4.4"
     |\c NOTHING or \c NULL|null|direct conversion
     |all others|n/a|All other types cause a \c TOON-SERIALIZATION-ERROR to be raised (as with \
-        @ref Qore::Json::make_json() "make_json()"); a string containing a control character that standard TOON \
-        cannot represent is likewise rejected
+        @ref Qore::Json::make_json() "make_json()"); in \c "3.0" mode a string containing a control character other \
+        than \c \\n, \c \\r, or \c \\t is rejected (in \c "4.4" mode it is emitted as \c \\uXXXX)
 
     @ref Qore::Json::make_toon() "make_toon()" accepts an optional \c options hash:
+    - \c spec_version: (string, default \c "3.0") TOON specification version to emit: \c "3.0" (default, keeping \
+      existing output) or \c "4.4" (enables nested field groups, keyed tabular objects, \c key: \c [] / \c [] empty \
+      arrays, \c \\uXXXX control-character escapes, and 4.4 list-item nesting)
     - \c indent: (int, default \c 2) number of spaces per indentation level
-    - \c tabular_arrays: (bool, default \c True) when \c True, lists of uniform objects (same key set, all
-      primitive values) are serialized in TOON tabular form
-    - \c sort_keys: (bool, default \c False) when \c True, object keys and tabular field names are sorted
+    - \c delimiter: (string, default \c ",") document delimiter for headers, inline arrays, tabular rows, and keyed \
+      entry rows: \c ",", \c "\t", or \c "|"
+    - \c tabular_arrays: (bool, default \c True) when \c True, lists of uniform objects (and in \c "4.4", nested \
+      field groups and keyed tabular objects) are serialized in tabular form; headers have at most 32 levels of \
+      nested field groups, with deeper structures falling back to list or nested-object form
+    - \c sort_keys: (bool, default \c False) when \c True, object keys and tabular field names are sorted \
       lexically for deterministic output; otherwise insertion order is preserved
 
     <b>TOON Deserialization (@ref Qore::Json::parse_toon() "parse_toon()")</b>
 
     |!TOON Type|!%Qore Type|!Description
-    |string|\c string|direct conversion
-    |number|\c int or \c float|integer tokens become \c int, tokens with a fractional or exponent part become \
-        \c float (consistent with @ref Qore::Json::parse_json() "parse_json()")
-    |boolean|\c bool|direct conversion
-    |array|\c list|inline, tabular, and expanded forms are all supported
-    |object|\c hash|duplicate keys follow last-value-wins semantics (consistent with \
+    |string|\c string|direct conversion (supports \c \\uXXXX escapes in \c "4.4")
+    |number|\c int, \c number, or \c float|integer tokens matching RFC 8259 §6 become \c int (or \c number if outside \
+        \c int range), tokens with a fractional or exponent part become \c float (consistent with \
         @ref Qore::Json::parse_json() "parse_json()")
+    |boolean|\c bool|direct conversion
+    |array|\c list|inline, tabular (including nested field groups in \c "4.4"), empty (\c [] and \c [0]:), and \
+        expanded list forms are all supported
+    |object|\c hash|nested objects and keyed tabular objects (\c [N:]{...}: in \c "4.4"); in \c "4.4" strict mode \
+        duplicate sibling keys raise \c TOON-PARSE-ERROR, while non-strict mode (and \c "3.0") keeps the last value \
+        in the first occurrence's key position
     |null|\c NOTHING|direct conversion
 
     @ref Qore::Json::parse_toon() "parse_toon()" accepts an optional \c options hash:
-    - \c strict: (bool, default \c True) when \c True, enforce TOON strict-mode validation: declared array/row
-      counts must match, tabular row widths must match the field count, indentation must be an exact multiple of
-      the indent width, and blank lines are not allowed inside arrays/tabular blocks
+    - \c spec_version: (string, default \c "4.4") TOON specification version to parse: \c "4.4" (default) or \c "3.0" \
+      (exact TOON 3.0 behavior)
+    - \c strict: (bool, default \c True) when \c True, enforce TOON strict-mode validation; when \c False under \
+      \c "4.4", apply the five recoveries of §14.4 (declared counts, duplicate keys/fields, tab/misaligned \
+      indentation, blank lines in header spans, and first-line depth jumps)
     - \c indent: (int, default \c 2) number of spaces per indentation level used to compute nesting depth
+    - \c max_depth: (int, default \c 256) maximum nesting depth counting indentation depth and nested field groups \
+      together (capped at \c 256 in a sandbox); a single tabular or keyed header may have at most \c 32 levels of \
+      nested field groups
 
-    Tabs are never permitted in indentation.  Syntax errors raise \c TOON-PARSE-ERROR with the line (and column
-    where available).
+    Under \c spec_version \c "4.4", Qore includes one documented extension so that output of Qore's default \c "3.0"
+    \c make_toon() always parses with default \c parse_toon(): keyless tabular headers under a list item
+    (\c "- [N]{...}:") and 3.0 depth+2 indentation under keyless list-item headers are accepted in both strict and
+    non-strict modes.
 
-    TOON is always UTF-8 (TOON specification §1.2, §18.2): @ref Qore::Json::make_toon() "make_toon()" always
+    Tabs are not permitted in indentation in strict mode.  Syntax errors raise \c TOON-PARSE-ERROR with the line (and
+    column where available).  Declared array/entry counts \c [N] are never used to pre-allocate storage.
+
+    TOON is always UTF-8 (TOON specification §1.2, §17): @ref Qore::Json::make_toon() "make_toon()" always
     produces a UTF-8 string, and @ref Qore::Json::parse_toon() "parse_toon()" transcodes non-UTF-8 input to UTF-8
     before parsing and returns UTF-8-encoded strings.
 
