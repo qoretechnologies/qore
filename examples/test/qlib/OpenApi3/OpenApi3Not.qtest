@@ -118,6 +118,19 @@ class OpenApi3NotTest inherits QUnit::Test {
     }
 
     private typedNotTest() {
+        # The published field accepts the list. The schema check enforces the exclusion on the wire.
+        OpenApi3Schema record = load({"request": {
+            "type": "object", "required": ("ids",), "properties": {
+                "ids": {"type": "array", "items": {"type": "integer"}, "not": {"minItems": 2}},
+            },
+        }});
+        SchemaObject request_schema = record.components.schemas.request;
+        auto ids = request_schema.getDataType(True).getFields(){"ids"}.getType();
+        assertEq((1,), ids.acceptsValue((1,)));
+        assertEq(NotSchemaRows::Valid, check(request_schema, True, {"ids": (1,)}));
+        assertEq(NotSchemaRows::Invalid, check(request_schema, True, {"ids": (1, 2)}));
+
+
         # The constraint changes the accepted values, while both published types keep the declared shape.
         hash<auto> text = {"type": "string"};
         hash<auto> array = {"type": "array", "items": text};
