@@ -89,7 +89,8 @@ AstTreeSearcher::constructor() {
     @return hash with hover info, or NOTHING if not found:
     - \c description: the signature of the declaration, such as \c "int sub size()"
     - \c docComment: the doc comment of the declaration, if any: the consecutive \c #! and <tt>/&#42;&#42;</tt> comments
-      immediately before it, as written in the source (since %Qore 3.0)
+      immediately before it, as written in the source, without comments that document what precedes them, such as
+      \c "#!< text" (since %Qore 3.0)
 
     @par Example:
     @code{.py}
@@ -911,7 +912,8 @@ if (info.docComment) {
     @param typeName name of the type to find members for
     @param includeInherited whether to include inherited members (default True)
 
-    @return list of detailed member symbols, or NOTHING if not found
+    @return list of detailed member symbols, or NOTHING if not found; for a class, these are its methods, including
+    constructors, destructors and copy methods, its members and its constants
 
     @throw THREAD-CANCELLED the current thread was cancelled
     @throw PROGRAM-INTERRUPTED the current program was interrupted

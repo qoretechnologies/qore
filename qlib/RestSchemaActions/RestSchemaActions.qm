@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.15";
+    version = "1.16";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -504,6 +504,10 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_16 RestSchemaActions v1.16
+    - functions of fields in the conditions of table reads and writes are evaluated for each record locally
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
 
     @section restschemaactionsv1_15 RestSchemaActions v1.15
     - @ref RestSchemaActions::RestSchemaTableDataProvider::getSearchOptions() "getSearchOptions()" and

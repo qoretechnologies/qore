@@ -25,14 +25,20 @@
 public namespace SystemeIoDataProvider {
 
 #! Systeme.io watch new tags data provider
+/** A tag has no time, and the service cannot select tags by one, so each look reads all tags, and a tag is reported
+    once by its ID; see @ref DataProvider::WUR_FULL_LIST "WUR_FULL_LIST".  The tags of the first look are not reported.
+*/
 public class SystemeIoWatchTagsDataProvider inherits SystemeIoWatchDataProviderBase {
     public {
+        #! Constructor options for the watch provider
+        const TagWatchConstructorOptions = WatchConstructorOptions - "start_date";
+
         const ProviderInfo = <DataProviderInfo>{
             "name": EVENT_NEW_TAG,
             "desc": "Watch for new tags created in Systeme.io by polling",
             "type": "SystemeIoWatchTagsDataProvider",
             "supports_observable": True,
-            "constructor_options": WatchConstructorOptions,
+            "constructor_options": TagWatchConstructorOptions,
         };
     }
 
@@ -56,21 +62,29 @@ public class SystemeIoWatchTagsDataProvider inherits SystemeIoWatchDataProviderB
         return new SystemeIoTagDataType();
     }
 
+    #! Returns no field, because a tag has no time
     string getTimestampField() {
-        return "createdAt";
+        return "";
     }
 
+    #! Tags have no time, so they are known by their IDs
+    private string getUndatedRecords() {
+        return WUR_FULL_LIST;
+    }
+
+    #! Returns all tags
     list<hash<auto>> fetchRecords(date since) {
-        # Tags API has no date filter; fetch one page sorted newest-first
-        # and let the base class filter by createdAt client-side
-        return doPaginatedGet("tags", {"order": "desc"}, DefaultPageSize);
+        if (isExampleRequest()) {
+            return doPaginatedGet("tags", {"order": "desc"}, 1);
+        }
+        # one tag above the limit is enough: the base class refuses the list then
+        return doPaginatedGet("tags", {"order": "desc"}, MaxUndatedIds + 1);
     }
 
     hash<auto> getFakeExampleData() {
         return {
             "id": 10001,
             "name": "VIP Customer",
-            "createdAt": "2026-04-01T10:30:00Z",
         };
     }
 

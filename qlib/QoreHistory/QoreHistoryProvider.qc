@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! QoreHistoryProvider — Linenoise history provider adapter
 
-/** QoreHistoryProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QoreHistoryProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -22,6 +22,7 @@
     DEALINGS IN THE SOFTWARE.
 */
 
+public namespace QoreHistory {
 #! @brief Adapter bridging QoreHistory::History to Linenoise::AbstractHistoryProvider
 /**
     Implements the @ref Qore::Linenoise::AbstractHistoryProvider interface by delegating
@@ -51,7 +52,6 @@ while (True) {
 hist.save(history_path);
     @endcode
 */
-public namespace QoreHistory {
 public class QoreHistoryProvider inherits Linenoise::AbstractHistoryProvider {
     private {
         #! The QoreHistory instance to delegate to

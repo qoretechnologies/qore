@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreMovingAverageProcessor class definition
 
-/** QoreMovingAverageProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QoreMovingAverageProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -117,7 +117,7 @@ public class QoreMovingAverageProcessor inherits AbstractAnalyticsProcessor {
 
     #! Not used for record-level processors
     hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
-        # Called during flush — compute a summary SMA/EMA for remaining buffer
+        # Compute a summary SMA/EMA for the supplied window
         int n = values.lsize();
         # the mean of the window, as for the record events
         float sma = AbstractAnalyticsProcessor::getListWindowStats(values).mean;

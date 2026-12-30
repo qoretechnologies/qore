@@ -323,7 +323,7 @@ public namespace JinaDataProvider {
 public const AppName = "JinaAi";
 }
 
-#! App logo loaded from file
 namespace Priv {
+#! App logo loaded from file
 const JinaLogo = File::readTextFile(get_script_dir() + "/jina-logo.svg");
 }

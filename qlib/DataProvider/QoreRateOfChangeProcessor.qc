@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreRateOfChangeProcessor class definition
 
-/** QoreRateOfChangeProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QoreRateOfChangeProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -98,9 +98,9 @@ public class QoreRateOfChangeProcessor inherits AbstractAnalyticsProcessor {
         return ANALYTICS_MODE_RECORD;
     }
 
-    #! Computes rate of change for flush
+    #! Computes rate of change for a supplied window
     hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
-        # during flush, compute final rate for the last value
+        # Compute the rate for the last value
         int n = values.lsize();
         float value = values[n - 1];
         float rate = 0.0;

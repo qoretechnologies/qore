@@ -1,0 +1,224 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ExceptionOriginCompiledTest
+
+#! Tests SandboxManager::createExceptionOriginCall() for a host whose own code runs in each mode or is compiled
+class ExceptionOriginCompiledTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+        #! the output in the AST interpreter
+        string ast = "";
+    }
+
+    constructor() : QUnit::Test("ExceptionOriginCompiled", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        # a qore run from the PATH has no directory in its name; its library and qcc are found next to it
+        if (qore_bin !~ /\//) {
+            foreach string dir in ((ENV.PATH ?? "").split(":")) {
+                if (dir && is_executable(dir + "/" + qore_bin)) {
+                    qore_bin = dir + "/" + qore_bin;
+                    break;
+                }
+            }
+        }
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "exception-origin-compiled-worker.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executable", \testCompiled());
+        addTestCase("native code of restricted Programs and compiled modules", \testNative());
+        addTestCase("a module that a module with fewer rights calls", \testModules());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        ast = check("ast", sprintf("%s --exec-mode=ast %s", qore_bin, worker));
+        foreach string mode in ("ir", "jit", "tiered") {
+            assertEq(ast, check(mode, sprintf("%s --exec-mode=%s %s", qore_bin, mode, worker)), mode + " as ast");
+        }
+    }
+
+    testCompiled() {
+        TmpDir tmp("qore-exception-origin-");
+        string exe = tmp.path + DirSep + "worker";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, worker));
+        assertTrue(is_file(exe), "compiled the executable: " + out);
+        assertEq(ast, check("executable", exe), "executable as ast");
+    }
+
+    #! Programs with native code of their own, with a module from its source or compiled and a host as such
+    testNative() {
+        TmpDir tmp("qore-exception-origin-native-");
+        string dir = get_script_dir();
+        string script = dir + DirSep + "exception-origin-native-worker.q";
+        string mod = dir + DirSep + "ExceptionOriginNative.qm";
+        string exe = tmp.path + DirSep + "worker";
+        string qmod = tmp.path + DirSep + "ExceptionOriginNative.qmod";
+        string qcc = sprintf("QORE_LIBDIR=%s %s", libqore_dir, TestInterpreter::require_qcc_compiler());
+        string out = backquote(sprintf("%s --module -o %s %s 2>&1", qcc, qmod, mod));
+        assertTrue(is_file(qmod), "compiled the module: " + out);
+        out = backquote(sprintf("%s -o %s %s 2>&1", qcc, exe, script));
+        assertTrue(is_file(exe), "compiled the executable: " + out);
+
+        string from_source = checkNative("module source", dir, sprintf("%s --exec-mode=ast %s", qore_bin, script));
+        assertEq(from_source, checkNative("compiled module", tmp.path, sprintf("%s --exec-mode=ast %s", qore_bin,
+            script)));
+        assertEq(from_source, checkNative("compiled host", dir, exe));
+        assertEq(from_source, checkNative("compiled host and module", tmp.path, exe));
+    }
+
+    #! The place of an error is that of the module that has the code, also if native code of another module calls it
+    /** Such a call enters the called module after its frame is made, so the frame must name the owner of the code and
+        not the Program that runs then
+    */
+    testModules() {
+        TmpDir tmp("qore-exception-origin-modules-");
+        string dir = get_script_dir();
+        string script = dir + DirSep + "exception-origin-modules-worker.q";
+        string exe = tmp.path + DirSep + "worker";
+        string qcc = sprintf("QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s", libqore_dir, tmp.path,
+            TestInterpreter::require_qcc_compiler());
+        foreach string name in ("ExceptionOriginNative", "ExceptionOriginNarrow") {
+            string qmod = tmp.path + DirSep + name + ".qmod";
+            string out = backquote(sprintf("%s --module -o %s %s.qm 2>&1", qcc, qmod, dir + DirSep + name));
+            assertTrue(is_file(qmod), "compiled the module: " + out);
+        }
+        string out = backquote(sprintf("%s -o %s %s 2>&1", qcc, exe, script));
+        assertTrue(is_file(exe), "compiled the executable: " + out);
+
+        string mod = dir + DirSep + "ExceptionOriginNative.qm";
+        hash<string, string> expected = {
+            "reference": sprintf("ExceptionOriginNative.qm:%d < module_step <builtin>:-1 < narrow_loop ",
+                lineOf("MODULE-STEP", mod)),
+            "closure": sprintf("ExceptionOriginNative.qm:%d < <anonymous closure> <builtin>:-1 < narrow_loop ",
+                lineOf("MODULE-CLOSURE", mod)),
+        };
+        foreach string module_dir in (dir, tmp.path) {
+            foreach string command in ((map sprintf("%s --exec-mode=%s %s", qore_bin, $1, script),
+                    ("ast", "ir", "jit", "tiered")) + exe) {
+                string label = sprintf("%s modules: %s", module_dir == dir ? "source" : "compiled", command);
+                hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s "
+                    "DYLD_LIBRARY_PATH=%s %s", module_dir, libqore_dir, libqore_dir, command));
+                assertEq(0, r.rc, label + ": " + r.out);
+                foreach hash<auto> i in (expected.pairIterator()) {
+                    assertTrue(r.stdout.find(i.key + ": DIVISION-BY-ZERO " + i.value) >= 0, label + ": " + r.out);
+                }
+            }
+        }
+    }
+
+    #! checks the output for Programs with native code, and returns it
+    private string checkNative(string label, string module_dir, string command) {
+        string script = get_script_dir() + DirSep + "exception-origin-native-worker.q";
+        string mod = get_script_dir() + DirSep + "ExceptionOriginNative.qm";
+        hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s %s", module_dir, libqore_dir, libqore_dir, command));
+        assertEq(0, r.rc, label + ": " + r.out);
+        list<string> lines = select r.stdout.split("\n"), $1 != "";
+        assertEq(32, lines.size(), label + ": " + r.out);
+        string module_fail = sprintf("ExceptionOriginNative.qm:%d < module_fail ", lineOf("MODULE", mod));
+        string module_call = sprintf(" ExceptionOriginNative.qm:%d < module_call ", lineOf("MODULE-CALL", mod));
+        string host_fail = sprintf("%s:%d < Host::fail ", basename(script), lineOf("THROW", script));
+        foreach string line in (lines) {
+            (*string who, *string what, *string answer) = line =~ x/^([a-z]+) ([a-zA-Z]+) [a-z]+: (.*)$/;
+            string l = label + ": " + line;
+            assertTrue(exists answer, l);
+            switch (what) {
+                case "module":
+                    assertEq(0, answer.find(module_fail), l);
+                    break;
+                case "moduleHost":
+                    assertEq(0, answer.find(host_fail), l);
+                    break;
+                default:
+                    assertEq(who == "restricted", answer.equalPartial("<builtin>:-1 < fail <builtin>:-1 < nested "), l);
+                    break;
+            }
+            if (what =~ /^module./) {
+                assertGt(0, answer.find(module_call), l);
+            }
+            # the places in the Program's own code, whose source has the name of the host's file
+            bool shown = answer =~ /native-worker\.q:[0-9]+ < (own|module[a-zA-Z]*|fail|nested|<anonymous closure>) /;
+            assertEq(who != "restricted", shown, l);
+        }
+        return r.stdout;
+    }
+
+    private int lineOf(string marker, *string path) {
+        list<string> lines = File::readTextFile(path ?? worker).split("\n");
+        for (int i = 0; i < lines.size(); ++i) {
+            if (lines[i].split(" # @")[1] === marker) {
+                return i + 1;
+            }
+        }
+        throw "MARKER-ERROR", marker;
+    }
+
+    #! checks the output, and returns it
+    private string check(string label, string command) {
+        string file = basename(worker);
+        string hidden = "; caught at <builtin>:-1";
+        int line = lineOf("THROW");
+        hash<string, string> expected = {
+            "own": sprintf("HOST: own at %s:%d%s", file, line, hidden),
+            "again": sprintf("HOST: again at %s:%d again %s:%d%s", file, line, file, lineOf("RETHROW"), hidden),
+            # restricted code whose source has the name of the host's file
+            "shaped": "HOST: own at <builtin>:-1; caught at ",
+            "shapedAgain": sprintf("HOST: shaped at %s:%d again <builtin>:-1%s", file, line, hidden),
+            "closure": sprintf("HOST: own at %s:%d%s", file, lineOf("CLOSURE"), hidden),
+            "closureCall": sprintf("HOST: own at %s:%d%s", file, line, hidden),
+            "reference": sprintf("HOST: own at %s:%d%s", file, line, hidden),
+            "nested": sprintf("HOST: own at %s:%d%s", file, line, hidden),
+            "local": sprintf("DIVISION-BY-ZERO: division by zero found in integer expression at %s:%d%s",
+                file, lineOf("LOCAL"), hidden),
+            # an error of restricted code that the host's own closures call
+            "shapedInHost": "HOST: own at <builtin>:-1; caught at ",
+            # whole call stacks: the start here, and all of it as in the AST interpreter (see testCompiled())
+            "through": sprintf("%s:%d < ", file, line),
+            "inAndOut": sprintf("%s:%d < ", file, line),
+            "inTurn": sprintf("%s:%d < ", file, line),
+            "threads": "the same as alone: ",
+            "leaked": "SANDBOX-CAPABILITY-ERROR",
+        };
+        hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",
+            libqore_dir, libqore_dir, command));
+        assertEq(0, r.rc, label + ": " + r.out);
+        list<string> lines = select r.stdout.split("\n"), $1 != "";
+        assertEq(expected.size() * 2, lines.size(), label + ": " + r.out);
+        foreach string mode in ("ast", "ir") {
+            foreach hash<auto> i in (expected.pairIterator()) {
+                string start = mode + " " + i.key + ": ";
+                *string found = (select lines, $1.equalPartial(start)).first();
+                assertTrue(exists found, label + " " + start + r.out);
+                string answer = found.substr(start.size());
+                # the restricted code sees its own place, so the catch block gets it for its own error
+                assertEq(i.value, i.value =~ /(at|<|alone:) $/ ? answer.substr(0, i.value.size()) : answer,
+                    label + " " + start);
+            }
+            # a place of restricted code, whose source has the name of the host's file, is in no call stack
+            foreach string f in ("through", "inAndOut", "inTurn", "threads") {
+                *string found = (select lines, $1.equalPartial(mode + " " + f + ": ")).first();
+                assertTrue(found.find("<builtin>:-1") > 0, label + " " + f);
+            }
+            string turn = (select lines, $1.equalPartial(mode + " inTurn: ")).first();
+            assertTrue(turn.find(" | <builtin>:-1 < ") > 0, label + " " + turn);
+        }
+        return r.stdout;
+    }
+}

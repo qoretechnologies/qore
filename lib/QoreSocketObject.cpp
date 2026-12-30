@@ -1097,6 +1097,22 @@ private:
     bool done = false;
 };
 
+//! Returns a certificate in DER format, or nullptr if there is none or it cannot be encoded (qore#9702)
+static BinaryNode* qore_x509_get_der(X509* cert) {
+    int len = cert ? i2d_X509(cert, nullptr) : 0;
+    if (len <= 0) {
+        return nullptr;
+    }
+    std::vector<unsigned char> der(static_cast<size_t>(len));
+    unsigned char* p = der.data();
+    if (i2d_X509(cert, &p) != len) {
+        return nullptr;
+    }
+    SimpleRefHolder<BinaryNode> rv(new BinaryNode);
+    rv->append(der.data(), der.size());
+    return rv.release();
+}
+
 class QoreSocketObjectQuicQueryPollOperation : public SocketPollOperationBase {
 public:
     enum class Action {
@@ -1104,6 +1120,10 @@ public:
         GoawayState,
         GoawayReceived,
         PeerCertificate,
+        //! the peer's certificate in DER format (qore#9702)
+        PeerCertificateDer,
+        //! the result of the verification of the peer's certificate (qore#9702)
+        VerifyPeerCertificate,
         CipherName,
         CipherVersion,
         StreamTrailers,
@@ -1128,6 +1148,8 @@ public:
             case Action::GoawayState: return "GoawayState";
             case Action::GoawayReceived: return "GoawayReceived";
             case Action::PeerCertificate: return "PeerCertificate";
+            case Action::PeerCertificateDer: return "PeerCertificateDer";
+            case Action::VerifyPeerCertificate: return "VerifyPeerCertificate";
             case Action::CipherName: return "CipherName";
             case Action::CipherVersion: return "CipherVersion";
             case Action::StreamTrailers: return "StreamTrailers";
@@ -1231,6 +1253,14 @@ public:
                 setPeerCertificate(xsink);
                 break;
 
+            case Action::PeerCertificateDer:
+                setPeerCertificateDer(xsink);
+                break;
+
+            case Action::VerifyPeerCertificate:
+                setVerifyPeerCertificate(xsink);
+                break;
+
             case Action::CipherName:
                 setCipherName(xsink);
                 break;
@@ -1331,6 +1361,7 @@ private:
             case Action::StreamAcked:
             case Action::StreamBuffered:
             case Action::CheckStreamSendRate:
+            case Action::VerifyPeerCertificate:
                 return -1;
             case Action::GoawayReceived:
             case Action::DatagramSupported:
@@ -1338,6 +1369,7 @@ private:
                 return false;
             case Action::GoawayState:
             case Action::PeerCertificate:
+            case Action::PeerCertificateDer:
             case Action::CipherName:
             case Action::CipherVersion:
             case Action::StreamTrailers:
@@ -1415,6 +1447,27 @@ private:
         if (cert) {
             output = new QoreObject(QC_SSLCERTIFICATE, getProgram(), new QoreSSLCertificate(cert));
         }
+    }
+
+    DLLLOCAL void setPeerCertificateDer(ExceptionSink* xsink) {
+        std::shared_ptr<QuicSession> session = getSession(xsink, "QUIC-SESSION-ERROR",
+            "no QUIC session with id %lld on this socket");
+        if (*xsink) {
+            return;
+        }
+        std::unique_ptr<X509, decltype(&X509_free)> cert(session->getPeerCertificate(), &X509_free);
+        if (BinaryNode* der = qore_x509_get_der(cert.get())) {
+            output = der;
+        }
+    }
+
+    DLLLOCAL void setVerifyPeerCertificate(ExceptionSink* xsink) {
+        std::shared_ptr<QuicSession> session = getSession(xsink, "QUIC-SESSION-ERROR",
+            "no QUIC session with id %lld on this socket");
+        if (*xsink) {
+            return;
+        }
+        output = static_cast<int64>(session->verifyPeerCertificate());
     }
 
     DLLLOCAL void setCipherName(ExceptionSink* xsink) {
@@ -2742,6 +2795,14 @@ private:
     bool success = false;
 };
 
+//! Returns the certificate of the peer of a TLS connection in DER format, or nullptr if there is none (qore#9702)
+/** Called with the lock of the socket held
+*/
+static BinaryNode* qore_socket_get_peer_cert_der(const qore_socket_private::SslRef& ssl) {
+    std::unique_ptr<X509, decltype(&X509_free)> cert(ssl ? ssl->getPeerCertificate() : nullptr, &X509_free);
+    return qore_x509_get_der(cert.get());
+}
+
 class QoreSocketObjectTlsStatePollOperation : public SocketPollOperationBase {
 public:
     enum class Action {
@@ -2756,6 +2817,8 @@ public:
         IsHttp2,
         VerifyPeerCertificate,
         GetRemoteCertificate,
+        //! the peer's certificate of the TLS connection, also if the socket does not capture it (qore#9702)
+        GetPeerCertificate,
         SetPinnedCert,
         GetPinnedCert,
         //! an exporter value of the connection (qore#9152)
@@ -2909,6 +2972,11 @@ public:
                 }
                 break;
 
+            case Action::GetPeerCertificate:
+                // the DER bytes: the caller creates the certificate object in its own thread
+                output = qore_socket_get_peer_cert_der(ssl);
+                break;
+
             case Action::SetPinnedCert:
                 sp->setSslPinnedCert(std::move(pinned_der));
                 output = 0;
@@ -2964,6 +3032,7 @@ private:
             case Action::GetCipherVersion:
             case Action::GetAlpnProtocol:
             case Action::GetRemoteCertificate:
+            case Action::GetPeerCertificate:
             case Action::GetTlsExporter:
                 return QoreValue();
         }
@@ -5311,11 +5380,11 @@ BinaryNode* QoreSocketObject::drainPendingBuffer() {
     }
     // BinaryNode takes ownership of its pointer, so we must allocate a copy
     // — sp->rbuf is owned by the socket and cannot be free()d by the node.
-    BinaryNode* result = new BinaryNode();
+    SimpleRefHolder<BinaryNode> result(new BinaryNode());
     result->append(sp->rbuf + sp->bufoffset, sp->buflen);
     sp->bufoffset = 0;
     sp->buflen = 0;
-    return result;
+    return result.release();
 }
 
 void QoreSocketObject::invalidate(ExceptionSink* xsink) {
@@ -7091,6 +7160,8 @@ int QoreSocketObject::waitForHttp2StreamDrain(int32_t stream_id, int timeout_ms,
 
 long QoreSocketObject::verifyPeerCertificate() {
     ExceptionSink xsink;
+    // see getSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     long rv = qore_socket_object_private(this).verifyPeerCertificate(&xsink);
     if (xsink) {
         xsink.clear();
@@ -7553,14 +7624,35 @@ void qore_socket_object_private::setSslVerifyMode(int mode, ExceptionSink* xsink
 
 int QoreSocketObject::getSslVerifyMode() const {
     ExceptionSink xsink;
-    int rc = qore_socket_object_exec_setup(const_cast<QoreSocketObject*>(this),
-        new SocketSetupPollOperation(&xsink, const_cast<QoreSocketObject*>(this),
-            SocketSetupPollOperation::ConfigAction::GetSslVerifyMode), "getSslVerifyMode", "done", &xsink);
+    // the caller cannot see that the setting was not read (see QoreSocket::setSslVerifyMode())
+    QoreCancelDeferralHelper cdh;
+    int rc = qore_socket_object_private(this).getSslVerifyMode(&xsink);
     if (xsink) {
         xsink.clear();
         return -1;
     }
     return rc;
+}
+
+int qore_socket_object_private::getSslVerifyMode(ExceptionSink* xsink) const {
+    QoreSocketObject* s = const_cast<QoreSocketObject*>(so);
+    return qore_socket_object_exec_setup(s, new SocketSetupPollOperation(xsink, s,
+        SocketSetupPollOperation::ConfigAction::GetSslVerifyMode), "getSslVerifyMode", "done", xsink);
+}
+
+int qore_socket_object_private::setSslVerificationForAsyncPoll(const int* mode, bool accept_all,
+        ExceptionSink* xsink) {
+    AutoLocker al(priv->m);
+    if (priv->checkValid(xsink)) {
+        return -1;
+    }
+    qore_socket_private* sp = qore_socket_private::get(*priv->socket);
+    // each has an error only with a TLS session, which is reported in the exception
+    if ((mode && sp->setSslVerifyMode(*mode, xsink)) || sp->acceptAllCertificates(accept_all, xsink)) {
+        assert(*xsink);
+        return -1;
+    }
+    return 0;
 }
 
 int qore_socket_object_private::getSslVerifyModeSetting(ExceptionSink* xsink) {
@@ -7598,15 +7690,21 @@ void qore_socket_object_private::acceptAllCertificates(bool accept_all, Exceptio
 
 bool QoreSocketObject::getAcceptAllCertificates() const {
     ExceptionSink xsink;
-    int rc = qore_socket_object_exec_setup(const_cast<QoreSocketObject*>(this),
-        new SocketSetupPollOperation(&xsink, const_cast<QoreSocketObject*>(this),
-            SocketSetupPollOperation::ConfigAction::GetAcceptAllCertificates), "getAcceptAllCertificates", "done",
-        &xsink);
+    // see getSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
+    bool rv = qore_socket_object_private(this).getAcceptAllCertificates(&xsink);
     if (xsink) {
         xsink.clear();
         return false;
     }
-    return rc > 0;
+    return rv;
+}
+
+bool qore_socket_object_private::getAcceptAllCertificates(ExceptionSink* xsink) const {
+    QoreSocketObject* s = const_cast<QoreSocketObject*>(so);
+    int rc = qore_socket_object_exec_setup(s, new SocketSetupPollOperation(xsink, s,
+        SocketSetupPollOperation::ConfigAction::GetAcceptAllCertificates), "getAcceptAllCertificates", "done", xsink);
+    return !*xsink && rc > 0;
 }
 
 bool QoreSocketObject::captureRemoteCertificates(bool set) {
@@ -8405,6 +8503,35 @@ bool QoreSocketObject::isQuicGoawayReceived(int64_t session_id, ExceptionSink* x
         return false;
     }
     return rv->getAsBool();
+}
+
+BinaryNode* qore_socket_object_private::getPeerCertificateDer(ExceptionSink* xsink) const {
+    if (qore_on_async_io_thread()) {
+        AutoLocker al(priv->m);
+        return qore_socket_get_peer_cert_der(qore_socket_private::get(*priv->socket)->getSsl());
+    }
+
+    ValueHolder rv(qore_socket_object_exec_poll_output(const_cast<QoreSocketObject*>(so),
+        new QoreSocketObjectTlsStatePollOperation(const_cast<QoreSocketObject*>(so),
+            QoreSocketObjectTlsStatePollOperation::Action::GetPeerCertificate),
+        -1, "getRemoteCertificate", "tls-state", xsink), xsink);
+    return *xsink || rv->getType() != NT_BINARY ? nullptr : rv->take<BinaryNode>();
+}
+
+BinaryNode* qore_socket_object_private::getQuicPeerCertificateDer(int64_t session_id, ExceptionSink* xsink) {
+    ValueHolder rv(qore_socket_object_exec_quic_query(so,
+        new QoreSocketObjectQuicQueryPollOperation(so,
+            QoreSocketObjectQuicQueryPollOperation::Action::PeerCertificateDer, session_id),
+        "getRemoteCertificate", xsink), xsink);
+    return *xsink || rv->getType() != NT_BINARY ? nullptr : rv->take<BinaryNode>();
+}
+
+long qore_socket_object_private::verifyQuicPeerCertificate(int64_t session_id, ExceptionSink* xsink) {
+    ValueHolder rv(qore_socket_object_exec_quic_query(so,
+        new QoreSocketObjectQuicQueryPollOperation(so,
+            QoreSocketObjectQuicQueryPollOperation::Action::VerifyPeerCertificate, session_id),
+        "verifyPeerCertificate", xsink), xsink);
+    return *xsink ? -1 : static_cast<long>(rv->getAsBigInt());
 }
 
 QoreObject* QoreSocketObject::getQuicPeerCertificate(int64_t session_id, ExceptionSink* xsink) {

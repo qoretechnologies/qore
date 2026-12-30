@@ -2196,12 +2196,12 @@
           "message": "Date de début"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Follow trackings updated after this date",
-          "message": "Suivre les envois mis à jour après cette date"
+          "source": "Follow trackings updated at or after this date",
+          "message": "Suivre les envois mis à jour à partir de cette date"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Follow trackings that were updated after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
-          "message": "Suivre les envois mis à jour après cette date/heure. Le premier statut trouvé pour un envoi est seulement enregistré et chaque changement ultérieur est signalé. Si elle n'est pas indiquée, commence à partir de maintenant."
+          "source": "Follow trackings that were updated at or after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
+          "message": "Suivre les envois mis à jour à partir de cette date/heure. Le premier statut trouvé pour un envoi est seulement enregistré et chaque changement ultérieur est signalé. Si elle n'est pas indiquée, commence à partir de maintenant."
         }
       }
     }

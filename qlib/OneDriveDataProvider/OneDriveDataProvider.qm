@@ -31,7 +31,7 @@
 
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.70
-%requires OneDriveRestClient
+%requires OneDriveRestClient >= 1.3
 %requires RestClientIo
 
 module OneDriveDataProvider {

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractDataProcessor class definition
 
-/** AbstractDataProcessor.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* AbstractDataProcessor.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -502,6 +502,9 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     */
     static hash<auto> alignedRecordsToHashList(list<auto> records) {
         hash<auto> result = {};
+        # the names of the columns in their order; a loop over "keys result" holds the hash while it runs, so that each
+        # push would copy the whole column
+        list<string> columns = ();
         for (int row = 0; row < records.size(); ++row) {
             if (records[row].typeCode() != NT_HASH) {
                 throw "PROCESSOR-SHAPE-ERROR", sprintf("record %d/%d is type %y; expected a hash",
@@ -512,10 +515,11 @@ public class AbstractDataProcessor inherits Qore::Serializable {
             foreach string key in (keys rec) {
                 if (!result.hasKey(key)) {
                     result{key} = AbstractDataProcessor::nothingColumn(row);
+                    push columns, key;
                 }
             }
             # push, not +=: each value is one cell, and a field this record does not have has no value in its row
-            foreach string key in (keys result) {
+            foreach string key in (columns) {
                 push result{key}, rec{key};
             }
         }
@@ -741,7 +745,9 @@ public class AbstractDataProcessor inherits Qore::Serializable {
                 result{key} = AbstractDataProcessor::nothingColumn(target_rows);
             }
         }
-        foreach string key in (keys result) {
+        # the loop does not hold the hash that it changes
+        list<string> columns = keys result;
+        foreach string key in (columns) {
             list<auto> values = block.hasKey(key)
                 ? AbstractDataProcessor::blockColumn(block{key}, block_rows)
                 : AbstractDataProcessor::nothingColumn(block_rows);

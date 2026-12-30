@@ -1051,6 +1051,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! (HttpClientConnectionBase::setIdleCloseHold(); the I/O thread, with no lock of the connection held; the point
     //! only reports it; qore#9677)
     IdleHeld,
+    //! a method of an HTTPClient that describes a connection selected the one that the client is bound to and is about
+    //! to query it (the calling thread, with no lock held; qore#9702)
+    ClientInfo,
+    //! the same method has the answer of the connection and is about to check that the connection is still open (the
+    //! calling thread, with no lock held; qore#9702)
+    ClientInfoRead,
     //! an HTTP/2 client poll operation submitted a request to its session and is about to register it (the submitting
     //! thread, which holds the operation's submission lock and not its stream lock: a read pass of the I/O thread is
     //! skipped meanwhile, and stream data that another thread sends sends the request with it; qore#9677)
@@ -1377,6 +1383,10 @@ DLLLOCAL extern std::atomic<qore_dbg_queue_push_locked_hook_t> qore_dbg_queue_pu
 DLLLOCAL QoreHashNode* qore_dbg_read_stacks_at_frame(const QoreListNode* names, const QoreListNode* callers,
     int64 timeout_ms, const ResolvedCallReferenceNode* on_armed, const ResolvedCallReferenceNode* on_parked,
     ExceptionSink* xsink);
+
+//! returns the process-wide count of buffer<string> storage builds (assignStringStorageImpl); implemented in
+//! lib/QoreBufferNode.cpp
+DLLLOCAL int64 qore_dbg_get_buffer_string_storage_builds();
 #endif
 
 inline QoreRecordedValueReadLocker::QoreRecordedValueReadLocker(QoreThreadLock& lck, const void* target, bool value)

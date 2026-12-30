@@ -1464,12 +1464,12 @@
           "message": "Data rozpoczęcia"
         },
         "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Zgłaszaj tylko zdarzenia po tej dacie"
+          "source": "Only report events at or after this date",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty"
         },
         "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Zgłaszaj tylko zdarzenia po tej dacie/godzinie. Jeśli nie podano, zaczyna się od teraz."
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny. Jeśli nie podano, zaczyna się od teraz."
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.display_name": {
           "source": "New tag",
@@ -1480,8 +1480,8 @@
           "message": "Uruchamiaj, gdy zostanie utworzony nowy tag"
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.desc": {
-          "source": "Fires when a new tag is created in Systeme.io",
-          "message": "Uruchamia się po utworzeniu nowego tagu w Systeme.io"
+          "source": "Fires when a new tag is created in Systeme.io. The tags that are there at the first look are not reported; at most 10,000 tags can be watched.",
+          "message": "Uruchamia się po utworzeniu nowego tagu w Systeme.io. Tagi istniejące przy pierwszym odpytaniu nie są zgłaszane; można obserwować najwyżej 10 000 tagów."
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1494,18 +1494,6 @@
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum 60)",
           "message": "Interwał odpytywania w sekundach (minimum 60)"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "Data rozpoczęcia"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Zgłaszaj tylko zdarzenia po tej dacie"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Zgłaszaj tylko zdarzenia po tej dacie/godzinie. Jeśli nie podano, zaczyna się od teraz."
         }
       }
     }

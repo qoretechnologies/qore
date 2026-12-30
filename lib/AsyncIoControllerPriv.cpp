@@ -13627,6 +13627,13 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
         std::vector<Command> batch;
         {
             AutoLocker al(m);
+#ifdef DEBUG
+            // checked with the lock with which the commands are taken: a command that is queued after the hold was set
+            // is never taken while it is set
+            if (t.dbg_hold_commands) {
+                continue;
+            }
+#endif
             t.waiting_in_poll = false;
             t.cmdq.drain(batch);
         }

@@ -133,7 +133,8 @@ public:
         - http_version: either "1.0" or "1.1" to set the default HTTP version to use
         - connect_timeout: an integer giving the timeout value for new socket connections in milliseconds
 
-        @note this function is unlocked and designed only to be called with the constructor
+        @note this function is unlocked and designed only to be called with the constructor: the TLS options are
+        written to the socket directly, so the client must not be in use
 
         @param opts the options to set for the object
         @param xsink if an error occurs, the Qore-language exception information will be added here
