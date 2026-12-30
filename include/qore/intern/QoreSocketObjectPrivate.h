@@ -45,6 +45,13 @@ class SocketPollOperationBase;
 // an in-memory set of trusted CA certificates (include/qore/intern/QC_SSLTrustStore.h)
 class QoreSSLTrustStore;
 struct QoreTlsExporterArgs;
+class Http2Session;
+
+//! Returns the HTTP/2 session of the socket, or nullptr if it has none
+DLLLOCAL std::shared_ptr<Http2Session> qore_socket_object_get_h2_session(const QoreSocketObject* s);
+
+//! Wakes the asynchronous I/O controller for the socket; does nothing on an asynchronous I/O thread
+DLLLOCAL void qore_socket_object_wake_async_controller(QoreSocketObject* s, ExceptionSink* xsink);
 
 //! The library-internal operations of QoreSocketObject (qore#4380)
 /** These functions were non-inline DLLLOCAL members of the public QoreSocketObject class: they are not part of the
