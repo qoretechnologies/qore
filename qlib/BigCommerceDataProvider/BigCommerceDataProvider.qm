@@ -37,7 +37,7 @@
 module BigCommerceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for BigCommerce e-commerce";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1063,6 +1063,10 @@ module BigCommerceDataProvider {
     - 11 polling-based triggers for carts, customers, orders, products, and shipments
 
     @section bigcommercedataproviderrelnotes Release Notes
+
+    @subsection bigcommercedataproviderv1_9 BigCommerceDataProvider v1.9
+    - the event for new shipments also finds the shipments of an order that changes while the pages of the orders are
+      read (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
 
     @subsection bigcommercedataproviderv1_8 BigCommerceDataProvider v1.8
     - the event for new shipments reports a shipment a minute after it was made at the earliest; before, it could miss

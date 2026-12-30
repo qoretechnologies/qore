@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.71
+%requires(reexport) DataProvider >= 3.73
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.22";
+    version = "2.24";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,16 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_24 RestSchemaValidator v2.24
+    - more forms of a published schema give their types to every user of the schema
+    - added
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::needsNestedTypeBuild() "AbstractRestSchemaValidator::needsNestedTypeBuild()"
+
+    @subsection restschemavalidator_2_23 RestSchemaValidator v2.23
+    - query arrays are split at their separators before the items are decoded, so that an escaped separator belongs to
+      its item, and an empty array adds no query parameter
+      (<a href="https://github.com/qoretechnologies/qore/issues/10355">issue 10355</a>)
 
     @subsection restschemavalidator_2_22 RestSchemaValidator v2.22
     - the limits of numbers and \c multipleOf are compared with all digits of a float; before, a float was rounded to
@@ -594,9 +604,6 @@ public namespace RestSchemaValidator {
         AbstractRestSchemaValidator::keepCallerTypes()
     */
     thread_local *hash<string, CallerTypes> _rsv_caller_types;
-
-    #! @ref True while a nested type build that needsTypeBuild() asked for starts; see runTypeBuild()
-    thread_local *bool _rsv_nested_build_started;
 
     #! The types and fields that a published schema keeps for one caller that cannot publish
     /** The schema keeps the object in the per-%Program cache of the caller, whose code never gets it.  Its members are
@@ -3849,6 +3856,11 @@ public namespace RestSchemaValidator {
                         return getDataType(required, rest);
                     });
                 }
+                if (schema.needsNestedTypeBuild()) {
+                    return schema.runTypeBuild(AbstractDataProviderType sub () {
+                        return AbstractRestSchemaObject::getDataType(required, rest);
+                    });
+                }
             } else if (isOrphanedSharedObject()) {
                 # its caches are read, never written
                 if (*AbstractDataProviderType t = getCachedDataType(required)) {
@@ -4360,6 +4372,12 @@ public namespace RestSchemaValidator {
                 });
                 return;
             }
+            if (schema && schema.needsNestedTypeBuild()) {
+                schema.runTypeBuild(sub () {
+                    AbstractRestSchemaObject::replaceType(t);
+                });
+                return;
+            }
             if (!dataType && !orNothingDataType) {
                 return;
             }
@@ -4807,7 +4825,11 @@ public namespace RestSchemaValidator {
             setCachedDataType(required, t);
             t.beginBuildingFields();
             bool built = False;
-            on_exit t.finishBuildingFields(built);
+            on_exit {
+                foreach HashDataType follower in (t.finishBuildingFields(built)) {
+                    t.syncBuiltDataTo(follower);
+                }
+            }
             getSchemaObjectFields(t, path, def_body);
             if (additionalProperties === True) {
                 t.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
@@ -5037,6 +5059,11 @@ public namespace RestSchemaValidator {
             if (schema && schema.needsTypeBuild()) {
                 return schema.runTypeBuild(AbstractDataField sub () {
                     return getFieldForUse(path, name, desc, required, rest, default_value);
+                });
+            }
+            if (schema && schema.needsNestedTypeBuild()) {
+                return schema.runTypeBuild(AbstractDataField sub () {
+                    return AbstractRestSchemaObject::getFieldForUse(path, name, desc, required, rest, default_value);
                 });
             }
             string rstr = required ? "Y" : "N";
@@ -5868,6 +5895,57 @@ public namespace RestSchemaValidator {
 
     #! abstract REST schema validation classes
     public class AbstractRestSchemaValidator inherits Logger::LoggerWrapper, DataProvider::PublishedSchemaObject {
+        #! For non-text CSV items, keep accepting a percent-encoded comma as a separator.
+        /** Let convertQueryArg() split the decoded text for these types, as it did before. */
+        private static bool acceptsEncodedComma(*object items) {
+            return inlist(items.type, ("integer", "number", "boolean"))
+                || (items.type == "string" && inlist(items.format, ("date", "date-time")));
+        }
+
+        #! Split query collections before scalar conversion. An escaped comma belongs to the item.
+        private static splitQueryArrays(string path, reference<hash<UriQueryInfo>> h, hash<string, string> separators) {
+            if (!separators) {
+                return;
+            }
+            foreach hash<UriQueryParamInfo> pair in (parse_uri_query_params(path.substr(path.find("?") + 1))) {
+                *string sep = separators{pair.name};
+                if (!exists sep || !exists pair.value || h.params{pair.name}.typeCode() == NT_LIST) {
+                    continue;
+                }
+                if (pair.value == "") {
+                    h.params{pair.name} = ();
+                } else if (sep == ",") {
+                    string raw = pair.raw.substr(pair.raw.find("=") + 1);
+                    h.params{pair.name} = map decode_url($1), raw.split(",");
+                } else {
+                    h.params{pair.name} = sep ? pair.value.split(sep) : (pair.value,);
+                }
+            }
+        }
+
+        #! Encode each item before inserting its collection separator.
+        private static string makeQueryPath(hash<UriQueryInfo> h, string separator, hash<string, string> separators) {
+            if (!separators) {
+                return make_uri_query(h, separator);
+            }
+            list<string> pairs = ();
+            foreach hash<auto> i in (h.params.pairIterator()) {
+                string key = encode_url(i.key, True) + "=";
+                if (i.value.typeCode() != NT_LIST) {
+                    pairs += key + encode_url(string(i.value), True);
+                    continue;
+                }
+                # An empty collection contributes no pair, even when other parameters follow it.
+                if (!i.value) {
+                    continue;
+                }
+                *string sep = separators{i.key};
+                string delim = sep ? (sep == "," ? sep : encode_url(sep, True)) : separator + key;
+                pairs += key + (map encode_url(string($1), True), i.value).join(delim);
+            }
+            return h.method + "?" + pairs.join(separator);
+        }
+
         private:internal {
             #! Serializes the type builds of this schema; the thread holding it is the one building
             transient Mutex type_build_lock();
@@ -6089,8 +6167,15 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             # that only the code that asked for a type gets it (qore#8966)
             bool tenant = buildsTenantTypes();
             if (type_build_lock.lockOwner()) {
+                bool nested_scope = needsNestedTypeBuild();
                 # a nested build undoes its own writes if it fails, which the enclosing build can then handle
                 code nested = auto sub () {
+                    # the code of the schema would start one nested build after the other for a build that does not
+                    # run in the scope that it needs
+                    if (nested_scope && needsNestedTypeBuild()) {
+                        throw "SCHEMA-TYPE-BUILD-ERROR", sprintf("cannot start a nested type build in the type "
+                            "build of a published %s for the calling code", self.className());
+                    }
                     int mark = type_build_undo.size();
                     try {
                         return build();
@@ -6109,10 +6194,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 }
                 if (type_build_private && AbstractDataProviderType::needsImmutableTypeBuild()) {
                     # the code of another module, which the build of a published schema runs, called the schema's code
-                    # (see needsTypeBuild())
-                    *bool started = _rsv_nested_build_started;
-                    _rsv_nested_build_started = True;
-                    on_exit _rsv_nested_build_started = started;
+                    # (see needsNestedTypeBuild()), or starts a build itself
                     return AbstractDataProviderType::runImmutableTypeBuild(nested);
                 }
                 return AbstractDataProviderType::inTenantTypeBuild()
@@ -6268,10 +6350,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
         /** It must if no type build of this schema is in progress in the calling thread (see isTypeBuildActive()),
             and also if one is, but a tenant build scope of a build of another schema is open (see
             @ref DataProvider::AbstractDataProviderType::inTenantTypeBuild() "AbstractDataProviderType::inTenantTypeBuild()")
-            and this schema does not build the types of the calling tenant (see buildsTenantTypes()), or if other code
-            that the build of a published schema for a tenant runs called this schema's code (see
-            @ref DataProvider::AbstractDataProviderType::needsImmutableTypeBuild() "AbstractDataProviderType::needsImmutableTypeBuild()").
-            In the first case, the code of the
+            and this schema does not build the types of the calling tenant (see buildsTenantTypes()): the code of the
             tenant's build in a schema that it owns reached this schema's code in this schema's build in progress,
             such as through a schema object of this schema that the tenant put into its own schema; the nested build
             then runs outside of that scope, so that the types that this schema caches never belong to that tenant
@@ -6285,19 +6364,26 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             if (!isTypeBuildActive()) {
                 return True;
             }
-            if (AbstractDataProviderType::inTenantTypeBuild()) {
-                return !buildsTenantTypes();
-            }
-            # the code of another module, which the build of a published schema for a tenant runs, called this code
-            if (!type_build_private || !AbstractDataProviderType::needsImmutableTypeBuild()) {
-                return False;
-            }
-            # the nested build was started for it already: a subclass of other code has a frame of its own in each call
-            if (_rsv_nested_build_started) {
-                _rsv_nested_build_started = False;
-                return False;
-            }
-            return True;
+            return AbstractDataProviderType::inTenantTypeBuild() && !buildsTenantTypes();
+        }
+
+        #! Returns @ref True if the schema's code must start a nested type build in the type build in progress
+        /** For the code of the schema modules, after needsTypeBuild() gave @ref False.  It must if other code, which
+            the build of a published schema for a tenant runs, called this schema's code (see
+            @ref DataProvider::AbstractDataProviderType::needsImmutableTypeBuild() "AbstractDataProviderType::needsImmutableTypeBuild()"):
+            such code is a callback of the build or an override in a subclass of another module.  The nested build calls
+            the method of its own class by its qualified name: an override that called it would be other code again, for
+            which one more build would be started, without an end.
+
+            For the schema's code that the nested build calls directly, this method gives @ref False; if it does not,
+            runTypeBuild() raises a \c SCHEMA-TYPE-BUILD-ERROR exception and does not run the nested build.
+
+            @return @ref True if the schema's code must start a nested type build with runTypeBuild()
+
+            @since RestSchemaValidator 2.24
+        */
+        bool needsNestedTypeBuild() {
+            return type_build_private && isTypeBuildActive() && AbstractDataProviderType::needsImmutableTypeBuild();
         }
 
         #! Runs the outermost type build of this schema in the calling thread; see runTypeBuild()

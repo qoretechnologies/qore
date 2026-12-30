@@ -1,0 +1,294 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class BinaryAllocFailureTest
+
+/** Tests that BinaryNode growth failures (append, prepend, splice, substr, operators, and HTTP/socket body) raise
+    MEMORY-ALLOCATION-ERROR (or SOCKET-RECV-ERROR for HTTP body) and leave the binary value unchanged (qore#10028).
+*/
+public class BinaryAllocFailureTest inherits QUnit::Test {
+    constructor() : Test("BinaryAllocFailureTest", "1.0") {
+        addTestCase("append via + and +=", \testAppend());
+        addTestCase("splice and extract including self-splice", \testSplice());
+        addTestCase("substr and range/selector indexing", \testSubstrAndSelectors());
+        addTestCase("near SIZE_MAX overflow and prepend OOM", \testOverflowAndPrepend());
+        addTestCase("socket HTTP body append failure", \testSocketHttpBody());
+        addTestCase("socket poll operation continuePoll allocation failure", \testSocketPollOpContinue());
+        set_return_value(main());
+    }
+
+    private testAppend() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        binary base = binary("abcd");
+        binary add = binary("efghij");
+
+        call_function("dbg_fail_binary_reserve_over", 8);
+        on_exit call_function("dbg_fail_binary_reserve_over", 0);
+
+        # += on unique local binary must fail with MEMORY-ALLOCATION-ERROR and leave base unchanged
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            base += add;
+        });
+        assertEq(binary("abcd"), base);
+
+        # same-function try/catch around += on a local binary (exercises IR branchToExceptionTarget)
+        *string caught_err;
+        try {
+            base += add;
+        } catch (hash<ExceptionInfo> ex) {
+            caught_err = ex.err;
+        }
+        assertEq("MEMORY-ALLOCATION-ERROR", caught_err);
+        assertEq(binary("abcd"), base);
+
+        # += on shared binary (copied first) must also fail and leave both unchanged
+        binary shared = base;
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            shared += add;
+        });
+        assertEq(binary("abcd"), shared);
+        assertEq(binary("abcd"), base);
+
+        # + operator
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            binary res = base + add;
+            delete res;
+        });
+        assertEq(binary("abcd"), base);
+
+        # lvalue += through hash member
+        hash<auto> h = {"b": binary("abcd")};
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            h.b += add;
+        });
+        assertEq(binary("abcd"), h.b);
+
+        # binary(string) conversion
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            binary r = binary("0123456789");
+            delete r;
+        });
+    }
+
+    private testSplice() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        binary orig = binary("abcdef");
+        binary b = orig;
+        binary ins = binary("0123456789");
+
+        call_function("dbg_fail_binary_reserve_over", 8);
+        on_exit call_function("dbg_fail_binary_reserve_over", 0);
+
+        # splice growing beyond limit leaves b unchanged
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            splice b, 2, 1, ins;
+        });
+        assertEq(orig, b);
+
+        # extract growing beyond limit leaves b unchanged
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            binary ex = extract b, 2, 1, ins;
+            delete ex;
+        });
+        assertEq(orig, b);
+
+        # self-splice (splicing b into itself) beyond limit leaves b unchanged
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            splice b, 2, 0, b;
+        });
+        assertEq(orig, b);
+
+        # self-extract beyond limit leaves b unchanged
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            binary ex = extract b, 2, 0, b;
+            delete ex;
+        });
+        assertEq(orig, b);
+
+        # extract where *this shrinks/stays same size, but extract buffer itself exceeds limit
+        call_function("dbg_fail_binary_reserve_over", 3);
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            binary ex = extract b, 0, 5;
+            delete ex;
+        });
+        assertEq(orig, b);
+    }
+
+    private testSubstrAndSelectors() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        binary orig = binary("0123456789abcdef");
+        binary b = orig;
+
+        call_function("dbg_fail_binary_reserve_over", 8);
+        on_exit call_function("dbg_fail_binary_reserve_over", 0);
+
+        # <binary>::substr() and substr(binary, ...)
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            binary s = b.substr(0);
+            delete s;
+        });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            binary s = b.substr(2, 10);
+            delete s;
+        });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            binary s = substr(b, 0);
+            delete s;
+        });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            binary s = substr(b, 2, 10);
+            delete s;
+        });
+
+        # range indexing b[0..10]
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            binary s = b[0..10];
+            delete s;
+        });
+
+        # list selector indexing b[0..4, 5..10]
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            binary s = b[0..4, 5..10];
+            delete s;
+        });
+
+        # selector iterator (foreach over binary selectors)
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            foreach binary x in (b[0..4, 5..10]) {
+                delete x;
+            }
+        });
+
+        assertEq(orig, b);
+    }
+
+    private testOverflowAndPrepend() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_test_binary_size_overflow() is only in debug builds of the library");
+        }
+        hash<auto> res = call_function("dbg_test_binary_size_overflow");
+        assertTrue(res.append_overflow);
+        assertTrue(res.prepend_overflow);
+        assertTrue(res.splice_overflow);
+        assertTrue(res.prepend_oom);
+        assertTrue(res.splice_extract_atomicity);
+    }
+
+    private testSocketHttpBody() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket srv = listener.accept(5s);
+                on_exit srv.close();
+                # read client request headers
+                srv.readHTTPHeader(5s);
+                # send a two-chunk HTTP response body (each 12 bytes <= limit 16, total 24 bytes > limit 16)
+                # so each chunk's recvBinary() succeeds and the second qore_socket_append_http_body() fails
+                string chunk = strmul("X", 12);
+                string resp = sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                    "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n%x\r\n%s\r\n%x\r\n%s\r\n0\r\n\r\n",
+                    chunk.size(), chunk, chunk.size(), chunk);
+                srv.send(resp, 5s);
+            } catch (hash<ExceptionInfo> ex) {
+                # peer may close on error
+            }
+        }();
+
+        Socket client();
+        client.connect(sprintf("127.0.0.1:%d", port), 5s);
+        on_exit {
+            client.close();
+            listener.close();
+            done.waitForZero(5s);
+        }
+        client.send("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", 5s);
+        hash<auto> hdr = client.readHTTPHeader(5s);
+        assertEq("chunked", hdr."transfer-encoding");
+
+        # qore_socket_append_http_body() must catch std::bad_alloc and raise SOCKET-RECV-ERROR
+        call_function("dbg_fail_binary_reserve_over", 16);
+        on_exit call_function("dbg_fail_binary_reserve_over", 0);
+
+        assertThrows("SOCKET-RECV-ERROR", sub () {
+            hash<auto> res = client.readHTTPChunkedBodyBinary(5s);
+            delete res;
+        });
+    }
+
+    private testSocketPollOpContinue() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        Counter accepted(1);
+        Counter done(1);
+        Queue release_srv();
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket srv = listener.accept(5s);
+                on_exit srv.close();
+                accepted.dec();
+                release_srv.get(5s);
+            } catch (hash<ExceptionInfo> ex) {
+                if (accepted.getCount() > 0) {
+                    accepted.dec();
+                }
+            }
+        }();
+
+        Socket client();
+        client.connect(sprintf("127.0.0.1:%d", port), 5s);
+        accepted.waitForZero(5s);
+        on_exit {
+            release_srv.push(True);
+            client.close();
+            listener.close();
+            done.waitForZero(5s);
+        }
+
+        # PollPipeline::addDrainQueueSend() coalesces queued binary chunks via BinaryNode::append()
+        # inside continuePoll() on the AsyncIoController I/O thread; qore_socket_poll_op_continue()
+        # must catch std::bad_alloc and report MEMORY-ALLOCATION-ERROR instead of terminating the I/O thread
+        PollPipeline pipe(client);
+        int qid = pipe.addQueue();
+        pipe.pushQueueItem(qid, binary(strmul("A", 12)));
+        pipe.pushQueueItem(qid, binary(strmul("B", 12)));
+        pipe.addDrainQueueSend(qid);
+
+        call_function("dbg_fail_binary_reserve_over", 16);
+        on_exit call_function("dbg_fail_binary_reserve_over", 0);
+
+        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": pipe,
+            "owner": "binary-alloc-failure-test",
+        });
+        hash<auto> res = q.get(5s);
+        assertEq("MEMORY-ALLOCATION-ERROR", res.ex.err);
+    }
+}

@@ -2303,6 +2303,14 @@ QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
         const char* scheme, const char* host, int port, const char* path,
         const QoreHashNode* headers, const void* body, size_t body_len,
         int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink) {
+    return request(method, scheme, host, port, path, headers, body, body_len, timeout_ms, xsink, event_sink,
+        nullptr);
+}
+
+QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
+        const char* scheme, const char* host, int port, const char* path,
+        const QoreHashNode* headers, const void* body, size_t body_len,
+        int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* submitted) {
     SocketSyncPoll::assertNotOnIoThread("HttpClientConnectionManagerBase", "request", xsink);
     if (*xsink) {
         return nullptr;
@@ -2317,7 +2325,7 @@ QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
     for (int attempt = 0; ; ++attempt) {
         bool retry = false;
         QoreHashNode* rv = qore_http_manager_ops(this).requestOnce(method, scheme, host, port, path, headers, body, body_len, timeout_ms,
-            xsink, event_sink, !attempt ? &retry : nullptr);
+            xsink, event_sink, !attempt ? &retry : nullptr, nullptr, submitted);
         if (!retry) {
             return rv;
         }
@@ -2362,8 +2370,12 @@ private:
 };
 }
 
-QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned) {
+QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned, bool* submitted) {
     assert(!pinned || !retry);
+    // report to the caller whether the request reached a stream (see the header); not yet (qore#7247)
+    if (submitted) {
+        *submitted = false;
+    }
     HttpClientConnectionBase* conn = pinned
         ? qore_http_manager_ops(b).acquirePinned(pinned, host, port, !strcmp(scheme, "https"), false, xsink)
         : qore_http_manager_ops(b).acquireConnectionRefForSink(scheme, host, port, false, event_sink, xsink);
@@ -2388,12 +2400,42 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
     QoreHttpClientDrainDebug::get().holdAfterReserve();
 #endif
 
+    // a cancellation, an interrupt or a sandbox limit (ex: a memory limit) raised while the request waits to
+    // be handed to the I/O thread (submitQuicRequestNoWake(), AsyncIoControllerPriv::exec()) can leave
+    // submitRequest() reporting failure after the request has already reached the stream.  A memory limit
+    // does not stay pending (the use may be back under the limit), so the raise count is captured here and
+    // compared below to tell the caller the request was submitted and must not be replayed (qore#7247)
+    const unsigned raise_count_before_submit = qore_get_cancel_raise_count();
     ReferenceHolder<QoreHashNode> submit_result(
         conn->submitRequest(method, path, headers, body, body_len, xsink, event_sink), xsink);
     // a submitted request is counted as an active stream of the connection: its reservation is released, as is the
     // reservation of a request that the connection refused, before a repeat of the request acquires another one
     reservation.release();
+#ifdef DEBUG
+    // a test turns the submit into a failure after the request reached a stream, with a sandbox limit's error
+    // and the thread cancel-raise count bumped but nothing pending (and, for mode 2, the connection also found
+    // closed), to reproduce a non-pending limit raised during the hand-off to the I/O thread (qore#7247)
+    const int dbg_raise_after_submit = (submit_result && !*xsink)
+        ? QoreHttpClientDrainDebug::get().takeRaiseAfterSubmit()
+        : 0;
+    if (dbg_raise_after_submit) {
+        b->abandonRequest(conn, submit_result->getKeyValue("stream_id").getAsBigInt());
+        qore_dbg_bump_cancel_raise_count();
+        xsink->raiseException("SANDBOX-LIMIT-TEST", "qore#7247 test: non-pending limit raised after submit");
+    }
+#endif
     if (!submit_result || *xsink) {
+        // the request was handed to the I/O thread and its wait was then ended by a cancellation, an
+        // interrupt or a sandbox limit.  A memory limit does not stay pending (the use may be back under the
+        // limit), so without this the request would be replayed — by the caller after a failed opportunistic
+        // HTTP/3 upgrade, and by request() below through *retry when the connection is also found closed — and
+        // the raised error dropped.  The peer may process it, so it is reported as submitted and, like a
+        // cancellation, not repeated here, with its error kept.  A connection merely found closed before the
+        // submit does not raise, and is still repeated (qore#7247)
+        const bool raised_during_submit = qore_get_cancel_raise_count() != raise_count_before_submit;
+        if (submitted && raised_during_submit) {
+            *submitted = true;
+        }
         // A connection that refused the request because it is closed must not
         // stay in the pool: the next checkout would find it, fail the same way
         // and report this connection's stored error as that request's failure.
@@ -2403,12 +2445,18 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
         // the pooled connection state. A submit in that window must evict and retry too.
         // The error of the submit does not tell this: it can be a state error, or the error that the connection ended
         // with (qore#9677).
-        bool closed = conn->isClosed() || isConnectionClosedError(*xsink) || isOperationClosed(*conn);
+        bool closed = conn->isClosed() || isConnectionClosedError(*xsink) || isOperationClosed(*conn)
+#ifdef DEBUG
+            || (dbg_raise_after_submit == 2)
+#endif
+            ;
         // also a connection that another thread is closing, which is left to that thread, or that is draining: it
         // refused the request, which a pinned client can send on no other one (qore#9677)
         bool pin_lost = pinned && (closed || conn->isInvalidated() || conn->isDraining());
-        // a cancellation of this thread that ended the request is reported as such, and the request is not repeated
-        bool cancelled = replaceErrorWithPendingCancel(*xsink) || isCancelPending();
+        // a cancellation of this thread that ended the request is reported as such, and the request is not
+        // repeated; likewise a sandbox limit raised during the submit (raised_during_submit), which does not
+        // stay pending but still means the request reached the stream
+        bool cancelled = replaceErrorWithPendingCancel(*xsink) || isCancelPending() || raised_during_submit;
         if (closed) {
             ExceptionSink evict_xsink;
             b->closeAndEvict(conn, &evict_xsink);
@@ -2430,6 +2478,19 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
     // The request is now live on the I/O controller; remember which stream
     // it is so the wait can abandon it if it ends without a response.
     int64_t stream_id = submit_result->getKeyValue("stream_id").getAsBigInt();
+    // the request was submitted to a stream: the peer may process it even if the wait below fails (qore#7247)
+    if (submitted) {
+        *submitted = true;
+    }
+#ifdef DEBUG
+    // a test forces a connection failure after the request was submitted on a stream, so the request may have been
+    // processed: it reproduces an opportunistic HTTP/3 upgrade whose POST reached a QUIC stream (qore#7247)
+    if (QoreHttpClientDrainDebug::get().takeFailAfterSubmit()) {
+        b->abandonRequest(conn, stream_id);
+        xsink->raiseException("HTTP3-IDLE-CLOSE", "qore#7247 test: forced failure after submit");
+        return nullptr;
+    }
+#endif
 
     // Extract the future from the result hash and block on it.
     QoreValue future_v = submit_result->getKeyValue("future");
@@ -2610,21 +2671,44 @@ int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionMana
     // its result, with the manager's releaseConnection(), the counterpart of its acquire (qore#7309)
     ManagerStreamReservation reservation(b, conn);
 
+    // see requestOnceImpl(): a non-pending sandbox limit (ex: a memory limit) raised while the request waits to
+    // be handed to the I/O thread leaves the submit failing after the request reached the stream; the raise
+    // count tells it apart from a connection merely found closed (qore#7247)
+    const unsigned raise_count_before_submit = qore_get_cancel_raise_count();
     int64_t stream_id = conn->submitRequestStreaming(method, path, headers,
         body, body_len, channel_out, xsink, event_sink);
     // as in requestOnce(): released before a repeat of the request acquires another reservation
     reservation.release();
+#ifdef DEBUG
+    // see requestOnceImpl(): a test turns the streaming submit into a failure after the request reached a stream
+    const int dbg_raise_after_submit = (!*xsink && stream_id >= 0)
+        ? QoreHttpClientDrainDebug::get().takeRaiseAfterSubmit()
+        : 0;
+    if (dbg_raise_after_submit) {
+        b->abandonRequest(conn, stream_id);
+        qore_dbg_bump_cancel_raise_count();
+        xsink->raiseException("SANDBOX-LIMIT-TEST",
+            "qore#7247 test: non-pending limit raised after streaming submit");
+    }
+#endif
     if (*xsink || stream_id < 0) {
         // As in requestOnce(): a connection that refused the request because it is closed must not stay in the
         // pool.  The protocol poll operation publishes its closed error before its callback marks the pooled
         // connection closed, so a submit in that window fails while the connection still looks reusable; without
         // the eviction, the repeat of the request can be handed the same dead connection, fail the same way and
         // be reported as final.
-        bool closed = conn->isClosed() || (*xsink && isConnectionClosedError(*xsink)) || isOperationClosed(*conn);
+        bool closed = conn->isClosed() || (*xsink && isConnectionClosedError(*xsink)) || isOperationClosed(*conn)
+#ifdef DEBUG
+            || (dbg_raise_after_submit == 2)
+#endif
+            ;
         // see requestOnceImpl()
         bool pin_lost = pinned && (closed || conn->isInvalidated() || conn->isDraining());
-        // a cancellation of this thread that ended the request is reported as such, and the request is not repeated
-        bool cancelled = replaceErrorWithPendingCancel(*xsink) || isCancelPending();
+        // a cancellation of this thread that ended the request is reported as such, and the request is not
+        // repeated; likewise a sandbox limit raised during the submit, which does not stay pending but still
+        // means the request reached the stream (qore#7247)
+        bool cancelled = replaceErrorWithPendingCancel(*xsink) || isCancelPending()
+            || (qore_get_cancel_raise_count() != raise_count_before_submit);
         if (closed) {
             ExceptionSink evict_xsink;
             b->closeAndEvict(conn, &evict_xsink);

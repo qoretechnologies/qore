@@ -418,8 +418,10 @@ hash schema = (
 /** @page ora_relnotes Release Notes
 
     @section oracle117 OracleSqlUtilBase v1.17
-    - opening a table name that matches a quoted mixed-case or lowercase table in Oracle's data dictionary now raises
-      \c TABLE-ERROR instead of silently opening the upper-case table of the same folded name
+    - opening a table by a name such as \c Orders now raises \c TABLE-ERROR if there is a table whose quoted name is
+      <tt>"Orders"</tt>, as this module does not support such tables; before, the table \c ORDERS was opened silently if
+      there was one too, and otherwise no table was found.  To use the table \c ORDERS, open it with this name; to use
+      the table <tt>"Orders"</tt>, rename it, or use SQL with its name in double quotes
       (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
     - naming a quoted mixed-case or lowercase column of an Oracle table in a statement, index, or constraint now raises
       \c COLUMN-ERROR instead of silently folding the column name to upper case, while operations using only ordinary

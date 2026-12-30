@@ -727,22 +727,9 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     the default for its extension, its own parse directives and any <tt>--parse-option</tt> flags, and a source that
     is not \c %%modern is rejected with an error naming the source and the missing parse options.
 
-    The current AOT format is v62. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
-    executables, if they were produced by a development compiler using v61 or earlier. The linker and runtime refuse
-    those images. Version 56 records the civil fields of date literals without an explicit time zone and the values a
-    reverse fold releases on an exceptional exit; version 57 adds the instructions of the implicit argument context
-    that a loop sets once (map, select and map-select); version 58 records which closures read the implicit arguments
-    of their own call (<tt>$1</tt>, <tt>$$</tt>), so that a compiled closure is called as the same closure parsed
-    from source is, records whether the \c + and \c - operators of a serialized expression (ex: a default value) add
-    or subtract an integer as a timeout in milliseconds to or from a date, as in the source, and has a second word of
-    required features in its header (68 bytes); version 59 can record the type of a cast to a class with type
-    parameters in its type arguments; in version 60, map and select take a buffer as one value, and iterate the
-    elements of a slice of a buffer, as in the interpreter, compiled code
-    has the checks of the limits of sandboxed code between the elements of operators (see
-    @ref sandbox_interrupt_check_points), and it records which untyped constant initializers must
-    produce a value at startup; version 61 has class signatures that do not depend on earlier reads of the constants of
-    a class (see @ref class_type_identity); version 62 can record the kind of source of the operator that gives a list
-    its type, and the declared type of the values that a \c map of a hash key gives.
+    Compile <tt>.qo</tt> objects and <tt>.qmod</tt> modules again, and rebuild standalone executables, after an update
+    of %Qore that changes the AOT format: the linker and the runtime refuse files that have another format.  The
+    current format is v62.
 
     Common \c qcc options:
 

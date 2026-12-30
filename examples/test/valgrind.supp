@@ -57,7 +57,7 @@
 # run.sh runs LLVM's own opt on f.ll (a select feeding an "and") and instcombine_select_and.cpp, a program that makes
 # only the calls of optimizeModule() (lib/QoreJIT.cpp) on the same function.  Remove the entry when LLVM is fixed
 # (qore#7729).
-# The entries match only InstCombine run by the JIT's optimizeModule() for compileFunctionInternal() and for
+# The next two entries match only InstCombine run by the JIT's optimizeModule() for compileFunctionInternal() and for
 # compileFunctionBatchInternal() (a function compiled with the functions that it calls, ex: f() calling such a g()),
 # the same stack in a background and a synchronous compile (QORE_JIT_SYNC_COMPILE=1; both run on the JIT's compile
 # thread): the five frames of libLLVM by their object, as they have no names, and the named frames down to Qore's code,
@@ -96,6 +96,31 @@
    fun:_ZN4llvm11PassManagerINS_6ModuleENS_15AnalysisManagerIS1_JEEEJEE3runERS1_RS3_
    fun:_ZL14optimizeModuleRN4llvm6ModuleEiPKSt6atomicIbE
    fun:_ZN7QoreJIT28compileFunctionBatchInternalERK14QoreIRFunctionRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPvRKSt6vectorINS_11BatchCalleeESaISC_EEPS0_Pb
+}
+#
+# The same read of the same function, where InstCombine runs in the pipeline of the inliner instead of outside it
+# (ModuleInlinerWrapperPass, part of buildPerModuleDefaultPipeline() that optimizeModule() runs): the distances between
+# the frames of the read, its caller, combineInstructionsOverFunction() and InstCombinePass::run(), and the stack
+# allocation that valgrind --track-origins=yes names, are those of the entries above; only the visitor of the operator
+# differs.  Seen in a background compile of the JIT for HttpClientConnectionInfo.qtest (qore#9702); the third run of
+# examples/test/valgrind-repro/llvm21-instcombine-csel/run.sh reports it with LLVM's own opt.  The twelve frames are all
+# that valgrind's default --num-callers keeps, and optimizeModule() is further down, so this entry is bound to
+# InstCombine in the inliner's pipeline but not to Qore's JIT: it also matches in LLVM's own opt.
+{
+   llvm21-instcombine-select-binop-arm64-csel-inliner
+   Memcheck:Cond
+   obj:*/aarch64-linux-gnu/libLLVM.so.21.1
+   obj:*/aarch64-linux-gnu/libLLVM.so.21.1
+   obj:*/aarch64-linux-gnu/libLLVM.so.21.1
+   obj:*/aarch64-linux-gnu/libLLVM.so.21.1
+   obj:*/aarch64-linux-gnu/libLLVM.so.21.1
+   fun:_ZN4llvm15InstCombinePass3runERNS_8FunctionERNS_15AnalysisManagerIS1_JEEE
+   fun:_ZN4llvm11PassManagerINS_8FunctionENS_15AnalysisManagerIS1_JEEEJEE3runERS1_RS3_
+   fun:_ZN4llvm26CGSCCToFunctionPassAdaptor3runERNS_13LazyCallGraph3SCCERNS_15AnalysisManagerIS2_JRS1_EEES5_RNS_17CGSCCUpdateResultE
+   fun:_ZN4llvm11PassManagerINS_13LazyCallGraph3SCCENS_15AnalysisManagerIS2_JRS1_EEEJS4_RNS_17CGSCCUpdateResultEEE3runERS2_RS5_S4_S7_
+   fun:_ZN4llvm21DevirtSCCRepeatedPass3runERNS_13LazyCallGraph3SCCERNS_15AnalysisManagerIS2_JRS1_EEES5_RNS_17CGSCCUpdateResultE
+   fun:_ZN4llvm33ModuleToPostOrderCGSCCPassAdaptor3runERNS_6ModuleERNS_15AnalysisManagerIS1_JEEE
+   fun:_ZN4llvm11PassManagerINS_6ModuleENS_15AnalysisManagerIS1_JEEEJEE3runERS1_RS3_
 }
 #
 # KNOWN VALGRIND FALSE POSITIVE THAT IS NOT SUPPRESSED HERE (qore#8308, qore#8062, qore#8929): invalid reads and

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file Http1ClientConnectionImpl.qc HTTP/1.1 client connection implementation
 
-/** Http1ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
+/* Http1ClientConnectionImpl.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

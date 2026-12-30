@@ -44,7 +44,7 @@ class PathCaptureClient inherits RestClientIo::RestClientIo {
         return <RestClient::RestResponseInfo>{
             "status_code": 200,
             "headers": {},
-            "body": {"_id": "1", "hits": {"hits": ({"_id": "1", "_score": 1.0, "_source": {"a": "x"}},)}},
+            "body": {"_id": "1", "hits": {"total": 1, "hits": ({"_id": "1", "_score": 1.0, "_source": {"a": "x"}},)}},
         };
     }
 }
@@ -133,11 +133,11 @@ public class OpenSearchRequestPathsTest inherits QUnit::Test {
             table.updateRecords({"a": "x"}, {"_id": "a/b"}, {"routing": "a&b"});
         }));
         assertEq("DELETE idx/_doc/a%3Fb", getRequest(sub () { table.deleteRecords({"_id": "a?b"}); }));
-        assertEq("POST idx/_search?timeout=1s%26x", getRequest(sub () {
+        assertEq("POST idx/_search?scroll=1m&size=1000&track_total_hits=true&timeout=1s%26x", getRequest(sub () {
             map $1, table.searchRecords(NOTHING, {"timeout": "1s&x"});
         }));
         # the options are added to the arguments of a scrolling search
-        assertEq("POST idx/_search?scroll=1m%26x&size=10&timeout=1s%26x", getRequest(sub () {
+        assertEq("POST idx/_search?scroll=1m%26x&size=10&track_total_hits=true&timeout=1s%26x", getRequest(sub () {
             OpenSearchScrollRecordIterator i(rest, "idx", {}, {}, NOTHING, {"timeout": "1s&x"}, "1m&x", 10);
             i.next();
         }));

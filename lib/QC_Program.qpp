@@ -510,7 +510,7 @@ hashdecl ProgramThreadEvent {
     //! how the thread ended: \c "COMPLETED", \c "EXCEPTION", \c "CANCELLED", \c "INTERRUPTED", \c "EXITED" or \c "START_FAILED" (\c "FINISHED")
     *string outcome;
 
-    //! the first exception that ended the thread's code (\c "FINISHED")
+    //! the first exception that ended the thread's code (\c "FINISHED"); \c err, \c desc and \c arg have no value if theirs has an object, code or an opaque reference
     *hash<ExceptionInfo> error;
 
     //! the number of exceptions that ended the thread's code (\c "FINISHED")

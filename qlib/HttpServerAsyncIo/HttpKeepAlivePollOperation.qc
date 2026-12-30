@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file HttpKeepAlivePollOperation.qc Combined idle + header read poll operation
 
-/** HttpKeepAlivePollOperation.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
+/* HttpKeepAlivePollOperation.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

@@ -57,6 +57,7 @@ class QoreApiMetadataTest inherits QUnit::Test {
         addTestCase("doc comment: multiple see also", \testMultipleSeeAlso());
         addTestCase("doc comment: star-prefixed lines", \testStarPrefixedLines());
         addTestCase("ast: class extraction", \testAstClassExtraction());
+        addTestCase("ast: copy methods and members outside a group", \testAstCopyMethodsAndSingleMembers());
         addTestCase("ast: const method metadata", \testAstConstMethodMetadata());
         addTestCase("ast: function extraction", \testAstFunctionExtraction());
         addTestCase("ast: named argument metadata", \testAstNamedArgumentMetadata());
@@ -122,8 +123,8 @@ class QoreApiMetadataTest inherits QUnit::Test {
         addTestCase("doxygen: DocCommentParser @par handling", \testDocCommentParserPar());
         addTestCase("doxygen: integration pipeline", \testDoxygenIntegrationPipeline());
         addTestCase("doxygen: all text fields converted", \testDoxygenAllFieldsConverted());
-        addTestCase("doc comment deferred past namespaces", \testDocCommentDeferredPastNamespaces());
-        addTestCase("doc comment not deferred across content", \testDocCommentNotDeferredAcrossContent());
+        addTestCase("doc comment above namespaces", \testDocCommentAboveNamespaces());
+        addTestCase("doc comment above a namespace with content", \testDocCommentAboveNamespaceWithContent());
         addTestCase("merger: pseudo-classes from qpp metadata", \testPseudoClasses());
         addTestCase("doc comment: code examples in descriptions", \testCodeExamplesInDescriptions());
         addTestCase("doxygen: @ref punctuation and code blocks", \testRefPunctuation());
@@ -560,6 +561,25 @@ class QoreApiMetadataTest inherits QUnit::Test {
             }
         }
         assertTrue(found_static);
+    }
+
+    # issue #10448: copy methods and members outside a public or private group were missing
+    testAstCopyMethodsAndSingleMembers() {
+        hash<QoreApiMetadata::NamespaceInfo> result = QoreApiMetadata::AstMetadataExtractor::extractFromString("
+class C {
+    private int a;
+    static string b;
+    public {
+        int c;
+    }
+    copy(C old) {}
+}
+");
+        hash<QoreApiMetadata::ClassInfo> ci = result.classes[0];
+        assertEq(("a: int private False", "b: string public True", "c: int public False"),
+            (map sprintf("%s: %s %s %y", $1.name, $1.type_name, $1.access, $1.is_static), ci.members));
+        assertEq(("copy",), (map $1.name, ci.instance_methods));
+        assertEq(("old: C",), (map $1.name + ": " + $1.type_name, ci.instance_methods[0].params));
     }
 
     testAstConstMethodMetadata() {
@@ -2124,18 +2144,11 @@ class QoreApiMetadataTest inherits QUnit::Test {
         assertEq("first\nsecond", result);
     }
 
-    #! A class wrapped in namespace blocks still gets the doc comment written above them
-    /** The parser attaches such a comment to the OUTERMOST namespace, so the class
-        itself reports no docComment.  Qore's own convention writes base classes this
-        way -- and so does Qorus, where it left `QorusService`, `QorusWorkflow`,
-        `QorusJob` and every step base class with no description in the generated API
-        metadata, and therefore an IDE hover showing nothing but the name already under
-        the cursor.
-    */
-    testDocCommentDeferredPastNamespaces() {
+    #! A comment above namespace blocks describes the outermost namespace, and not the class in them
+    testDocCommentAboveNamespaces() {
         string source = "%new-style\n"
-            "#! The base class for services\n"
-            "/** Constructors take no arguments.\n"
+            "#! The namespace for services\n"
+            "/** It has one class.\n"
             "*/\n"
             "public namespace Outer {\n"
             "public namespace Inner {\n"
@@ -2147,21 +2160,21 @@ class QoreApiMetadataTest inherits QUnit::Test {
         hash<QoreApiMetadata::NamespaceInfo> result =
             QoreApiMetadata::AstMetadataExtractor::extractFromString(source);
 
-        # the extractor returns namespaces keyed by the DECLARING namespace, so the
-        # class lands under "Inner" rather than under a nested Outer -> Inner chain
-        *hash<auto> inner = result.namespaces[0];
+        *hash<auto> outer = result.namespaces[0];
+        assertEq("Outer", outer.name);
+        assertEq("The namespace for services\n\nIt has one class.", outer.description);
+        *hash<auto> inner = outer.namespaces[0];
         assertEq("Inner", inner.name);
+        assertEq(NOTHING, inner.description);
         assertEq(1, inner.classes.size());
         hash<QoreApiMetadata::ClassInfo> ci = inner.classes[0];
         assertEq("Wrapped", ci.name);
-        assertEq("The base class for services\n\nConstructors take no arguments.",
-            ci.description);
+        assertEq(NOTHING, ci.description);
     }
 
     #! A comment is claimed only when nothing but namespace openings separate it
-    testDocCommentNotDeferredAcrossContent() {
-        # the namespace has its own documented content before the class, so the comment
-        # documents the NAMESPACE and must not be stolen by the class
+    testDocCommentAboveNamespaceWithContent() {
+        # the comment describes the namespace, and not a declaration in it
         string source = "%new-style\n"
             "#! Documents the namespace itself\n"
             "public namespace Outer {\n"
@@ -2175,6 +2188,8 @@ class QoreApiMetadataTest inherits QUnit::Test {
 
         *hash<auto> outer = result.namespaces[0];
         assertEq("Outer", outer.name);
+        assertEq("Documents the namespace itself", outer.description);
+        assertEq(NOTHING, outer.constants[0].description);
         assertEq(1, outer.classes.size());
         assertEq(NOTHING, outer.classes[0].description);
     }

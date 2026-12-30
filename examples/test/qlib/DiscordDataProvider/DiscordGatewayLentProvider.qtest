@@ -110,6 +110,39 @@ class ClientObserver inherits Observer {
     }
 }
 
+#! Tells when it is deleted
+class EndSignal {
+    private {
+        Queue ended;
+    }
+
+    constructor(Queue ended) {
+        self.ended = ended;
+    }
+
+    destructor() {
+        ended.push(True);
+    }
+}
+
+#! A provider that tells when it is gone
+/** The thread that delivered an event can hold the provider for a moment after the observer got the event, so the
+    provider does not always end where the last other reference to it is dropped.  The members of an object are deleted
+    after its destructors have run, so the client has been told to stop when the signal arrives
+*/
+class SignalingProvider inherits DiscordGatewayDataProvider {
+    public {
+        Queue ended();
+    }
+
+    private {
+        EndSignal signal(ended);
+    }
+
+    constructor(DiscordWebSocketClient client) : DiscordGatewayDataProvider(client) {
+    }
+}
+
 #! A forwarding observer that cannot say if it is needed
 class FailingObserver inherits ForwardingObserver {
     public {
@@ -178,6 +211,7 @@ object sub make_observable() { return new DataProvider::Observable(); }
 our *object kept;
 nothing sub keep(object obj) { kept = obj; }
 nothing sub release() { remove kept; }
+nothing sub copy_it(object obj) { object c = obj.copy(); }
 nothing sub register_kept(object provider, Queue messages) {
     kept = kept ?? new ClassObserver(messages);
     provider.registerObserver(kept);
@@ -232,6 +266,10 @@ object sub make_own_provider(hash<auto> opts) {
         addTestCase("the borrower can't move or replace the owner's observers", \handoverTest());
         addTestCase("the borrower gives the last reference to the provider back", \lastReferenceTest(), False);
         addTestCase("the same while the client has an observer", \lastReferenceTest(), True);
+        addTestCase("the owner gives the last reference back while the client has an observer",
+            \ownerLastReferenceTest());
+        addTestCase("the owner drops a provider that the borrower made for the client", \droppedProviderTest());
+        addTestCase("a provider cannot be copied, and the attempt leaves the original alone", \copyTest());
         addTestCase("a provider that a sandboxed program made stops only for its maker", \sandboxProviderTest());
         addTestCase("a provider that another program of the host made", \otherProgramTest());
         addTestCase("the borrower may not disconnect the provider or the client", \refusedTest());
@@ -358,16 +396,18 @@ object sub make_own_provider(hash<auto> opts) {
                 return WebSocketClient::WSC_Process;
             },
         });
-        *DiscordGatewayDataProvider provider = new DiscordGatewayDataProvider(client);
+        *SignalingProvider provider = new SignalingProvider(client);
         Program p = getBorrower();
         Queue messages();
         p.callFunction("register", provider, messages, False);
         p.callFunction("start", provider);
         GatewayConnection conn = checkDelivery(messages, "the borrower gets the events");
         if (last_reference) {
+            Queue ended = provider.ended;
             p.callFunction("keep", provider);
             remove provider;
             p.callFunction("release");
+            assertTrue(ended.get(30s), "the provider is gone");
         } else {
             p.callFunction("stop", provider);
         }
@@ -645,7 +685,7 @@ object sub make_own_provider(hash<auto> opts) {
 
     lastReferenceTest(bool observed) {
         DiscordWebSocketClient client = getClient("HTTP/1.1");
-        *DiscordGatewayDataProvider provider = new DiscordGatewayDataProvider(client);
+        *SignalingProvider provider = new SignalingProvider(client);
         ClientObserver observer();
         if (observed) {
             client.registerObserver(observer);
@@ -655,14 +695,74 @@ object sub make_own_provider(hash<auto> opts) {
         p.callFunction("register", provider, messages, False);
         p.callFunction("start", provider);
         checkDelivery(messages, "the borrower gets the events");
+        Queue ended = provider.ended;
         p.callFunction("keep", provider);
         remove provider;
         assertTrue(client.isOpen());
         p.callFunction("release");
+        assertTrue(ended.get(30s), "the provider is gone");
         if (observed) {
             assertTrue(client.isOpen(), "the connection stays");
             client.stopEvents();
         }
+        checkClosed(client);
+    }
+
+    #! The same rule as for a borrower: the connection stays for the others
+    ownerLastReferenceTest() {
+        DiscordWebSocketClient client = getClient("HTTP/1.1");
+        *DiscordGatewayDataProvider provider = new DiscordGatewayDataProvider(client);
+        ClientObserver observer();
+        client.registerObserver(observer);
+        provider.observersReady();
+        GatewayConnection conn = gateway.opened.get(30s);
+        remove provider;
+        assertTrue(client.isOpen(), "the connection stays");
+        conn.message("later");
+        assertEq("later", observer.messages.get(30s), "the client's observer still gets the events");
+        client.deregisterObserver(observer);
+        provider = new DiscordGatewayDataProvider(client);
+        remove provider;
+        checkClosed(client);
+    }
+
+    #! It ends in a thread of the owner, but belongs to code that the client was lent to
+    droppedProviderTest() {
+        DiscordWebSocketClient client = getClient("HTTP/1.1");
+        client.observersReady();
+        GatewayConnection conn = gateway.opened.get(30s);
+        Program p = getBorrower("DiscordDataProvider", Code + ProviderCode);
+        *object provider = p.callFunction("make_provider", client);
+        remove provider;
+        assertTrue(client.isOpen(), "the client is the host's");
+        conn.message("later");
+        client.disconnect();
+        checkClosed(client);
+    }
+
+    #! The end of an object whose copy() method raised an exception changes nothing for the original
+    copyTest() {
+        DiscordWebSocketClient client = getClient("HTTP/1.1");
+        *SignalingProvider provider = new SignalingProvider(client);
+        Program p = getBorrower();
+        Queue messages();
+        p.callFunction("register", provider, messages, False);
+        provider.observersReady();
+        GatewayConnection conn = checkDelivery(messages, "before");
+        int count = client.getObserverCount();
+        assertThrows("COPY-ERROR", "SignalingProvider", sub () { p.callFunction("copy_it", provider); });
+        assertTrue(client.isOpen(), "after the borrower's attempt");
+        assertEq(count, client.getObserverCount());
+        assertThrows("COPY-ERROR", "SignalingProvider", sub () { object c = provider.copy(); });
+        assertTrue(client.isOpen(), "after the owner's attempt");
+        assertEq(count, client.getObserverCount());
+        conn.message("later");
+        assertEq("later", messages.get(30s), "the original still gets the events");
+        Queue ended = provider.ended;
+        # the queue has no signal of the refused copies
+        assertTrue(ended.empty(), "the attempts deleted nothing of the original");
+        remove provider;
+        assertTrue(ended.get(30s), "the provider is gone");
         checkClosed(client);
     }
 

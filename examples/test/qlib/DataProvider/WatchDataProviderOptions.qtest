@@ -213,14 +213,19 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
             }
         }
 
-        date before = now_us();
+        date before = now();
         TimestampWatch no_date({});
-        assertEq(True, no_date.getLastCheck() >= before);
+        assertEq(0, get_microseconds(no_date.getLastCheck()));
+        assertEq(True, no_date.getLastCheck() >= before && no_date.getLastCheck() <= now());
         assertEq({"start_date": NOTHING}, no_date.getWatchStreamIdentity());
 
         TimestampWatch with_date({"start_date": 2026-01-02T03:04:05Z});
         assertEq(2026-01-02T03:04:05Z, with_date.getLastCheck());
         assertEq({"start_date": 2026-01-02T03:04:05Z}, with_date.getWatchStreamIdentity());
+
+        TimestampWatch with_frac({"start_date": 2026-01-02T03:04:05.500000Z});
+        assertEq(2026-01-02T03:04:05.500000Z, with_frac.getLastCheck());
+        assertEq({"start_date": 2026-01-02T03:04:05.500000Z}, with_frac.getWatchStreamIdentity());
 
         assertThrows("WATCH-CHECKPOINT-ERROR", "absolute date/time value", sub () {
             new TimestampWatch({"start_date": 1D});
@@ -263,9 +268,10 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
         }
         foreach auto value in ((NOTHING, NULL, "")) {
             DataProviderDataContextHelper dch({"start_date": value});
-            date before = now_us();
+            date before = now();
             TimestampWatch watch();
-            assertEq(True, watch.getLastCheck() >= before, sprintf("%y", value));
+            assertEq(0, get_microseconds(watch.getLastCheck()), sprintf("%y", value));
+            assertEq(True, watch.getLastCheck() >= before && watch.getLastCheck() <= now(), sprintf("%y", value));
             assertEq({"start_date": NOTHING}, watch.getWatchStreamIdentity());
         }
         {
@@ -357,9 +363,10 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
         DataProviderDataContextHelper dch({"poll_interval": 300});
         assertEq({"start_date": d}, (new DateWatch(d)).getWatchStreamIdentity());
         foreach auto value in ((NOTHING, NULL, "")) {
-            date before = now_us();
+            date before = now();
             DateWatch watch(value);
-            assertEq(True, watch.getLastCheck() >= before, sprintf("%y", value));
+            assertEq(0, get_microseconds(watch.getLastCheck()), sprintf("%y", value));
+            assertEq(True, watch.getLastCheck() >= before && watch.getLastCheck() <= now(), sprintf("%y", value));
             assertEq({"start_date": NOTHING}, watch.getWatchStreamIdentity(), sprintf("%y", value));
         }
     }
@@ -465,7 +472,7 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
         # a trigger that waits for a start date: another date takes its place, also a later one, and without a date the
         # trigger starts from now
         date next = now_us() + 7D;
-        date now = now_us();
+        date before = now();
         foreach hash<auto> c in ((
             {"stored": next, "start_date": next, "expected": next},
             {"stored": next, "start_date": next + 1D, "expected": next + 1D},
@@ -481,7 +488,8 @@ public class WatchDataProviderOptionsTest inherits QUnit::Test {
             FeedWatch watch(Records);
             assertEq((), start(watch), sprintf("%y", c));
             date last_check = watch.getLastCheck();
-            assertTrue(exists c.expected ? last_check == c.expected : last_check >= now && last_check <= now_us(),
+            assertTrue(exists c.expected ? last_check == c.expected
+                : (get_microseconds(last_check) == 0 && last_check >= before && last_check <= now()),
                 sprintf("%y: %y", c, last_check));
         }
         # the same date again: a record without a date that came while the trigger was stopped is reported

@@ -117,9 +117,56 @@ class ShippedSchemaDocumentsBase inherits QUnit::Test {
         *hash<auto> opts = exists parse_flags ? {"parse_flags": parse_flags} : NOTHING;
         string file = qlib + "/" + path;
         switch (format) {
-            case "swagger": SwaggerLoader::fromFile(file, opts); break;
-            case "openapi": OpenApi3Loader::fromFile(file, opts); break;
+            case "swagger": checkQueries(SwaggerLoader::fromFile(file, opts), path); break;
+            case "openapi": checkQueries(OpenApi3Loader::fromFile(file, opts), path); break;
             case "asyncapi": AsyncApi3Loader::fromFile(file); break;
+        }
+    }
+
+    #! Try a mixed query on every operation declaring both kinds of parameters.
+    /** A probe can fail schema validation (required parameters, item types or constraints). A runtime error
+        while building the URI is a regression. The Mistral request is known to satisfy its schema.
+    */
+    private checkQueries(object schema, string file) {
+        if (file == "MistralDataProvider/mistral-openapi.json") {
+            string uri = schema.processRequest("GET", "/v2/prompts?fields=x&pageSize=1").uri_path;
+            assertTrue(uri.find("fields=x&pageSize=1") >= 0, file);
+        }
+        foreach hash<auto> path in (schema.getPathOperationHash().pairIterator()) {
+            foreach string method in (path.value) {
+                object pio = schema.paths.match(path.key, method.lwr());
+                object op = pio.getOperation(method.lwr(), path.key);
+                hash<auto> params = (pio.parameters ?? {}) + (op.parameters ?? {});
+                *string array;
+                string array_value;
+                string scalar_value;
+                *string scalar;
+                foreach auto p in (params.iterator()) {
+                    if (p.inLoc != "query") {
+                        continue;
+                    }
+                    auto item = schema instanceof OpenApi3Schema ? p.schema : p;
+                    if (item.type == "array") {
+                        array = p.name;
+                        array_value = (keys item.items.enumValues)[0] ?? "1";
+                    } else if (inlist(item.type, ("integer", "number", "string", "boolean"))) {
+                        scalar = p.name;
+                        scalar_value = (keys item.enumValues)[0] ?? "1";
+                    }
+                }
+                if (!array || !scalar) {
+                    continue;
+                }
+                string uri = path.key + "?" + encode_url(array, True) + "=" + encode_url(array_value, True)
+                    + "&" + encode_url(scalar, True) + "=" + encode_url(scalar_value, True);
+                try {
+                    schema.processRequest(method, uri);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "SCHEMA-VALIDATION-ERROR") {
+                        rethrow;
+                    }
+                }
+            }
         }
     }
 }

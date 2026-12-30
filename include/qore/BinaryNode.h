@@ -154,9 +154,11 @@ public:
     //! resizes the object and appends a copy of the data passed to the object
     /** The buffer of a value that already has data grows geometrically, so a series of appends reallocates it a
         logarithmic number of times; the first data of an empty value is allocated with its exact size.  The data may
-        be part of the object itself.  If the memory cannot be allocated, the object is unchanged.
+        be part of the object itself.  If the memory cannot be allocated or the new size would overflow \c size_t,
+        throws \c std::bad_alloc and leaves the object unchanged.
 
-        @since %Qore 3.0 the buffer grows geometrically (issue #6312)
+        @since %Qore 3.0 the buffer grows geometrically (issue #6312); throws \c std::bad_alloc on allocation failure
+        (issue #10028)
     */
     DLLEXPORT void append(const void* nptr, size_t size);
 
@@ -184,7 +186,7 @@ public:
 
     //! resizes the object and prepends a copy of the data passed to the beginning of the object
     /** The buffer grows as with append(); the data may be part of the object itself.  If the memory cannot be
-        allocated, the object is unchanged.
+        allocated or the new size would overflow \c size_t, throws \c std::bad_alloc and leaves the object unchanged.
     */
     DLLEXPORT void prepend(const void* nptr, size_t size);
 

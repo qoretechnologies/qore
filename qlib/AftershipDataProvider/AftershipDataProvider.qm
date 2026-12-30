@@ -35,7 +35,7 @@
 module AftershipDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Aftership tracking and returns services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -640,6 +640,13 @@ module AftershipDataProvider {
       the data provider factory for Aftership services
 
     @section aftershipdataproviderrelnotes Release Notes
+
+    @subsection aftershipdataprovider_v1_5 AftershipDataProvider v1.5
+    - the event for the status of trackings reads all pages of the service, keeps the known states with its
+      position, so that a change during a restart is reported, and notes a state only after its event was delivered;
+      before, only the first 200 trackings were read
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - each reported event saves the states of all known trackings (at most 10,000) with the position
 
     @subsection aftershipdataprovider_v1_4 AftershipDataProvider v1.4
     - the event action declares the options of its event, and the values that are set on it reach the event

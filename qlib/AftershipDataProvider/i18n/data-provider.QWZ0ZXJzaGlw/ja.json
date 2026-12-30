@@ -2196,12 +2196,12 @@
           "message": "開始日"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Follow trackings updated after this date",
-          "message": "この日付より後に更新された追跡を対象にします"
+          "source": "Follow trackings updated at or after this date",
+          "message": "この日付以降に更新された追跡を対象にします"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Follow trackings that were updated after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
-          "message": "この日時より後に更新された追跡を対象にします。追跡について最初に見つかったステータスは記録のみ行い、その後の変更をすべて通知します。指定しない場合は現在から開始します。"
+          "source": "Follow trackings that were updated at or after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
+          "message": "この日時以降に更新された追跡を対象にします。追跡について最初に見つかったステータスは記録のみ行い、その後の変更をすべて通知します。指定しない場合は現在から開始します。"
         }
       }
     }

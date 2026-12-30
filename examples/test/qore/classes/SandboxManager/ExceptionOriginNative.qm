@@ -1,0 +1,38 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# module of exception-origin-compiled.qtest, used from its source and as a compiled module
+
+%modern
+
+module ExceptionOriginNative {
+    version = "1.0";
+    desc = "functions that restricted code calls, with errors and callbacks";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+public namespace ExceptionOriginNative {
+public sub module_fail() {
+    throw "MODULE", "own"; # @MODULE
+}
+
+public sub module_nested(int i) {
+    if (i) {
+        module_nested(i - 1);
+        return;
+    }
+    module_fail();
+}
+
+public int sub module_step(int i) {
+    return (100 / i) & 65535; # @MODULE-STEP
+}
+
+public code<int(int)> sub module_stepper() {
+    return int sub (int i) { return (100 / i) & 65535; }; # @MODULE-CLOSURE
+}
+
+public sub module_call(code c) {
+    c(); # @MODULE-CALL
+}
+}

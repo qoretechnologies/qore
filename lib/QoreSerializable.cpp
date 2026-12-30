@@ -1316,6 +1316,29 @@ static int qore_set_indexed_list_type(QoreListNode& l, const QoreHashNode& oh, E
             qore_get_type_text_reason(value_type).c_str());
         return -1;
     }
+    // Qore 2.2 allowed typed lists (e.g. list<int>) to hold elements without a value (NOTHING) via sparse indexing
+    // or delete.  If the serialized elements contain NOTHING and vti rejects it (excluding object types handled by
+    // qore_deserialized_no_value()), widen to list<*T> here before any indexed container references this list, so
+    // enclosing typed hashes, hashdecls, or class members see list<*T> and refuse it naming the member/key (qore#10043)
+    if (QoreTypeInfo::hasType(vti) && !QoreTypeInfo::parseAcceptsReturns(vti, NT_NOTHING)
+            && !QoreTypeInfo::parseAcceptsReturns(vti, NT_OBJECT)) {
+        const QoreValue elements = oh.getKeyValue("_elements");
+        if (elements.getType() == NT_LIST) {
+            ConstListIterator li(*elements.get<const QoreListNode>());
+            while (li.next()) {
+                if (li.getValue().isNothing()) {
+                    ValueHolder probe(xsink);
+                    ExceptionSink tsink;
+                    QoreTypeInfo::acceptAssignment(vti, "<list element>", *probe, &tsink);
+                    if (tsink) {
+                        tsink.clear();
+                        vti = get_or_nothing_type(vti);
+                    }
+                    break;
+                }
+            }
+        }
+    }
     qore_list_private::get(l)->complexTypeInfo = qore_get_deserialized_container_type(vti, false, xsink);
     return *xsink ? -1 : 0;
 }
@@ -2350,11 +2373,16 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
 
                             if (!deserializeMembers) {
                                 obj->setMemberValue(cmhi.getKey(), &mcls, vh.release(), xsink);
+                                if (*xsink) {
+                                    xsink->appendLastDescription(" (while deserializing member '%s' of class '%s')",
+                                        cmhi.getKey(), mcls.getName());
+                                    return QoreValue();
+                                }
                             } else {
                                 dmh->setKeyValue(cmhi.getKey(), vh.release(), xsink);
-                            }
-                            if (*xsink) {
-                                return QoreValue();
+                                if (*xsink) {
+                                    return QoreValue();
+                                }
                             }
                         }
                     }
@@ -3114,9 +3142,29 @@ QoreValue QoreSerializable::deserializeListData(const QoreListNode& l, QoreInter
             return QoreValue();
         }
         if (check_elements) {
-            const bool kept = val->isNothing() && qore_deserialized_no_value(element_ti, nullptr, val, xsink);
+            bool kept = false;
+            if (val->isNothing()) {
+                kept = qore_deserialized_no_value(element_ti, nullptr, val, xsink);
+                if (*xsink) {
+                    return QoreValue();
+                }
+                if (!kept) {
+                    // Qore 2.2 serialized typed list with an element without a value: widen to list<*T> so the data
+                    // can be read without altering values; subsequent elements are still checked against *T, and any
+                    // enclosing container declared list<T> refuses list<*T> naming its member/key (qore#10043)
+                    const QoreTypeInfo* nullable_ti = get_or_nothing_type(element_ti);
+                    const QoreTypeInfo* widened_list_ti = qore_get_deserialized_container_type(nullable_ti, false,
+                        xsink);
+                    if (*xsink) {
+                        return QoreValue();
+                    }
+                    pl->complexTypeInfo = widened_list_ti;
+                    element_ti = rv->getValueTypeInfo();
+                    kept = true;
+                }
+            }
             // the value is stored as it is after its check, which QoreListNode::push() does not make for every type
-            if (*xsink || (!kept && qore_check_deserialized_element(element_ti, nullptr, val, xsink))
+            if ((!kept && qore_check_deserialized_element(element_ti, nullptr, val, xsink))
                 || pl->checkValid(xsink)
                 || pl->pushWithoutTypeConversion(val.release(), xsink)) {
                 return QoreValue();

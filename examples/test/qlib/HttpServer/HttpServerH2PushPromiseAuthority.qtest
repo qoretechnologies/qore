@@ -1,0 +1,428 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 server PUSH_PROMISE :authority pseudo-header handling over TLS sockets
+
+/*  HttpServerH2PushPromiseAuthority.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+    IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires Logger
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerH2PushPromiseAuthorityTest
+
+const HangGuard = 30s;
+const ClientPreface = binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+
+const FrameHeaders = 1;
+const FrameRstStream = 3;
+const FrameSettings = 4;
+const FramePushPromise = 5;
+const FramePing = 6;
+const FrameGoaway = 7;
+
+const FlagEndStream = 0x1;
+const FlagAck = 0x1;
+const FlagEndHeaders = 0x4;
+
+#! Minimal HPACK decoder for PUSH_PROMISE header blocks (handles indexed, literal with/without indexing, Huffman)
+class MinimalHpackDecoder {
+    private {
+        const StaticTable = (
+            NOTHING,
+            {":authority": ""}, {":method": "GET"}, {":method": "POST"}, {":path": "/"}, {":path": "/index.html"},
+            {":scheme": "http"}, {":scheme": "https"}, {":status": "200"}, {":status": "204"}, {":status": "206"},
+            {":status": "304"}, {":status": "400"}, {":status": "404"}, {":status": "500"}, {"accept-charset": ""},
+            {"accept-encoding": "gzip, deflate"}, {"accept-language": ""}, {"accept-ranges": ""}, {"accept": ""},
+            {"access-control-allow-origin": ""}, {"age": ""}, {"allow": ""}, {"authorization": ""}, {"cache-control": ""},
+            {"content-disposition": ""}, {"content-encoding": ""}, {"content-language": ""}, {"content-length": ""},
+            {"content-location": ""}, {"content-range": ""}, {"content-type": ""}, {"cookie": ""}, {"date": ""},
+            {"etag": ""}, {"expect": ""}, {"expires": ""}, {"from": ""}, {"host": ""}, {"if-match": ""},
+            {"if-modified-since": ""}, {"if-none-match": ""}, {"if-range": ""}, {"if-unmodified-since": ""},
+            {"last-modified": ""}, {"link": ""}, {"location": ""}, {"max-forwards": ""}, {"proxy-authenticate": ""},
+            {"proxy-authorization": ""}, {"range": ""}, {"referer": ""}, {"refresh": ""}, {"retry-after": ""},
+            {"server": ""}, {"set-cookie": ""}, {"strict-transport-security": ""}, {"transfer-encoding": ""},
+            {"user-agent": ""}, {"vary": ""}, {"via": ""}, {"www-authenticate": ""},
+        );
+        list<hash<auto>> dynamic_table = ();
+    }
+
+    private hash<auto> lookup(int idx) {
+        if (idx >= 1 && idx < StaticTable.size()) {
+            hash<auto> e = StaticTable[idx];
+            string k = e.firstKey();
+            return {"name": k, "value": e{k}};
+        }
+        int didx = idx - StaticTable.size();
+        if (didx >= 0 && didx < dynamic_table.size()) {
+            return dynamic_table[didx];
+        }
+        throw "HPACK-ERROR", sprintf("unknown index %d", idx);
+    }
+
+    private int readInt(binary b, reference<int> pos, int prefix_bits) {
+        int mask = (1 << prefix_bits) - 1;
+        int val = b[pos++] & mask;
+        if (val < mask) {
+            return val;
+        }
+        int m = 0;
+        while (True) {
+            int byte = b[pos++];
+            val += (byte & 0x7f) << m;
+            if (!(byte & 0x80)) {
+                break;
+            }
+            m += 7;
+        }
+        return val;
+    }
+
+    private string readStr(binary b, reference<int> pos) {
+        bool huff = boolean(b[pos] & 0x80);
+        int len = readInt(b, \pos, 7);
+        binary raw = len > 0 ? b.substr(pos, len) : binary();
+        pos += len;
+        if (!huff) {
+            return raw.toString("UTF-8");
+        }
+        return decodeHuffman(raw);
+    }
+
+    #! RFC 7541 Appendix B Huffman decoder (covers printable ASCII used in HTTP/2 headers)
+    private static string decodeHuffman(binary raw) {
+        # Use nghttp2 via a tiny lookup or fallback: nghttp2 encodes short literals with Huffman, so implement
+        # the standard RFC 7541 Appendix B bit-trie for ASCII 0x20..0x7e.
+        # Build lazily once
+        if (!huff_tree) {
+            initHuffTree();
+        }
+        string out = "";
+        int node = 0;
+        for (int i = 0; i < raw.size(); ++i) {
+            int byte = raw[i];
+            for (int bit = 7; bit >= 0; --bit) {
+                int b = (byte >> bit) & 1;
+                node = huff_tree[node][b];
+                if (node < 0) {
+                    throw "HPACK-ERROR", "invalid Huffman code";
+                }
+                int sym = huff_sym[node];
+                if (sym >= 0) {
+                    out += chr(sym);
+                    node = 0;
+                }
+            }
+        }
+        return out;
+    }
+
+    private {
+        static *list<list<int>> huff_tree;
+        static *list<int> huff_sym;
+    }
+
+    private static initHuffTree() {
+        # RFC 7541 Appendix B codes for ASCII 0x20..0x7e (printable ASCII)
+        list<list<int>> codes = (
+            (0x20, 0x14, 6), (0x21, 0x3f8, 10), (0x22, 0x3f9, 10), (0x23, 0xffa, 12), (0x24, 0x1ff9, 13),
+            (0x25, 0x15, 6), (0x26, 0xf8, 8), (0x27, 0x7fa, 11), (0x28, 0x3fa, 10), (0x29, 0x3fb, 10),
+            (0x2a, 0xf9, 8), (0x2b, 0x7fb, 11), (0x2c, 0xfa, 8), (0x2d, 0x16, 6), (0x2e, 0x17, 6),
+            (0x2f, 0x18, 6), (0x30, 0x0, 5), (0x31, 0x1, 5), (0x32, 0x2, 5), (0x33, 0x19, 6),
+            (0x34, 0x1a, 6), (0x35, 0x1b, 6), (0x36, 0x1c, 6), (0x37, 0x1d, 6), (0x38, 0x1e, 6),
+            (0x39, 0x1f, 6), (0x3a, 0x5c, 7), (0x3b, 0xfb, 8), (0x3c, 0x7ffc, 15), (0x3d, 0x20, 6),
+            (0x3e, 0xffb, 12), (0x3f, 0x3fc, 10), (0x40, 0x1ffa, 13), (0x41, 0x21, 6), (0x42, 0x5d, 7),
+            (0x43, 0x5e, 7), (0x44, 0x5f, 7), (0x45, 0x60, 7), (0x46, 0x61, 7), (0x47, 0x62, 7),
+            (0x48, 0x63, 7), (0x49, 0x64, 7), (0x4a, 0x65, 7), (0x4b, 0x66, 7), (0x4c, 0x67, 7),
+            (0x4d, 0x68, 7), (0x4e, 0x69, 7), (0x4f, 0x6a, 7), (0x50, 0x6b, 7), (0x51, 0x6c, 7),
+            (0x52, 0x6d, 7), (0x53, 0x6e, 7), (0x54, 0x6f, 7), (0x55, 0x70, 7), (0x56, 0x71, 7),
+            (0x57, 0x72, 7), (0x58, 0xfc, 8), (0x59, 0x73, 7), (0x5a, 0xfd, 8), (0x5b, 0x1ffb, 13),
+            (0x5c, 0x7fff0, 19), (0x5d, 0x1ffc, 13), (0x5e, 0x3ffc, 14), (0x5f, 0x22, 6), (0x60, 0x7ffd, 15),
+            (0x61, 0x3, 5), (0x62, 0x23, 6), (0x63, 0x4, 5), (0x64, 0x24, 6), (0x65, 0x5, 5),
+            (0x66, 0x25, 6), (0x67, 0x26, 6), (0x68, 0x27, 6), (0x69, 0x6, 5), (0x6a, 0x74, 7),
+            (0x6b, 0x75, 7), (0x6c, 0x28, 6), (0x6d, 0x29, 6), (0x6e, 0x2a, 6), (0x6f, 0x7, 5),
+            (0x70, 0x2b, 6), (0x71, 0x76, 7), (0x72, 0x2c, 6), (0x73, 0x8, 5), (0x74, 0x9, 5),
+            (0x75, 0x2d, 6), (0x76, 0x77, 7), (0x77, 0x78, 7), (0x78, 0x79, 7), (0x79, 0x7a, 7),
+            (0x7a, 0x7b, 7), (0x7b, 0x7ffe, 15), (0x7c, 0x7fc, 11), (0x7d, 0x3ffd, 14), (0x7e, 0x1ffd, 13),
+        );
+        huff_tree = ((-1, -1),);
+        huff_sym = (-1,);
+        foreach list<int> c in (codes) {
+            int cur = 0;
+            for (int bit = c[2] - 1; bit >= 0; --bit) {
+                int b = (c[1] >> bit) & 1;
+                if (huff_tree[cur][b] < 0) {
+                    int nxt = huff_tree.size();
+                    huff_tree[cur][b] = nxt;
+                    huff_tree += ((-1, -1),);
+                    huff_sym += (-1,);
+                }
+                cur = huff_tree[cur][b];
+            }
+            huff_sym[cur] = c[0];
+        }
+    }
+
+    list<hash<auto>> decode(binary block) {
+        list<hash<auto>> rv = ();
+        int pos = 0;
+        while (pos < block.size()) {
+            int byte = block[pos];
+            if (byte & 0x80) {
+                int idx = readInt(block, \pos, 7);
+                rv += lookup(idx);
+            } else if (byte & 0x40) {
+                int idx = readInt(block, \pos, 6);
+                string name = idx > 0 ? lookup(idx).name : readStr(block, \pos);
+                string val = readStr(block, \pos);
+                hash<auto> entry = {"name": name, "value": val};
+                unshift dynamic_table, entry;
+                rv += entry;
+            } else if ((byte & 0xe0) == 0x20) {
+                # Dynamic table size update
+                readInt(block, \pos, 5);
+            } else {
+                int idx = readInt(block, \pos, 4);
+                string name = idx > 0 ? lookup(idx).name : readStr(block, \pos);
+                string val = readStr(block, \pos);
+                rv += {"name": name, "value": val};
+            }
+        }
+        return rv;
+    }
+}
+
+class PushHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hash<auto> hi = cx."header-info";
+        *hash<auto> push_hdrs;
+        if (cx.raw_path == "/absent") {
+            push_hdrs = {"x-custom": "v1"};
+        } else if (cx.raw_path == "/given") {
+            push_hdrs = {":authority": "given.example.com", "x-custom": "v2"};
+        } else if (cx.raw_path == "/hostonly") {
+            push_hdrs = {"Host": "hostonly.example.com", "x-custom": "v3"};
+        } else if (cx.raw_path == "/parent-host-only") {
+            push_hdrs = {"x-custom": "v4"};
+        } else if (cx.raw_path == "/both-auth-and-host") {
+            push_hdrs = {":authority": "explicit.example.com", "Host": "ignored.example.com", "x-custom": "v5"};
+        }
+        if (exists push_hdrs) {
+            int promised = s.submitHttp2PushPromise(hi.stream_id, "/pushed", push_hdrs);
+            s.submitHttp2StreamingResponseHeaders(promised, 200, {"content-type": "text/plain"});
+            s.sendHttp2StreamData(promised, binary("pushed-body"), True);
+        }
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+class WarnCapture inherits LoggerAppenderWithLayout {
+    public {
+        list<string> warnings = ();
+        Mutex m();
+    }
+    constructor() : LoggerAppenderWithLayout("warn-cap", new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /^WARN /) {
+            AutoLock al(m);
+            warnings += params;
+        }
+    }
+}
+
+class HttpServerH2PushPromiseAuthorityTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerH2PushPromiseAuthority", "1.0") {
+        addTestCase("submitHttp2PushPromise() inherits :authority from parent when absent", \testPushPromise(),
+            ("/absent", "parent.example.com", NOTHING, NOTHING, "parent.example.com", "v1"));
+        addTestCase("submitHttp2PushPromise() uses explicit :authority when given", \testPushPromise(),
+            ("/given", "parent.example.com", NOTHING, NOTHING, "given.example.com", "v2"));
+        addTestCase("submitHttp2PushPromise() promotes Host to :authority per RFC 9113 s8.3.1", \testPushPromise(),
+            ("/hostonly", "parent.example.com", NOTHING, NOTHING, "hostonly.example.com", "v3"));
+        addTestCase("submitHttp2PushPromise() inherits Host from parent when parent has Host only", \testPushPromise(),
+            ("/parent-host-only", NOTHING, "parent-host.example.com", NOTHING, "parent-host.example.com", "v4"));
+        addTestCase("submitHttp2PushPromise() prefers explicit :authority over Host and omits Host", \testPushPromise(),
+            ("/both-auth-and-host", "parent.example.com", NOTHING, NOTHING, "explicit.example.com", "v5"));
+        addTestCase("HttpClientIo accepts server PUSH_PROMISE without RST_STREAM or invalid-frame warning",
+            \testRealClientAcceptsPushPromise());
+        set_return_value(main());
+    }
+
+    private static binary makeFrame(int type, int flags, int stream_id, binary payload = binary()) {
+        int len = payload.size();
+        binary hdr = binary();
+        hdr += chr((len >> 16) & 0xff);
+        hdr += chr((len >> 8) & 0xff);
+        hdr += chr(len & 0xff);
+        hdr += chr(type & 0xff);
+        hdr += chr(flags & 0xff);
+        hdr += chr((stream_id >> 24) & 0x7f);
+        hdr += chr((stream_id >> 16) & 0xff);
+        hdr += chr((stream_id >> 8) & 0xff);
+        hdr += chr(stream_id & 0xff);
+        return hdr + payload;
+    }
+
+    private static binary litLen(string s) {
+        int n = s.size();
+        if (n < 127) {
+            return binary(chr(n));
+        }
+        throw "TEST-ERROR", "string too long for minimal encoder";
+    }
+
+    private static hash<auto> readFrame(Socket s, timeout to = HangGuard) {
+        binary hdr = s.recvBinary(9, to);
+        int len = (hdr[0] << 16) | (hdr[1] << 8) | hdr[2];
+        int type = hdr[3];
+        int flags = hdr[4];
+        int sid = ((hdr[5] & 0x7f) << 24) | (hdr[6] << 16) | (hdr[7] << 8) | hdr[8];
+        binary payload = len > 0 ? s.recvBinary(len, to) : binary();
+        return {"type": type, "flags": flags, "stream_id": sid, "payload": payload};
+    }
+
+    private testPushPromise(string path, *string parent_auth, *string parent_host, *string parent_scheme,
+            *string expected_auth, string expected_custom) {
+        Logger lg("push-auth", LoggerLevel::getLevelError());
+        HttpServer hs(<HttpServerOptionInfo>{"logger": lg});
+        hs.setDefaultHandler("push", new PushHandler());
+        hash<auto> l = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        });
+        on_exit hs.stopImmediate();
+
+        Socket s();
+        s.setSslVerifyMode(SSL_VERIFY_NONE);
+        s.setAlpnProtocols(("h2",));
+        s.connectSSL("127.0.0.1:" + l.port, HangGuard);
+        on_exit s.close();
+
+        # Client preface + SETTINGS (ENABLE_PUSH = 1 is default)
+        s.send(ClientPreface + makeFrame(FrameSettings, 0, 0), HangGuard);
+
+        # Build HEADERS block: :method=GET (0x82), :scheme, :path=path, optional :authority / host
+        binary block = <82>;
+        if (exists parent_scheme) {
+            block += <06> + litLen(parent_scheme) + binary(parent_scheme);
+        } else {
+            block += <87>;
+        }
+        block += <04> + litLen(path) + binary(path);
+        if (exists parent_auth) {
+            block += <01> + litLen(parent_auth) + binary(parent_auth);
+        }
+        if (exists parent_host) {
+            # Static table index 38 = host (0x0f 0x17)
+            block += <0f17> + litLen(parent_host) + binary(parent_host);
+        }
+        s.send(makeFrame(FrameHeaders, FlagEndStream | FlagEndHeaders, 1, block), HangGuard);
+
+        # Read frames until PUSH_PROMISE arrives
+        *hash<auto> pp;
+        while (!pp) {
+            hash<auto> f = readFrame(s);
+            if (f.type == FrameSettings && !(f.flags & FlagAck)) {
+                s.send(makeFrame(FrameSettings, FlagAck, 0), HangGuard);
+            } else if (f.type == FramePing && !(f.flags & FlagAck)) {
+                s.send(makeFrame(FramePing, FlagAck, 0, f.payload), HangGuard);
+            } else if (f.type == FramePushPromise) {
+                pp = f;
+            } else if (f.type == FrameGoaway || f.type == FrameRstStream) {
+                fail("unexpected GOAWAY/RST_STREAM before PUSH_PROMISE");
+                return;
+            }
+        }
+
+        # PUSH_PROMISE payload: 4-byte promised stream ID + HPACK header block
+        binary hblock = pp.payload.substr(4);
+        MinimalHpackDecoder dec();
+        list<hash<auto>> hdrs = dec.decode(hblock);
+
+        # Verify all pseudo-headers appear strictly before all regular headers
+        bool seen_regular = False;
+        *string got_auth;
+        bool has_host_regular = False;
+        *string got_custom;
+        foreach hash<auto> h in (hdrs) {
+            if (h.name =~ /^:/) {
+                assertFalse(seen_regular, "pseudo-header " + h.name + " appears before regular headers");
+                if (h.name == ":authority") {
+                    got_auth = h.value;
+                }
+            } else {
+                seen_regular = True;
+                if (h.name == "host") {
+                    has_host_regular = True;
+                } else if (h.name == "x-custom") {
+                    got_custom = h.value;
+                }
+            }
+        }
+
+        assertEq(expected_auth, got_auth, "PUSH_PROMISE :authority matches expected");
+        assertFalse(has_host_regular, "PUSH_PROMISE does not carry a regular host header");
+        assertEq(expected_custom, got_custom, "PUSH_PROMISE carries regular header x-custom");
+    }
+
+    private testRealClientAcceptsPushPromise() {
+        WarnCapture cap();
+        Logger lg("push-real", LoggerLevel::getLevelWarn());
+        lg.addAppender(cap);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": lg});
+        hs.setDefaultHandler("push", new PushHandler());
+        hash<auto> l = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        });
+        on_exit hs.stopImmediate();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+
+        hash<auto> resp = mgr.request("https://127.0.0.1:" + l.port, "GET", "/absent");
+        assertEq(200, resp.status_code, "real H2 client got 200");
+        assertEq("ok", resp.body, "real H2 client got body");
+
+        # Server must NOT have received RST_STREAM(PROTOCOL_ERROR) or GOAWAY from client
+        list<string> bad = select cap.warnings, $1 =~ /(RST_STREAM|GOAWAY|invalid PUSH_PROMISE)/;
+        assertEq((), bad, "no RST_STREAM/GOAWAY/invalid PUSH_PROMISE warnings logged");
+    }
+}

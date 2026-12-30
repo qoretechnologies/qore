@@ -212,7 +212,7 @@ public namespace DeepSeekDataProvider {
 public const AppName = "DeepSeek";
 }
 
-#! App logo loaded from file
 namespace Priv {
+#! App logo loaded from file
 const DeepSeekLogo = File::readTextFile(get_script_dir() + "/deepseek-logo.svg");
 }
