@@ -102,6 +102,9 @@ module AsyncApi {
       raises \c INVALID-REFERENCE when the document is read; before, a payload, headers, \c items or
       \c additionalProperties with it were not checked, and other places raised \c RUNTIME-TYPE-ERROR (see
       @ref asyncapi_refs and <a href="https://github.com/qoretechnologies/qore/issues/10287">issue 10287</a>)
+    - a message that is only a \c "$ref" to another one checks what that message checks, wherever the other one stands
+      in the document and also through several of them; one to a message that does not exist, or that leads back to
+      itself, raises \c INVALID-REFERENCE when the document is read (see @ref asyncapi_message_refs)
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document
@@ -330,6 +333,13 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     A reference to a schema that does not exist, a reference to another place, and named schemas that only refer to each
     other raise \c INVALID-REFERENCE when the document is read.  Only in a \c not, a reference to another place raises
     no error; see @ref asyncapi_not.
+
+    @section asyncapi_message_refs References to Messages
+
+    A message in \c components or in a channel can be only a \c "$ref" to a message in either place, such as
+    <tt>"#/components/messages/created"</tt> or <tt>"#/channels/orders/messages/created"</tt>, also over several of
+    them; it is then the same as the message that it leads to.  A reference to a message that does not exist, or that
+    leads back to itself, raises \c INVALID-REFERENCE when the document is read.
 
     @section asyncapi_circles Schemas that Refer Back to Themselves
 
@@ -1359,15 +1369,30 @@ public class ChannelObject inherits ObjectBase {
         hash<auto> msgHash;
         if (optional_field(obj_type, oh, "messages", NT_HASH, \msgHash)) {
             foreach hash<auto> item in (msgHash.pairIterator()) {
-                if (item.value.typeCode() == NT_HASH) {
-                    if (item.value."$ref") {
-                        messages{item.key} = asyncapi.resolveMessageRef(item.value."$ref");
-                    } else {
-                        messages{item.key} = new MessageObject(item.value, asyncapi);
-                    }
+                # a reference is read when all channels are there; see readMessageReferences()
+                if (item.value.typeCode() == NT_HASH && !item.value."$ref") {
+                    messages{item.key} = new MessageObject(item.value, asyncapi);
                 }
             }
         }
+    }
+
+    #! Adds the messages that are references, when the messages of all channels have been read
+    /** @param source the source of the channel
+
+        @throw INVALID-REFERENCE a message refers to one that does not exist, or back to itself
+    */
+    readMessageReferences(hash<auto> source) {
+        hash<string, MessageObject> rv = {};
+        # in the order of the document
+        foreach hash<auto> i in (source.messages.typeCode() == NT_HASH ? source.messages.pairIterator() : ()) {
+            if (i.value.typeCode() == NT_HASH) {
+                rv{i.key} = i.value."$ref"
+                    ? asyncapi.getReferencedMessage(i.value."$ref")
+                    : messages{i.key};
+            }
+        }
+        messages = rv;
     }
 
     #! Returns a message by name
@@ -1470,7 +1495,7 @@ public class OperationObject inherits ObjectBase {
                 string ref = oh.channel."$ref";
                 # Extract channel name from reference like "#/channels/userSignup"
                 if (ref =~ /^#\/channels\/(.+)$/) {
-                    channelName = (ref =~ x/^#\/channels\/(.+)$/)[0];
+                    channelName = AsyncApi3Schema::unescapeReference((ref =~ x/^#\/channels\/(.+)$/)[0]);
                     channel = asyncapi.getChannel(channelName);
                 }
             }
@@ -2430,6 +2455,9 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         #! the raw parsed definitions; used for resolving out-of-order references
         *hash<auto> source_definition_hash;
 
+        #! The source of the document while the references to messages are read
+        *hash<auto> source_document;
+
         #! Document perspective from top-level x-qore-perspective, if declared
         *enum<AsyncApiPerspective> perspective;
 
@@ -2558,9 +2586,8 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             # Parse messages
             if (comp.hasKey("messages") && comp.messages.typeCode() == NT_HASH) {
                 foreach hash<auto> item in (comp.messages.pairIterator()) {
-                    if (item.value.typeCode() == NT_HASH) {
-                        components.messages{item.key} = new MessageObject(item.value, self);
-                        message_cache{item.key} = components.messages{item.key};
+                    if (item.value.typeCode() == NT_HASH && !item.value."$ref") {
+                        message_cache{item.key} = new MessageObject(item.value, self);
                     }
                 }
             }
@@ -2586,6 +2613,25 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                 if (item.value.typeCode() == NT_HASH) {
                     channels{item.key} = new ChannelObject(item.key, item.value, self);
                 }
+            }
+        }
+
+        # the messages that are references to others, which can be in any place of the document
+        {
+            source_document = oh;
+            on_exit delete source_document;
+            if (oh.components.typeCode() == NT_HASH && oh.components.messages.typeCode() == NT_HASH) {
+                foreach hash<auto> item in (oh.components.messages.pairIterator()) {
+                    if (item.value.typeCode() == NT_HASH) {
+                        components.messages{item.key} = item.value."$ref"
+                            ? getReferencedMessage(item.value."$ref")
+                            : message_cache{item.key};
+                    }
+                }
+                message_cache = components.messages;
+            }
+            foreach hash<auto> item in (channels.pairIterator()) {
+                item.value.readMessageReferences(oh.channels{item.key});
             }
         }
 
@@ -2731,8 +2777,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
     #! Returns the name of the schema in the components that a reference names, or no value for another place
     private:internal static *string getSchemaName(string ref) {
         *string rv = (ref =~ x/^#\/components\/schemas\/(.+)$/)[0];
-        # RFC 6901 section 4: "~1" is '/', then "~0" is '~'
-        return exists rv ? replace(replace(rv, "~1", "/"), "~0", "~") : NOTHING;
+        return exists rv ? AsyncApi3Schema::unescapeReference(rv) : NOTHING;
     }
 
     #! Loads a component schema in a fresh load context when none is active for this schema
@@ -2848,18 +2893,68 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         return loadComponentSchemaWithContext(schemaName, def);
     }
 
+    #! Returns the message for a reference in the document, also over other messages that are only a reference
+    /** @param ref the reference, such as \c "#/components/messages/created"
+
+        @return the message
+
+        @throw INVALID-REFERENCE there is no such message, or the way leads back to a message on it
+
+        @since AsyncApi 1.13
+    */
+    MessageObject getReferencedMessage(string ref) {
+        hash<string, bool> seen = {};
+        string next = ref;
+        while (True) {
+            auto def = getSourceMessage(next);
+            if (def.typeCode() != NT_HASH || !def."$ref") {
+                break;
+            }
+            seen{next} = True;
+            next = def."$ref";
+            if (seen{next}) {
+                throw "INVALID-REFERENCE", sprintf("the message reference %y cannot be used, as it leads back to a "
+                    "message on the way: %s", ref, (keys seen + next).join(" -> "));
+            }
+        }
+        *MessageObject rv = resolveMessageRef(next);
+        if (!rv) {
+            throw "INVALID-REFERENCE", sprintf("cannot resolve the message reference %y; there is no such message in "
+                "the document", next);
+        }
+        return rv;
+    }
+
+    #! Returns the source of a message while the document is read, or no value if there is none
+    private:internal auto getSourceMessage(string ref) {
+        if (*string name = (ref =~ x/^#\/components\/messages\/(.+)$/)[0]) {
+            return source_document.components.messages{AsyncApi3Schema::unescapeReference(name)};
+        }
+        *list<*string> parts = (ref =~ x/^#\/channels\/([^\/]+)\/messages\/(.+)$/);
+        return parts
+            ? source_document.channels{AsyncApi3Schema::unescapeReference(parts[0])}.messages
+                {AsyncApi3Schema::unescapeReference(parts[1])}
+            : NOTHING;
+    }
+
+    #! Returns a part of a reference as it is in the document
+    static string unescapeReference(string part) {
+        # RFC 6901 section 4: "~1" is '/', then "~0" is '~'
+        return replace(replace(part, "~1", "/"), "~0", "~");
+    }
+
     #! Resolves a message reference
     *MessageObject resolveMessageRef(string ref) {
         # Handle local references like "#/components/messages/MyMessage"
         if (ref =~ /^#\/components\/messages\/(.+)$/) {
             string msgName = (ref =~ x/^#\/components\/messages\/(.+)$/)[0];
-            return message_cache{msgName};
+            return message_cache{AsyncApi3Schema::unescapeReference(msgName)};
         }
         # Handle channel message references like "#/channels/userSignup/messages/userSignedUp"
         if (ref =~ /^#\/channels\/([^\/]+)\/messages\/(.+)$/) {
             list<string> parts = (ref =~ x/^#\/channels\/([^\/]+)\/messages\/(.+)$/);
-            string channelName = parts[0];
-            string msgName = parts[1];
+            string channelName = AsyncApi3Schema::unescapeReference(parts[0]);
+            string msgName = AsyncApi3Schema::unescapeReference(parts[1]);
             if (channels{channelName}) {
                 return channels{channelName}.getMessage(msgName);
             }
