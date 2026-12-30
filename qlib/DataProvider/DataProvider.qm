@@ -2618,6 +2618,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       addition, subtraction and multiplication when the result fits in decimal128
     - added @ref DataProvider::HashDataType::syncBuiltDataTo() "HashDataType::syncBuiltDataTo()" for the types that
       @ref DataProvider::HashDataType::finishBuildingFields() "HashDataType::finishBuildingFields()" returns
+    - fixed the \c group-by processor: records given with
+      @ref DataProvider::AbstractDataProcessor::processRecordsBulk() "processRecordsBulk()" after a single DataFrame
+      block were lost without an error
 
     @section dataprovider_v3_72 DataProvider v3.72
     - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" starts at the current
