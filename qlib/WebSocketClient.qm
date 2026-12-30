@@ -8350,7 +8350,7 @@ ws.setEventQueue();
     */
     private:internal releaseReconnect(WscReconnect r) {
         if (WebSocketClient::isTimeOver()) {
-            # no lock can be taken when the time of the call is over (qore#10065)
+            # no lock can be taken when the time of the call is over, except in defer_thread_cancel() (qore#10065)
             reconnectTimeOver(r);
             return;
         }
