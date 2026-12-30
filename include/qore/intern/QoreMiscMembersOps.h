@@ -703,6 +703,14 @@ public:
     */
     DLLLOCAL QoreSSLTrustStore* getCaTrustStore(ExceptionSink* xsink) const;
 
+    //! Returns the TLS client credentials supplied as objects at construction, if any, and their permitted origins
+    /** The caller owns the references written to \a cert, \a key and \a origins when the function returns true;
+        nothing is written when it returns false.  The private key is passed as its object reference without reading
+        key material out of it
+    */
+    DLLLOCAL bool getOriginTlsCredentials(QoreSSLCertificate*& cert, QoreSSLPrivateKey*& key,
+        QoreListNode*& origins) const;
+
     //! Returns the standard HTTP reason phrase for a status code.
     /** @since %Qore 3.0
     */

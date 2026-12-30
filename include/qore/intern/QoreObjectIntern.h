@@ -3005,7 +3005,8 @@ public:
     DLLLOCAL bool callerReadsNonPublicMembersIntern() const;
 
     //! Returns a copy of the members of the object that the calling code may read as a whole (qore#7033)
-    /** As copyData(), but with the public members only if callerReadsNonPublicMembers() is false
+    /** For formatting: as copyData(), but with the public members only if callerReadsNonPublicMembers() is false or
+        a QoreFormatPublicMembersHelper exists in the thread
     */
     DLLLOCAL QoreHashNode* copyDataForCaller(ExceptionSink* xsink, bool throw_exception = true) const;
 
@@ -3362,11 +3363,11 @@ public:
             qore_class_private::get(*theclass)->memberDiagnosticName());
     }
 
-    DLLLOCAL virtual const char* getName() const {
+    DLLLOCAL virtual const char* getName() const override {
         return theclass->getName();
     }
 
-    DLLLOCAL virtual void deleteObject() {
+    DLLLOCAL virtual void deleteObject() override {
         // Defense in depth: firing deleteObject() while the object is still inside its own user
         // destructor (data/cdmap/rset not yet cleared in doDeleteIntern) means a tDeref somewhere
         // took tRefs to zero too early — almost always a self-weak-ref pattern in private data
@@ -3378,11 +3379,11 @@ public:
         delete obj;
     }
 
-    DLLLOCAL virtual void releaseCycleReference(ExceptionSink* xsink) {
+    DLLLOCAL virtual void releaseCycleReference(ExceptionSink* xsink) override {
         customDeref(xsink, false);
     }
 
-    DLLLOCAL virtual bool isValidImpl() const {
+    DLLLOCAL virtual bool isValidImpl() const override {
         if (status != OS_OK || in_destructor) {
             printd(QRO_LVL, "qore_object_intern::isValidImpl() this: %p cannot delete graph obj status: %d "
                 "in_destructor: %d\n", this, status.load(), (int)in_destructor.load());
@@ -3392,16 +3393,16 @@ public:
     }
 
     //! Private data containers hold values that their own methods change without scanning this object
-    DLLLOCAL virtual bool valuesCanChangeWithoutScan() const {
+    DLLLOCAL virtual bool valuesCanChangeWithoutScan() const override {
         return scan_private_data.load(std::memory_order_relaxed) != 0;
     }
 
     DLLLOCAL virtual bool scanMembersIntern(RSetHelper& rsh, QoreHashNode* odata);
 
-    DLLLOCAL virtual bool scanMembers(RSetHelper& rsh);
+    DLLLOCAL virtual bool scanMembers(RSetHelper& rsh) override;
 
     // always called in the rsection lock, which a scan that changes nothing holds in shared mode
-    DLLLOCAL virtual bool needsScan(bool scan_now) {
+    DLLLOCAL virtual bool needsScan(bool scan_now) override {
         assert(rml.checkRSectionHeld());
         printd(5, "qore_object_private::needsScan() scan_count: %d scan_private_data: %d scan_now: %d\n",
             getScanCount(), scan_private_data.load(std::memory_order_relaxed), scan_now);
@@ -3582,7 +3583,7 @@ public:
     DLLLOCAL QORE_INTERN_NOINLINE void customDerefSlow(ExceptionSink* xsink, bool real, int fast);
 
     //! Runs the destructor and releases the object's data; see RObject::deleteOrDefer()
-    DLLLOCAL virtual void deleteNow(ExceptionSink* xsink) {
+    DLLLOCAL virtual void deleteNow(ExceptionSink* xsink) override {
         // only a dereference that decided to delete the object defers or makes its deletion, and it has taken the
         // deletion's reference (takeLastDeleteReference(), takeCollectDeleteReference())
         doDeleteIntern(xsink, true);

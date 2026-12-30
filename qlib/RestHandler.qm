@@ -33,14 +33,14 @@
 # enable all warnings
 
 %requires Util
-%requires HttpServerUtil >= 1.28
+%requires HttpServerUtil >= 1.30
 %requires Mime >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.15
 %requires(reexport) Logger >= 1.12
 %requires reflection
 
 module RestHandler {
-    version = "1.28";
+    version = "1.29";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -569,6 +569,11 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_29 RestHandler v1.29
+    - a class can inherit another HTTP request handler and a @ref RestHandler::RestHandler "RestHandler" in any order:
+      a persistent session serves the same requests on its thread, and the handler gets the same socket and the same
+      treatment whatever the order of its parent classes
 
     @section rh_1_28 RestHandler v1.28
     - a request whose body is read after the dispatch is validated with its credentials if the REST class gets the
@@ -2800,13 +2805,30 @@ public namespace RestHandler {
             hash<string, bool> logs_by_itself();
             #! more keys of the request context that the REST classes get; see setRestContextKeys()
             *list<string> rest_context_keys;
+            #! True once the constructor has given the check of the persistent sessions to the server's base class
+            /** Until then no request is dispatched, also if the constructor of another parent class of a subclass has
+                given the object to a server
+            */
+            bool rest_ready = False;
+
+            #! the answer until then
+            const NotReadyText = "the request was not executed; the handler is not ready";
+        }
+
+        #! Returns the objects whose code a handler runs; see getHostedRestObjects()
+        /** Static, with the handler as an argument, for the same reasons as checkSessionOwners()
+
+            @throw RUNTIME-CAST-ERROR the handler does not give access to its RestHandler: it cannot be decided
+        */
+        private:internal static list<object> getHostedObjectsOf(object handler) {
+            return cast<RestHandler>(handler).getHostedRestObjects();
         }
 
         #! Returns the REST classes and the schema validator of the handler, whose code it runs (qore#7305, qore#9161)
         /** A REST class or a schema validator of a sandboxed Program makes the handler's code get the socket of its
             HTTP/1.x request (see @ref httpserver_handler_socket)
         */
-        private list<object> hostedObjects() {
+        private:internal list<object> getHostedRestObjects() {
             *hash<string, AbstractRestClass> classes = getServedClasses();
             return (classes ? classes.values() : ()) + (validator ? (validator,) : ());
         }
@@ -2821,9 +2843,11 @@ public namespace RestHandler {
         constructor(*HttpServer::AbstractAuthenticator auth)
                 : HttpServer::AbstractHttpRequestHandler(auth, True) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
-            # HTTP/1.x request then (qore#7305)
-            setHostsCode();
+            # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             self.validator = new NullRestSchemaValidator();
+            rest_ready = True;
         }
 
         #! create the object optionally with the given HttpServer::AbstractAuthenticator and schema validator
@@ -2836,9 +2860,11 @@ public namespace RestHandler {
                 RestSchemaValidator::AbstractRestSchemaValidator validator)
                 : HttpServer::AbstractHttpRequestHandler(auth, True) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
-            # HTTP/1.x request then (qore#7305)
-            setHostsCode();
+            # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             self.validator = validator;
+            rest_ready = True;
         }
 
         #! create the object optionally with the given Logger and authenticator
@@ -2852,9 +2878,11 @@ public namespace RestHandler {
         constructor(Logger::LoggerInterface logger, *HttpServer::AbstractAuthenticator auth)
                 : HttpServer::AbstractHttpRequestHandler(auth, True), LoggerWrapper(logger) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
-            # HTTP/1.x request then (qore#7305)
-            setHostsCode();
+            # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             self.validator = new NullRestSchemaValidator(logger);
+            rest_ready = True;
         }
 
         #! create the object with the given Logger, authenticator, and schema validator
@@ -2868,11 +2896,13 @@ public namespace RestHandler {
                 RestSchemaValidator::AbstractRestSchemaValidator validator)
                 : HttpServer::AbstractHttpRequestHandler(auth, True), LoggerWrapper(logger) {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
-            # HTTP/1.x request then (qore#7305)
-            setHostsCode();
+            # HTTP/1.x request then (qore#7305); they also decide which requests are in a persistent session
+            AbstractHttpRequestHandler::setHostsCode(\RestHandler::checkSessionOwners(),
+                \RestHandler::getHostedObjectsOf());
             # the validator logs into the handler's logger in the handler's view of it, as it can be a schema that
             # other code shares or that is published and immutable (runInValidatorView(); qore#6947)
             self.validator = validator;
+            rest_ready = True;
         }
 
         #! Returns @ref True for body streaming with Connect or DataStream protocols
@@ -3005,6 +3035,9 @@ public namespace RestHandler {
             @since %RestHandler 1.2
          */
         auto handleExternalRequest(string method, string path, *hash<auto> body, hash<auto> cx = {}) {
+            if (!rest_ready) {
+                throw "REST-ERROR", NotReadyText, 503;
+            }
             # a part of the request on the thread, if any, and never the outermost request of a server's dispatch
             rest_request_depth += 2;
             on_exit rest_request_depth -= 2;
@@ -3197,6 +3230,9 @@ public namespace RestHandler {
                 *data b) {
             #logDebug("REST DBG: cx: %Y", cx);
             #logDebug("REST DBG: hdr: %Y", hdr);
+            if (!rest_ready) {
+                return AbstractHttpRequestHandler::makeResponse(503, NotReadyText);
+            }
 
             # only the outermost request on the thread chooses the classes for it (see rest_check_session_code())
             bool outermost = !rest_request_depth;
@@ -3734,6 +3770,9 @@ public namespace RestHandler {
         */
         private hash<HttpHandlerResponseInfo> dispatchRequest(HttpListenerInterface listener, Socket s,
                 *list<string> class_list, string method_name, string path, hash<auto> cx, *hash<auto> args) {
+            if (!rest_ready) {
+                return RestHandler::makeResponse(503, NotReadyText);
+            }
             rest_note_session_dispatch(self);
             AbstractRestClass rcls;
 
@@ -4104,7 +4143,7 @@ public namespace RestHandler {
             return i == -1 ? path : path.substr(0, i);
         }
 
-        #! Returns the names of the classes in the path of a request, for its dispatch and for isSessionCode()
+        #! Returns the names of the classes in the path of a request, for its dispatch and for servesSessionOwners()
         /** @param path the path without its query and without a leading \c "/"
             @param encoded @ref True "True" if the names in the path are percent-encoded
 
@@ -4137,6 +4176,17 @@ public namespace RestHandler {
             return sub_class && AbstractRestClass::isAddedClass(cls, name, sub_class) ? sub_class : NOTHING;
         }
 
+        #! The check of a handler for its persistent sessions; see servesSessionOwners()
+        /** Static, with the handler as an argument, so that a copy of a handler is asked for its own classes.  The
+            method that it calls is private:internal: no method of a subclass, or of another parent class of it, is
+            called in its place.
+
+            @throw RUNTIME-CAST-ERROR the handler does not give access to its RestHandler: it cannot be decided
+        */
+        private:internal static bool checkSessionOwners(object handler, hash<auto> cx, string key) {
+            return cast<RestHandler>(handler).servesSessionOwners(cx, key);
+        }
+
         #! Returns @ref True if the REST classes on the path of a request are of the owners of a persistent session
         /** The classes are those registered with addClass(), of which no method is called.  What a method of a REST
             class returns (subClass(), subClassImpl()) is not known here; the dispatch of the request compares it.
@@ -4145,8 +4195,8 @@ public namespace RestHandler {
             classes are not known before: if the handler is of another %Program, persistence that its requests set is
             not granted, and ends once the response has been sent.
 
-            See @ref HttpServer::AbstractHttpRequestHandler::isSessionCode()
-            "AbstractHttpRequestHandler::isSessionCode()"
+            See @ref HttpServer::AbstractHttpRequestHandler::servesSession()
+            "AbstractHttpRequestHandler::servesSession()"
 
             @param cx the context of the request, with its \c raw_path and \c root_path
             @param key the key of the owners of the session
@@ -4158,7 +4208,7 @@ public namespace RestHandler {
             @throw REST-ERROR it cannot be decided which classes serve the request
             @throw HTTP-SERVER-ERROR the %Program of a class or of the handler is not known
         */
-        final bool isSessionCode(hash<auto> cx, string key) {
+        private:internal bool servesSessionOwners(hash<auto> cx, string key) {
             # only the handler's own code can serve the request, whatever path a schema validator gives; the path
             # matters only for the session of a stream that a class returned which is not registered
             if (!class_hash && AbstractHttpRequestHandler::sessionCodeMatches(self, (), key, "")) {

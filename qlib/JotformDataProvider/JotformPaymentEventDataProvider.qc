@@ -135,7 +135,7 @@ public class JotformPaymentEventDataProvider inherits JotformWebhookEventDataPro
             *hash<auto> details;
             if (value.paymentArray.typeCode() == NT_STRING) {
                 try {
-                    details = getHash(parse_json(value.paymentArray));
+                    details = getHash(parse_json(value.paymentArray, json_peer_parse_options()));
                 } catch (hash<ExceptionInfo> ex) {
                     # the text is in the event, in the answers; it is not logged
                     log(LoggerLevel::WARN, "%s: cannot read the details of a payment of form %s", self.className(),

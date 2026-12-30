@@ -8737,8 +8737,66 @@ QoreIROpcode QoreIRLowering::selectComparisonOpcode(const QoreValue& left, const
     return selectNumericOpcode(left, right, int_op, float_op, any_op);
 }
 
+QoreIROpcode QoreIRLowering::selectSpecializedComparisonOpcode(qore_type_t node_spec,
+        const QoreValue& left, const QoreValue& right,
+        QoreIROpcode int_op, QoreIROpcode float_op, QoreIROpcode any_op) {
+    QoreIROpcode op = selectComparisonOpcode(left, right, int_op, float_op, any_op);
+    if (op != any_op || (node_spec != NT_INT && node_spec != NT_FLOAT) || !parse_context) {
+        return op;
+    }
+    // Keep the typed int/float comparison opcode when the AST operator node itself chose bigInt* or float*
+    // at parse time and both operands' pre-widening parse analysis (or constant type) is non-optional int
+    // or float (e.g. foldl/foldr, select, or an unset member/global widened to *int/*float by getAnalysis()).
+    // Operands declared as optional or another type stay generic; IR/JIT/AOT convert boxed operands via
+    // getAsBigInt()/getAsFloat() just like the AST specialization (Refs #10271).
+    auto preWideningIsType = [&](const QoreValue& operand, qore_type_t target_type) -> bool {
+        const QoreValue* effective = &operand;
+        if (effective->hasNode()
+                && dynamic_cast<const QoreSwitchValueOperatorNode*>(effective->getInternalNode())) {
+            if (!switch_case_expr) {
+                return false;
+            }
+            effective = &switch_case_expr;
+        }
+        if (target_type == NT_INT && isIntConstant(*effective)) {
+            return true;
+        }
+        if (target_type == NT_FLOAT && isFloatConstant(*effective)) {
+            return true;
+        }
+        if (!effective->hasNode()) {
+            return false;
+        }
+        const auto* parse_node = dynamic_cast<const ParseNode*>(effective->getInternalNode());
+        if (!parse_node) {
+            return false;
+        }
+        const QoreParseAnalysis& raw = parse_node->getParseAnalysis();
+        if (!raw.hasFlag(QoreParseAnalysis::KnownTypeInfo)) {
+            return false;
+        }
+        const QoreTypeInfo* raw_ti = selectAnalysisType(raw);
+        return raw_ti && !QoreTypeInfo::getReturnEnum(raw_ti)
+            && QoreTypeInfo::isType(raw_ti, target_type);
+    };
+    if (node_spec == NT_INT) {
+        if (preWideningIsType(left, NT_INT) && preWideningIsType(right, NT_INT)) {
+            return int_op;
+        }
+    } else if (node_spec == NT_FLOAT) {
+        bool left_float = preWideningIsType(left, NT_FLOAT);
+        bool right_float = preWideningIsType(right, NT_FLOAT);
+        bool left_int = !left_float && preWideningIsType(left, NT_INT);
+        bool right_int = !right_float && preWideningIsType(right, NT_INT);
+        if ((left_float && (right_float || right_int)) || (left_int && right_float)) {
+            return float_op;
+        }
+    }
+    return any_op;
+}
+
 const QoreTypeInfo* QoreIRLowering::selectAnalysisType(const QoreParseAnalysis& analysis) const {
-    return analysis.narrowed_type ? analysis.narrowed_type : analysis.known_type;
+    return analysis.known_type;
 }
 
 bool QoreIRLowering::analysisIndicatesInt(const QoreParseAnalysis& analysis) const {
@@ -13966,7 +14024,7 @@ QoreIRValue QoreIRLowering::lowerLogicalEquals(const QoreValue& expr, std::strin
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::EqString;
     } else {
-        op = selectComparisonOpcode(eq->getLeft(), eq->getRight(),
+        op = selectSpecializedComparisonOpcode(eq->getNumericSpecialization(), eq->getLeft(), eq->getRight(),
             QoreIROpcode::EqInt, QoreIROpcode::EqFloat, QoreIROpcode::EqAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
@@ -13999,7 +14057,7 @@ QoreIRValue QoreIRLowering::lowerLogicalNotEquals(const QoreValue& expr, std::st
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::NeString;
     } else {
-        op = selectComparisonOpcode(ne->getLeft(), ne->getRight(),
+        op = selectSpecializedComparisonOpcode(ne->getNumericSpecialization(), ne->getLeft(), ne->getRight(),
             QoreIROpcode::NeInt, QoreIROpcode::NeFloat, QoreIROpcode::NeAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
@@ -14070,7 +14128,7 @@ QoreIRValue QoreIRLowering::lowerLogicalLessThan(const QoreValue& expr, std::str
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::LtString;
     } else {
-        op = selectComparisonOpcode(lt->getLeft(), lt->getRight(),
+        op = selectSpecializedComparisonOpcode(lt->getNumericSpecialization(), lt->getLeft(), lt->getRight(),
             QoreIROpcode::LtInt, QoreIROpcode::LtFloat, QoreIROpcode::LtAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
@@ -14103,7 +14161,7 @@ QoreIRValue QoreIRLowering::lowerLogicalLessThanOrEquals(const QoreValue& expr, 
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::LeString;
     } else {
-        op = selectComparisonOpcode(le->getLeft(), le->getRight(),
+        op = selectSpecializedComparisonOpcode(le->getNumericSpecialization(), le->getLeft(), le->getRight(),
             QoreIROpcode::LeInt, QoreIROpcode::LeFloat, QoreIROpcode::LeAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
@@ -14136,7 +14194,7 @@ QoreIRValue QoreIRLowering::lowerLogicalGreaterThan(const QoreValue& expr, std::
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::GtString;
     } else {
-        op = selectComparisonOpcode(gt->getLeft(), gt->getRight(),
+        op = selectSpecializedComparisonOpcode(gt->getNumericSpecialization(), gt->getLeft(), gt->getRight(),
             QoreIROpcode::GtInt, QoreIROpcode::GtFloat, QoreIROpcode::GtAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)
@@ -14169,7 +14227,7 @@ QoreIRValue QoreIRLowering::lowerLogicalGreaterThanOrEquals(const QoreValue& exp
     if (guaranteedStringType(&left_expr) && guaranteedStringType(&right_expr)) {
         op = QoreIROpcode::GeString;
     } else {
-        op = selectComparisonOpcode(ge->getLeft(), ge->getRight(),
+        op = selectSpecializedComparisonOpcode(ge->getNumericSpecialization(), ge->getLeft(), ge->getRight(),
             QoreIROpcode::GeInt, QoreIROpcode::GeFloat, QoreIROpcode::GeAny);
     }
     // a comparison whose operands may hold a plugin value dispatches to the plugin operation (qore#5911)

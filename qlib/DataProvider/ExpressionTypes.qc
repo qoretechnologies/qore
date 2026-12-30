@@ -62,8 +62,9 @@ public hashdecl ExpressionArithmeticMismatch {
       match: \c bool
     - for arithmetic (\c +, \c -, \c *, \c /, \c mod): the type that %Qore arithmetic gives for the operands'
       types (@ref getArithmeticResultKind()); an integer with a float is a float, and any number with an
-      arbitrary-precision number is a number; operands that the operator cannot combine (ex: a hash plus an
-      integer, which evaluates to the integer) have no type, and are reported by @ref checkArithmetic()
+      arbitrary-precision number is a number (a remainder without one is an integer); operands that the operator
+      cannot combine (ex: a hash plus an integer, which evaluates to the integer) have no type, and are reported by
+      @ref checkArithmetic()
     - for a key or an index of a value whose type describes its fields or elements: the type of the field or of
       the elements
     - for a wildcard accessor (@ref dpql_wildcards "[*] and {*}"): a list of the type that the accessors after it
@@ -297,7 +298,8 @@ string name = ExpressionTypes::getType(DataProvider::parseDpqlExpression("1 + 2.
     #! Returns the kind of value that an arithmetic operator gives for two kinds of operand
     /** These are the results of %Qore arithmetic:
         - numbers: an integer with an integer is an integer, a float with an integer or a float is a float, and
-          any number with an arbitrary-precision number is a number; \c mod gives an integer
+          any number with an arbitrary-precision number is a number; \c mod gives an integer, or a number if an
+          operand is an arbitrary-precision number
         - \c + appends to (or prepends to) a list; joins a string with a string, a number, a date or a boolean;
           adds a number to a date; and merges two hashes or two binary values
         - \c - subtracts a date or a number from a date, and removes keys (a string or a list) from a hash
@@ -344,7 +346,14 @@ string name = ExpressionTypes::getType(DataProvider::parseDpqlExpression("1 + 2.
                 return;
 
             case DP_OP_MOD:
-                return numeric ? "int" : NOTHING;
+                if (!numeric) {
+                    return;
+                }
+                # the remainder is an integer, unless an operand is an arbitrary-precision number
+                if (left == "number" || right == "number") {
+                    return "number";
+                }
+                return (left == "numeric" || right == "numeric") ? "numeric" : "int";
         }
         # multiplication and division
         return numeric ? ExpressionTypes::getNumericResultKind(left, right) : NOTHING;

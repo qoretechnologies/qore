@@ -178,6 +178,10 @@ x=null@endverbatim
     that other threads release when they end or between their tasks are released before the Program's data is
     deleted (see @ref thread_local_lifetime).
 
+    A method of a module's class that runs on an object of a subclass that the Program declares is code of the module,
+    not of the Program, so the deletion does not wait for it: when the Program is deleted while the method runs, the
+    method ends with a \c PROGRAM-ERROR exception at its next method call on the object.
+
     A thread started with the @ref background "background operator" leaves the Program that started it when its code
     has ended, before it frees its thread-local data, so the Program can be deleted while the thread frees its data,
     and the destructors that freeing it runs at the thread's end run in no Program of the thread's own: each runs in

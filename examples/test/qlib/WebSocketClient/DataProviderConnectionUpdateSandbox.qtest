@@ -1,0 +1,547 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Trusted code changes the connection of a data provider that was created for sandboxed code
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketHandler
+%requires WebSocketClient
+
+%exec-class DataProviderConnectionUpdateSandboxTest
+
+#! Tells the test about its connections
+class RecordingHandler inherits WebSocketHandler {
+    public {
+        Queue opened();
+        Queue closed();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        RecordedConnection conn(self, hdr.path ?? "");
+        opened.push(conn);
+        return conn;
+    }
+}
+
+class RecordedConnection inherits WebSocketConnection {
+    public {
+        string path;
+    }
+
+    private {
+        RecordingHandler owner;
+    }
+
+    constructor(RecordingHandler owner, string path) : WebSocketConnection(owner) {
+        self.owner = owner;
+        self.path = path;
+    }
+
+    connectionClosed() {
+        owner.closed.push(path);
+    }
+
+    gotMessage(string msg) {
+        send(msg);
+    }
+
+    gotMessage(binary msg) {
+        send(msg);
+    }
+}
+
+#! Counts the changes of its logger
+class CountingClient inherits WebSocketClient::WebSocketClientWithSerialization {
+    public {
+        int logger_changes = 0;
+    }
+
+    constructor(hash<auto> opts) : WebSocketClientWithSerialization(opts) {
+    }
+
+    setLogger(*Logger::LoggerInterface logger) {
+        ++logger_changes;
+        WebSocketClientWithSerialization::setLogger(logger);
+    }
+}
+
+#! Records the messages that it gets
+class RecordingObserver inherits DataProvider::Observer {
+    public {
+        Queue messages();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == EVENT_WS_DATA) {
+            messages.push(data_.data);
+        }
+    }
+}
+
+#! A module that sandboxed code loads by its path
+const PathModuleCode = '%modern
+module WsUpdatePathModule {
+    version = "1.0";
+    desc = "test module";
+    author = "test";
+    url = "http://qore.org";
+    license = "MIT";
+}
+public nothing sub path_change(object provider, object client) {
+    provider.updateConnectionObjects(client, client);
+}
+public class PathChanger {
+    change(object provider, object client) {
+        provider.updateConnectionObjects(client, client);
+    }
+}
+';
+
+const SandboxCode = '
+%requires DataProvider
+%requires WebSocketClient
+
+class SandboxedProvider inherits WebSocketClient::WebSocketClientDelayedDataProvider {
+    constructor(object client) : WebSocketClientDelayedDataProvider({"wsclient": client}) {
+    }
+
+    # called by trusted code
+    changeTo(object client) {
+        updateConnectionObjects(client, client);
+    }
+}
+
+object sub make_client(string url) {
+    return new WebSocketClient::WebSocketClientWithSerialization({"url": url});
+}
+
+object sub make_provider(object client) {
+    return new WebSocketClient::WebSocketClientDelayedDataProvider({"wsclient": client});
+}
+
+object sub make_subclass(object client) {
+    return new SandboxedProvider(client);
+}
+
+nothing sub change(object provider, object client) {
+    provider.updateConnectionObjects(client, client);
+}
+
+nothing sub change_by_module(object provider, object client) {
+    path_change(provider, client);
+}
+
+nothing sub change_by_module_class(object provider, object client) {
+    new PathChanger().change(provider, client);
+}
+
+class LocalChanger {
+    change(object provider, object client) {
+        provider.updateConnectionObjects(client, client);
+    }
+}
+
+object sub make_local_changer() {
+    return new LocalChanger();
+}
+
+object sub make_module_changer() {
+    return new PathChanger();
+}
+
+nothing sub handover(object source, object target) {
+    source.handoverObservers(target);
+}
+
+nothing sub handover_static(object source, object target) {
+    DataProvider::Observable::handoverObserversOf(source, target);
+}
+
+code sub get_reference(object provider) {
+    return \provider.updateConnectionObjects();
+}
+
+code sub get_closure(object provider) {
+    return sub (object conn, object client) { provider.updateConnectionObjects(conn, client); };
+}
+
+nothing sub change_in_thread(object provider, object client) {
+    *hash<ExceptionInfo> err;
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        try {
+            provider.updateConnectionObjects(client, client);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+    }();
+    done.waitForZero();
+    if (err) {
+        throw err.err, err.desc;
+    }
+}
+
+nothing sub call(code host, object provider, object client) {
+    host(provider, client);
+}
+';
+
+#! Runs a factory of trusted code in a restricted, sandboxed Program
+const ContainerCode = "auto sub create(code factory) { return factory(); }";
+
+class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
+    private {
+        TmpDir tmp();
+        string module_path = tmp.path + "/WsUpdatePathModule.qm";
+        HttpServer server;
+        RecordingHandler handler();
+        int port;
+
+        const Refused = "SANDBOX-OBJECT-ACCESS-ERROR";
+    }
+
+    constructor() : QUnit::Test("DataProviderConnectionUpdateSandbox", "1.0", \ARGV) {
+        addTestCase("a provider that sandboxed code created", \sandboxProviderTest());
+        addTestCase("a provider and clients that were created for sandboxed code", \containerTest());
+        addTestCase("the client of the sandbox gives way to a client of trusted code", \mixedTest());
+        addTestCase("the logger of the provider", \loggerTest());
+        addTestCase("the new client connects only where the sandbox may", \policyTest());
+        addTestCase("a call that trusted code makes for sandboxed code", \hostForSandboxTest());
+        addTestCase("sandboxed code changes its own provider", \ownTest());
+        foreach bool trusted in ((False, True)) {
+            string sandbox = trusted ? "a trusted sandbox" : "a sandbox";
+            addTestCase("code of " + sandbox + " is refused with the clients of others", \refusedTest(), trusted);
+            addTestCase("a provider class of " + sandbox + " is refused", \subclassTest(), trusted);
+        }
+        addTestCase("a provider of code with further restrictions", \restrictedTest());
+        addTestCase("the observers of objects of a sandbox", \handoverTest());
+        {
+            File f();
+            f.open2(module_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(PathModuleCode);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"debug": False});
+        server.setHandler("ws", "", NOTHING, handler);
+        server.setDefaultHandler("ws", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private string url(string path) {
+        return sprintf("ws://127.0.0.1:%d/%s", port, path);
+    }
+
+    private WebSocketClientWithSerialization client(string path) {
+        return new WebSocketClientWithSerialization({"url": url(path), "timeout": 20s, "connect_timeout": 20s});
+    }
+
+    private SandboxManager sandbox(bool trusted = False) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(trusted);
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        return sm;
+    }
+
+    private Program program(bool trusted = False, int options = PO_NEW_STYLE) {
+        Program p(options);
+        p.loadModule(module_path);
+        p.parse(SandboxCode, "sandbox");
+        p.setSandboxManager(sandbox(trusted));
+        return p;
+    }
+
+    #! As a host makes the event sources of a workspace: its own code makes the objects in the Program of the workspace
+    private Program container() {
+        Program p(PO_NEW_STYLE | PO_LOCKDOWN | PO_NO_UNCONTROLLED_APIS);
+        p.parse(ContainerCode, "container");
+        p.setSandboxManager(sandbox());
+        return p;
+    }
+
+    #! Registers an observer, starts the events and checks that a message arrives
+    private RecordingObserver start(object provider, string path) {
+        RecordingObserver observer();
+        provider.registerObserver(observer);
+        provider.observersReady();
+        checkMessage(observer, path);
+        return observer;
+    }
+
+    #! The new connections of the server have the path, and the messages of the last one reach the observer
+    /** A provider whose observers are ready connects its new client twice
+    */
+    private checkMessage(RecordingObserver observer, string path) {
+        RecordedConnection conn;
+        do {
+            conn = handler.opened.get(20s);
+            assertEq(path, conn.path);
+        } while (handler.opened.size());
+        conn.send("message to " + path);
+        assertEq("message to " + path, observer.messages.get(20s));
+    }
+
+    #! Waits until a connection with the path has ended
+    private waitClosed(string path) {
+        while (handler.closed.get(20s) != path) {
+        }
+    }
+
+    #! The provider uses the new client, the old one has ended, and the events arrive
+    private checkChanged(object provider, object old_client, object new_client, RecordingObserver observer,
+            string old_path, string new_path) {
+        waitClosed(old_path);
+        assertFalse(old_client.isOpen());
+        assertEq(0, old_client.getObserverCount());
+        assertTrue(new_client.isOpen());
+        assertTrue(provider.isConnected());
+        assertEq(1, new_client.getObserverCount());
+        checkMessage(observer, new_path);
+        assertEq(0, observer.messages.size());
+    }
+
+    #! A refused change leaves both clients as they were
+    private checkRefused(string label, object provider, object old_client, code change) {
+        WebSocketClientWithSerialization new_client = client("refused");
+        RecordingObserver other();
+        new_client.registerObserver(other);
+        assertThrows(Refused, change, (provider, new_client), label);
+        assertTrue(old_client.isOpen(), label);
+        assertEq(1, old_client.getObserverCount(), label);
+        assertFalse(new_client.isOpen(), label);
+        assertEq(1, new_client.getObserverCount(), label);
+        assertEq(0, handler.opened.size(), label);
+    }
+
+    private stop(object client, string path) {
+        client.disconnect();
+        waitClosed(path);
+    }
+
+    sandboxProviderTest() {
+        Program p = program();
+        WebSocketClientWithSerialization first = client("one");
+        object provider = p.callFunction("make_provider", first);
+        RecordingObserver observer = start(provider, "one");
+        WebSocketClientWithSerialization second = client("two");
+        provider.updateConnectionObjects(second, second);
+        checkChanged(provider, first, second, observer, "one", "two");
+        # and the next change
+        WebSocketClientWithSerialization third = client("three");
+        provider.updateConnectionObjects(third, third);
+        checkChanged(provider, second, third, observer, "two", "three");
+        stop(third, "three");
+    }
+
+    containerTest() {
+        Program p = container();
+        object first = p.callFunction("create", object sub () { return client("one"); });
+        object provider = p.callFunction("create", object sub () {
+            return new WebSocketClientDelayedDataProvider({"wsclient": first});
+        });
+        RecordingObserver observer = start(provider, "one");
+        object second = p.callFunction("create", object sub () { return client("two"); });
+        code change = sub () { provider.updateConnectionObjects(second, second); };
+        change();
+        checkChanged(provider, first, second, observer, "one", "two");
+        stop(second, "two");
+    }
+
+    mixedTest() {
+        Program p = program();
+        object first = p.callFunction("make_client", url("one"));
+        object provider = p.callFunction("make_provider", first);
+        RecordingObserver observer = start(provider, "one");
+        WebSocketClientWithSerialization second = client("two");
+        provider.updateConnectionObjects(second, second);
+        checkChanged(provider, first, second, observer, "one", "two");
+        stop(second, "two");
+    }
+
+    #! The new client gets the logger if the provider may give it, and keeps its own otherwise
+    loggerTest() {
+        Program p = container();
+        object first = p.callFunction("create", object sub () { return client("one"); });
+        object provider = p.callFunction("create", object sub () {
+            return new WebSocketClientDelayedDataProvider({"wsclient": first});
+        });
+        provider.setLogger(new Logger::Logger("test", LoggerLevel::getLevelInfo()));
+        RecordingObserver observer = start(provider, "one");
+        object second = p.callFunction("create", object sub () { return new CountingClient({"url": url("two")}); });
+        int count = second.logger_changes;
+        provider.updateConnectionObjects(second, second);
+        assertEq(count + 1, second.logger_changes);
+        checkChanged(provider, first, second, observer, "one", "two");
+        # a client that was not created for the sandbox
+        CountingClient third({"url": url("three")});
+        count = third.logger_changes;
+        provider.updateConnectionObjects(third, third);
+        assertEq(count, third.logger_changes);
+        checkChanged(provider, second, third, observer, "two", "three");
+        stop(third, "three");
+    }
+
+    policyTest() {
+        Program p = program();
+        WebSocketClientWithSerialization first = client("one");
+        object provider = p.callFunction("make_provider", first);
+        RecordingObserver observer = start(provider, "one");
+        # listener-tls: other-server - a listener that must get no connection
+        Socket trap();
+        trap.bindINET("127.0.0.2", "0", True, AF_INET);
+        trap.listen();
+        WebSocketClientWithSerialization second({
+            "url": sprintf("ws://127.0.0.2:%d/two", trap.getSocketInfo().port),
+            "timeout": 20s,
+            "connect_timeout": 20s,
+        });
+        assertThrows("NETWORK-ACCESS-DENIED", \provider.updateConnectionObjects(), (second, second));
+        assertFalse(second.isOpen());
+        assertNothing(trap.accept(1ms));
+        waitClosed("one");
+        # the next change repairs the provider
+        WebSocketClientWithSerialization third = client("three");
+        provider.updateConnectionObjects(third, third);
+        checkMessage(observer, "three");
+        stop(third, "three");
+    }
+
+    hostForSandboxTest() {
+        Program p = program();
+        WebSocketClientWithSerialization first = client("one");
+        object provider = p.callFunction("make_provider", first);
+        RecordingObserver observer = start(provider, "one");
+        WebSocketClientWithSerialization second = client("two");
+        # the trusted code decides itself which client the provider gets
+        p.callFunction("call", sub (object prov, object unused) {
+            prov.updateConnectionObjects(second, second);
+        }, provider, first);
+        checkChanged(provider, first, second, observer, "one", "two");
+        stop(second, "two");
+    }
+
+    ownTest() {
+        Program p = program();
+        object first = p.callFunction("make_client", url("one"));
+        object provider = p.callFunction("make_provider", first);
+        RecordingObserver observer = start(provider, "one");
+        object second = p.callFunction("make_client", url("two"));
+        p.callFunction("change", provider, second);
+        checkChanged(provider, first, second, observer, "one", "two");
+        stop(second, "two");
+    }
+
+    refusedTest(bool trusted) {
+        Program p = program(trusted);
+        WebSocketClientWithSerialization first = client("one");
+        object provider = p.callFunction("make_provider", first);
+        start(provider, "one");
+        checkRefused("a call", provider, first, sub (object prov, object c) {
+            p.callFunction("change", prov, c);
+        });
+        checkRefused("a thread", provider, first, sub (object prov, object c) {
+            p.callFunction("change_in_thread", prov, c);
+        });
+        checkRefused("a reference", provider, first, sub (object prov, object c) {
+            code change = p.callFunction("get_reference", prov);
+            change(c, c);
+        });
+        checkRefused("a closure", provider, first, sub (object prov, object c) {
+            code change = p.callFunction("get_closure", prov);
+            change(c, c);
+        });
+        # a module that the sandbox loaded by its path, also if trusted code calls it
+        checkRefused("a module", provider, first, sub (object prov, object c) {
+            p.callFunction("change_by_module", prov, c);
+        });
+        checkRefused("a class of a module", provider, first, sub (object prov, object c) {
+            p.callFunction("change_by_module_class", prov, c);
+        });
+        checkRefused("a module called by trusted code", provider, first, sub (object prov, object c) {
+            p.callFunction("path_change", prov, c);
+        });
+        # trusted code calls an object of the sandbox, which makes the call
+        foreach string function in (("make_local_changer", "make_module_changer")) {
+            object changer = p.callFunction(function);
+            checkRefused(function, provider, first, sub (object prov, object c) {
+                changer.change(prov, c);
+            });
+        }
+        # another sandbox
+        Program other = program(trusted);
+        checkRefused("another sandbox", provider, first, sub (object prov, object c) {
+            other.callFunction("change", prov, c);
+        });
+        stop(first, "one");
+    }
+
+    #! A provider of code that has further restrictions keeps its client
+    restrictedTest() {
+        Program p = program(False, PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        WebSocketClientWithSerialization first = client("one");
+        object provider = p.callFunction("make_provider", first);
+        start(provider, "one");
+        checkRefused("a restricted creator", provider, first, sub (object prov, object c) {
+            prov.updateConnectionObjects(c, c);
+        });
+        stop(first, "one");
+    }
+
+    subclassTest(bool trusted) {
+        Program p = program(trusted);
+        WebSocketClientWithSerialization first = client("one");
+        object provider = p.callFunction("make_subclass", first);
+        start(provider, "one");
+        checkRefused("trusted code", provider, first, sub (object prov, object c) {
+            prov.updateConnectionObjects(c, c);
+        });
+        checkRefused("a method of the class", provider, first, sub (object prov, object c) {
+            prov.changeTo(c);
+        });
+        stop(first, "one");
+    }
+
+    handoverTest() {
+        Program p = program();
+        RecordingObserver observer();
+        # sandboxed code hands over only between its own objects
+        foreach string function in (("handover", "handover_static")) {
+            WebSocketClientWithSerialization source = client("source");
+            source.registerObserver(observer);
+            object own = p.callFunction("make_client", url("own"));
+            assertThrows(Refused, \p.callFunction(), (function, source, own), function);
+            assertThrows(Refused, \p.callFunction(), (function, own, source), function);
+            assertEq((1, 0), (source.getObserverCount(), own.getObserverCount()), function);
+            own.registerObserver(observer);
+            object target = p.callFunction("make_client", url("target"));
+            p.callFunction(function, own, target);
+            assertEq((0, 1), (own.getObserverCount(), target.getObserverCount()), function);
+        }
+        # trusted code hands over between any objects
+        object source = p.callFunction("make_client", url("source"));
+        source.registerObserver(observer);
+        WebSocketClientWithSerialization target = client("target");
+        DataProvider::Observable::handoverObserversOf(source, target);
+        assertEq((0, 1), (source.getObserverCount(), target.getObserverCount()));
+        DataProvider::Observable::handoverObserversOf(target, target);
+        assertEq(1, target.getObserverCount());
+    }
+}

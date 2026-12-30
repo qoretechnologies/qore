@@ -32,6 +32,8 @@ class TokenServer inherits AbstractHttpRequestHandler {
         list<string> tokens_before = ();
         #! refuses every request to the API
         bool refuse_all = False;
+        #! the response to a request for "/api/renewed" once the login has been renewed, if set
+        *hash<HttpResponseInfo> renewed_response;
         #! the status of every response of the API, if set
         *int api_status;
         #! the body of a refused request, if it has another one
@@ -135,6 +137,9 @@ class TokenServer inherits AbstractHttpRequestHandler {
         if (redirect_after && tokens && cx.url.path != "api/target") {
             return makeResponse(303, NOTHING, {"Location": "/api/target"});
         }
+        if (renewed_response && tokens && cx.url.path == "api/renewed") {
+            return renewed_response;
+        }
         if (api_status) {
             return makeResponse(api_status, "{}", {"Content-Type": MimeTypeJson});
         }
@@ -151,6 +156,16 @@ class RaisingClient inherits RestClientIo::RestClientIo {
     }
 
     private bool raisesRenewalError() {
+        return True;
+    }
+}
+
+#! A client of an app whose writes stop at a redirect
+class AppWriteClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private bool rejectWriteRedirects() {
         return True;
     }
 }
@@ -369,6 +384,40 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
         };
     }
 
+    private {
+        #! the ways to send a request with a method: name -> closure that returns the response
+        const WriteWays = {
+            "synchronous": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.restDoRequest(method, "/api/renewed", {"a": 1});
+            },
+            "with a time limit": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.restDoRequestWithTimeout(method, "/api/renewed", {"a": 1}, NOTHING, 30000);
+            },
+            "asynchronous": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.restDoRequestAsync(method, "/api/renewed", {"a": 1}, NOTHING).get(30s);
+            },
+            "poll operation": auto sub (RestClientIo::RestClientIo client, string method) {
+                AbstractPollOperation op = client.startPollRequest(method, "/api/renewed", {"a": 1});
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+                return op.getOutput();
+            },
+            "signed": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.doSignedRequest("X-Sign", string sub (hash<auto> h) { return "sig"; }, method,
+                    "/api/renewed", {"a": 1});
+            },
+            "signed, asynchronous": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.doSignedRequestAsync("X-Sign", string sub (hash<auto> h) { return "sig"; }, method,
+                    "/api/renewed", {"a": 1}).get(30s);
+            },
+            "with a stream": auto sub (RestClientIo::RestClientIo client, string method) {
+                return client.restDoRawRequestInputStream(method, "/api/renewed", binary("{\"a\":1}"), NOTHING,
+                    NOTHING).info;
+            },
+        };
+    }
+
     constructor() : QUnit::Test("AsyncLoginRenewal", "1.0") {
         # before the pool of the callback workers is created
         AsyncIoController::setMaxCallbackWorkers(Workers);
@@ -378,6 +427,10 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
         }
         addTestCase("the body is sent again", \bodyTest());
         addTestCase("a signed request is signed again", \signedTest());
+        foreach string way in (keys WriteWays) {
+            addTestCase("a write of an app is redirected after the renewal, " + way, \writeRedirectTest(), way);
+            addTestCase("a typed error after the renewal, " + way, \typedErrorTest(), way);
+        }
         addTestCase("requests that are refused together share one renewal", \sharedTest());
         addTestCase("synchronous and asynchronous requests share one renewal", \mixedTest());
         addTestCase("the token server refuses the renewal", \refusedTest());
@@ -497,6 +550,69 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
             assertEq({"ok": True, "path": "api"}, getClient(url).restPostAsync("/api", {"a": 1}).get(30s).body);
         });
         assertEq(("POST api given {\"a\":1}", "POST api token-1 {\"a\":1}"), server.getRequests());
+    }
+
+    #! Sends a request that is refused once, and returns the error, or the response without an error
+    private hash<auto> getRepeated(string way, string cls, string method, hash<HttpResponseInfo> response,
+            string expect_api) {
+        TokenServer server();
+        server.renewed_response = response;
+        hash<auto> rv;
+        run(server, sub (string url) {
+            RestClientIo::RestClientIo client = getClient(url, NOTHING, cls);
+            code request = WriteWays{way};
+            try {
+                rv.status = request(client, method).status_code;
+            } catch (hash<ExceptionInfo> ex) {
+                rv = {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+            }
+        });
+        assertEq(("refresh-0",), server.getTokenRequests(), method);
+        list<string> expected = (
+            method + " api/renewed given {\"a\":1}",
+            method + " api/renewed token-1 {\"a\":1}",
+        );
+        if (expect_api) {
+            expected += expect_api;
+        }
+        assertEq(expected, server.getRequests(), method);
+        return rv;
+    }
+
+    #! the rule for the redirect of a write also holds for the request that is sent again with the new login
+    writeRedirectTest(string way) {
+        hash<HttpResponseInfo> response = AbstractHttpRequestHandler::makeResponse(303, NOTHING,
+            {"Location": "/api/target"});
+        foreach string method in ("POST", "PUT", "PATCH", "DELETE") {
+            hash<auto> result = getRepeated(way, "AppWriteClient", method, response, "");
+            assertEq("REST-RESPONSE-ERROR", result.err, method);
+            assertRegex("may have acted", result.desc, method);
+            assertEq({"status_code": 303}, result.arg, method);
+        }
+        # any other client follows the redirect
+        assertEq({"status": 200}, getRepeated(way, "RestClientIo::RestClientIo", "POST", response,
+            "GET api/target token-1 -"));
+    }
+
+    #! only an answer with a status of an error gives the code of the exception, also to a request that is sent again
+    typedErrorTest(string way) {
+        code get_response = hash<HttpResponseInfo> sub (int status) {
+            return AbstractHttpRequestHandler::makeResponse(status,
+                make_json({"err": "EXAMPLE-ERROR", "desc": "message", "arg": {"status_code": 503}}),
+                {"Content-Type": MimeTypeJson});
+        };
+        hash<auto> result = getRepeated(way, "RestClientIo::RestClientIo", "POST", get_response(400), "");
+        assertEq("EXAMPLE-ERROR", result.err);
+        assertEq({"status_code": 503}, result.arg);
+        # a status below 400 is not the error of the application
+        result = getRepeated(way, "RestClientIo::RestClientIo", "POST", get_response(300), "");
+        assertEq("REST-RESPONSE-ERROR", result.err);
+        assertEq(300, result.arg.status_code);
+        # the write of an app: the server gives neither the code nor the argument
+        result = getRepeated(way, "AppWriteClient", "POST", get_response(400), "");
+        assertEq("REST-REMOTE-ERROR", result.err);
+        assertRegex("HTTP 400", result.desc);
+        assertNothing(result.arg);
     }
 
     signedTest() {

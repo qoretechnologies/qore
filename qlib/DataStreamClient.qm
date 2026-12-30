@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.23";
+    version = "1.24";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -211,6 +211,9 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
 
     @section datastreamclientrelnotes Release Notes
 
+    @subsection datastreamclient_v1_24 DataStreamClient v1.24
+    - the error of a stream keeps its own code when its argument cannot be masked, which is then not given
+
     @subsection datastreamclient_v1_23 DataStreamClient v1.23
     - the constructor keeps the default headers that
       @ref RestClient::RestClient::constructor() "RestClient::constructor()" adds from options (such as
@@ -221,7 +224,6 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
       \c DATASTREAM-CLIENT-RECEIVE-ERROR with that text in the description; see
       @ref HttpUtil::http_get_remote_error() "http_get_remote_error()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10238">issue 10238</a>)
-    - the error of a stream keeps its own code when its argument cannot be masked, which is then not given
 
     @subsection datastreamclient_v1_22 DataStreamClient v1.22
     - Connect streams require HTTP 200. The client reports errors from refusal bodies and DataStream error end records.

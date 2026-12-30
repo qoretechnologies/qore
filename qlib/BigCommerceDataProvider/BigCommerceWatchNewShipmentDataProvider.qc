@@ -58,10 +58,12 @@ public class BigCommerceWatchNewShipmentDataProvider inherits BigCommerceWatchDa
 
     #! Fetches new shipment records by checking recently modified orders
     /** Gets orders modified since the last check, then fetches shipments for each
-        order and filters to only those created after the since date.
+        order and filters to only those created at or after the since date.
+
+        The orders are read by page number with the newest change first.  An order on a later page that changes
+        meanwhile moves to the first page, so the orders that changed since the start are asked for once more.
     */
     private list<hash<auto>> fetchRecords(date since) {
-        # a shipment that is made while the orders are read is left to the next look
         date look = now_us();
         # First get recently modified orders (which may have new shipments)
         hash<auto> params = {
@@ -69,6 +71,13 @@ public class BigCommerceWatchNewShipmentDataProvider inherits BigCommerceWatchDa
             "min_date_modified": formatDateTimeV2(since),
         };
         list<hash<auto>> orders = fetchAllPagesV2("orders", params);
+        # one page is read at once
+        if (orders.size() >= MaxPageSize && !isExampleRequest()) {
+            hash<string, bool> ids = map {string($1.id): True}, orders;
+            orders += select fetchAllPagesV2("orders", params + {
+                "min_date_modified": formatDateTimeV2(look - LookMargin),
+            }), !ids{$1.id};
+        }
 
         list<hash<auto>> results = ();
 
@@ -81,7 +90,9 @@ public class BigCommerceWatchNewShipmentDataProvider inherits BigCommerceWatchDa
                         *string ts = shipment.date_created;
                         if (ts) {
                             date shipment_date = date(ts);
-                            if (shipment_date >= since) {
+                            # a newer one waits for the next look: an order that was read before it can have
+                            # got a shipment with an earlier time meanwhile
+                            if (shipment_date >= since && isOlderThanLook(shipment, look)) {
                                 results += shipment;
                             }
                         }
@@ -98,7 +109,7 @@ public class BigCommerceWatchNewShipmentDataProvider inherits BigCommerceWatchDa
             }
         }
 
-        return select results, isOlderThanLook($1, look);
+        return results;
     }
 
     #! Returns the event name

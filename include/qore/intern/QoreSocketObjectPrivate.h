@@ -549,7 +549,49 @@ public:
     //! verification settings when disabling accept-all (qore#8538)
     DLLLOCAL void acceptAllCertificates(bool accept_all, ExceptionSink* xsink);
 
+    //! Returns the SSL verification mode in effect (\c SSL_VERIFY_NONE if none is set)
+    DLLLOCAL int getSslVerifyMode(ExceptionSink* xsink) const;
+
+    //! Returns true if all peer certificates are accepted
+    DLLLOCAL bool getAcceptAllCertificates(ExceptionSink* xsink) const;
+
+    //! Sets the verification settings of a socket that is not in use yet: a new connection's before its first operation
+    /** The settings are made directly under the socket's lock, so no thread is waited for
+
+        @param mode the verification mode, or QORE_SSL_VERIFY_MODE_UNSET to follow the process-wide mode; if nullptr,
+        the socket keeps the one that it has
+        @param accept_all if true, all peer certificates are accepted
+        @param xsink if the settings cannot be made, the exception is added here: the connection must not go on then
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int setSslVerificationForAsyncPoll(const int* mode, bool accept_all, ExceptionSink* xsink);
+
     DLLLOCAL QoreObject* getRemoteCertificate(ExceptionSink* xsink) const;
+
+    //! Returns the certificate of the peer of the TLS connection in DER format (qore#9702)
+    /** Unlike getRemoteCertificate(), it does not depend on captureRemoteCertificates().
+
+        @return the certificate, or nullptr if the socket has no TLS connection or the peer sent no certificate, or
+        if an exception was raised
+    */
+    DLLLOCAL BinaryNode* getPeerCertificateDer(ExceptionSink* xsink) const;
+
+    //! Returns the certificate of the peer of a QUIC session of the socket in DER format (qore#9702)
+    /** @param session_id the session, > 0
+        @param xsink raises QUIC-SESSION-ERROR if there is no such session
+
+        @return the certificate, or nullptr if the peer sent no certificate or an exception was raised
+    */
+    DLLLOCAL BinaryNode* getQuicPeerCertificateDer(int64_t session_id, ExceptionSink* xsink);
+
+    //! Returns the result of the verification of the peer's certificate of a QUIC session of the socket (qore#9702)
+    /** @param session_id the session, > 0
+        @param xsink raises QUIC-SESSION-ERROR if there is no such session
+
+        @return the OpenSSL verification result, or -1 if the peer sent no certificate or an exception was raised
+    */
+    DLLLOCAL long verifyQuicPeerCertificate(int64_t session_id, ExceptionSink* xsink);
 
     //! Returns an exporter value of the socket's TLS connection (RFC 5705, RFC 8446 section 7.5; qore#9152)
     /** @param args the arguments, checked with QoreTlsExporterArgs::set()

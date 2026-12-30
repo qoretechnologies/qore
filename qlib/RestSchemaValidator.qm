@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.22";
+    version = "2.23";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,11 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_23 RestSchemaValidator v2.23
+    - query arrays are split at their separators before the items are decoded, so that an escaped separator belongs to
+      its item, and an empty array adds no query parameter
+      (<a href="https://github.com/qoretechnologies/qore/issues/10355">issue 10355</a>)
 
     @subsection restschemavalidator_2_22 RestSchemaValidator v2.22
     - the limits of numbers and \c multipleOf are compared with all digits of a float; before, a float was rounded to
@@ -5866,6 +5871,57 @@ public namespace RestSchemaValidator {
 
     #! abstract REST schema validation classes
     public class AbstractRestSchemaValidator inherits Logger::LoggerWrapper, DataProvider::PublishedSchemaObject {
+        #! For non-text CSV items, keep accepting a percent-encoded comma as a separator.
+        /** Let convertQueryArg() split the decoded text for these types, as it did before. */
+        private static bool acceptsEncodedComma(*object items) {
+            return inlist(items.type, ("integer", "number", "boolean"))
+                || (items.type == "string" && inlist(items.format, ("date", "date-time")));
+        }
+
+        #! Split query collections before scalar conversion. An escaped comma belongs to the item.
+        private static splitQueryArrays(string path, reference<hash<UriQueryInfo>> h, hash<string, string> separators) {
+            if (!separators) {
+                return;
+            }
+            foreach hash<UriQueryParamInfo> pair in (parse_uri_query_params(path.substr(path.find("?") + 1))) {
+                *string sep = separators{pair.name};
+                if (!exists sep || !exists pair.value || h.params{pair.name}.typeCode() == NT_LIST) {
+                    continue;
+                }
+                if (pair.value == "") {
+                    h.params{pair.name} = ();
+                } else if (sep == ",") {
+                    string raw = pair.raw.substr(pair.raw.find("=") + 1);
+                    h.params{pair.name} = map decode_url($1), raw.split(",");
+                } else {
+                    h.params{pair.name} = sep ? pair.value.split(sep) : (pair.value,);
+                }
+            }
+        }
+
+        #! Encode each item before inserting its collection separator.
+        private static string makeQueryPath(hash<UriQueryInfo> h, string separator, hash<string, string> separators) {
+            if (!separators) {
+                return make_uri_query(h, separator);
+            }
+            list<string> pairs = ();
+            foreach hash<auto> i in (h.params.pairIterator()) {
+                string key = encode_url(i.key, True) + "=";
+                if (i.value.typeCode() != NT_LIST) {
+                    pairs += key + encode_url(string(i.value), True);
+                    continue;
+                }
+                # An empty collection contributes no pair, even when other parameters follow it.
+                if (!i.value) {
+                    continue;
+                }
+                *string sep = separators{i.key};
+                string delim = sep ? (sep == "," ? sep : encode_url(sep, True)) : separator + key;
+                pairs += key + (map encode_url(string($1), True), i.value).join(delim);
+            }
+            return h.method + "?" + pairs.join(separator);
+        }
+
         private:internal {
             #! Serializes the type builds of this schema; the thread holding it is the one building
             transient Mutex type_build_lock();

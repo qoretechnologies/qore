@@ -1,0 +1,623 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  A REST handler class can inherit another request handler as well, before or after RestHandler, and can have methods
+    of its own with any name.  The persistent sessions of such a handler are those of a plain RestHandler: a request
+    for a REST class of another owner than that of the session runs on a thread of its own, and the session continues.
+
+    Each shape of a handler class is parsed in a Program of its own: one of the host, and one of a sandboxed owner.
+*/
+
+%modern
+%allow-weak-references
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestHandler
+
+%exec-class RestHandlerSessionBasesTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the limit of the requests in globalSetUp(), which take the code into use before the test cases
+const FirstUseLimit = 300s;
+
+#! the requests of the handlers are served by RestHandler, whatever the order of the parent classes is
+const CommonMethods = "
+    removeRootPath(reference<string> path) {
+        path =~ s/^\\/?rest\\///;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return RestHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+";
+
+#! the other parent class
+const OtherClass = "
+class OtherHandler inherits AbstractHttpRequestHandler {
+    string otherName() {
+        return 'other';
+    }
+}
+";
+
+#! another parent class that gives an answer of its own to the question of the server
+const TrueClass = "
+class TrueHandler inherits AbstractHttpRequestHandler {
+    bool isSessionCode(hash<auto> cx, string key) {
+        return True;
+    }
+}
+";
+
+#! another parent class with methods that have the names of those that RestHandler uses internally
+const NamesClass = "
+class NamesHandler inherits AbstractHttpRequestHandler {
+    bool servesSessionOwners(hash<auto> cx, string key) {
+        return True;
+    }
+
+    static bool checkSessionOwners(object handler, hash<auto> cx, string key) {
+        return True;
+    }
+}
+";
+
+#! the same with other parameters
+const VariantsClass = "
+class VariantsHandler inherits AbstractHttpRequestHandler {
+    bool servesSessionOwners(auto cx, auto key, *string more) {
+        return True;
+    }
+
+    static bool checkSessionOwners(auto handler, auto cx, auto key, *string more) {
+        return True;
+    }
+}
+";
+
+const TrueMethod = "
+    bool isSessionCode(hash<auto> cx, string key) {
+        return True;
+    }
+";
+
+const NamesMethods = "
+    bool servesSessionOwners(hash<auto> cx, string key) {
+        return True;
+    }
+
+    static bool checkSessionOwners(object handler, hash<auto> cx, string key) {
+        return True;
+    }
+";
+
+const VariantsMethods = "
+    bool servesSessionOwners(auto cx, auto key, *string more) {
+        return True;
+    }
+
+    static bool checkSessionOwners(auto handler, auto cx, auto key, *string more) {
+        return True;
+    }
+";
+
+#! the shapes of handlers with the sessions of a plain RestHandler: the name, the other classes, the parent classes,
+#! the methods
+const Shapes = (
+    ("a plain REST handler", "", "RestHandler", ""),
+    ("another handler first", OtherClass, "OtherHandler, RestHandler", ""),
+    ("another handler last", OtherClass, "RestHandler, OtherHandler", ""),
+    ("a constructor that does not name its parent classes", OtherClass, "OtherHandler, RestHandler", "
+    constructor() {
+    }
+"),
+    ("isSessionCode() of the class returns True", "", "RestHandler", TrueMethod),
+    ("another handler first, isSessionCode() of the class returns True", OtherClass, "OtherHandler, RestHandler",
+        TrueMethod),
+    ("isSessionCode() of another handler returns True, which is first", TrueClass, "TrueHandler, RestHandler", ""),
+    ("isSessionCode() of another handler returns True, which is last", TrueClass, "RestHandler, TrueHandler", ""),
+    ("the class has methods with internal names", "", "RestHandler", NamesMethods),
+    ("the class has such methods with other parameters", "", "RestHandler", VariantsMethods),
+    ("another handler first, the class has such methods", OtherClass, "OtherHandler, RestHandler", NamesMethods),
+    ("another handler has methods with internal names, first", NamesClass, "NamesHandler, RestHandler", ""),
+    ("another handler has methods with internal names, last", NamesClass, "RestHandler, NamesHandler", ""),
+    ("another handler has such methods with other parameters, first", VariantsClass, "VariantsHandler, RestHandler",
+        ""),
+    ("another handler has such methods with other parameters, last", VariantsClass, "RestHandler, VariantsHandler",
+        ""),
+    ("the class has a member with an internal name", OtherClass, "OtherHandler, RestHandler", "
+    public {
+        list<auto> session_checks = ();
+    }
+"),
+    ("another handler has a member with an internal name, first", "
+class MemberHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<auto> session_checks = ();
+    }
+}
+", "MemberHandler, RestHandler", ""),
+    ("the class has static methods with the names of those that the server asks", OtherClass,
+        "OtherHandler, RestHandler", "
+    static bool servesSession(AbstractHttpRequestHandler handler, hash<auto> cx, string key) {
+        return True;
+    }
+
+    static bool passesSessionChecks(AbstractHttpRequestHandler handler, hash<auto> cx, string key) {
+        return True;
+    }
+"),
+    ("the class has a private:internal method setHostsCode() with a required argument", OtherClass,
+        "OtherHandler, RestHandler", "
+    private:internal setHostsCode(code c) {
+    }
+"),
+    ("RestHandler through two parent classes", "
+class FirstRest inherits RestHandler {
+}
+
+class SecondRest inherits RestHandler {
+}
+", "FirstRest, SecondRest", ""),
+    ("the class adds a check of its own that returns True", OtherClass, "OtherHandler, RestHandler", "
+    constructor() {
+        setHostsCode(bool sub (auto handler, auto cx, auto key) { return True; });
+    }
+"),
+    ("the class has a private:internal method setHostsCode() with one argument", OtherClass,
+        "OtherHandler, RestHandler", "
+    private:internal setHostsCode(*code c) {
+    }
+"),
+);
+
+#! handlers that keep all requests out of a session
+const RefusingShapes = (
+    ("isSessionCode() of the class returns False", "", "RestHandler", "
+    bool isSessionCode(hash<auto> cx, string key) {
+        return False;
+    }
+"),
+    ("another handler first, isSessionCode() of the class returns False", OtherClass, "OtherHandler, RestHandler", "
+    bool isSessionCode(hash<auto> cx, string key) {
+        return False;
+    }
+"),
+    ("the class adds a check of its own that returns False", "", "RestHandler", "
+    constructor() {
+        setHostsCode(bool sub (auto handler, auto cx, auto key) { return False; });
+    }
+"),
+);
+
+const CopySource = "
+class OwnCopyHandler inherits TestHandler {
+    copy(OwnCopyHandler old) {
+    }
+}
+
+AbstractHttpRequestHandler sub make_own_copy_handler() {
+    return new OwnCopyHandler();
+}
+";
+
+#! a handler whose first parent class gives the object to other code in its constructor
+const EarlySource = "%modern
+%requires HttpServerUtil
+%requires RestHandler
+%requires RestSchemaValidator
+class EarlyHandler inherits AbstractHttpRequestHandler {
+    constructor(code early) {
+        early(self);
+    }
+}
+
+class TestHandler inherits EarlyHandler, RestHandler {
+    constructor(code early) : EarlyHandler(early) {
+    }
+
+    #! gives the handler a schema validator before the constructor of RestHandler has run
+    prepare() {
+        validator = new NullRestSchemaValidator();
+    }
+
+    removeRootPath(reference<string> path) {
+        path =~ s/^\\/?rest\\///;
+    }
+
+    #! the class itself serves the requests for the path \"early\"
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path == 'rest/early') {
+            setPersistent(True);
+            return <HttpResponseInfo>{'code': 200, 'body': sprintf('early %d %y', gettid(), isPersistent())};
+        }
+        return RestHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+AbstractHttpRequestHandler sub make_early_handler(code early) {
+    return new TestHandler(early);
+}
+";
+
+#! The calls that the test gives to the REST classes, for the handler that serves them
+/** The handler is held weakly, as it holds the classes with these calls
+*/
+class Api {
+    public {
+        #! the thread of each close notification
+        Queue closed();
+    }
+
+    private {
+        *AbstractHttpRequestHandler handler;
+    }
+
+    setHandler(AbstractHttpRequestHandler handler) {
+        self.handler := handler;
+    }
+
+    hash<string, code> get() {
+        return {
+            "persist": sub () { persist(); },
+            "stop": sub () { handler.setPersistent(False); },
+            "persistent": bool sub () { return handler.isPersistent(); },
+        };
+    }
+
+    private persist() {
+        Queue q = closed;
+        handler.notifyClosed(sub () { q.push(gettid()); });
+        handler.setPersistent(True);
+    }
+}
+
+class RestHandlerSessionBasesTest inherits QUnit::Test {
+    private {
+        string owner_source;
+        #! the Programs, which are never deleted
+        hash<string, Program> programs;
+        #! the number of the Programs of handlers
+        int handler_programs = 0;
+    }
+
+    constructor() : Test("RestHandlerSessionBases", "1.0", \ARGV) {
+        owner_source = ReadOnlyFile::readTextFile(get_script_dir() + "RestHandlerPersistentSessionOwner.q");
+
+        foreach auto row in (Shapes) {
+            foreach bool sandboxed in (False, True) {
+                addTestCase(sprintf("%s (%s)", row[0], sandboxed ? "sandboxed" : "host"), \shapeTest(),
+                    (row[1], row[2], row[3], sandboxed));
+            }
+        }
+        foreach auto row in (RefusingShapes) {
+            foreach bool sandboxed in (False, True) {
+                addTestCase(sprintf("%s (%s)", row[0], sandboxed ? "sandboxed" : "host"), \refusingTest(),
+                    (row[1], row[2], row[3], sandboxed));
+            }
+        }
+        foreach string parents in ("RestHandler", "OtherHandler, RestHandler", "RestHandler, OtherHandler") {
+            foreach bool own_copy in (False, True) {
+                addTestCase(sprintf("a copy of a handler (%s) is asked for its own classes%s", parents,
+                    own_copy ? ", also with a copy method" : ""), \copyTest(), (parents, own_copy));
+            }
+        }
+        foreach string access in ("private", "private:internal") {
+            addTestCase("a " + access + " parent class RestHandler, last", \hiddenTest(),
+                "OtherHandler, " + access + " RestHandler");
+            addTestCase("a " + access + " parent class RestHandler, first", \hiddenTest(),
+                access + " RestHandler, OtherHandler");
+        }
+        foreach string method in ("private:internal setHostsCode(*code c, *code d)", "setHostsCode(code c)") {
+            addTestCase("a class with a method " + method, \finalTest(), method);
+        }
+        addTestCase("a host handler that calls setHandlerSocketView(), another handler last", \socketTest(),
+            "RestHandler, OtherHandler");
+        addTestCase("a host handler that calls setHandlerSocketView(), another handler first", \socketTest(),
+            "OtherHandler, RestHandler");
+        addTestCase("a session that is opened before the constructor of RestHandler has run", \earlyTest());
+        addTestCase("a request for a REST class before the constructor of RestHandler has run", \earlyClassTest());
+
+        # the threads of a server can still release objects of the owners' classes when its test case has ended, and no
+        # Program may be deleted before them: exit() ends the process without deleting the Programs, also after a
+        # failure or an exception
+        int rc = 1;
+        try {
+            rc = main();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+        }
+        flush();
+        exit(rc);
+    }
+
+    #! the first requests of the process, which are not checked: they take the code into use
+    globalSetUp() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        Api api();
+        int port = start(server, makeHandler("", "RestHandler", "", False), api);
+        HTTPClient c = client(port, FirstUseLimit);
+        on_exit c.disconnect();
+        foreach string path in ("a?action=begin", "b", "a") {
+            try {
+                c.send(NOTHING, "GET", "/rest/" + path);
+            } catch (hash<ExceptionInfo> ex) {
+                # the test cases check the answers
+            }
+        }
+    }
+
+    #! returns the Program of the REST classes of an owner; a sandbox governs it unless it is the host's
+    private Program owner(string name) {
+        if (*Program known = programs{name}) {
+            return known;
+        }
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.parse(owner_source, name);
+        if (name != "host") {
+            p.setSandboxManager(new SandboxManager());
+        }
+        programs{name} = p;
+        return p;
+    }
+
+    #! returns a new Program with the source of a handler
+    private Program handlerProgram(string source, bool sandboxed) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.parse(source, "handler");
+        if (sandboxed) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        programs{"handler-" + ++handler_programs} = p;
+        return p;
+    }
+
+    private string handlerSource(string classes, string parents, string methods) {
+        return "%modern\n%requires HttpServerUtil\n%requires RestHandler\n" + classes
+            + "\nclass TestHandler inherits " + parents + " {" + methods + CommonMethods + "}\n"
+            + "\nAbstractHttpRequestHandler sub make_test_handler() {\n    return new TestHandler();\n}\n";
+    }
+
+    private AbstractHttpRequestHandler makeHandler(string classes, string parents, string methods, bool sandboxed) {
+        return handlerProgram(handlerSource(classes, parents, methods), sandboxed).callFunction("make_test_handler");
+    }
+
+    private AbstractRestClass restClass(string owner_name, string name, Api api) {
+        return owner(owner_name).callFunction("make_class", name, api.get());
+    }
+
+    #! adds two classes of one owner, one of another owner and one of the host
+    private addClasses(AbstractHttpRequestHandler handler, Api api) {
+        api.setHandler(handler);
+        RestHandler rest = cast<RestHandler>(handler);
+        rest.addClass(restClass("owner-a", "a", api));
+        rest.addClass(restClass("owner-a", "a2", api));
+        rest.addClass(restClass("owner-b", "b", api));
+        rest.addClass(restClass("host", "h", api));
+    }
+
+    #! starts the server with the handler; returns the port
+    private int listen(HttpServer server, AbstractHttpRequestHandler handler) {
+        server.setHandler("rest", "/rest", NOTHING, handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        return port;
+    }
+
+    private int start(HttpServer server, AbstractHttpRequestHandler handler, Api api) {
+        addClasses(handler, api);
+        return listen(server, handler);
+    }
+
+    private HTTPClient client(int port, date limit = HangGuard) {
+        return new HTTPClient({
+            "url": "http://127.0.0.1:" + port,
+            "timeout": limit,
+            "headers": {"Accept": "application/x-yaml"},
+        });
+    }
+
+    #! sends a request; returns the name, the thread and the persistence of the class that answered it
+    private list<auto> get(HTTPClient client, string path) {
+        hash<auto> r = client.send(NOTHING, "GET", "/rest/" + path);
+        assertEq(200, r.status_code, path + ": the request is answered");
+        *list<*string> l = (r.body =~ x/([a-z0-9]+) ([0-9]+) (True|False)/);
+        return l ? (l[0], l[1].toInt(), l[2] == "True") : (r.body, 0, False);
+    }
+
+    #! a request for a class that is not one of the session's owner
+    private checkOther(HTTPClient c, int tid, string path, string name) {
+        list<auto> r = get(c, path);
+        assertEq(name, r[0], path + ": the class of the path answers");
+        assertNeq(tid, r[1], path + ": the class of another owner runs on a thread of its own");
+        assertFalse(r[2], path + ": and has no persistence there");
+    }
+
+    #! opens a session with the class "a" of the first owner and checks which requests are in it
+    private checkSessions(HTTPClient c, Api api) {
+        list<auto> r = get(c, "a?action=begin");
+        assertEq(("a", True), (r[0], r[2]), "the class makes the connection persistent");
+        int tid = r[1];
+        assertEq(("a2", tid, True), get(c, "a2"), "another class of the owner is in the session");
+        checkOther(c, tid, "b", "b");
+        checkOther(c, tid, "h", "h");
+        assertEq(("a", tid, True), get(c, "a"), "the session continues on its thread");
+        assertEq(0, api.closed.size(), "the session has not ended");
+        c.disconnect();
+        assertEq(tid, api.closed.get(HangGuard), "the session ends with its connection, on its thread");
+    }
+
+    shapeTest(string classes, string parents, string methods, bool sandboxed) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        Api api();
+        HTTPClient c = client(start(server, makeHandler(classes, parents, methods, sandboxed), api));
+        on_exit c.disconnect();
+        checkSessions(c, api);
+    }
+
+    #! the persistence that a class sets is not granted, and ends after the response
+    refusingTest(string classes, string parents, string methods, bool sandboxed) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        Api api();
+        HTTPClient c = client(start(server, makeHandler(classes, parents, methods, sandboxed), api));
+        on_exit c.disconnect();
+        list<auto> r = get(c, "a?action=begin");
+        assertEq(("a", True), (r[0], r[2]), "the call raises no exception");
+        assertEq(r[1], api.closed.get(HangGuard), "the persistence ends after the response, on its thread");
+        list<auto> next = get(c, "a");
+        assertEq(("a", False), (next[0], next[2]), "the next request is not in a session");
+    }
+
+    #! the copy has a class of another owner under a name that is that of a class of the session's owner in the original
+    copyTest(string parents, bool own_copy) {
+        Program p = handlerProgram(handlerSource(OtherClass, parents, "") + CopySource, False);
+        AbstractHttpRequestHandler made = p.callFunction(own_copy ? "make_own_copy_handler" : "make_test_handler");
+        Api api();
+        RestHandler original = cast<RestHandler>(made);
+        original.addClass(restClass("owner-a", "a", api));
+        AbstractHttpRequestHandler copied = original.copy();
+        api.setHandler(copied);
+        RestHandler rest = cast<RestHandler>(copied);
+        rest.addClass(restClass("owner-b", "x", api));
+        # the object that was copied has the name for a class of the first owner
+        original.addClass(restClass("owner-a", "x", api));
+
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        HTTPClient c = client(listen(server, copied));
+        on_exit c.disconnect();
+        list<auto> r = get(c, "a?action=begin");
+        assertEq(("a", True), (r[0], r[2]), "a class that was copied makes the connection persistent");
+        checkOther(c, r[1], "x", "x");
+        assertEq(("a", r[1], True), get(c, "a"), "the session continues on its thread");
+    }
+
+    #! no code outside the class sees its RestHandler: such a handler serves no REST class, so it opens no session
+    hiddenTest(string parents) {
+        AbstractHttpRequestHandler handler = makeHiddenHandler(parents);
+        Api api();
+        api.setHandler(handler);
+        call_object_method(handler, "add", restClass("owner-a", "a", api));
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        HTTPClient c = client(listen(server, handler));
+        on_exit c.disconnect();
+        try {
+            c.send(NOTHING, "GET", "/rest/a?action=begin");
+            fail("the request is refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(500, ex.arg.status_code, "the request is refused");
+        }
+        assertEq(0, api.closed.size(), "no code of the class has made the connection persistent");
+    }
+
+    #! a handler of the host that asks for the socket of the request itself has the same sessions
+    socketTest(string parents) {
+        AbstractHttpRequestHandler handler = makeHandler(OtherClass, parents, "", False);
+        handler.setHandlerSocketView();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        Api api();
+        HTTPClient c = client(start(server, handler, api));
+        on_exit c.disconnect();
+        checkSessions(c, api);
+    }
+
+    #! a class cannot replace the method that RestHandler gives its check to
+    finalTest(string method) {
+        string source = handlerSource("", "RestHandler", "
+    " + method + " {
+    }
+");
+        try {
+            handlerProgram(source, False);
+            fail("the class is refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-EXCEPTION", ex.err, "the class is refused");
+            assertRegex("setHostsCode", ex.desc, "the error names the method");
+        }
+    }
+
+    private AbstractHttpRequestHandler makeHiddenHandler(string parents) {
+        return handlerProgram(handlerSource(OtherClass, parents, "
+    add(AbstractRestClass cls) {
+        addClass(cls);
+    }
+"), False).callFunction("make_test_handler");
+    }
+
+    #! the first parent class gives the object to a server; the session that it opens is compared from the time when the
+    #! handler has classes
+    earlyTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        *HTTPClient c;
+        on_exit if (c) {
+            c.disconnect();
+        }
+        Queue answers();
+        AbstractHttpRequestHandler handler = handlerProgram(EarlySource, False).callFunction("make_early_handler",
+            sub (AbstractHttpRequestHandler h) {
+                c = client(listen(server, h));
+                answers.push(get(c, "early"));
+            });
+        list<auto> opened = answers.get(HangGuard);
+        assertEq(("early", True), (opened[0], opened[2]), "the class has opened a session in its constructor");
+        int tid = opened[1];
+        Api api();
+        addClasses(handler, api);
+        assertEq(("early", tid, True), get(c, "early"), "a request for the class itself is in the session");
+        checkOther(c, tid, "a", "a");
+        checkOther(c, tid, "b", "b");
+        assertEq(("early", tid, True), get(c, "early"), "the session continues on its thread");
+    }
+    #! the first parent class gives the object to a server, and the handler has a schema validator and a REST class: no
+    #! class is served before the constructor of RestHandler has run
+    earlyClassTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        Api api();
+        Queue ports();
+        Queue codes();
+        AbstractHttpRequestHandler handler = handlerProgram(EarlySource, False).callFunction("make_early_handler",
+            sub (AbstractHttpRequestHandler h) {
+                call_object_method(h, "prepare");
+                api.setHandler(h);
+                cast<RestHandler>(h).addClass(restClass("owner-a", "a", api));
+                int early_port = listen(server, h);
+                ports.push(early_port);
+                HTTPClient early_client = client(early_port);
+                on_exit early_client.disconnect();
+                try {
+                    hash<auto> r = early_client.send(NOTHING, "GET", "/rest/a?action=begin");
+                    codes.push(r.status_code);
+                } catch (hash<ExceptionInfo> ex) {
+                    codes.push(ex.arg.status_code ?? ex.err);
+                }
+            });
+        int port = ports.get(HangGuard);
+        assertEq(503, codes.get(HangGuard), "the request is refused");
+        assertEq(0, api.closed.size(), "no code of the class has run");
+        RestHandler rest = cast<RestHandler>(handler);
+        foreach auto row in (("owner-a", "a"), ("owner-a", "a2"), ("owner-b", "b"), ("host", "h")) {
+            if (!rest.class_hash{row[1]}) {
+                rest.addClass(restClass(row[0], row[1], api));
+            }
+        }
+        HTTPClient c = client(port);
+        on_exit c.disconnect();
+        checkSessions(c, api);
+    }
+}

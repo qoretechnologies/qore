@@ -40,6 +40,7 @@
 #include <cerrno>
 #include <cctype>
 #include <climits>
+#include "qore/intern/QoreAllocFailure.h"
 #include <algorithm>
 #include <typeinfo>
 #include <thread>
@@ -1018,11 +1019,12 @@ int qore_socket_append_http_body(ExceptionSink* xsink, BinaryNode* body_bin, Qor
     if (must_fail) {
         // nothing is appended
     } else if (body_bin) {
-        size_t old_size = body_bin->size();
         // the body is unchanged if the memory cannot be allocated
-        body_bin->append(data, size);
-        if (body_bin->size() == old_size + size) {
+        try {
+            body_bin->append(data, size);
             return 0;
+        } catch (const std::bad_alloc&) {
+            // handled below: raise SOCKET-RECV-ERROR
         }
     } else {
         // the memory for the data and the terminator is allocated first, so that the concatenation does not grow the
@@ -6642,6 +6644,8 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
     }
 
     SSL_set_ex_data(ssl, qore_ssl_data_index, &qs);
+    // for the verification callbacks: a layered connection has the same socket as the connection that carries it
+    SSL_set_app_data(ssl, this);
     // a handshake can change the cipher of the connection
     SSL_set_info_callback(ssl, infoCallback);
 
@@ -7906,14 +7910,24 @@ static int q_ssl_verify_accept_all(int preverify_ok, X509_STORE_CTX* x509_ctx) {
     return 1;
 }
 
-static int q_ssl_verify_accept_default(int preverify_ok, X509_STORE_CTX* x509_ctx) {
-    printd(5, "q_ssl_verify_accept_default() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
+void SSLSocketHelper::recordVerifyError(X509_STORE_CTX* x509_ctx) {
+    SSL* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
+    SSLSocketHelper* helper = ssl ? static_cast<SSLSocketHelper*>(SSL_get_app_data(ssl)) : nullptr;
+    if (helper) {
+        helper->verify_error = X509_STORE_CTX_get_error(x509_ctx);
+        helper->verify_error_depth = X509_STORE_CTX_get_error_depth(x509_ctx);
+    }
+}
+
+int SSLSocketHelper::verifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+    printd(5, "SSLSocketHelper::verifyCallback() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
 
     // issue #3512: get remote certificate if applicable
     qore_socket_private::captureRemoteCert(x509_ctx);
 
     // issue #3818: get verbose info for SSL error
     if (!preverify_ok) {
+        recordVerifyError(x509_ctx);
         SSL* ssl = reinterpret_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
         qore_socket_private* qs = reinterpret_cast<qore_socket_private*>(SSL_get_ex_data(ssl, qore_ssl_data_index));
         qs->setSslErrorString(q_ssl_get_verify_error_desc(x509_ctx));
@@ -8058,6 +8072,7 @@ int SSLSocketHelper::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* ar
     }
     int rc = q_ssl_check_pinned_cert(x509_ctx, helper->pinned_cert_der);
     if (!rc) {
+        recordVerifyError(x509_ctx);
         try {
             // the reason, without the contents of either certificate, is added to the exception of the handshake
             helper->qs.setSslErrorString(new QoreStringNode(QORE_SSL_PINNED_CERT_MISMATCH));
@@ -8068,8 +8083,8 @@ int SSLSocketHelper::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* ar
     return rc;
 }
 
-static int q_ssl_verify_reject_setup_error(int preverify_ok, X509_STORE_CTX* x509_ctx) {
-    printd(5, "q_ssl_verify_reject_setup_error() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
+int SSLSocketHelper::rejectSetupErrorCallback(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+    printd(5, "SSLSocketHelper::rejectSetupErrorCallback() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
 
     // issue #3512: get remote certificate if applicable
     qore_socket_private::captureRemoteCert(x509_ctx);
@@ -8077,6 +8092,7 @@ static int q_ssl_verify_reject_setup_error(int preverify_ok, X509_STORE_CTX* x50
     if (preverify_ok) {
         X509_STORE_CTX_set_error(x509_ctx, X509_V_ERR_APPLICATION_VERIFICATION);
     }
+    recordVerifyError(x509_ctx);
 
     SSL* ssl = reinterpret_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
     if (ssl) {
@@ -8162,9 +8178,9 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
     if (rc) {
         // fail closed: refuse any subsequent certificate verification on this session rather than verifying without
         // the requested host name or CA configuration (qore#8538)
-        SSL_set_verify(ssl, mode, q_ssl_verify_reject_setup_error);
+        SSL_set_verify(ssl, mode, rejectSetupErrorCallback);
     } else {
-        SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : q_ssl_verify_accept_default);
+        SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : verifyCallback);
     }
     return rc;
 }
@@ -8209,7 +8225,7 @@ int SSLSocketHelper::reapplyVerifyMode(ExceptionSink* xsink, const char* mname) 
             // fail closed, as when the settings cannot be applied (qore#8538): the session must not keep a
             // verification that the settings of the socket refuse
             verify_setup_failed.store(true, std::memory_order_release);
-            SSL_set_verify(ssl, SSL_VERIFY_PEER, q_ssl_verify_reject_setup_error);
+            SSL_set_verify(ssl, SSL_VERIFY_PEER, rejectSetupErrorCallback);
             return -1;
         }
     }
@@ -12329,7 +12345,13 @@ SocketRecvPacketPollState::SocketRecvPacketPollState(ExceptionSink* xsink, qore_
     // first take any data in the socket buffer
     if (sock->buflen) {
         size_t read_size = max_size ? QORE_MIN(sock->buflen, max_size) : sock->buflen;
-        bin->append(sock->rbuf + sock->bufoffset, read_size);
+        try {
+            bin->append(sock->rbuf + sock->bufoffset, read_size);
+        } catch (const std::bad_alloc&) {
+            xsink->raiseException("SOCKET-RECV-ERROR", "the memory for the data to receive could not be allocated "
+                "(%zu bytes)", start_size + read_size);
+            return;
+        }
         sock->buflen -= read_size;
         // the data after the maximum stays in the buffer for the next read
         sock->bufoffset = sock->buflen ? sock->bufoffset + read_size : 0;
@@ -14747,7 +14769,6 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
 #endif
                 // an errno after a failed read is the error of this read then, not one of an earlier call
                 errno = 0;
-#ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
                 // When the caller opted into keeping the socket open on clean peer read-EOF (qore#10277), temporarily
                 // clear SSL_OP_IGNORE_UNEXPECTED_EOF so an abrupt TCP FIN without TLS close_notify surfaces as
                 // SSL_ERROR_SSL (closing the socket) rather than SSL_ERROR_ZERO_RETURN
@@ -14756,13 +14777,10 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
                     SSL_clear_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
                     cleared_ignore_eof = true;
                 }
-#endif
                 rc = SSL_read_ex(ssl, buf, size, &real_io);
-#ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
                 if (cleared_ignore_eof) {
                     SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
                 }
-#endif
                 break;
             }
             case WRITE:
@@ -15052,6 +15070,14 @@ bool SSLSocketHelper::sslError(ExceptionSink* xsink, const char* mname, const ch
     return *xsink || !qs.isOpen();
 }
 
+QoreHashNode* SSLSocketHelper::getVerifyErrorArg(ExceptionSink* xsink) const {
+    assert(verify_error != X509_V_OK);
+    ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
+    arg->setKeyValue("ssl_verify_error", static_cast<int64>(verify_error), xsink);
+    arg->setKeyValue("ssl_verify_depth", static_cast<int64>(verify_error_depth), xsink);
+    return arg.release();
+}
+
 void SSLSocketHelper::handleErrorIntern(ExceptionSink* xsink, unsigned long e, int sockerr, const char* mname,
         const char* func, bool always_error, SslCall call) {
     if (!e && call == SslCall::Setup) {
@@ -15123,8 +15149,13 @@ void SSLSocketHelper::handleErrorIntern(ExceptionSink* xsink, unsigned long e, i
             qs.ssl_err_str = nullptr;
         }
         // Preserve the verification result as data: callers must distinguish a refused certificate from a
-        // connection dropped during the handshake without parsing OpenSSL's diagnostic text.
-        if (ssl && ERR_GET_LIB(e) == ERR_LIB_SSL && ERR_GET_REASON(e) == SSL_R_CERTIFICATE_VERIFY_FAILED) {
+        // connection dropped during the handshake without parsing OpenSSL's diagnostic text.  OpenSSL can report a
+        // refused certificate with other errors as well, or only with them, such as the one of the wrong signature
+        // (qore#10219).
+        if (verify_error != X509_V_OK) {
+            xsink->raiseExceptionArg("SOCKET-SSL-ERROR", getVerifyErrorArg(xsink), errstr.release());
+        } else if (ssl && ERR_GET_LIB(e) == ERR_LIB_SSL && ERR_GET_REASON(e) == SSL_R_CERTIFICATE_VERIFY_FAILED) {
+            // refused without a call of a verification callback
             ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
             arg->setKeyValue("ssl_verify_error", static_cast<int64>(SSL_get_verify_result(ssl)), xsink);
             xsink->raiseExceptionArg("SOCKET-SSL-ERROR", arg.release(), errstr.release());
@@ -15644,13 +15675,25 @@ long QoreSocket::verifyPeerCertificate() const {
     }
 
     ExceptionSink xsink;
-    int64 rv = qore_socket_exec_tls_state_int(const_cast<QoreSocket*>(this),
-        QoreSocketControllerTlsStatePollOperation::Action::VerifyPeerCertificate, "verifyPeerCertificate", &xsink);
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
+    long rv = qore_socket_ops(this).verifyPeerCertificate(&xsink);
     if (xsink) {
         xsink.clear();
         return -1;
     }
-    return static_cast<long>(rv);
+    return rv;
+}
+
+long qore_socket_ops::verifyPeerCertificateImpl(QoreSocket* b, ExceptionSink* xsink) {
+    if (qore_on_async_io_thread()) {
+        qore_socket_private::SslRef ssl = b->priv->getSsl();
+        return ssl ? ssl->verifyPeerCertificate() : -1;
+    }
+
+    int64 rv = qore_socket_exec_tls_state_int(b,
+        QoreSocketControllerTlsStatePollOperation::Action::VerifyPeerCertificate, "verifyPeerCertificate", xsink);
+    return *xsink ? -1 : static_cast<long>(rv);
 }
 
 // hardcoded to SOCK_STREAM (tcp only)
@@ -18955,6 +18998,8 @@ void QoreSocket::setSslVerifyMode(int mode) {
 }
 
 int QoreSocket::getSslVerifyMode() const {
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     return qore_socket_exec_setup_no_exception(const_cast<QoreSocket*>(this),
         new QoreSocketControllerSetupPollOperation(const_cast<QoreSocket*>(this),
             QoreSocketControllerSetupPollOperation::ConfigAction::GetSslVerifyMode),
@@ -18976,6 +19021,8 @@ void QoreSocket::acceptAllCertificates(bool accept_all) {
 }
 
 bool QoreSocket::getAcceptAllCertificates() const {
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     return qore_socket_exec_setup_no_exception(const_cast<QoreSocket*>(this),
         new QoreSocketControllerSetupPollOperation(const_cast<QoreSocket*>(this),
             QoreSocketControllerSetupPollOperation::ConfigAction::GetAcceptAllCertificates),
@@ -19525,14 +19572,19 @@ QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, Exceptio
         report.terminal = terminal;
     }
     QorePollStepRefusalScope scope(report);
-    if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
-        qore_socket_poll_socket_operation_base_ops ops(*sock_op);
-        return qore_socket_poll_op_step(op, ops, xsink, report.rejected, report.terminal);
+    try {
+        if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
+            qore_socket_poll_socket_operation_base_ops ops(*sock_op);
+            return qore_socket_poll_op_step(op, ops, xsink, report.rejected, report.terminal);
+        }
+        if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
+            return qore_socket_poll_op_step(op, *accept_op, xsink, report.rejected, report.terminal);
+        }
+        return op->continuePoll(xsink);
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "socket poll operation");
+        return nullptr;
     }
-    if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
-        return qore_socket_poll_op_step(op, *accept_op, xsink, report.rejected, report.terminal);
-    }
-    return op->continuePoll(xsink);
 }
 
 void ServerInnerAbortGate::wait(QoreThreadLock& lock, const void* self) {

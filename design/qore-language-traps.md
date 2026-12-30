@@ -110,15 +110,20 @@ branches. It does not warn for optional declarations or deliberate `exists` chec
 ## 2. Container types are narrowed by their first value
 
 `hash<auto>` and `list<auto>` accept any hash or list and then **keep** the concrete type they were
-given. This applies to a literal *and* to a narrowly-typed value copied in:
+given. This applies to a literal *and* to a narrowly-typed value copied in. Inside a function or
+method, uncaptured, unreferenced local variables are narrowed at parse time (global, `thread_local`,
+top-level, closure-captured, and reference-bound variables are not narrowed at parse time, so
+incompatible key/element writes raise `RUNTIME-TYPE-ERROR` at run time instead):
 
 ```qore
-hash<auto> h = {"x": 1};      # h is hash<string, int>
-h.y = "string";               # PARSE-TYPE-ERROR
+sub example() {
+    hash<auto> h = {"x": 1};      # h is hash<string, int>
+    h.y = "string";               # PARSE-TYPE-ERROR
 
-hash<string, int> src = {"a": 1};
-hash<auto> rv = src;          # rv is hash<string, int>
-rv.k = 2020-01-01Z;           # PARSE-TYPE-ERROR
+    hash<string, int> src = {"a": 1};
+    hash<auto> rv = src;          # rv is hash<string, int>
+    rv.k = 2020-01-01Z;           # PARSE-TYPE-ERROR
+}
 ```
 
 The full message names the fix itself:

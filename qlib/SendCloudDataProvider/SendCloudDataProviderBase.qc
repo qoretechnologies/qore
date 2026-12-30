@@ -568,6 +568,14 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
     */
     list<auto> fetchAllCursorPages(string path, string result_key, *hash<auto> params, *int limit,
             *hash<auto> where_cond, *hash<auto> search_options) {
+        int pages;
+        return fetchCursorPages(path, result_key, \pages, params, limit, where_cond, search_options);
+    }
+
+    #! Fetches records as @ref fetchAllCursorPages() does and gives the number of pages that were read
+    private list<auto> fetchCursorPages(string path, string result_key, reference<int> pages, *hash<auto> params,
+            *int limit, *hash<auto> where_cond, *hash<auto> search_options) {
+        pages = 0;
         if (exists limit && limit == 0) {
             return ();
         }
@@ -591,6 +599,7 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
             } catch (hash<ExceptionInfo> ex) {
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
             }
+            ++pages;
             list<auto> page = response{result_key} ?? ();
             results += page;
             if (where_cond && target > 0) {

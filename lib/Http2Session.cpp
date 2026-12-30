@@ -2417,7 +2417,7 @@ BinaryNode* Http2Session::takeStreamData(int32_t stream_id, size_t max_bytes, Ex
         return nullptr;
     }
 
-    BinaryNode* rv = new BinaryNode();
+    SimpleRefHolder<BinaryNode> rv(new BinaryNode());
     rv->append(it->second->body.data(), take);
     it->second->body.erase(it->second->body.begin(), it->second->body.begin() + take);
     // a caller that hands the data to its consumer directly (not through a Channel or Queue with a consume hook)
@@ -2436,7 +2436,7 @@ BinaryNode* Http2Session::takeStreamData(int32_t stream_id, size_t max_bytes, Ex
         boundTunnelResetLocked(stream_id);
         streams.erase(it);
     }
-    return rv;
+    return rv.release();
 }
 
 void Http2Session::sendStreamCredit(const std::string& route_key) {

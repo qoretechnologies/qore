@@ -31,7 +31,7 @@ public class ShippoNewOrderWatchDataProvider inherits ShippoWatchDataProviderBas
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "name": "new-order",
-            "desc": "Detects new orders in Shippo via polling",
+            "desc": "Detects new orders in Shippo via polling by the time when they were placed",
             "type": "ShippoNewOrderWatchDataProvider",
             "supports_observable": True,
             "constructor_options": WatchConstructorOptions,
@@ -55,12 +55,34 @@ public class ShippoNewOrderWatchDataProvider inherits ShippoWatchDataProviderBas
 
     #! Returns the provider description
     *string getDesc() {
-        return "Detects new orders in Shippo via polling. Triggers when a new order is created.";
+        return "Detects new orders in Shippo via polling. Triggers when an order is found that was placed at or after "
+            "the start; an order that is added later with an earlier time is not reported.";
     }
 
     #! Returns static provider info
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return ProviderInfo;
+    }
+
+    #! Returns the orders that were placed at or after the given time
+    /** An order has no time of its creation in Shippo, and the service selects orders only by the time when they were
+        placed.  It is not stated if an order of exactly \c start_date is included, so orders are requested from a
+        second earlier; the ones that are too early are left out by the base class.
+    */
+    private list<hash<auto>> fetchRecords(date since) {
+        return fetchAllResults({"start_date": formatWatchTime(since - 1s)});
+    }
+
+    #! Returns the field name for the time of the record
+    private string getTimestampField() {
+        return "placed_at";
+    }
+
+    #! Returns the configuration that defines the feed
+    /** Version 2 follows \c placed_at; a position that was saved for \c object_created is not used for it
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        return ShippoWatchDataProviderBase::getWatchStreamIdentityImpl() + {"version": 2};
     }
 
     #! Returns the API path for this resource
@@ -92,8 +114,6 @@ public class ShippoNewOrderWatchDataProvider inherits ShippoWatchDataProviderBas
     private hash<auto> getFakeExampleData() {
         return {
             "object_id": "d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3",
-            "object_created": "2026-01-30T10:30:00Z",
-            "object_updated": "2026-01-30T10:30:00Z",
             "object_owner": "orders@example.com",
             "order_number": "ORDER-12345",
             "order_status": "PAID",

@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.47";
+    version = "1.50";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -337,10 +337,30 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
+    @subsection httpclientio_v1_50 Version 1.50
+    - @ref HttpClientIo::HttpClientConnectionManager::checkLimitedTarget()
+      "HttpClientConnectionManager::checkLimitedTarget()" also checks the target in a thread that has no caller, such as
+      one that renews the login for an asynchronous request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10156">issue 10156</a>)
+
+    @subsection httpclientio_v1_48 Version 1.48
+    - after a failed connection, the failed address family and the change to another HTTP version are remembered also
+      when a logger throws at the message about the failure
+    - before a request is sent again, the connection that failed is closed also when a logger throws at the message
+      about it
+    - all other connections are closed before the message about it as well: when the manager or its idle connections are
+      closed, when a connection loses a race of protocols, and when it cannot be started; a cancellation that arrives
+      in the logger no longer leaves idle connections open that were taken out of the pool
+
     @subsection httpclientio_v1_47 Version 1.47
     - a stream listener that sandboxed code registers is called on a worker for sandboxed code, so that a listener that
-      waits does not hold up the other streams of a shared connection
+      waits does not hold up the other streams of a shared connection; a listener that an object registers for its owner
+      (see @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects") is called as code of the owner, also if
+      sandboxed code to which the object is lent makes the call or registered the listener that it replaces, unless
+      that code made the connection manager itself
     - a connection race goes on without its safety timer if the sandbox of its manager has too many timers
+    - the timers of a connection race are canceled when it ends also for a request of sandboxed code; before, they kept
+      the connection manager until they fired
     - @ref HttpClientIo::Http3ClientStreamHandle::submitDatagramChannel() wakes a waiting reader when the
       server refuses an HTTP/3 datagram channel (qore#10309)
     - an answer that did not come over HTTPS no longer replaces, deletes or overlays a stored \c Secure cookie of the

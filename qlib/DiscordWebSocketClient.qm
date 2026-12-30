@@ -39,7 +39,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) WebSocketClient >= 2.24
+%requires(reexport) WebSocketClient >= 2.25
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AsyncSocketIo
 %requires HttpClientIo
@@ -50,7 +50,7 @@
 %requires json
 
 module DiscordWebSocketClient {
-    version = "1.9";
+    version = "1.10";
     desc = "User module for communicating with the Discord WebSocket API gateway";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -97,6 +97,10 @@ module DiscordWebSocketClient {
     host's close, which makes no reconnect.
 
     @section discordwebsocketclientrelnotes Release Notes
+
+    @subsection discordwebsocketclientv1_10 DiscordWebSocketClient v1.10
+    - the client also recovers from a gateway that sends no HELLO if the connection was opened by sandboxed code to
+      which the client is lent, after the time limit of that code
 
     @subsection discordwebsocketclientv1_9 DiscordWebSocketClient v1.9
     - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the
@@ -770,6 +774,9 @@ public class DiscordWebSocketClient inherits WebSocketClientWithSerialization {
         */
         string watchdog_owner;
 
+        #! HELLO watchdog: milliseconds to wait for HELLO; for tests
+        int hello_watchdog_ms = HelloWatchdogTimeoutMs;
+
         #! API version
         int api = DefaultApi;
     }
@@ -1193,9 +1200,26 @@ hash<auto> h = ws.getInfo();
             }
             hello_watchdog_timer = 0;
         }
+        ++hello_watchdog_gen;
+        # the timer belongs to the owner of the client: it must outlast the call of the code that the client is lent to
+        makeForOwner("hello_watchdog");
+    }
+
+    #! Makes an object that the client keeps, as code of its owner
+    /** @param what \c "hello_watchdog" for the timer of the HELLO watchdog, which is made with
+        @ref hello_watchdog_lock held; every other name is one of @ref WebSocketClient::WebSocketClient
+
+        @since DiscordWebSocketClient 1.10
+    */
+    private nothing makeOwned(string what) {
+        if (what != "hello_watchdog") {
+            WebSocketClientWithSerialization::makeOwned(what);
+            return;
+        }
         # the timer's callback carries its generation (closures do not keep the client alive)
-        int gen = ++hello_watchdog_gen;
-        hello_watchdog_timer = controller.addTimerDelay(milliseconds(HelloWatchdogTimeoutMs),
+        int gen = hello_watchdog_gen;
+        hello_watchdog_timer = AsyncSocketIo::getGlobalAsyncIoController().addTimerDelay(
+            milliseconds(hello_watchdog_ms),
             watchdogCallback(\dispatchWatchdog(), wrapAsyncCallback(sub () { helloWatchdogFired(gen); })),
             watchdog_owner);
     }
@@ -1256,11 +1280,11 @@ hash<auto> h = ws.getInfo();
             if (miss >= HelloWatchdogEscalateAfter) {
                 logError("no Discord gateway HELLO within %d ms for %d consecutive (re)connects; "
                     "the async receive path is stalled — forcing another reconnect",
-                    HelloWatchdogTimeoutMs, miss);
+                    hello_watchdog_ms, miss);
             } else {
                 logWarn("no Discord gateway HELLO within %d ms after (re)connect (miss %d); "
                     "the async receive path is stalled — forcing a reconnect",
-                    HelloWatchdogTimeoutMs, miss);
+                    hello_watchdog_ms, miss);
             }
             triggerZombieReconnect(cid);
         } catch (hash<ExceptionInfo> ex) {

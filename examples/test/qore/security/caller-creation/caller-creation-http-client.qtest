@@ -8,14 +8,18 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
 
 %include CallerCreation.qc
 
 %exec-class CallerCreationHttpClientTest
 
 #! the operations of HTTPClient::startPollConnect() and HTTPClient::startPollSendRecv() (also one that reports an error
-#! of the connection's acquisition), the EventNotifier that such an operation waits on, and the trust store in the
-#! configuration of HTTPClient::getHttpConfig() are the caller's (qore#9565)
+#! of the connection's acquisition), the EventNotifier that such an operation waits on, the trust store in the
+#! configuration of HTTPClient::getHttpConfig() and the certificate of HTTPClient::getRemoteCertificate() are the
+#! caller's (qore#9565)
 class CallerCreationHttpClientTest inherits CallerCreationTest {
     public {
         const Source = "
@@ -30,6 +34,31 @@ HTTPClient sub own_tls_client(hash<auto> ctx) {
 #! a client whose connections cannot be acquired: HTTP/3, which it requires, needs TLS
 HTTPClient sub own_h3_client(hash<auto> ctx) {
     return new HTTPClient({\"url\": \"http://127.0.0.1:\" + ctx.port, \"http3_mode\": \"required\"});
+}
+
+#! a client that is bound to a TLS connection
+HTTPClient sub own_persistent_client(hash<auto> ctx) {
+    HTTPClient rv({\"url\": \"https://127.0.0.1:\" + ctx.tls_port});
+    # the certificate is kept only if these settings ask for it; a change of them would end the connection
+    rv.captureRemoteCertificates();
+    rv.setSslVerifyMode(SSL_VERIFY_PEER);
+    rv.acceptAllCertificates();
+    rv.connect();
+    rv.setPersistent();
+    return rv;
+}
+
+HTTPClient sub own_persistent_h3_client(hash<auto> ctx) {
+    HTTPClient rv({\"url\": \"https://127.0.0.1:\" + ctx.tls_port, \"http_version\": \"3\"});
+    rv.captureRemoteCertificates();
+    rv.setSslVerifyMode(SSL_VERIFY_PEER);
+    rv.acceptAllCertificates();
+    rv.connect();
+    rv.setPersistent();
+    if (!rv.isQuic()) {
+        throw \"TEST-ERROR\", \"the connection does not use HTTP/3\";
+    }
+    return rv;
 }
 
 #! the operations, which their notifiers need
@@ -59,6 +88,10 @@ object sub start_poll_connect(HTTPClient c, hash<auto> ctx) {
     return c.startPollConnect();
 }
 
+object sub remote_certificate(HTTPClient c, hash<auto> ctx) {
+    return c.getRemoteCertificate();
+}
+
 object sub config_trust_store(HTTPClient c, hash<auto> ctx) {
     return c.getHttpConfig().ssl_trust_store;
 }
@@ -79,14 +112,30 @@ object sub config_trust_store(HTTPClient c, hash<auto> ctx) {
         SSLCertificate cert = SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{
             "subject": {"CN": "Test CA"}, "ca": True, "key_usage": ("keyCertSign", "cRLSign"),
         });
-        check({
+        SSLPrivateKey server_key = SSLPrivateKey::generate();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelError())});
+        on_exit delete server;
+        int tls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": SSLCertificate::createSelfSigned(server_key, <SSLCertificateOptions>{
+                "subject": {"CN": "127.0.0.1"},
+            }),
+            "key": server_key,
+        }).port;
+        server.waitForAsyncIo();
+        hash<string, list<string>> h3 = Option::HAVE_HTTP3
+            ? {"HTTPClient::getRemoteCertificate() with HTTP/3": ("own_persistent_h3_client", "remote_certificate")}
+            : {};
+        check(h3 + {
             "HTTPClient::startPollConnect()": ("own_client", "start_poll_connect"),
             "HTTPClient::getHttpConfig()": ("own_tls_client", "config_trust_store"),
+            "HTTPClient::getRemoteCertificate()": ("own_persistent_client", "remote_certificate"),
             "HTTPClient::startPollSendRecv()": ("own_client", "start_poll_send_recv"),
             "HTTPClient::startPollConnect(): an error of the acquisition": ("own_h3_client", "start_poll_connect"),
             # the client's connection also refers to the notifier, to signal it, but needs no right over the object
             "the EventNotifier of HTTPClient::startPollSendRecv()": ("own_client", "notifier"),
             "the EventNotifier of HTTPClient::startPollConnect()": ("own_tls_client", "connect_notifier"),
-        }, {"port": listener.getSocketInfo().port, "store": new SSLTrustStore(cert)});
+        }, {"port": listener.getSocketInfo().port, "tls_port": tls_port, "store": new SSLTrustStore(cert)});
     }
 }

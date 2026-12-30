@@ -149,6 +149,8 @@ class CloseDrainManager inherits HttpClientConnectionManager {
     public {
         #! called at the start of the destructor
         *code destructor_hook;
+        #! called when the closing manager has cancelled its operations and waits for its calls next
+        *code closing_hook;
         #! the candidates that the manager submits from now on are closed at once
         bool close_new = False;
         #! gets a value when a connection was submitted
@@ -167,6 +169,17 @@ class CloseDrainManager inherits HttpClientConnectionManager {
         if (destructor_hook) {
             destructor_hook();
         }
+    }
+
+    #! Calls the hook of this manager only
+    /** The hook of dbgSetAsyncRaceStepHook() is called for every manager of the process, also for one of an earlier
+        test case that is deleted late, when a callback gives up the last reference to it
+    */
+    private callAsyncRaceStepHook(string key, string point) {
+        if (closing_hook && key == "" && point == "closing") {
+            closing_hook();
+        }
+        HttpClientConnectionManager::callAsyncRaceStepHook(key, point);
     }
 
     #! Records a connection when it is submitted (the race candidates), then submits it
@@ -431,10 +444,10 @@ class HttpClientCallbackWorkerCloseTest inherits QUnit::Test {
     }
 
     #! a request's race that is handed over after closeAll() closed the candidates of the races is closed as well
+    /** The manager of another test case can be deleted on the only worker meanwhile, which the request needs before it
+        hands its race over
+    */
     handOverTest() {
-        if (!Option::HAVE_LIBRARY_DEBUGGING) {
-            testSkip("requires a debug build of the library for the step hook");
-        }
         CloseDrainManager mgr = newManager();
         checkHttp3(mgr);
         CapturingLoggerAppender capture = captureLog(mgr);
@@ -445,14 +458,16 @@ class HttpClientCallbackWorkerCloseTest inherits QUnit::Test {
             reached.dec();
             cancelled.waitForZero(GuardMs);
         };
-        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook",
-            sub (string key, string point) {
-                if (key == "" && point == "closing" && cancelled.getCount()) {
-                    cancelled.dec();
-                    handed.waitForZero(GuardMs);
-                }
-            });
-        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook");
+        mgr.closing_hook = sub () {
+            if (cancelled.getCount()) {
+                cancelled.dec();
+                handed.waitForZero(GuardMs);
+            }
+        };
+        hash<string, object> other = {"mgr": newManager()};
+        other.mgr.closeAll();
+        assertTrue(onWorker(bool sub () { delete other.mgr; return True; }),
+            "another manager is deleted on the worker");
         *hash<ExceptionInfo> err;
         background sub () {
             on_exit handed.dec();
@@ -462,7 +477,10 @@ class HttpClientCallbackWorkerCloseTest inherits QUnit::Test {
                 err = ex;
             }
         }();
-        assertEq(0, reached.waitForZero(GuardMs), "the request hands its race over");
+        bool timed_out = reached.waitForZero(GuardMs) != 0;
+        # the request can have ended without a hand-over: its error tells why
+        assertEq(NOTHING, timed_out ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+            "the request hands its race over");
         checkClose(mgr, capture);
         assertEq(NOTHING, err.err, "the race was handed over");
         assertTrue(mgr.assert_open, "the HTTP/1.1 candidate was open when it was handed over");

@@ -42,6 +42,8 @@ class QuicQueryAbortValuesTest inherits QUnit::Test {
             "GoawayState": NOTHING,
             "GoawayReceived": False,
             "PeerCertificate": NOTHING,
+            "PeerCertificateDer": NOTHING,
+            "VerifyPeerCertificate": -1,
             "CipherName": NOTHING,
             "CipherVersion": NOTHING,
             "StreamTrailers": NOTHING,

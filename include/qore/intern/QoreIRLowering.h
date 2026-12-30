@@ -907,6 +907,8 @@ private:
         QoreIRBasicBlock* true_target, QoreIRBasicBlock* false_target);
     QoreIROpcode selectComparisonOpcode(const QoreValue& left, const QoreValue& right,
         QoreIROpcode int_op, QoreIROpcode float_op, QoreIROpcode any_op);
+    QoreIROpcode selectSpecializedComparisonOpcode(qore_type_t node_spec, const QoreValue& left,
+        const QoreValue& right, QoreIROpcode int_op, QoreIROpcode float_op, QoreIROpcode any_op);
     bool expressionCanThrow(const QoreValue& expr) const;
     void markLocalAssignmentFromExpression(const QoreValue& exp);
     void markLocalUnassignmentFromExpression(const QoreValue& exp);

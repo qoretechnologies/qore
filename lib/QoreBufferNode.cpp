@@ -31,6 +31,9 @@
 #include <qore/Qore.h>
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreBufferNodePrivate.h"
+#ifdef DEBUG
+#include "qore/intern/ql_debug.h"
+#endif
 
 #ifdef _Q_WINDOWS
 #include <malloc.h>
@@ -2143,12 +2146,23 @@ int qore_buffer_node_private::detachExternalStorageImpl(QoreBufferNode* b, Excep
     return 0;
 }
 
+#ifdef DEBUG
+static std::atomic<int64_t> qore_dbg_buffer_string_storage_builds{0};
+
+int64 qore_dbg_get_buffer_string_storage_builds() {
+    return qore_dbg_buffer_string_storage_builds.load(std::memory_order_relaxed);
+}
+#endif
+
 int qore_buffer_node_private::assignStringStorageImpl(QoreBufferNode* b, const std::vector<std::string>& values, const std::vector<uint8_t>& nulls, ExceptionSink* xsink) {
 
     assert(!b->isView());
     assert(b->element_type == QoreBufferElementType::String);
     assert(values.size() == b->length);
     assert(nulls.empty() || nulls.size() == b->length);
+#ifdef DEBUG
+    qore_dbg_buffer_string_storage_builds.fetch_add(1, std::memory_order_relaxed);
+#endif
 
     size_t total = 0;
     for (size_t i = 0; i < values.size(); ++i) {

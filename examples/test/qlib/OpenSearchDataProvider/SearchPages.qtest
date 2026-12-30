@@ -1,0 +1,171 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires RestClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires OpenSearchDataProvider
+%requires ElasticSearchDataProvider
+%try-module json
+%define NoJson
+%endtry
+%exec-class SearchPagesTest
+
+%ifndef NoJson
+class SearchPagesHandler inherits AbstractHttpRequestHandler {
+    public {
+        int page;
+        string fault;
+        list<string> docs;
+        list<string> snapshot;
+        list<string> cleared;
+    }
+
+    reset(string mode = "") {
+        page = 0;
+        fault = mode;
+        docs = ("a", "b", "c", "d", "e");
+        cleared = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> req = body ? parse_json(body) : {};
+        if (hdr.method == "DELETE") {
+            cleared += req.scroll_id;
+            return reply({});
+        }
+        if (!page) {
+            snapshot = docs;
+        } else if (hdr.path != "_search/scroll" || req.scroll_id != "cursor" + page || fault == "fail") {
+            return <HttpResponseInfo>{"code": 500};
+        }
+        int start = 2 * page++;
+        if (fault.equalPartial("repeat") && page == 2) {
+            start = 0;
+        }
+        list<hash<auto>> hits = ();
+        for (int j = start; j < start + 2 && j < snapshot.size(); ++j) {
+            hits += {"_index": fault == "indices" ? "index" + page : "idx",
+                "_id": snapshot[j], "_source": {"a": snapshot[j]}};
+        }
+        if (fault == "repeat_reversed" && page == 2) {
+            hits = (hits[1], hits[0]);
+        }
+        hash<auto!> res = {"_scroll_id": "cursor" + page,
+            "hits": {"total": {"value": snapshot.size(), "relation": "eq"}, "hits": hits}};
+        if (fault == "repeat_unknown") {
+            remove res.hits.total;
+        }
+        if (fault == "lower_bound" || fault == "repeat_gte") {
+            res.hits.total = {"value": 2, "relation": "gte"};
+        }
+        if (page == 2) {
+            if (fault == "cut") {
+                remove res._scroll_id;
+            } else if (fault == "empty") {
+                res.hits.hits = ();
+            } else if (fault == "timeout") {
+                res.timed_out = True;
+            }
+        }
+        return reply(res);
+    }
+
+    private hash<HttpResponseInfo> reply(hash<auto> doc) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "application/json"}, "body": make_json(doc)};
+    }
+}
+%endif
+
+class SearchPagesTest inherits QUnit::Test {
+    constructor() : Test("SearchPages", "1.0") {
+%ifndef NoJson
+        addTestCase("OpenSearch pages", \pages(), (False,));
+        addTestCase("Elasticsearch pages", \pages(), (True,));
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NoJson
+    pages(bool elastic) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("scroll", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        SearchPagesHandler handler();
+        server.setDefaultHandler("scroll", handler);
+        RestClientIo::RestClientIo rest({"url": "http://127.0.0.1:" + port, "data": "json"});
+        hash<auto> index = {"mappings": {"properties": {"a": {"type": "keyword"}}}};
+        auto table = elastic ? new ElasticSearchIndexTableDataProvider(rest, "idx", index)
+            : new OpenSearchIndexTableDataProvider(rest, "idx", index);
+        handler.reset();
+        assertEq((), (map $1, table.searchRecords(NOTHING, {"limit": 0})));
+        assertThrows("NO-DATA", sub () {
+            map $1, table.searchRecords(NOTHING, {"limit": 0, "requires_result": True});
+        });
+        assertEq(0, handler.page);
+        auto it = table.searchRecords();
+        assertTrue(it.next());
+        assertEq("a", it.getValue().a);
+        assertEq(1, handler.page);
+        handler.docs += "f";
+        assertEq(("b", "c", "d", "e"), (map $1.a, it));
+        assertEq(("cursor3",), handler.cleared);
+        handler.reset();
+        assertEq(("a", "b", "c"), (map $1.a, table.searchRecords(NOTHING, {"limit": 3})));
+        assertEq(("cursor2",), handler.cleared);
+        handler.reset();
+        handler.docs = ("a", "b", "c", "d");
+        assertEq(handler.docs, (map $1.a, table.searchRecords()));
+        assertEq(("cursor2",), handler.cleared);
+        handler.reset();
+        it = table.searchRecords();
+        assertTrue(it.next());
+        delete it;
+        assertEq(("cursor1",), handler.cleared);
+        handler.reset();
+        auto capped = table.searchRecords(NOTHING, {"max_records": 2});
+        assertTrue(capped.next());
+        assertTrue(capped.next());
+        assertThrows("MAX-RECORDS-EXCEEDED", sub () { capped.next(); });
+        assertEq(("cursor2",), handler.cleared);
+        handler.reset("indices");
+        handler.docs = ("a", "b", "a", "b");
+        assertEq(handler.docs, (map $1.a, table.searchRecords()));
+        foreach string mode in (("repeat", "repeat_unknown", "repeat_gte", "repeat_reversed")) {
+            handler.reset(mode);
+            handler.docs = ("a", "b", "c", "d");
+            it = table.searchRecords();
+            assertTrue(it.next());
+            assertTrue(it.next());
+            assertThrows("SEARCH-ERROR", sub () { it.next(); });
+            assertEq(2, handler.page);
+            assertEq(("cursor2",), handler.cleared);
+        }
+        handler.reset("lower_bound");
+        assertEq(handler.docs, (map $1.a, table.searchRecords()));
+        assertEq(("cursor4",), handler.cleared);
+        foreach string mode in (("fail", "cut", "timeout", "empty")) {
+            handler.reset(mode);
+            auto rows = table.searchRecords();
+            bool failed = False;
+            try {
+                while (rows.next()) {
+                }
+            } catch () {
+                failed = True;
+            }
+            assertTrue(failed, mode);
+            assertEq((mode == "cut" || mode == "fail" ? "cursor1" : "cursor2",), handler.cleared);
+        }
+    }
+%endif
+}

@@ -439,21 +439,8 @@ const QoreTypeInfo* Var::parseGetTypeInfo() {
 
     parseInit();
 
-    // Return narrowed type if available for auto-typed variables
-    // unless PO_BROKEN_NARROWED_TYPES is set
-    // NOTE: For or-nothing types (types that can return NOTHING), we don't return
-    // the narrowed type because narrowing loses the or-nothing semantics which are
-    // important for type checking
-    if (is_auto_type && narrowedTypeInfo) {
-        QoreProgram* pgm = getProgram();
-        if (!pgm || !(pgm->getParseOptions() & PO_BROKEN_NARROWED_TYPES)) {
-            // Don't return narrowed type if declared type is or-nothing
-            if (QoreTypeInfo::parseReturns(typeInfo, NT_NOTHING) != QTI_NOT_EQUAL) {
-                return refTypeInfo ? refTypeInfo : typeInfo;
-            }
-            return narrowedTypeInfo;
-        }
-    }
+    // Global and thread_local variables always have their declared type at parse time:
+    // any call, thread, or later parse can assign them (issue #10450).
     return refTypeInfo ? refTypeInfo : typeInfo;
 }
 
@@ -7814,11 +7801,11 @@ QoreValue qore_lvalue_remove_index(LValueHelper& lvh, int64 index, ExceptionSink
                 ? (*str)->substr(index, 1, xsink)
                 : new QoreStringNode((*str)->getEncoding());
         } else {
-            BinaryNode* v = new BinaryNode;
+            SimpleRefHolder<BinaryNode> v(new BinaryNode);
             if (static_cast<size_t>(index) < size) {
-                container.get<BinaryNode>()->substr(*v, index, 1);
+                container.get<BinaryNode>()->substr(**v, index, 1);
             }
-            rv = v;
+            rv = v.release();
         }
         lvh.removedValue(rv);
         return rv;
@@ -10797,18 +10784,19 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
         case NT_BINARY: {
             lvh.ensureUnique();
             BinaryNode* bin = lvh.getValue().get<BinaryNode>();
-            BinaryNode* nb = new BinaryNode;
-            bin->splice(start, stop - start + 1, nullptr, 0, nb);
-            v = nb;
+            SimpleRefHolder<BinaryNode> nb(new BinaryNode);
+            bin->splice(start, stop - start + 1, nullptr, 0, *nb);
             if (*xsink)
                 return;
             // NOTE: it would be more efficient to swap the bytes in place
             if (reverse) {
-                BinaryNode* rb = new BinaryNode;
+                SimpleRefHolder<BinaryNode> rb(new BinaryNode);
                 for (size_t i = 0; i < nb->size(); ++i) {
                     rb->append(((char*)nb->getPtr()) + nb->size() - i - 1, 1);
                 }
-                v = rb;
+                v = rb.release();
+            } else {
+                v = nb.release();
             }
             break;
         }
@@ -11689,11 +11677,7 @@ const QoreTypeInfo* LocalVar::getTypeInfoForLValue() const {
 }
 
 void LocalVar::parseSetNarrowedType(const QoreTypeInfo* ti, const QoreProgramLocation* loc) {
-    if (!is_auto_type) {
-        return;  // Only narrow auto types
-    }
-    // Don't narrow if no_narrowing flag is set (declared with auto!)
-    if (no_narrowing) {
+    if (!is_auto_type || no_narrowing || is_top_level || closure_use) {
         return;
     }
 
@@ -11731,11 +11715,7 @@ void LocalVar::parseSetNarrowedType(const QoreTypeInfo* ti, const QoreProgramLoc
 void LocalVar::parseMergeNarrowedType(const QoreTypeInfo* ti) {
     // a date has no subtype at run time (issue #5722; see LocalVar::parseSetNarrowedType())
     ti = QoreTypeInfo::getRuntimeValueType(ti);
-    if (!is_auto_type) {
-        return;  // Only narrow auto types
-    }
-    // Don't narrow if no_narrowing flag is set (declared with auto!)
-    if (no_narrowing) {
+    if (!is_auto_type || no_narrowing || is_top_level || closure_use) {
         return;
     }
     // Don't merge if the new type is unspecified
@@ -11807,67 +11787,3 @@ bool Var::isNoNarrowMarkerType(const QoreTypeInfo* ti, const QoreTypeInfo*& base
     return false;
 }
 
-void Var::parseSetNarrowedType(const QoreTypeInfo* ti, const QoreProgramLocation* loc) {
-    // a date has no subtype at run time (issue #5722; see LocalVar::parseSetNarrowedType())
-    ti = QoreTypeInfo::getRuntimeValueType(ti);
-    if (!is_auto_type) {
-        return;  // Only narrow auto types
-    }
-    // Don't narrow if no_narrowing flag is set (declared with auto!)
-    if (no_narrowing) {
-        return;
-    }
-    // Handle assignment of untyped values by resetting narrowing
-    if (!QoreTypeInfo::hasType(ti)) {
-        narrowedTypeInfo = nullptr;
-        narrowedLoc = nullptr;
-        QORE_DEBUG_NARROW_RESET(getName(), "untyped assignment");
-        return;
-    }
-    // For NOTHING/NULL assignments, set narrowed type to nothingTypeInfo so branch
-    // merging can produce proper nullable types (e.g., int | nothing = *int)
-    if (ti == nothingTypeInfo || ti == nullTypeInfo) {
-        narrowedTypeInfo = nothingTypeInfo;
-        narrowedLoc = loc;
-        return;
-    }
-    // A direct assignment replaces the previous narrowed type.  If the new
-    // value is only known as auto, keeping a previous concrete type is stale.
-    if (ti == autoTypeInfo || ti == autoNoNarrowTypeInfo) {
-        narrowedTypeInfo = nullptr;
-        narrowedLoc = nullptr;
-        QORE_DEBUG_NARROW_RESET(getName(), "auto assignment");
-        return;
-    }
-    narrowedTypeInfo = ti;
-    narrowedLoc = loc;
-    QORE_DEBUG_NARROW_SET(getName(), typeInfo, ti);
-}
-
-void Var::parseMergeNarrowedType(const QoreTypeInfo* ti) {
-    // a date has no subtype at run time (issue #5722; see LocalVar::parseSetNarrowedType())
-    ti = QoreTypeInfo::getRuntimeValueType(ti);
-    if (!is_auto_type) {
-        return;  // Only narrow auto types
-    }
-    // Don't narrow if no_narrowing flag is set (declared with auto!)
-    if (no_narrowing) {
-        return;
-    }
-    // Don't merge if the new type is unspecified
-    if (!QoreTypeInfo::hasType(ti)) {
-        return;
-    }
-    if (!narrowedTypeInfo) {
-        narrowedTypeInfo = ti;
-        return;
-    }
-    // Use matchCommonType to find union type
-    const QoreTypeInfo* common = narrowedTypeInfo;
-    if (!QoreTypeInfo::matchCommonType(common, ti)) {
-        // Types are incompatible, fall back to auto
-        narrowedTypeInfo = nullptr;
-    } else {
-        narrowedTypeInfo = common;
-    }
-}
