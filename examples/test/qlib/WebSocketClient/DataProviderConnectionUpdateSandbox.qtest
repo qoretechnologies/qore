@@ -287,14 +287,15 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
     }
 
     #! The new connections of the server have the path, and the messages of the last one reach the observer
-    /** A provider whose observers are ready connects its new client twice
+    /** @param connections the number of connections that are made: a provider whose observers are ready connects its
+        new client twice, and the first connection can end before it carries the message
     */
-    private checkMessage(RecordingObserver observer, string path) {
+    private checkMessage(RecordingObserver observer, string path, int connections = 1) {
         RecordedConnection conn;
-        do {
+        for (int i = 0; i < connections; ++i) {
             conn = handler.opened.get(20s);
             assertEq(path, conn.path);
-        } while (handler.opened.size());
+        }
         conn.send("message to " + path);
         assertEq("message to " + path, observer.messages.get(20s));
     }
@@ -314,7 +315,7 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         assertTrue(new_client.isOpen());
         assertTrue(provider.isConnected());
         assertEq(1, new_client.getObserverCount());
-        checkMessage(observer, new_path);
+        checkMessage(observer, new_path, 2);
         assertEq(0, observer.messages.size());
     }
 
@@ -420,7 +421,7 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         # the next change repairs the provider
         WebSocketClientWithSerialization third = client("three");
         provider.updateConnectionObjects(third, third);
-        checkMessage(observer, "three");
+        checkMessage(observer, "three", 2);
         stop(third, "three");
     }
 
