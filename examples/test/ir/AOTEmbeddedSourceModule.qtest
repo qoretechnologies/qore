@@ -660,12 +660,12 @@ printf(\"%s %s\\n\", AesmInner::aesminner_name(), AesmOuter::aesmouter_name());
         }
         Program p(PO_NEW_STYLE);
         p.parse("namespace AesmOwn { class AesmValue {} int sub aesm_f() { return 1; } }", "own");
-        code find = auto sub (string path, *string function) {
+        code lookup = auto sub (string path, *string function) {
             return call_function("dbg_aot_contained_module_lookup", p, "AesmOwn", path, function);
         };
-        assertEq("::AesmOwn::AesmValue", find("AesmOwn::AesmValue"), "a class of the contained module");
-        assertEq("function", find("AesmOwn", "aesm_f"), "a function of the contained module");
-        assertNothing(find("AesmOwn::AesmOther"), "a class that it does not have");
-        assertNothing(find("AesmOwn", "aesm_other"), "a function that it does not have");
+        assertEq("::AesmOwn::AesmValue", lookup("AesmOwn::AesmValue"), "a class of the contained module");
+        assertEq("function", lookup("AesmOwn", "aesm_f"), "a function of the contained module");
+        assertNothing(lookup("AesmOwn::AesmOther"), "a class that it does not have");
+        assertNothing(lookup("AesmOwn", "aesm_other"), "a function that it does not have");
     }
 }
