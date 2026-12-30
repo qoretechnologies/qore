@@ -731,9 +731,12 @@ int64 QoreSandboxCallBudget::onEvent(int64 now) {
     for (const auto& a : attachments) {
         fire_tids.push_back(a.tid);
     }
-    expired_kind = kind;
-    // a thread that attaches from now on sees the flag (see QoreSandboxBudgetStack::attach())
-    expired.store(true, std::memory_order_release);
+    // written once: a thread that sees the flag reads the limit without the lock
+    if (!expired.load(std::memory_order_relaxed)) {
+        expired_kind = kind;
+        // a thread that attaches from now on sees the flag (see QoreSandboxBudgetStack::attach())
+        expired.store(true, std::memory_order_release);
+    }
     return 0;
 }
 
