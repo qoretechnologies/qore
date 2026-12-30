@@ -1,0 +1,254 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  DpqlSerializeRoundTrip.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+%exec-class DpqlSerializeRoundTripTest
+
+class DpqlSerializeRoundTripTest inherits QUnit::Test {
+    constructor() : Test("DpqlSerializeRoundTripTest", "1.0", \ARGV) {
+        addTestCase("ternary round-trip and unchanged catalogue symbol", \testTernaryRoundTrip());
+        addTestCase("all registered GenericExpressions serialize and parse back identically", \testAllRegisteredExpressions());
+        addTestCase("non-identifier and keyword display symbols fall back to expression name", \testCustomNonIdentifierSymbols());
+        addTestCase("null, negative numbers, quoted strings, and nested precedence", \testEdgeCasesAndPrecedence());
+        set_return_value(main());
+    }
+
+    private testTernaryRoundTrip() {
+        # Display/catalogue symbol for humans stays unchanged
+        assertEq("?:", AbstractDataProvider::GenericExpressions{DP_OP_TERNARY}.symbol);
+        assertEq("ternary (?:)", AbstractDataProvider::GenericExpressions{DP_OP_TERNARY}.display_name);
+
+        string src = "ternary(@b > 1, null, 5) * 2";
+        hash<DataProviderExpression> parsed = DataProvider::parseDpqlExpression(src);
+        string serialized = DataProvider::serializeDpqlExpression(parsed);
+        assertEq(src, serialized);
+        hash<DataProviderExpression> reparsed = DataProvider::parseDpqlExpression(serialized);
+        assertEq(parsed, reparsed);
+    }
+
+    private hash<DataProviderExpression> buildSampleExpression(string ename, hash<DataProviderExpressionInfo> info) {
+        switch (ename) {
+            case DP_OP_AND:
+            case DP_OP_OR:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": (
+                        <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (<DataProviderFieldReference>{"field": "a"}, 1)},
+                        <DataProviderExpression>{"exp": DP_SEARCH_OP_LT, "args": (<DataProviderFieldReference>{"field": "b"}, 10)},
+                    ),
+                };
+
+            case DP_OP_PLUS:
+            case DP_OP_MULT:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": (<DataProviderFieldReference>{"field": "a"}, 2),
+                };
+
+            case DP_OP_EXISTS:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": (<DataProviderFieldReference>{"field": "a"},),
+                };
+
+            case DP_SEARCH_OP_REGEX:
+            case DP_OP_REGEX_MATCH:
+            case DP_OP_REGEX_NMATCH:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": (<DataProviderFieldReference>{"field": "name"}, "foo/bar", ("i",)),
+                };
+
+            case DP_FUNC_IS_TYPE:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": (<DataProviderFieldReference>{"field": "a"}, "int"),
+                };
+
+            case DP_FUNC_FORMAT:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": ("val=%s", <DataProviderFieldReference>{"field": "a"}),
+                };
+
+            case DP_EXPR_TEMPLATE:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": (<DataProviderTemplateReference>{"tmpl_context": "local", "tmpl_value": "x", "raw": "$local:x"},),
+                };
+
+            case DP_FUNC_LIST_WILDCARD:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": (
+                        <DataProviderFieldReference>{"field": "items"},
+                        <DataProviderFieldReference>{"field": "id"},
+                    ),
+                };
+
+            case DP_FUNC_HASH_WILDCARD:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": (
+                        <DataProviderFieldReference>{"field": "items"},
+                        <DataProviderFieldReference>{"field": "value.id"},
+                    ),
+                };
+
+            case DP_FUNC_INDEX:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": (<DataProviderFieldReference>{"field": "items"}, 0),
+                };
+
+            case DP_FUNC_SLICE:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": (<DataProviderFieldReference>{"field": "items"}, (0, 2)),
+                };
+
+            case DP_FUNC_KEY:
+                return <DataProviderExpression>{
+                    "exp": ename,
+                    "args": (<DataProviderFieldReference>{"field": "obj"}, "name"),
+                };
+        }
+
+        list<auto> args = ();
+        for (int i = 0; i < info.args.size(); ++i) {
+            string tn = info.args[i].type.getName();
+            if (tn =~ /bool/) {
+                push args, <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_GT,
+                    "args": (<DataProviderFieldReference>{"field": "b"}, 1),
+                };
+            } else if (tn =~ /string/) {
+                push args, "abc";
+            } else if (tn =~ /date/) {
+                push args, 2026-01-01T00:00:00Z;
+            } else if (tn =~ /list/) {
+                push args, (1, 2);
+            } else if (tn =~ /hash/) {
+                push args, {"k": 1};
+            } else if (tn =~ /int|float|number/) {
+                push args, i + 1;
+            } else {
+                push args, <DataProviderFieldReference>{"field": "x" + string(i)};
+            }
+        }
+        return <DataProviderExpression>{"exp": ename, "args": args};
+    }
+
+    private testAllRegisteredExpressions() {
+        hash<string, hash<DataProviderExpressionInfo>> exps = AbstractDataProvider::GenericExpressions;
+        assertTrue(exps.size() > 100, sprintf("expected >100 registered expressions, got %d", exps.size()));
+        int checked = 0;
+        foreach hash<auto> pair in (exps.pairIterator()) {
+            string ename = pair.key;
+            # wildcard_item is an internal AST placeholder for [*] / {*} bodies, not standalone DPQL syntax
+            if (ename == DP_FUNC_WILDCARD_ITEM) {
+                continue;
+            }
+            hash<DataProviderExpression> expr = buildSampleExpression(ename, pair.value);
+            string serialized = DataProvider::serializeDpqlExpression(expr);
+            hash<DataProviderExpression> reparsed = DataProvider::parseDpqlExpression(serialized);
+            # DP_SEARCH_OP_REGEX ("regex") canonically serializes as =~ which parses as DP_OP_REGEX_MATCH
+            if (ename == DP_SEARCH_OP_REGEX) {
+                assertEq(DP_OP_REGEX_MATCH, reparsed.exp, sprintf("%s -> %y", ename, serialized));
+                assertEq(expr.args, reparsed.args, sprintf("%s args -> %y", ename, serialized));
+            } else {
+                assertEq(expr, reparsed, sprintf("%s serialized as %y must round-trip identically", ename, serialized));
+            }
+            ++checked;
+        }
+        assertEq(exps.size() - 1, checked, "every registered writable expression was verified");
+    }
+
+    private testCustomNonIdentifierSymbols() {
+        hash<string, hash<DataProviderExpressionInfo>> custom = AbstractDataProvider::GenericExpressions + {
+            "null_coalesce": <DataProviderExpressionInfo>{
+                "type": DET_Operator,
+                "name": "null_coalesce",
+                "display_name": "null coalesce (??)",
+                "short_desc": "Null coalesce",
+                "desc": "Returns the first non-null argument",
+                "symbol": "??",
+                "groups": "Logical",
+                "args": (DataProviderSignatureAnyType, DataProviderSignatureAnyType),
+                "return_type": AbstractDataProviderTypeMap."any",
+            },
+            "kw_null_fn": <DataProviderExpressionInfo>{
+                "type": DET_Function,
+                "name": "kw_null_fn",
+                "display_name": "kw_null_fn",
+                "short_desc": "Keyword symbol test",
+                "desc": "Tests fallback when display symbol is a DPQL keyword",
+                "symbol": "null",
+                "groups": "Logical",
+                "args": (DataProviderSignatureAnyType,),
+                "return_type": AbstractDataProviderTypeMap."any",
+            },
+        };
+        hash<DataProviderExpression> e1 = <DataProviderExpression>{
+            "exp": "null_coalesce",
+            "args": (<DataProviderFieldReference>{"field": "a"}, 42),
+        };
+        string s1 = DataProvider::serializeDpqlExpression(e1, custom);
+        assertEq("null_coalesce(@a, 42)", s1);
+        assertEq(e1, DataProvider::parseDpqlExpression(s1, custom));
+
+        hash<DataProviderExpression> e2 = <DataProviderExpression>{
+            "exp": "kw_null_fn",
+            "args": (<DataProviderFieldReference>{"field": "a"},),
+        };
+        string s2 = DataProvider::serializeDpqlExpression(e2, custom);
+        assertEq("kw_null_fn(@a)", s2);
+        assertEq(e2, DataProvider::parseDpqlExpression(s2, custom));
+    }
+
+    private testEdgeCasesAndPrecedence() {
+        list<string> cases = (
+            "ternary(@b > 1, null, 5) * 2",
+            "ternary(@b > 1, -5, -10) * -2",
+            "ternary(@b > 1, \"a\\\"b\\\\c\\nd'e\", \"ok\")",
+            "ternary(@a || @b, ternary(@c, 1 + 2, 3 * 4), -5) * (2 + 3)",
+            "!(ternary(@a > 0, true, false))",
+            "@x between (-10) and (-1)",
+            "1 - (2 - 3)",
+            "1 + (2 + \"a\")",
+            "coalesce(null, @x, -3.5)",
+        );
+        foreach string src in (cases) {
+            hash<DataProviderExpression> parsed = DataProvider::parseDpqlExpression(src);
+            string serialized = DataProvider::serializeDpqlExpression(parsed);
+            hash<DataProviderExpression> reparsed = DataProvider::parseDpqlExpression(serialized);
+            assertEq(parsed, reparsed, sprintf("round-trip mismatch for %y (serialized as %y)", src, serialized));
+        }
+    }
+}

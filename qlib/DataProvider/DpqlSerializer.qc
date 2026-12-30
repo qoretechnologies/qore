@@ -759,9 +759,24 @@ public class DpqlSerializer {
         return result;
     }
 
+    #! Returns True if \a sym tokenizes as a single DPQL identifier usable as a function call name
+    private static bool isCallIdentifier(string sym) {
+        if (!sym.val() || sym !~ /^[\p{L}_](?:[\p{L}\p{N}_]|-(?=[\p{L}]))*$/) {
+            return False;
+        }
+        switch (sym.lwr()) {
+            case "true":
+            case "false":
+            case "null":
+                return False;
+        }
+        return True;
+    }
+
     #! Serializes a function call using the DPQL symbol
-    /** Uses the symbol from the expression map when available, falling back to the
-        internal name for backward compatibility.
+    /** Uses the symbol from the expression map when it is a valid DPQL call identifier, falling back to the
+        internal name otherwise (for example, @ref DP_OP_TERNARY has display symbol \c "?:" for UI/catalogue
+        rendering, which is not a valid function call name in DPQL).
 
         @param name the name of the function or operator
         @param args the arguments
@@ -777,8 +792,9 @@ public class DpqlSerializer {
         if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(name, expressions{name}, args)) {
             throw "DPQL-SERIALIZE-ERROR", issue.msg;
         }
-        # Use symbol for DPQL output when available
-        string sym = name_to_symbol{name} ?? name;
+        # Use symbol for DPQL output only when it is a valid function-call identifier
+        *string mapped = name_to_symbol{name};
+        string sym = (mapped && DpqlSerializer::isCallIdentifier(mapped)) ? mapped : name;
         list<string> arg_strs = ();
         for (int i = 0; i < args.size(); ++i) {
             int context_prec = DpqlSerializer::getListElementContext(i, args.size());
