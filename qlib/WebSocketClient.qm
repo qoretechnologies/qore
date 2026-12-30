@@ -11370,8 +11370,8 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         A provider that sandboxed code created itself in a @ref Qore::Program "Program" whose parse options also
         restrict it from the file system, the network or external information (ex: @ref Qore::PO_NO_FILESYSTEM) can be
-        changed only if its sandbox created both clients.  The same applies if a module that is not a library module
-        (loaded by its path) makes the call.
+        changed only if its sandbox created both clients.  A module that is not a library module (loaded by its path)
+        makes the call as the code that loaded it first.
 
         A copy of a provider shares its client and the observers with the original, which keeps them: the new client of
         the copy has no observers.
@@ -11382,8 +11382,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
-        restricted as above, or the call is made by a module as above, and the sandbox of the provider did not create
-        both clients; nothing was changed
+        restricted as above, and the sandbox of the provider did not create both clients; nothing was changed
         @throw WEBSOCKET-ACTION-TIMEOUT the old client could not be disconnected; the provider keeps it with its
         observers
     */
@@ -11397,6 +11396,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         AutoLock al(update_lock);
         # the client that is judged is also the one that is replaced
         WebSocketClientWithSerialization old_client = client;
+        *code<nothing()> stop_old = stop_call;
         # decided before anything is changed
         code replace = getReplaceCall(old_client, new_client);
         # the logger, read once, is passed on only to a client that may get it; any other one keeps its own
@@ -11412,7 +11412,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         # async-shutdown drain while valid) rather than force-deleting it while in-flight async I/O
         # callbacks still log through it
         if (!shared) {
-            replace(old_client, new_client, stop_call);
+            replace(old_client, new_client, stop_old);
         }
         if (!shared || new_client !== old_client) {
             # also a copy has a client of its own from now on
@@ -11458,8 +11458,8 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         client.  The provider does not count if only a sandbox governed the code that created it; if that code was
         also restricted from the file system, the network or external information, every caller counts as restricted.
 
-        The code of a module that is not a library module is never trusted code here: a sandbox can load one by its
-        path, and trusted code can call a method of an object that the sandbox made from a class of it.
+        The code of a module that is not a library module has the sandbox of the code that loaded it first: it counts
+        as trusted code only if trusted code loaded it before the module was used in a sandbox.
     */
     private:internal static bool calledByTrustedCode() {
         # sandboxed code called the module that makes the call
@@ -11475,8 +11475,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 return False;
             }
             if (!caller.library) {
-                # the frames of a module that is not library code are not restricted, whoever loaded it
-                return !exists caller."module";
+                return True;
             }
             # a module whose frames were passed already cannot be the caller
             if (!exists caller."module" || inlist(caller."module", modules)) {

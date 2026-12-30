@@ -88,19 +88,19 @@ class RecordingObserver inherits DataProvider::Observer {
     }
 }
 
-#! A module that sandboxed code loads by its path
+#! A module that is loaded by its path; it has the sandbox of the code that loads it first
 const PathModuleCode = '%modern
-module WsUpdatePathModule {
+module WsUpdate%sModule {
     version = "1.0";
     desc = "test module";
     author = "test";
     url = "http://qore.org";
     license = "MIT";
 }
-public nothing sub path_change(object provider, object client) {
+public nothing sub %s_change(object provider, object client) {
     provider.updateConnectionObjects(client, client);
 }
-public class PathChanger {
+public class %sChanger {
     change(object provider, object client) {
         provider.updateConnectionObjects(client, client);
     }
@@ -139,6 +139,10 @@ nothing sub change(object provider, object client) {
 
 nothing sub change_by_module(object provider, object client) {
     path_change(provider, client);
+}
+
+nothing sub change_by_host_module(object provider, object client) {
+    host_change(provider, client);
 }
 
 nothing sub change_by_module_class(object provider, object client) {
@@ -203,7 +207,10 @@ const ContainerCode = "auto sub create(code factory) { return factory(); }";
 class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
     private {
         TmpDir tmp();
-        string module_path = tmp.path + "/WsUpdatePathModule.qm";
+        #! loaded by trusted code first
+        string host_module_path;
+        #! the number of modules that sandboxed code loaded
+        int modules = 0;
         HttpServer server;
         RecordingHandler handler();
         int port;
@@ -224,13 +231,10 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
             addTestCase("code of " + sandbox + " is refused with the clients of others", \refusedTest(), trusted);
             addTestCase("a provider class of " + sandbox + " is refused", \subclassTest(), trusted);
         }
+        addTestCase("a module that trusted code loaded by its path", \hostModuleTest());
         addTestCase("a provider of code with further restrictions", \restrictedTest());
         addTestCase("the observers of objects of a sandbox", \handoverTest());
-        {
-            File f();
-            f.open2(module_path, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write(PathModuleCode);
-        }
+        host_module_path = makeModule("Host", "host", "Host");
         set_return_value(main());
     }
 
@@ -261,11 +265,26 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         return sm;
     }
 
+    #! Writes a module, and returns its path
+    private string makeModule(string name, string function_prefix, string class_prefix) {
+        string rv = sprintf("%s/WsUpdate%sModule.qm", tmp.path, name);
+        File f();
+        f.open2(rv, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(PathModuleCode, name, function_prefix, class_prefix));
+        return rv;
+    }
+
+    #! A Program of sandboxed code, which can use a module of trusted code and one that it loads itself
+    /** A module that a sandbox loaded by its path is not available to another one, so each has its own
+    */
     private Program program(bool trusted = False, int options = PO_NEW_STYLE) {
         Program p(options);
-        p.loadModule(module_path);
+        p.loadModule(host_module_path);
+        SandboxManager sm = sandbox(trusted);
+        sm.addFilesystemAllowedPath(tmp.path, QSEC_READ);
+        p.setSandboxManager(sm);
+        p.loadModule(makeModule("Path" + ++modules, "path", "Path"));
         p.parse(SandboxCode, "sandbox");
-        p.setSandboxManager(sandbox(trusted));
         return p;
     }
 
@@ -465,6 +484,9 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
             code change = p.callFunction("get_closure", prov);
             change(c, c);
         });
+        checkRefused("a module of trusted code", provider, first, sub (object prov, object c) {
+            p.callFunction("change_by_host_module", prov, c);
+        });
         # a module that the sandbox loaded by its path, also if trusted code calls it
         checkRefused("a module", provider, first, sub (object prov, object c) {
             p.callFunction("change_by_module", prov, c);
@@ -488,6 +510,20 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
             other.callFunction("change", prov, c);
         });
         stop(first, "one");
+    }
+
+    #! Trusted code chose the module, so it makes the call as trusted code
+    hostModuleTest() {
+        Program p = program();
+        WebSocketClientWithSerialization first = client("one");
+        object provider = p.callFunction("make_provider", first);
+        RecordingObserver observer = start(provider, "one");
+        WebSocketClientWithSerialization second = client("two");
+        Program host(PO_NEW_STYLE);
+        host.loadModule(host_module_path);
+        host.callFunction("host_change", provider, second);
+        checkChanged(provider, first, second, observer, "one", "two");
+        stop(second, "two");
     }
 
     #! A provider of code that has further restrictions keeps its client

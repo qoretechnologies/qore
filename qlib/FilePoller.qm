@@ -1589,9 +1589,11 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     #! Returns @ref True if the policy of a sandbox applies to the running code
-    /** @ref False under a policy barrier, in a trusted build, and if it cannot be found out.  The call is made at run
-        time, as code with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" could not load the module
-        otherwise; the options of the running code count then, so the answer to such code is @ref False
+    /** @ref False under a policy barrier in code that was created outside of the sandbox (a closure that was created
+        while sandboxed code was running stays governed there), in a trusted build, and if it cannot be found out.  The
+        call is made at run time, as code with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" could not
+        load the module otherwise; the options of the running code count then, so the answer to such code is
+        @ref False
     */
     private:internal static bool isPolicyApplied() {
         try {
@@ -1614,8 +1616,8 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
             return False;
         }
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
-        # the frames of a module that is not library code are not restricted, also if a sandbox loaded it by its path
-        return caller && !caller.restricted && !caller.library && !exists caller."module";
+        # a module that is not library code is restricted if sandboxed code loaded it first
+        return caller && !caller.restricted && !caller.library;
     }
 
     #! Calls the given code with its file-system access confined to the polled directory
