@@ -55407,6 +55407,23 @@ static QoreValue f_dbg_get_container_copy_count(const QoreListNode* params, Runt
     return q_get_container_copy_count();
 }
 
+//! raises a copy of the exception being handled, with at most the number of exceptions given and a note for the rest
+/** A load of a module that failed before is reported with such a copy.  A failure is kept for that only if no user code
+    ran, so tests use this for the copy of a chain that Qore::set_exception_chain() made.
+*/
+static QoreValue f_dbg_raise_bounded_copy(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 max_count = get_param_value(params, 0).getAsBigInt();
+    ExceptionSink* owner;
+    const QoreException* ex = catch_get_current_exception(owner);
+    if (!ex || max_count < 1) {
+        xsink->raiseException("DEBUG-HOOK-ERROR", "dbg_raise_bounded_copy() needs an exception being handled and a "
+            "positive number");
+        return QoreValue();
+    }
+    qore_es_private::get(*xsink)->insert(QoreException::copyBounded(*ex, max_count));
+    return QoreValue();
+}
+
 //! returns the number of hashes that the current thread has created
 /** Code that builds a container where it could read an existing one - a constant rebuilt at each read, for example -
     creates one for each time it runs, so tests use this to verify that code which reads containers creates none.
@@ -69752,6 +69769,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_container_copy_count", f_dbg_get_container_copy_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_raise_bounded_copy", f_dbg_raise_bounded_copy, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "max_count");
     qns.addBuiltinVariant("dbg_get_hash_create_count", f_dbg_get_hash_create_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_list_create_count", f_dbg_get_list_create_count, QCF_NO_FLAGS,

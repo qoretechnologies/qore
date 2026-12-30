@@ -621,9 +621,9 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
     }
 
     // the call stack is a list of the exception's own, as it is not given to the code that gave the hash; its
-    // entries are CallStackInfo hashes, as in an exception of the runtime: a CallStackInfo hash is shared, as it is
-    // never changed, and any other hash, such as the untyped hash that a function that rewrites the values of any hash
-    // returns, is checked and made a CallStackInfo hash, so that typed code can read the chain
+    // entries are CallStackInfo hashes, as in an exception of the runtime: a CallStackInfo hash is shared, or copied if
+    // a weak reference can change it, and any other hash, such as the untyped hash that a function that rewrites the
+    // values of any hash returns, is checked and made a CallStackInfo hash, so that typed code can read the chain
     ReferenceHolder<QoreListNode> call_stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), xsink);
     // the locations of the hash are those that the code that gives it has: they are seen by the code that sees the
     // locations of that code (qore#9255)
@@ -644,7 +644,17 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
                         "%s; expecting a CallStackInfo hash", path, i.index(), e.getTypeName());
                     return nullptr;
                 }
-                const QoreHashNode* eh = e.get<const QoreHashNode>();
+                // the entry is read, and kept, only as one that nothing changes: a hash that a weak reference
+                // designates, or did before, is copied with the lock of the changes through such references
+                ReferenceHolder<QoreHashNode> entry(e.get<const QoreHashNode>()->hashRefSelf(), xsink);
+                if (qore_stable_view_needs_copy(**entry)) {
+                    ValueHolder copy(qore_weak_designated_snapshot(*entry, false, xsink), xsink);
+                    if (*xsink) {
+                        return nullptr;
+                    }
+                    entry = copy.release().get<QoreHashNode>();
+                }
+                const QoreHashNode* eh = *entry;
                 ReferenceHolder<QoreHashNode> h(xsink);
                 if (eh->getHashDecl() == hashdeclCallStackInfo) {
                     h = no_external_info ? eh->copy() : eh->hashRefSelf();

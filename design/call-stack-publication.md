@@ -203,7 +203,7 @@ chained exceptions (qore#9255).  The rule is `QoreCallStackLocationView` (`inclu
   top-level code has no frame of its own.
 
 Exceptions record the Programs at their creation, as the stack is gone when they are caught: `QoreExceptionBase`
-keeps a `QoreCallStackFramePids` per call stack entry (`frame_pids`) and one for its own location (`loc_pids`), set
+keeps a `QoreRuntimeLocationPids` per call stack entry (`frame_pids`) and one for its own location (`loc_pids`), set
 where the entries are made (`init()`, `rethrow()`, `addStackInfo()`, which adds foreign-language frames without
 Programs, and `makeFromInfo()` for `set_exception_chain()`, which attributes every location of the chain given to the
 code that gives it).  The receiving code's view is applied when the hash is made
@@ -220,8 +220,9 @@ gets `<builtin>:-1` as well.  Trusted code that must know where an exception was
   not restricted (`qore_program_code_is_restricted_or_untrusted()`) and redacts all others, whatever runs on the
   thread; the file name of a source is the choice of who parses it, so the Program decides and not the name.  A
   Program that is gone is not seen.
-- **Exceptions made from a hash** (`QoreExceptionBase::from_info`, set by `makeFromInfo()`, kept by copies) have no
-  location in this view, as theirs is only what the hash says.
+- **Exceptions made from a hash** (`QoreExceptionBase::from_info`, set by `makeFromInfo()`, kept by copies and by
+  the note for those that `QoreException::copyBounded()` leaves out) have no location in this view, as theirs is only
+  what the hash says.  An entry of the call stack given is copied if a weak reference can change it.
 - **Only the Programs decide** (`qore_exception_location_for_view()`): the code that raised the exception (`loc_pids`)
   and each call stack entry up to the one whose location an exception without its own takes must be seen, also an entry
   whose source is named `<builtin>`.

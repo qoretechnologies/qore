@@ -834,11 +834,9 @@
     <a href="https://github.com/qoretechnologies/qore/issues/9328">issue 9328</a>).
 
     @par Finding Out Whether Trusted Code Raised an Error
-    While sandboxed code runs, the host's catch blocks get errors without the places that this code does not see. A
-    capability of
     @ref Qore::SandboxManager::createExceptionOriginCall() "SandboxManager::createExceptionOriginCall()" gives a fixed
-    callback of the host the places in trusted code, so that the host can tell its own errors from others (see
-    @ref sandbox_exception_origin and
+    callback of the host the places of an error in trusted code, which the host's catch blocks do not see while
+    sandboxed code runs (see @ref sandbox_exception_origin and
     @ref Qore::Option::HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL "HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL").
 
     @par Fail-Closed Attestation of the Host Context

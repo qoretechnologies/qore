@@ -9,7 +9,9 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %prepend-module-path "${SCRIPT_DIR}"
 %requires QUnit
+%requires FsUtil
 %requires ExceptionOriginLib
+%requires ../../../TestInterpreter.qm
 
 %exec-class ExceptionOriginCallTest
 
@@ -627,6 +629,28 @@ list<auto> sub change(int count) {
 auto sub changeLater(int count) {
     try { return change(count); } catch (hash<ExceptionInfo> ex) { return ex.err; }
 }
+auto sub same(auto v) { return v; }
+# a list and a hash that a weak reference designated before; there is none when the error is raised or read
+hash<auto> sub askDesignatedBefore(code cap) {
+    weak = {};
+    list<auto!> l = (1, 'a');
+    hash<auto!> h = {'n': 1};
+    strong = {'l': l, 'h': h};
+    {
+        hash<auto> before = {};
+        before.l := strong.l;
+        before.h := strong.h;
+    }
+    return HostApi::askWithCode(cap, sub () { throw 'E', 'd', {'x': strong.l, 'y': strong.h}; });
+}
+# makes new weak references to them, from the result of a function, and changes them; returns their sizes
+list<auto> sub changeDesignatedBefore() {
+    weak.l := same(strong.l);
+    weak.h := same(strong.h);
+    push weak.l, 1;
+    weak.h.later = 1;
+    return (strong.l.size(), strong.h.size());
+}
 # a list with a list or hash that a weak reference designates: size elements, or one key of -size bytes
 hash<auto> sub askWeakSize(code cap, int size, string kind, bool designated) {
     weak = {};
@@ -662,6 +686,9 @@ code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
     }
 
     private {
+        #! the name of the test case that runs in a process of its own as well
+        const DroppedObjectCase = "an object that is released after the callback";
+
         #! the file of this script, as trusted code sees it
         string file;
         #! the lines of this script
@@ -718,9 +745,12 @@ code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
         addTestCase("the keys of the hashes that are copied are bounded", \keyBoundTest());
         addTestCase("restricted code cannot change what the callback has", \weakReferenceTest());
         addTestCase("the copies of what a weak reference can change are bounded", \weakSizeTest());
+        addTestCase("a list and a hash that a weak reference designated before the error", \designatedBeforeTest());
         addTestCase("no element that a weak reference can change is copied before it is counted", \weakCopiesTest());
-        addTestCase("an object that is released after the callback", \droppedObjectTest());
+        addTestCase(DroppedObjectCase, \droppedObjectTest());
+        addTestCase("an exception of such an object is not written to stderr", \droppedObjectOutputTest());
         addTestCase("the call stack of a chain is not changed after it was given", \weakFrameTest());
+        addTestCase("the note for exceptions of a chain that a bounded copy leaves out", \boundedCopyTest());
         addTestCase("the paths of the host in chained errors of the host and of others", \mixedChainTest());
         addTestCase("the code of a module gets the paths of the host", \libraryTest());
         addTestCase("the work to leave the paths of the host out of an error is bounded", \scrubbedTest());
@@ -1402,6 +1432,26 @@ string sub ask() {
         });
     }
 
+    #! INVARIANT: a list or hash that a weak reference designated before is not read as it is
+    designatedBeforeTest() {
+        *code cap = makeOrigin(\origin_while_changed());
+        on_exit {
+            HostApi::changer = NOTHING;
+            HostApi::kept = NOTHING;
+        }
+        eachProgram(sub (Program p, string l) {
+            HostApi::changer = auto sub () { return p.callFunction("changeDesignatedBefore"); };
+            hash<auto> r = p.callFunction("askDesignatedBefore", cap);
+            # the premise: the new weak references changed the list and the hash themselves
+            assertEq((3, 2), r.answer.changed, l);
+            # the two members, two elements and one key
+            assertEq(5, r.answer.before.count, l);
+            assertEq(r.answer.before, r.answer.after, l + ": during the callback");
+            assertEq(r.answer.before, shape(HostApi::kept), l + ": kept");
+            assertEq((), r.ran, l + ": the code that ran");
+        });
+    }
+
     #! INVARIANT: the elements and the keys of a copy are taken from the bounds before it is made
     weakSizeTest() {
         *code counts = makeOrigin(\origin_counts());
@@ -1479,6 +1529,24 @@ string sub ask() {
         });
     }
 
+    #! INVARIANT: the exception that such a destructor raises is dropped, and not written to stderr
+    /** The library writes an exception that nobody handles to the stderr of the process, so the test case before runs
+        in a process of its own
+    */
+    droppedObjectOutputTest() {
+        TmpFile err("exception-origin-dropped-", ".err");
+        int rc;
+        string out = backquote(sprintf("QUNIT_INCLUDE='%s' '%s' --enable-debug '%s' -v 2>'%s'", DroppedObjectCase,
+            TestInterpreter::qore_interpreter(), file, err.path), \rc);
+        string err_text = ReadOnlyFile::readTextFile(err.path) ?? "";
+        # the premise: that test case ran, and its destructors did, as it checks
+        assertEq(0, rc, out + err_text);
+        assertRegex("1 succeeded", out);
+        foreach string text in ("DTOR-ERR", "unhandled", "thrown") {
+            assertFalse(err_text.lwr().find(text.lwr()) >= 0, text + ": " + err_text);
+        }
+    }
+
     #! INVARIANT: a call stack entry of a chain is what it was when the chain was made: the chain took a copy
     weakFrameTest() {
         eachProgram(sub (Program p, string l) {
@@ -1487,6 +1555,34 @@ string sub ask() {
             assertEq("own", r.seen.next.callstack.last().function, l + ": the catch block");
             map assertHidden($1, l), r.origin.next.callstack;
         });
+    }
+
+    #! INVARIANT: the note for the exceptions that a bounded copy leaves out has no place that only a hash gave
+    boundedCopyTest() {
+        if (!exists_function("dbg_raise_bounded_copy")) {
+            testSkip("only a debug build of the library can make such a copy of a chain");
+        }
+        hash<auto> given = {"err": "GIVEN", "desc": "d", "file": file, "source": file, "line": 7, "endline": 7};
+        try {
+            try {
+                HostApi::fail("the first one");
+            } catch () {
+                set_exception_chain(given + {"next": given + {"next": given}});
+                call_function("dbg_raise_bounded_copy", 2);
+            }
+            fail("no copy was raised");
+        } catch (hash<ExceptionInfo> ex) {
+            const string Text = "... 2 further exceptions suppressed";
+            # the premise: the catch block gets the place that the hash of the first one left out says
+            assertEq(("HOST-ERR", "GIVEN", Text), (ex.err, ex.next.err, ex.next.next.desc));
+            assertEq((file, 7), (ex.next.next.file, ex.next.next.line));
+            hash<auto> r = Origin();
+            assertPlace("HOST-THROW", r, "the first one");
+            assertEq(Text, r.next.next.desc);
+            assertHidden(r.next, "a given one");
+            assertHidden(r.next.next, "the note");
+            assertFalse(exists r.next.next.next);
+        }
     }
 
     #! INVARIANT: each error of a chain goes by who raised it: the host's has no path of the host, others are whole

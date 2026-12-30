@@ -521,6 +521,8 @@ public:
                 note->loc_pids = first_omitted->loc_pids;
                 // and its text (the error code) is that of the code that raised that exception (qore#9181)
                 note->host_origin = first_omitted->host_origin;
+                // and that its location is what a hash says is known as well
+                note->from_info = first_omitted->from_info;
                 if (dropped_sandboxed) {
                     note->sandboxed = true;
                     note->sandboxed_pgm_id = dropped_pgm_id;
