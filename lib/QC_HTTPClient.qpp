@@ -4809,7 +4809,7 @@ static *SSLTrustStore HTTPClient::getCaTrustStore(HTTPClient[QoreHttpClientObjec
 
     @throw PERMISSION-DENIED the calling code is not the code of a library module
 
-    @since %Qore 3.0.1
+    @since %Qore 3.0
 */
 static *hash<auto> HTTPClient::getOriginTlsCredentials(HTTPClient[QoreHttpClientObject] client) {
     if (!qore_builtin_caller_is_library_code()) {
