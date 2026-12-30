@@ -57,6 +57,18 @@ string sub read(string path) {
     return exists t ? 'yes' : 'no';
 }
 
+# returns the complete text (err: desc) of the exception thrown for an unknown path by the throwing read getTypeEx(),
+# so the host can assert that an error naming children of an intermediate node lists only the VISIBLE children and
+# never a hidden, host-owned sibling (qore#10127, MUST 1)
+string sub read_error(string path) {
+    try {
+        DataProvider::getTypeCache().getTypeEx(path);
+        return '';
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf('%s: %s', ex.err, ex.desc);
+    }
+}
+
 bool sub listed(string path) {
     *list<string> l = DataProvider::listTypes();
     # listTypes() returns canonical paths with a leading slash (the cache normalizes on registration)
@@ -308,6 +320,8 @@ string sub id_lookup(softint id) {
             \callbackCallsSandboxedTest());
         addTestCase("every public read of the view answers from the visible types only",
             \allReadsVisibleOnlyTest());
+        addTestCase("a not-found error names only the visible children, never a hidden host type",
+            \notFoundErrorVisibleOnlyTest());
         set_return_value(main());
     }
 
@@ -619,5 +633,27 @@ string sub id_lookup(softint id) {
             assertEq("no", p.callFunction("id_lookup", hostonly_id),
                 who + ": the host-only type's process ID resolves to nothing in the view");
         }
+    }
+
+    notFoundErrorVisibleOnlyTest() {
+        # MUST 1 (qore#10127): the text of a not-found error must be built from the VISIBLE types only.  A
+        # tenant-isolated caller whose intermediate node has hidden host types beside its visible ones must never
+        # learn a hidden type's name from the error for an unknown sibling.  The throwing read getTypeEx() must throw
+        # from the visible-only tree, which lists only the visible children.
+        Program p = tenantProgram(DomainA);
+
+        # the shared intermediate node (Prefix) has visible children (builtin, replace, tenant-a) beside hidden ones
+        # (hostonly, late): the error for an unknown child of it names the visible children, never the hidden ones
+        string mid = p.callFunction("read_error", Prefix + "/nosuch");
+        assertNeq("", mid, "getTypeEx() of an unknown intermediate child throws");
+        assertEq(-1, index(mid, "hostonly"), "the not-found error never names the hidden host-only sibling");
+        assertEq(-1, index(mid, "\"late\""), "the not-found error never names the not-yet-marked sibling");
+        assertTrue(index(mid, "builtin") != -1 || index(mid, "tenant-a") != -1 || index(mid, "replace") != -1,
+            "the not-found error still names a visible child");
+
+        # an unknown name at the top level: the error (built from the visible root) must not leak a hidden type name
+        string top = p.callFunction("read_error", Prefix + "-nosuch-top");
+        assertNeq("", top, "getTypeEx() of an unknown top-level name throws");
+        assertEq(-1, index(top, "hostonly"), "the top-level not-found error never names the hidden host-only type");
     }
 }

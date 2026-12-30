@@ -43,15 +43,24 @@ public namespace DataProvider {
     - the single-type reads by path (getTypeImpl(), and getType()/getTypeEx()/lookupTypeFromPath()/lookupTypeFromPathEx()
       which call it) ask the per-tenant cache first (so a path registered in both resolves to the tenant's type) and then
       the process-wide cache with \c builtin_only set, each lookup under the respective cache's read lock.  These copy
-      nothing and are O(1) in the number of built-in types; they are live, so they reflect a concurrent host change at
-      once;
+      nothing and build no tree; they are live, so they reflect a concurrent host change at once.  lookupTypeFromPath()
+      returns a type, which is safe to return live; a not-found error from getType()/getTypeEx() is thrown from the
+      visible-only tree (see getTypeImpl()), so its text names only the visible children, never a hidden, host-owned
+      type.  Keeping single-type reads off the tree matters for AbstractDataProviderType::getFromInfo(), which calls
+      lookupTypeFromPath() once per typed field;
     - the structural, entry, ID and info reads (getRoot(), lookupTypeEntryFromPath(), lookupTypeFromId() and the
       ...Ex()/...EntryFrom... forms, listRegisteredTypeEntries(), listBuiltinTypes(), listParentTypes(), getTypeInfo(),
       getTypeInfoEx(), size(), empty()) answer from a visible-only type tree built lazily and once from a consistent
       snapshot of the two source caches (see getVisibleTree()).  They never hand out an entry of the process-wide tree,
-      whose parent and children would lead to hidden types; they return entries of the visible-only tree instead.  The
-      tree is O(N) in the number of visible types only on the first such call; the ...Ex() forms and getType()/getTypeEx()
-      are not overridden themselves but call an overridden method, so they too answer from the visible types.
+      whose parent and children would lead to hidden types; they return entries of the visible-only tree instead.
+      lookupTypeEntryFromPath() is overridden onto the tree (an entry, unlike a type, cannot be returned live), so it
+      answers from the snapshot, not live.  The tree is O(N) in the number of visible types only on the first such call
+      for a given view object; the ...Ex() forms are not overridden themselves but call an overridden method, so they
+      too answer from the visible types.  Note that each
+      @ref DataProvider::DataProvider::getTypeCache() "getTypeCache()" call hands a tenant-isolated caller a new view
+      object, so a caller that re-reads a structural/entry read through a fresh getTypeCache() each time rebuilds the
+      tree once per call; a single-type read by path builds no tree, and a caller that keeps one view amortises any
+      tree build over its reads.
 
     A built-in type is frozen once, when the host marks it (see DataProviderTypeCache::markBuiltin()); the per-tenant
     cache freezes its own types when it registers them; so the single-type path reads freeze nothing per read.  A
@@ -98,8 +107,11 @@ public class DataProviderTypeReadView inherits DataProviderTypeCache {
         @throw PROVIDER-ERROR \a throw_exception is set and the path is neither a tenant type nor a built-in type
 
         @note the per-tenant cache is asked without throwing, so that a path it does not have falls through to the
-        built-in types; the process-wide cache is asked with \c builtin_only set, so it returns a type only if the
-        type-bearing entry is marked built-in and never a host-owned, non-built-in type (qore#10127)
+        built-in types; the process-wide cache is asked with \c builtin_only set <b>and without letting it throw</b>, so
+        it returns a type only if the type-bearing entry is marked built-in and never a host-owned, non-built-in type.
+        A not-found error is produced here, from the visible-only tree, so its text lists only this view's visible
+        children and never a hidden, host-owned type of the process-wide tree (the process-wide cache's own not-found
+        error would name the children of its tree, hidden ones included) (qore#10127)
     */
     *AbstractDataProviderType getTypeImpl(string path, bool throw_exception, *code type_loader,
             bool builtin_only = False) {
@@ -111,9 +123,21 @@ public class DataProviderTypeReadView inherits DataProviderTypeCache {
                 return t;
             }
         }
-        # then the process-wide cache, taking only a built-in-marked entry (builtin_only), gated under its read lock;
-        # a host-owned, non-built-in type is reported as unknown (qore#10127)
-        return proc.getTypeImpl(path, throw_exception, NOTHING, True);
+        # then the process-wide cache, taking only a built-in-marked entry (builtin_only), gated under its read lock,
+        # but WITHOUT letting it throw: its not-found error would name the children of its own tree, hidden types
+        # included, so the view must produce every not-found error itself, from the visible types only (qore#10127)
+        *AbstractDataProviderType t = proc.getTypeImpl(path, False, NOTHING, True);
+        if (exists t) {
+            return t;
+        }
+        if (throw_exception) {
+            # throw from the visible-only tree, the single place every not-found error of the view is made: its text
+            # lists this view's visible children (the tenant's own types and the built-in types) and never a hidden,
+            # host-owned type of the process-wide tree.  Errors are rare, so building the tree here does not add to the
+            # per-read cost of a type that resolves (qore#10127)
+            return getVisibleTree().getTypeImpl(path, True, NOTHING);
+        }
+        return NOTHING;
     }
 
     #! Returns the root entry of a visible-only type tree built lazily from the tenant and built-in types (qore#10127)
@@ -185,8 +209,15 @@ public class DataProviderTypeReadView inherits DataProviderTypeCache {
     }
 
     #! Returns a visible type from its path, or @ref nothing (qore#10127)
+    /** Answered the live single-type way (getTypeImpl(): the tenant's own types first, then the process-wide cache's
+        built-in types), not from the visible tree, so a single-type lookup builds no tree.  This matters for
+        AbstractDataProviderType::getFromInfo(), which calls getTypeCache().lookupTypeFromPath() once per field that
+        references a type by path: each would otherwise snapshot both source caches and freeze every visible type.
+        A type is safe to return live (unlike an entry, whose parent and children would lead to hidden types, so
+        lookupTypeEntryFromPath() stays on the visible tree) (qore#10127)
+    */
     *AbstractDataProviderType lookupTypeFromPath(string path) {
-        return getVisibleTree().lookupTypeFromPath(path);
+        return getTypeImpl(path, False, NOTHING);
     }
 
     #! Returns a visible type entry from its epheremal ID, or @ref nothing (qore#10127)
@@ -294,6 +325,11 @@ public class DataProviderTypeReadView inherits DataProviderTypeCache {
             try {
                 type.freeze();
             } catch (hash<ExceptionInfo> ex) {
+                if (_dp_caller_end_errors{ex.err}) {
+                    # a thread-stop, program-interrupt or sandbox-limit exception ends the calling thread or its
+                    # Program: it must propagate, never be swallowed by this expose-as-is path (qore#10127)
+                    rethrow;
+                }
                 # freeze() refused the type (ex: the calling tenant owns it): expose it unchanged
             }
             DataProviderTypeReadView::addVisibleType(tree, entry.getPath(), type, entry, False);
