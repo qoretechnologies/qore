@@ -1,0 +1,379 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  WebSocketFrameContextOrder.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#9072: WebSocket frame handling must establish the handler's per-frame
+    thread-local context (saveThreadLocalData() / restoreThreadLocalData())
+    before calling any overridable per-frame connection method
+    (validateRsvBits(), gotRawMessage(), applyIncomingExtensions(),
+    validateIncomingMessage(), messageReceived(), gotMessage()) on all three
+    protocols: HTTP/1.1, HTTP/2, and HTTP/3.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketFrameContextOrderTest
+
+const HangGuard = 30s;
+
+class OrderProbeConnection inherits WebSocketConnection {
+    constructor(OrderProbeHandler handler) : WebSocketConnection(handler) {
+    }
+
+    bool validateRsvBits(bool rsv1, bool rsv2, bool rsv3) {
+        cast<OrderProbeHandler>(handler).record("validateRsvBits");
+        return WebSocketConnection::validateRsvBits(rsv1, rsv2, rsv3);
+    }
+
+    int gotRawMessage(hash<WsMsgInfo> h) {
+        string kind;
+        switch (h.op) {
+            case WSOP_Text: kind = "text"; break;
+            case WSOP_Binary: kind = "binary"; break;
+            case WSOP_Ping: kind = "ping"; break;
+            case WSOP_Pong: kind = "pong"; break;
+            case WSOP_Close: kind = "close"; break;
+            default: kind = sprintf("op%d", h.op); break;
+        }
+        cast<OrderProbeHandler>(handler).record("gotRawMessage:" + kind);
+        return WebSocketConnection::gotRawMessage(h);
+    }
+
+    applyIncomingExtensions(reference<auto> msg, hash<auto> ctx) {
+        cast<OrderProbeHandler>(handler).record("applyIncomingExtensions");
+        WebSocketConnection::applyIncomingExtensions(\msg, ctx);
+    }
+
+    validateIncomingMessage(reference<auto> msg, hash<auto> headers = {}) {
+        cast<OrderProbeHandler>(handler).record("validateIncomingMessage");
+        if (msg === "REJECT-ME") {
+            throw "TEST-VALIDATION-ERROR", "rejected by override";
+        }
+        WebSocketConnection::validateIncomingMessage(\msg, headers);
+    }
+
+    gotMessage(string msg) {
+        cast<OrderProbeHandler>(handler).record("gotMessage:text");
+        send("echo:" + msg);
+    }
+
+    gotMessage(binary msg) {
+        cast<OrderProbeHandler>(handler).record("gotMessage:binary");
+        send(binary("bin:") + msg);
+    }
+}
+
+class OrderProbeHandler inherits WebSocketHandler {
+    public {
+        Queue events();
+    }
+
+    private {
+        Mutex lck();
+        hash<string, int> active_depth;
+        bool recording = False;
+    }
+
+    startRecording() {
+        AutoLock al(lck);
+        recording = True;
+    }
+
+    constructor() : WebSocketHandler(NOTHING, {}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid, *hash<auto> conn) {
+        return new OrderProbeConnection(self);
+    }
+
+    *hash<auto> saveThreadLocalData(HttpServer::ServerFrameMarker marker) {
+        string tid = gettid().toString();
+        bool rec;
+        {
+            AutoLock al(lck);
+            active_depth{tid} = (active_depth{tid} ?? 0) + 1;
+            rec = recording;
+        }
+        *hash<auto> prev = get_all_thread_data();
+        save_thread_data({"ws_frame_ctx": "active"});
+        if (rec) {
+            events.push({"step": "save", "tid": tid, "in_frame": True, "tld": get_thread_data("ws_frame_ctx")});
+        }
+        return {"tid": tid, "prev": prev, "rec": rec};
+    }
+
+    restoreThreadLocalData(HttpServer::ServerFrameMarker marker, *hash<auto> data) {
+        string tid = data.tid ?? gettid().toString();
+        *string cur_tld = get_thread_data("ws_frame_ctx");
+        delete_thread_data("ws_frame_ctx");
+        if (exists data.prev) {
+            save_thread_data(data.prev);
+        }
+        {
+            AutoLock al(lck);
+            if (active_depth{tid} > 1) {
+                --active_depth{tid};
+            } else {
+                remove active_depth{tid};
+            }
+        }
+        if (data.rec) {
+            events.push({"step": "restore", "tid": tid, "in_frame": True, "tld": cur_tld});
+        }
+    }
+
+    record(string step) {
+        string tid = gettid().toString();
+        bool in_frame;
+        bool rec;
+        {
+            AutoLock al(lck);
+            in_frame = (active_depth{tid} ?? 0) > 0;
+            rec = recording;
+        }
+        if (rec) {
+            events.push({
+                "step": step,
+                "tid": tid,
+                "in_frame": in_frame,
+                "tld": get_thread_data("ws_frame_ctx"),
+            });
+        }
+    }
+
+    messageReceived(WebSocketConnection conn, data msg) {
+        record("messageReceived");
+    }
+
+    list<hash<auto>> drainEvents() {
+        list<hash<auto>> rv = ();
+        while (events.size() > 0) {
+            rv += events.get(0);
+        }
+        return rv;
+    }
+
+    hash<auto> waitForStep(string target_step, reference<list<hash<auto>>> collected) {
+        date deadline = now_us() + HangGuard;
+        while (now_us() < deadline) {
+            int rem = (deadline - now_us()).durationMilliseconds();
+            if (rem <= 0) {
+                break;
+            }
+            hash<auto> ev = events.get(rem);
+            collected += ev;
+            if (ev.step == target_step) {
+                return ev;
+            }
+        }
+        throw "WAIT-TIMEOUT", sprintf("timed out waiting for step %y (collected: %y)", target_step, collected);
+    }
+
+    bool anyActive() {
+        AutoLock al(lck);
+        return !active_depth.empty();
+    }
+}
+
+class WebSocketFrameContextOrderTest inherits QUnit::Test {
+    private {
+        const Protocols = {
+            "h1": "HTTP/1.1",
+            "h2": "HTTP/2",
+            "h3": "HTTP/3",
+        };
+    }
+
+    constructor() : QUnit::Test("WebSocketFrameContextOrder", "1.0") {
+        foreach string proto in (keys Protocols) {
+            addTestCase(Protocols{proto} + ": frame context established before all per-frame connection methods",
+                \testProtocolOrder(), proto);
+        }
+        set_return_value(main());
+    }
+
+    private hash<auto> startServer(OrderProbeHandler wsh) {
+        Logger logger("ws-ctx-order", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+            "name": "ws-ctx-order",
+        });
+        srv.setHandler("ws", "/ws", NOTHING, wsh);
+        srv.setDefaultHandler("ws", wsh);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        });
+        srv.waitForAsyncIo(HangGuard);
+        return {"srv": srv, "port": li.port};
+    }
+
+    private WebSocketClient connectClient(string proto, int port, Queue replies) {
+        hash<auto> opts = {
+            "url": "wss://127.0.0.1:" + port + "/ws",
+            "ssl_verify_cert": False,
+        };
+        if (proto == "h3") {
+            opts.http3_mode = "required";
+        } else {
+            opts.http_version = proto == "h1" ? "1.1" : "2.0";
+        }
+        WebSocketClient wsc(sub (*data msg) {
+            if (exists msg) {
+                replies.push(msg);
+            }
+        }, opts);
+        wsc.connect();
+        assertEq(proto == "h3", wsc.isHttp3(), proto + ": HTTP/3 negotiation matches");
+        return wsc;
+    }
+
+    private assertFrameStepsInContext(string label, list<hash<auto>> evs, list<string> expected_steps) {
+        int save_idx = -1;
+        int restore_idx = -1;
+        for (int i = 0; i < evs.size(); ++i) {
+            if (evs[i].step == "save" && save_idx < 0) {
+                save_idx = i;
+            }
+            if (evs[i].step == "restore") {
+                restore_idx = i;
+            }
+        }
+        assertTrue(save_idx >= 0, label + ": saveThreadLocalData() was called");
+        assertTrue(restore_idx > save_idx, label + ": restoreThreadLocalData() ran after saveThreadLocalData()");
+
+        int prev_idx = save_idx;
+        foreach string s in (expected_steps) {
+            int found = -1;
+            for (int i = 0; i < evs.size(); ++i) {
+                if (evs[i].step == s) {
+                    found = i;
+                    break;
+                }
+            }
+            assertTrue(found >= 0, sprintf("%s: step %y was called (events=%y)", label, s, evs));
+            assertTrue(found > save_idx && found < restore_idx,
+                sprintf("%s: step %y ran inside save..restore (save=%d step=%d restore=%d)",
+                    label, s, save_idx, found, restore_idx));
+            assertTrue(found > prev_idx,
+                sprintf("%s: step %y preserved order (prev=%d step=%d)", label, s, prev_idx, found));
+            assertTrue(evs[found].in_frame, sprintf("%s: step %y saw in_frame=True", label, s));
+            assertEq("active", evs[found].tld, sprintf("%s: step %y saw ws_frame_ctx=active", label, s));
+            prev_idx = found;
+        }
+    }
+
+    private testProtocolOrder(string proto) {
+        OrderProbeHandler wsh();
+        hash<auto> s = startServer(wsh);
+        HttpServer srv = s.srv;
+        on_exit try { srv.stop(); } catch () {}
+
+        Queue replies();
+        WebSocketClient wsc = connectClient(proto, s.port, replies);
+        on_exit try { wsc.disconnect(); } catch () {}
+
+        # Complete one warmup round-trip so the upgrade handler frame has finished before recording
+        wsc.send("warmup");
+        assertEq("echo:warmup", replies.get(HangGuard), proto + ": warmup echo received");
+        wsh.drainEvents();
+        wsh.startRecording();
+
+        # 1. Text message: every per-frame connection method runs inside save..restore
+        {
+            wsc.send("hello-text");
+            assertEq("echo:hello-text", replies.get(HangGuard), proto + ": text echo received");
+            list<hash<auto>> evs = ();
+            wsh.waitForStep("restore", \evs);
+            assertFrameStepsInContext(proto + " text", evs, (
+                "validateRsvBits",
+                "gotRawMessage:text",
+                "applyIncomingExtensions",
+                "validateIncomingMessage",
+                "messageReceived",
+                "gotMessage:text",
+            ));
+            assertFalse(wsh.anyActive(), proto + " text: no active frame context left");
+        }
+
+        # 2. Binary message
+        {
+            wsc.send(<deadbeef>);
+            assertEq(binary("bin:") + <deadbeef>, replies.get(HangGuard), proto + ": binary echo received");
+            list<hash<auto>> evs = ();
+            wsh.waitForStep("restore", \evs);
+            assertFrameStepsInContext(proto + " binary", evs, (
+                "validateRsvBits",
+                "gotRawMessage:binary",
+                "applyIncomingExtensions",
+                "validateIncomingMessage",
+                "messageReceived",
+                "gotMessage:binary",
+            ));
+            assertFalse(wsh.anyActive(), proto + " binary: no active frame context left");
+        }
+
+        # 3. Validation exception in validateIncomingMessage() still runs inside context and restores cleanly
+        {
+            wsc.send("REJECT-ME");
+            list<hash<auto>> evs = ();
+            wsh.waitForStep("restore", \evs);
+            assertFrameStepsInContext(proto + " validation-error", evs, (
+                "validateRsvBits",
+                "gotRawMessage:text",
+                "applyIncomingExtensions",
+                "validateIncomingMessage",
+            ));
+            assertFalse(wsh.anyActive(), proto + " validation-error: context restored after validation throw");
+
+            # Connection stays open and serves the next message cleanly
+            wsc.send("after-reject");
+            assertEq("echo:after-reject", replies.get(HangGuard), proto + ": next message after validation error");
+            list<hash<auto>> evs2 = ();
+            wsh.waitForStep("restore", \evs2);
+            assertFrameStepsInContext(proto + " after-reject", evs2, (
+                "validateRsvBits",
+                "gotRawMessage:text",
+                "applyIncomingExtensions",
+                "validateIncomingMessage",
+                "messageReceived",
+                "gotMessage:text",
+            ));
+        }
+    }
+}

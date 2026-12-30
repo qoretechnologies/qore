@@ -3802,6 +3802,21 @@ class WebSocketStreamProcessor {
                     if (wsc.refusesMessages()) {
                         continue;
                     }
+                    # Wrap all per-frame user-code dispatch in the handler's thread-local
+                    # save/restore so any framework context (e.g., Qorus service-context tld)
+                    # is initialized on this worker thread before any overridable per-frame
+                    # connection method runs (qore#9072).  Mirrors HttpWebSocketPollOperation
+                    # on the H1.1 path; the handler's code runs in a server frame (qore#9079),
+                    # if its class declares the methods of the frame (qore#9323).
+                    *hash<auto> tld_save;
+                    *ServerFrameMarker tld_marker;
+                    if (tld_frame) {
+                        tld_marker = ServerFrameMarker::enter(handler, \tld_save,
+                            server_started && ctx === stream_ctx);
+                    }
+                    on_exit if (tld_marker) {
+                        handler.restoreThreadLocalData(tld_marker, tld_save);
+                    }
                     # The C++ frame state always pushes `binary` payloads;
                     # decode text frames to string so gotMessage(string)
                     # overloads dispatch correctly (matches ws_parse_frame).
@@ -3901,23 +3916,6 @@ class WebSocketStreamProcessor {
                         logError("H2/H3 WebSocket incoming message validation error: %s",
                             log_get_masked_exception_summary(ex));
                         continue;
-                    }
-                    # Wrap user-code dispatch in the handler's thread-local
-                    # save/restore so any framework context (e.g., Qorus
-                    # service-context tld) is initialized on this worker
-                    # thread before gotMessage() runs.  Mirrors HttpServer.qm
-                    # which wraps handler.handleRequest() the same way on the
-                    # H1.1 path.
-                    # the handler's code runs in a server frame (qore#9079), if its class declares the methods of the
-                    # frame (qore#9323)
-                    *hash<auto> tld_save;
-                    *ServerFrameMarker tld_marker;
-                    if (tld_frame) {
-                        tld_marker = ServerFrameMarker::enter(handler, \tld_save,
-                            server_started && ctx === stream_ctx);
-                    }
-                    on_exit if (tld_marker) {
-                        handler.restoreThreadLocalData(tld_marker, tld_save);
                     }
                     # the per-message hook runs first; if it throws, the message is not delivered, and the stream
                     # stays open, unless the thread is to end
