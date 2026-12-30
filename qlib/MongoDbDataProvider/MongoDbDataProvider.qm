@@ -325,7 +325,7 @@ while (iter.next()) {
 
     @subsection mongodbdataprovider_v1_4 MongoDbDataProvider v1.4
     - @ref MongoDbDataProvider::MongoDbCollectionDataProvider "Collection searches" now report an unsupported
-      data provider operator or an unset filter value before sending a query
+      data provider operator, an unset filter value or an empty logical predicate list before sending a query
 
     @subsection mongodbdataprovider_v1_3 MongoDbDataProvider v1.3
     - collection bulk creation now inserts ordered batches and returns generated IDs without changing input records

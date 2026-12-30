@@ -123,6 +123,9 @@ public class QdrantSearchRecordIterator inherits DataProvider::AbstractDataProvi
 
         # Push NOT down to the comparisons. Negating a whole filter would also select missing fields.
         if (exp.exp == DP_OP_AND || exp.exp == DP_OP_OR || exp.exp == DP_SEARCH_OP_NOT) {
+            if (!exp.args) {
+                throw "WHERE-ERROR", sprintf("expression %y requires a non-empty argument list", exp.exp);
+            }
             return call_function_args(expinfo.impl, (self, exp.args, negate));
         }
 

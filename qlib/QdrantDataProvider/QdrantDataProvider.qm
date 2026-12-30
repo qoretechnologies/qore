@@ -464,7 +464,7 @@ AbstractDataProviderRecordIterator i = products.searchRecords(<DataProviderExpre
 
     @subsection qdrantdataprovider_v1_6 QdrantDataProvider v1.6
     - @ref QdrantDataProvider::QdrantCollectionTableDataProvider "Collection searches" now support null tests,
-      exclude missing fields from negated comparisons and include both bounds of \c between
+      exclude missing fields from negated comparisons, include both bounds of \c between and reject empty logical groups
 
     @subsection qdrantdataprovider_v1_5 QdrantDataProvider v1.5
     - direct bulk create and upsert calls use the point batches and default wait setting of

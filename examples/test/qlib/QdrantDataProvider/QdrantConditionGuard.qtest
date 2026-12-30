@@ -201,6 +201,13 @@ public class QdrantConditionGuardTest inherits QUnit::Test {
         dp.searchRecords(expr(DP_SEARCH_OP_NE, "a", 50), {"filter": native});
         assertEq({"must": (ne, native)}, handler.requests[-1].body.filter);
         int before = handler.requests.size();
+        foreach string op in (DP_OP_AND, DP_OP_OR) {
+            hash<DataProviderExpression> group = <DataProviderExpression>{"exp": op, "args": ()};
+            assertThrows("WHERE-ERROR", "non-empty", \dp.searchRecords(), (group,));
+            assertThrows("WHERE-ERROR", "non-empty", \dp.searchRecords(), (<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_NOT, "args": (group,),
+            },));
+        }
         assertThrows("WHERE-ERROR", "missing argument", \dp.searchRecords(), (expr(DP_SEARCH_OP_IN, "a", (1, NULL)),));
         assertThrows("WHERE-ERROR", "missing argument", \dp.searchRecords(), (expr(DP_SEARCH_OP_GT, "a", NULL),));
         assertEq(before, handler.requests.size());

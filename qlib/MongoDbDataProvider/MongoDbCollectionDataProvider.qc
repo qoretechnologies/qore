@@ -51,11 +51,11 @@ bool sub is_data_provider_condition_value(hash<auto> val) {
 }
 
 #! Recursively validates a MongoDB filter node
-/** Unset values (\c NOTHING), template references and provider operators are refused. Mutations also refuse
-    vacuous \c $and and \c $or clauses.
+/** Unset values (\c NOTHING), template references and provider operators are refused. Query
+    predicates require non-empty \c $and and \c $or lists. Mutations also refuse empty condition hashes.
 */
 sub validate_mongo_filter_node(auto node, string key_path, string err_code, string op_name,
-        bool mutation = True) {
+        bool mutation = True, bool predicate = True) {
     if (!exists node) {
         throw err_code, sprintf("%s filter contains unset value (NOTHING) for key %y; use NULL to match null",
             op_name, key_path);
@@ -76,7 +76,13 @@ sub validate_mongo_filter_node(auto node, string key_path, string err_code, stri
                 throw err_code, sprintf("%s filter contains unset value (NOTHING) for key %y; use NULL to match null",
                     op_name, kv.key);
             }
-            if (mutation && (kv.key == "$and" || kv.key == "$or")) {
+            # Logical query predicates take a non-empty list. The same names inside an aggregation
+            # expression ($expr) or a literal document have different semantics.
+            bool logical = kv.key == "$and" || kv.key == "$or";
+            if (!mutation && predicate && logical && kv.value.typeCode() == NT_LIST && !kv.value.size()) {
+                throw err_code, sprintf("%s filter %y requires a non-empty list of conditions", op_name, kv.key);
+            }
+            if (mutation && logical) {
                 if (kv.value.typeCode() != NT_LIST || !kv.value.size()) {
                     throw err_code, sprintf("%s filter %y must be a non-empty list of condition hashes",
                         op_name, kv.key);
@@ -97,7 +103,8 @@ sub validate_mongo_filter_node(auto node, string key_path, string err_code, stri
                     }
                 }
             } else {
-                validate_mongo_filter_node(kv.value, kv.key, err_code, op_name, mutation);
+                validate_mongo_filter_node(kv.value, kv.key, err_code, op_name, mutation,
+                    (predicate && (logical || kv.key == "$nor")) || kv.key == "$elemMatch");
             }
         }
     } else if (tc == NT_LIST) {
@@ -108,7 +115,7 @@ sub validate_mongo_filter_node(auto node, string key_path, string err_code, stri
             }
             int etc = elem.typeCode();
             if (etc == NT_HASH || etc == NT_LIST) {
-                validate_mongo_filter_node(elem, key_path, err_code, op_name, mutation);
+                validate_mongo_filter_node(elem, key_path, err_code, op_name, mutation, predicate);
             }
         }
     }
@@ -167,7 +174,7 @@ hash<auto> sub validate_mongo_mutation_filter(auto filter, bool allow_match_all,
 #! MongoDB collection data provider - provides access to documents in a collection
 /** Searches use native MongoDB filters, including their rules for missing fields and \c NULL.
     Use <tt>{"a": {"$gt": 50}}</tt> for a range condition. A data provider operator or an unset value
-    (\c NOTHING) in the filter raises \c WHERE-ERROR before the search.
+    (\c NOTHING) or an empty \c $and or \c $or list in a query predicate raises \c WHERE-ERROR before the search.
 */
 public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataProvider {
     public {

@@ -365,6 +365,11 @@ public class MongoDbFilterGuardTest inherits QUnit::Test {
         foreach hash<auto> cond in ({"a": {"op": ">", "arg": 50}}, {"$or": ({"a": dp_op_gt(50)},)}) {
             assertRefusedBeforeServer(sub () { coll_dp.searchRecords(cond); }, "WHERE-ERROR", ">", "search");
         }
+        foreach hash<auto> cond in ({"$and": ()}, {"$or": ()}, {"$and": ({"$or": ()},)}) {
+            assertRefusedBeforeServer(sub () { coll_dp.searchRecords(cond); }, "WHERE-ERROR", "non-empty", "search");
+        }
+        # An aggregation expression uses a different grammar from a query predicate.
+        assertTrue(coll_dp.searchRecords({"$expr": {"$and": ()}}) instanceof MongoDbRecordIterator);
         assertTrue(coll_dp.searchRecords({"a": {"$gt": 50}}) instanceof MongoDbRecordIterator);
         assertTrue(coll_dp.searchRecords({"a": NULL}) instanceof MongoDbRecordIterator);
         assertTrue(coll_dp.searchRecords({"$or": ({},)}) instanceof MongoDbRecordIterator);
