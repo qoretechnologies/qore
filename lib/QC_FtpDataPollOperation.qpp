@@ -38,6 +38,7 @@
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
+#include "qore/intern/QoreAllocFailure.h"
 
 /** @cond INTERNAL */
 
@@ -468,20 +469,30 @@ int FtpDataPollOperationPriv::startFinish(ExceptionSink* xsink) {
 // --- State handlers ---
 
 QoreHashNode* FtpDataPollOperationPriv::continuePoll(ExceptionSink* xsink) {
-    switch (data_state) {
-        case FtpDataState::CONNECTING:
-            return handleConnecting(xsink);
-        case FtpDataState::SSL_UPGRADE:
-            return handleSslUpgrade(xsink);
-        case FtpDataState::RECEIVING:
-            return handleReceiving(xsink);
-        case FtpDataState::SENDING:
-            return handleSending(xsink);
-        case FtpDataState::FINISHING:
-            return handleFinishing(xsink);
-        case FtpDataState::DONE:
-        case FtpDataState::CLOSED:
-            return nullptr;
+    try {
+        switch (data_state) {
+            case FtpDataState::CONNECTING:
+                return handleConnecting(xsink);
+            case FtpDataState::SSL_UPGRADE:
+                return handleSslUpgrade(xsink);
+            case FtpDataState::RECEIVING:
+                return handleReceiving(xsink);
+            case FtpDataState::SENDING:
+                return handleSending(xsink);
+            case FtpDataState::FINISHING:
+                return handleFinishing(xsink);
+            case FtpDataState::DONE:
+            case FtpDataState::CLOSED:
+                return nullptr;
+        }
+    } catch (const std::bad_alloc&) {
+        // the data are not complete: the operation ends as with each other error, so that the server is told at once
+        qore_raise_allocation_failure(xsink, "FTP data operation");
+        if (direction == FtpDataDirection::RECEIVE && !recv_output_stream && data_sock
+            && my_socket_priv::getPriv(*data_sock)->socket) {
+            qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
+        }
+        closeAndSetClosed(xsink);
     }
     return nullptr;
 }
