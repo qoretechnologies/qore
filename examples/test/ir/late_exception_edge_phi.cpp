@@ -131,6 +131,7 @@ enum class LiteralPass { Fixed, Query, Load };
 static bool checkLiteral(LiteralPass pass, const char* label) {
     ++count;
     const QoreTypeInfo* ti = qore_get_complex_list_type(bigIntTypeInfo);
+    // This target links against libqore, so the internal factory and its deleter need default visibility.
     auto local = qore_ir_make_local("items", ti);
     QoreIRFunction fn("literal_edge", "literal_edge");
     QoreIRBuilder b(&fn);
@@ -187,8 +188,10 @@ static bool checkLiteral(LiteralPass pass, const char* label) {
     if (!QoreIRVerifier::verify(fn, error) || !QoreIRVerifier::verifyModuleIR(fn, error)) {
         return fail(label, "the function is refused after optimization: " + error);
     }
-    if (phi->incoming.size() != 1 || phi->incoming.front().block != entry) {
-        return fail(label, "the phi should have only the incoming value from entry");
+    // The remaining input from entry makes the phi redundant. The optimizer erases it and rewrites the return.
+    auto* ret = qore_ir_inst_cast<const QoreIRReturnInstruction*>(handler->instructions.back().get());
+    if (!ret || !ret->has_value || ret->value.id != zero.id) {
+        return fail(label, "the handler should return the incoming value from entry");
     }
     return true;
 }
