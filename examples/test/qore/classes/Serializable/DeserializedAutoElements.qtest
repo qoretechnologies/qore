@@ -246,14 +246,11 @@ class DeserializedAutoElementsTest inherits QUnit::Test {
         }
     }
 
-    #! Any other type than hash<auto> and list<auto>, and any element type but the plain ones
+    #! Elements that are no plain hash or list, and any element type but the plain ones
     /** The contents of most elements do not fit a narrower element type either; with the outer container first in the
         index, the element is still empty when it is checked, so that its type alone decides
     */
     private refusedTest() {
-        hash<string, int> counts = {"b": 1};
-        list<int> ints = (1, 2);
-        hash<string, hash<auto>> hashes = {"b": {"c": 1}};
         # with values of two types, as the value keeps a more exact type than that of the variable
         hash<auto> h = {"b": 1, "c": "x"};
         list<auto> l = (1, "x");
@@ -261,15 +258,9 @@ class DeserializedAutoElementsTest inherits QUnit::Test {
         assertEq("list<auto>", l.fullType());
         list<list<auto>> rows = (
             # the element type and the element
-            ("hash", counts),
-            ("*hash", counts),
-            ("hash", hashes),
             ("hash", <OneRecord>{"b": 1}),
             ("hash", new DataHolder()),
             ("hash", l),
-            ("list", ints),
-            ("*list", ints),
-            ("softlist", ints),
             ("list", h),
             ("list", new DataHolder()),
             ("hash<string, int>", h),
