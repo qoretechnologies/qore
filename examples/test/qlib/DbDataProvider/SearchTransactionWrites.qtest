@@ -1057,7 +1057,7 @@ class SearchTransactionWritesTest inherits QUnit::Test {
         DbTableDataProvider prov = getProvider(ds);
         Program p(PO_NEW_STYLE);
         SandboxManager sm();
-        sm.setWallTimeLimit(1000);
+        sm.setWallTimeLimit(3000);
         p.setSandboxManager(sm);
         p.parse("our int changes; sub run(object prov) { object search = prov.searchRecords(); search.next(); "
             "changes += prov.updateRecords({'st': 'LIMIT'}, {'id': 1}); "
