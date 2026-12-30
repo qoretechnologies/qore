@@ -990,6 +990,12 @@ public:
         return 0;
     }
 
+    //! Returns true if the operation runs the TLS handshake of the connection that it accepts
+    DLLLOCAL bool acceptsWithTls() const {
+        AutoLocker al(sock->priv->m);
+        return sgoal == SPG_ACCEPT_SSL;
+    }
+
     DLLLOCAL virtual bool goalReached() const override {
         return state == SPS_ACCEPTED;
     }
