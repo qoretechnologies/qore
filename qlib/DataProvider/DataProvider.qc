@@ -1906,9 +1906,16 @@ class MyProvider {
             return;
         }
         if (_dp_in_tenant_type_callback) {
-            # a read that the host callback itself makes, directly or through the code it runs, reaches the
-            # process-wide cache (the callback is host-owned, trusted code), so the callback does not call itself
+            # a read made while the host callback runs.  The callback is host-owned, trusted code, so its own reads
+            # reach the process-wide cache and the callback is not called again for them.  But if the callback calls
+            # into a sandboxed Program (for example to let the tenant register its own types), that code must not
+            # reach the process-wide cache: it gets the built-in types only, through a view with no per-tenant cache,
+            # and the callback is still not called again for it.  isCallingCodeSandboxed() distinguishes the two by
+            # the calling frames and sees through this module's own frames, as inTrustedDeferredInit() relies on
             # (qore#10127)
+            if (SandboxManager::isCallingCodeSandboxed()) {
+                return new DataProviderTypeReadView(type_cache, NOTHING);
+            }
             return;
         }
         if (!exists tenant_type_cache_callback) {
@@ -3342,9 +3349,12 @@ if (errors) {
         DataProvider::registerType("qore/binary", new QoreBinaryDataType());
 
         # the basic qore types are built-in types visible to tenant-isolated code; mark each explicitly.  No type is
-        # marked by the mark of a type above it, so every type-registering module marks its own types (the type
-        # modules of @ref TypeMap, loaded next, mark the types they register in their own init code; the bare
-        # @ref TypeMap keys are routing prefixes, not registered types) (qore#10127)
+        # marked by the mark of a type above it, so every type-registering module is responsible for marking its own
+        # types.  The @ref TypeMap modules are loaded next; the bare @ref TypeMap keys ("qore/ftp" etc.) are routing
+        # prefixes, not registered types.  Of those modules, FtpPollerUtil marks the type it registers
+        # ("qore/ftp/event") built-in in its own init code; SftpPollerUtil (in the external module-ssh2) and
+        # FsEventPollerUtil do not yet mark theirs, so their types remain host-only and are not visible to
+        # tenant-isolated code until those two modules are updated to mark them (follow-up) (qore#10127)
         map type_cache.markBuiltin($1), (
             "qore/hash", "qore/string", "qore/int", "qore/number", "qore/float", "qore/date", "qore/bool",
             "qore/binary",
