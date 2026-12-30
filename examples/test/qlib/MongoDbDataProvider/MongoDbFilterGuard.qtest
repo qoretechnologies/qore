@@ -6,6 +6,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../LiveProviderTest.qm
 
 %try-module mongodb
 %define NoMongoDb
@@ -434,9 +435,10 @@ public class MongoDbFilterGuardTest inherits QUnit::Test {
 %ifdef NoMongoDb
         testSkip("mongodb module is not available");
 %else
-        *string live_url = ENV.QORE_MONGODB_TEST_URL;
+        *string live_url = LiveProvider::getService("mongodb", "QORE_MONGODB_TEST_URL")
+            ?? LiveProvider::getService("mongodb", "MONGODB_URL");
         if (!live_url) {
-            testSkip("QORE_MONGODB_TEST_URL is not set");
+            testSkip("neither QORE_MONGODB_TEST_URL nor MONGODB_URL is set");
         }
 
         MongoClient lc(live_url);
