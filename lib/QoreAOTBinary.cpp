@@ -20283,7 +20283,8 @@ void QoreAOTBinaryDeserializer::attachAOTParseShellConstantValue(
 }
 
 //! Clears an error whose value is kept as it is, unless memory was missing, which is an error of the load
-/** The latter is a safeguard: no known module reaches it, as the compiler converts the values before it writes them.
+/** The latter is a safeguard: no known module reaches it, as the compiler converts the values before it writes them,
+    and the reader reports missing memory itself for the values that qcc writes.
 
     @param xsink the sink of the operation
     @param what the kind of the item, for the message

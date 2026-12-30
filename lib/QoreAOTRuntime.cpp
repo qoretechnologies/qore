@@ -16206,6 +16206,9 @@ static int executeInitFunctions(
     }
     if (!run_module_init) {
         if (!materialize_initialized_constants()) {
+            // all initializers have run, so that no other place counts this failure; the module is initialized again,
+            // with its init closure, at the next load
+            ++failed;
             pass0_aborted = true;
         }
     }
