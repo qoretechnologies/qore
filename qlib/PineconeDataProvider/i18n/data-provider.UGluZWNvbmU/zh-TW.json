@@ -5558,19 +5558,19 @@
           "source": "Updated model-specific parameters applied at write time.",
           "message": "寫入時套用的已更新模型特定參數。"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZWIzNTlhYTFiZWM2YWIwNjU4YjM3MzYwMGRhZTBkZGVmMzlkZDYzYmU1YzU2NDU3NzQ5MWNmZmI2Yzc4OWQyYg.field.ZmlsdGVyYWJsZQ.display_name": {
           "source": "Filterable",
           "message": "可篩選"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZWIzNTlhYTFiZWM2YWIwNjU4YjM3MzYwMGRhZTBkZGVmMzlkZDYzYmU1YzU2NDU3NzQ5MWNmZmI2Yzc4OWQyYg.field.ZmlsdGVyYWJsZQ.short_desc": {
           "source": "Whether the field is indexed and can be used in filters",
           "message": "欄位是否已建立索引並可用於篩選條件"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZWIzNTlhYTFiZWM2YWIwNjU4YjM3MzYwMGRhZTBkZGVmMzlkZDYzYmU1YzU2NDU3NzQ5MWNmZmI2Yzc4OWQyYg.field.ZmlsdGVyYWJsZQ.desc": {
           "source": "Whether the field is indexed and can be used in filters. Must be present and must be `true`: omitting it, or sending `false` or `null`, is rejected with `Field '<name>' is set to filterable: false. Only filterable: true is supported.` To leave a field unindexed, omit it from `fields` entirely.",
           "message": "欄位是否已建立索引並可用於篩選條件。必須存在且必須為 `true`：若省略或傳送 `false` 或 `null`，將會被拒絕並返回 `Field '<name>' is set to filterable: false. Only filterable: true is supported.`。若要使欄位不建立索引，請直接從 `fields` 中省略該欄位。"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZWIzNTlhYTFiZWM2YWIwNjU4YjM3MzYwMGRhZTBkZGVmMzlkZDYzYmU1YzU2NDU3NzQ5MWNmZmI2Yzc4OWQyYg.field.ZmlsdGVyYWJsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
           "source": "1",
           "message": "1"
         },
