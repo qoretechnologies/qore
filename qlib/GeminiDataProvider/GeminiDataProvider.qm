@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires RestClientIo >= 1.42
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.75
 %requires(reexport) GeminiRestClient
 %requires GeminiBodyShape
 
@@ -452,6 +452,16 @@ sub set_masked_chain(*hash<auto> next) {
     All the public symbols in the module are defined in the GeminiDataProvider namespace.
 
     @section geminidataproviderRelnotes Release Notes
+
+    @subsection geminidataproviderv1_5 GeminiDataProvider v1.5
+    - fixed the thread that delivers the events of a streamed response (\c GeminiStreamContentDataProvider):
+      it gives up the data provider before it reports its end, so that a provider that is released after its events
+      have been stopped does not end in that thread; an observer can stop the events in that thread; the observers get
+      the event of an error also if the thread is cancelled; stopping or releasing a copy of the data provider does not
+      stop the events of the original
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - fixed the end of a streamed response: a stream that is closed because its events are stopped no longer raises an
+      event with the type \c "done"
 
     @subsection geminidataproviderv1_4 GeminiDataProvider v1.4
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

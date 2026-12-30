@@ -30,7 +30,7 @@
 %modern
 
 module MllpUtil {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for sending and receiving MLLP-framed HL7 v2 messages";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -130,6 +130,12 @@ listener.start(*string sub (string msg) {
     @since 2.0
 
     @par Release Notes
+
+    @par MllpUtil 1.4
+    - the threads of a @ref MllpUtil::MllpListener "MllpListener" give up the listener before they report their end, so
+      that a listener that is released after it has been stopped does not end in one of them; the error handler can stop
+      the listener in the accepting thread, which waited for its own end before, until the time limit
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
 
     @par MllpUtil 1.3
     - the internal cleanup that takes a lock also completes in a thread that is canceled

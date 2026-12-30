@@ -26,8 +26,8 @@
 #! The EdifactUtil namespace contains all the definitions in the EdifactUtil module
 public namespace EdifactUtil {
     #! EDIFACT read data provider
-    /** Each search reads the file or data from the beginning. An input stream supports one search.
-        A second search of a stream raises EDIFACT-READ-ERROR.
+    /** Each search reads the file or data from the beginning. An input stream, and a path that is not a regular file,
+        such as a named pipe, support one search; a second search raises EDIFACT-READ-ERROR.
 
         The constructor opens a file, so that it raises the errors of the location, but reads no data; errors in the
         data are raised by the search.
@@ -98,7 +98,7 @@ public namespace EdifactUtil {
             # opens the location
             *code open_input;
 
-            # the stream, until it is searched
+            # the stream, or the stream opened on a path that can be read only once, until it is searched
             *Qore::InputStream stream;
 
             *string data;
@@ -132,18 +132,28 @@ public namespace EdifactUtil {
             @assert(path.val(), "file path cannot be empty");
             iterator_opts = opts;
             UrlParseMode creator_url_mode = get_url_parse_mode();
-            open_input = Qore::InputStream sub () {
+            code open = Qore::InputStream sub () {
                 return call_with_url_parse_mode_floor(creator_url_mode, Qore::InputStream sub () {
                     return EdifactFileIterator::openInput(path);
                 });
             };
             # errors of the location are raised at construction
-            open_input();
+            Qore::InputStream is = open();
+            bool read_once = call_with_url_parse_mode_floor(creator_url_mode, bool sub () {
+                return EdifactFileIterator::isReadOnce(path);
+            });
+            if (read_once) {
+                # opening a pipe again would wait for another writer and lose what was written to this stream
+                stream = is;
+            } else {
+                open_input = open;
+            }
         }
 
         private synchronized Qore::InputStream takeStream() {
             if (!stream) {
-                throw "EDIFACT-READ-ERROR", "an EDIFACT input stream can be searched only once";
+                throw "EDIFACT-READ-ERROR", "an EDIFACT input stream, or a path that is not a regular file, can "
+                    "be searched only once";
             }
             return remove stream;
         }

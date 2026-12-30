@@ -263,6 +263,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         addTestCase("tier 1b negative", \tier1bNegativeTest());
         addTestCase("client-bound handlers", \boundHandlerTest());
         addTestCase("resources with metadata", \resourceTest());
+        addTestCase("locations that can be read once", \readOnceTest());
         addTestCase("negative", \negativeTest());
         addTestCase("restricted caller", \restrictedCallerTest());
 
@@ -331,6 +332,15 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         # the handler must be reachable through the new public accessor
         assertTrue(FileLocationHandler::getHandler("conn") instanceof AbstractFileLocationHandler);
         assertThrows("SCHEME-ERROR", \FileLocationHandler::getHandler(), "no-such-scheme-here");
+    }
+
+    #! A connection that leads to a local file gives the answer for that file
+    readOnceTest() {
+        mkfifo(tmp.path + DirSep + "pipe", 0600);
+        makeFile("read-again.txt");
+        assertTrue(FileLocationHandler::isReadOnceLocation(p("pipe")));
+        assertFalse(FileLocationHandler::isReadOnceLocation(p("read-again.txt")));
+        assertThrows("LOCATION-ERROR", "empty path", \FileLocationHandler::isReadOnceLocation(), "conn://files/");
     }
 
     locationParsingTest() {

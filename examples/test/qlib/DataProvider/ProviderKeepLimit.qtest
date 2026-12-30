@@ -31,6 +31,7 @@
 %requires CsvUtil
 %requires EdifactUtil
 %requires FixedLengthUtil
+%requires Hl7v2Util
 %requires JsonFileDataProvider
 %requires YamlDocumentDataProvider
 %requires FsUtil
@@ -285,6 +286,9 @@ public class ProviderKeepLimitTest inherits QUnit::Test {
         addTestCase("errors while EDIFACT data are read", \edifactErrorsTest());
         addTestCase("EDIFACT iterators", \edifactIteratorTest());
         addTestCase("streams made in another thread", \streamThreadTest());
+        addTestCase("HL7 v2 data", \hl7Test());
+        addTestCase("HL7 v2 data in blocks", \hl7BlocksTest());
+        addTestCase("errors in HL7 v2 data", \hl7ErrorsTest());
         addTestCase("counting object", \counterTest());
         addTestCase("sandboxed code", \sandboxTest());
         set_return_value(main());
@@ -1070,6 +1074,128 @@ public class ProviderKeepLimitTest inherits QUnit::Test {
                 }
             }
         }
+    }
+
+    # writes a file and returns its path
+    private string writeFile(string name, data text) {
+        string path = dir.path + DirSep + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(text);
+        f.close();
+        return path;
+    }
+
+    hl7Test() {
+        string text = "MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5\rPID|1||René\r";
+        string path = writeFile("data.hl7", text);
+        # the same characters in ISO-8859-1
+        string latin1 = writeFile("latin1.hl7", binary(convert_encoding(text, "ISO-8859-1")));
+        hash<string, list<auto>> cases = {
+            "path": ({"path": path}, text.size()),
+            "data": ({"data": text}, text.size()),
+            "encoding_errors": ({"path": latin1, "encoding_errors": "latin1"}, text.size() - 1),
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            CountingLimit limit();
+            Hl7v2ReadDataProvider p(c.value[0]);
+            p.setKeepLimit(limit);
+            assertEq((), limit.values, "nothing is kept before the search");
+            AbstractDataProviderRecordIterator i = p.searchRecords();
+            assertEq((c.value[1],), limit.values, c.key);
+            assertEq(("hl7v2-read",), keys limit.kinds);
+            assertEq(sprintf("1 values, size %d", c.value[1]), limit.state());
+            list<auto> found = map $1, i;
+            assertEq(("MSH", "PID"), (map $1.tag, found), c.key);
+            assertEq("PID|1||René", found[1].raw, c.key);
+            assertEq((map $1, new Hl7v2ReadDataProvider(c.value[0]).searchRecords()), found, c.key + ": no limit");
+            assertEq(1, limit.count, "the segments are kept to the end of the iterator");
+            delete i;
+            assertEq(Empty, limit.state());
+
+            # each search reads the data, and two searches count twice
+            i = p.searchRecords({"tag": "PID"});
+            AbstractDataProviderRecordIterator i2 = p.searchRecords();
+            assertEq(2, limit.count);
+            assertEq(("PID",), (map $1.tag, i));
+            assertEq(("MSH", "PID"), (map $1.tag, i2));
+            # the iterators count after the provider has ended
+            delete p;
+            assertEq(2, limit.count);
+            delete i;
+            delete i2;
+            assertEq(Empty, limit.state());
+
+            p = new Hl7v2ReadDataProvider(c.value[0]);
+            limit = new CountingLimit(0);
+            p.setKeepLimit(limit);
+            assertThrows("TEST-LIMIT", \p.searchRecords());
+            assertEq(Empty, limit.state());
+        }
+    }
+
+    hl7BlocksTest() {
+        string text = "MSH|^~\\&|A\rZZZ|" + strmul("x", MiB) + "\r";
+        string path = writeFile("blocks.hl7", text);
+        CountingLimit limit();
+        Hl7v2ReadDataProvider p({"path": path});
+        p.setKeepLimit(limit);
+        AbstractDataProviderRecordIterator i = p.searchRecords();
+        assertEq((MiB, text.size() - MiB), limit.values);
+        assertTrue("ZZZ|" + strmul("x", MiB) == (map $1.raw, i)[1]);
+        delete i;
+        assertEq(Empty, limit.state());
+
+        # refused for the second block: nothing stays counted
+        limit = new CountingLimit(1);
+        p.setKeepLimit(limit);
+        assertThrows("TEST-LIMIT", \p.searchRecords());
+        assertEq((MiB,), limit.values);
+        assertEq(Empty, limit.state());
+    }
+
+    hl7ErrorsTest() {
+        # errors of the location and of the options are raised by the constructor
+        string path = dir.path + DirSep + "none.hl7";
+        assertThrows("FILE-OPEN2-ERROR", sub () { new Hl7v2ReadDataProvider({"path": path}); });
+        assertThrows("HL7V2-READ-ERROR", sub () { new Hl7v2ReadDataProvider({}); });
+        path = writeFile("bad.hl7", "x");
+        assertThrows("ENCODING-ERRORS-ERROR", sub () {
+            new Hl7v2ReadDataProvider({"path": path, "encoding_errors": "other"});
+        });
+
+        # errors in the data by each search, the same ones with and without a limit
+        hash<string, hash<auto>> cases = {
+            "no message": {"path": path},
+            "empty file": {"path": writeFile("empty.hl7", "")},
+            "no message in the data": {"data": "x"},
+            "invalid UTF-8": {"path": writeFile("invalid.hl7", binary("MSH|^~\\&|") + <e9> + binary("|\r"))},
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            Hl7v2ReadDataProvider p(c.value);
+            list<string> errors;
+            CountingLimit limit();
+            foreach bool limited in (False, True, True) {
+                p.setKeepLimit(limited ? limit : NOTHING);
+                try {
+                    p.searchRecords();
+                    push errors, "none";
+                } catch (hash<ExceptionInfo> ex) {
+                    push errors, ex.err + ": " + ex.desc;
+                }
+            }
+            assertEq(c.key == "invalid UTF-8" ? "INVALID-ENCODING" : "HL7V2-PARSE-ERROR", (errors[0] =~ x/^([^:]+)/)[0],
+                c.key);
+            assertEq((errors[0], errors[0]), errors[1..], c.key);
+            assertEq(Empty, limit.state(), c.key);
+        }
+
+        # the file is read by the search
+        Hl7v2ReadDataProvider p({"path": path});
+        writeFile("bad.hl7", "MSH|^~\\&|A\r");
+        assertEq(("MSH",), (map $1.tag, p.searchRecords()));
+        unlink(path);
+        assertThrows("FILE-OPEN2-ERROR", \p.searchRecords());
     }
 
     edifactIteratorTest() {

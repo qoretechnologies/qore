@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.75
 %requires(reexport) AnthropicRestClient
 %requires RestClientIo >= 1.42
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
@@ -666,6 +666,14 @@ if (result.tool_calls) {
     - \c error - stream error
 
     @section anthropicdataprovider_relnotes Release Notes
+
+    @subsection anthropicdataprovider_v1_6_0 AnthropicDataProvider v1.6
+    - fixed the thread that delivers the events of a streamed response (\c AnthropicMessageStreamDataProvider):
+      it gives up the data provider before it reports its end, so that a provider that is released after its events
+      have been stopped does not end in that thread; an observer can stop the events in that thread; the observers get
+      the event of an error also if the thread is cancelled; stopping or releasing a copy of the data provider does not
+      stop the events of the original
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
 
     @subsection anthropicdataprovider_v1_5_5 AnthropicDataProvider v1.5.5
     - the action sessions of the \c create-message action cannot be copied: a copy raises a

@@ -298,6 +298,7 @@ public class AbstractDataProcessor inherits Qore::Serializable {
           value here
         - \c "edifact-read" asks for the text in the same way, as @ref EdifactUtil::EdifactReadDataProvider
           "EdifactReadDataProvider" keeps all segments until the iterator ends
+        - \c "hl7v2-read" (@ref Hl7v2Util::Hl7v2ReadDataProvider "Hl7v2ReadDataProvider") asks in the same way
         - \c "fixed-length-write" asks once for each record if it was created without a path and a stream; the text
           stays in memory until the provider ends
 

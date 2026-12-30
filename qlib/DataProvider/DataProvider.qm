@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.74";
+    version = "3.75";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2610,6 +2610,24 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_75 DataProvider v3.75
+    - fixed @ref DataProvider::DataProviderPipeline "DataProviderPipeline": its destructor releases the processors, the
+      data that was not processed and the callbacks before it returns; a queue thread could release them later, when the
+      %Program of a processor's class had been deleted
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - fixed the watch data providers (@ref DataProvider::AbstractWatchDataProviderBase "AbstractWatchDataProviderBase"):
+      the polling thread gives up the provider before it reports its end, so that a provider that is released after its
+      events have been stopped does not end in that thread; an observer can also stop the events in the polling thread
+      now, which waited for its own end before; stopping the events also waits for a polling thread that could not start
+      to poll and still logs the error
+    - fixed the asynchronous methods of @ref DataProvider::AbstractDataProvider "AbstractDataProvider", such as
+      @ref DataProvider::AbstractDataProvider::createRecordAsync() "createRecordAsync()": the thread gives up the data
+      provider before the result is available
+    - added @ref DataProvider::BackgroundCall "BackgroundCall", which runs a call of an object in a background thread
+      and reports its end when the thread does not hold the object any more
+    - added @ref DataProvider::AbstractRequestStreamObservable "AbstractRequestStreamObservable", the base class of the
+      data providers whose response is a stream of events
 
     @section dataprovider_v3_74 DataProvider v3.74
     - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than

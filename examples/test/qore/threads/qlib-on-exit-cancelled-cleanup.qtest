@@ -24,6 +24,11 @@
 %requires MllpUtil
 %requires Logger
 
+# ProviderIndex has no worker processes without this module
+%try-module process
+%define NoProcess
+%endtry
+
 %exec-class QlibOnExitCancelledCleanupTest
 
 #! Minimal FilePoller subclass that lets the test cancel the polling thread mid-poll
@@ -910,10 +915,9 @@ class QlibOnExitCancelledCleanupTest inherits QUnit::Test {
     }
 
     testProviderIndex() {
-        # ProviderIndex runs its workers with the process module and has no runWorker() without it
-        if (!get_module_hash().hasKey("process")) {
-            testSkip("the process module is not available");
-        }
+%ifdef NoProcess
+        testSkip("the process module is not available");
+%else
         TmpDir tmp("pidx-cancel-");
         StaticMethod run_worker = cast<StaticMethod>(
             Class::forName("ProviderIndex::ProviderIndex").getMethod("runWorker"));
@@ -977,14 +981,18 @@ class QlibOnExitCancelledCleanupTest inherits QUnit::Test {
         hash<auto> wp_after = getStaticPrivateMember("ProviderIndex::ProviderIndex", "worker_processes");
         assertFalse(wp_after.hasKey(batch_path),
             "ProviderIndex worker_processes must remove batch_path after cancelled runWorker()");
+%endif
     }
 
     testMllpListener() {
         Counter handler_entered(1);
         Counter handler_hold(1);
+        # the handler is called in the thread of the client
+        Queue client_tids();
 
         MllpUtil::MllpListener listener("127.0.0.1:0");
         listener.start(*string sub (string msg) {
+            client_tids.push(gettid());
             handler_entered.dec();
             handler_hold.waitForZero();
             return msg;
@@ -1012,19 +1020,16 @@ class QlibOnExitCancelledCleanupTest inherits QUnit::Test {
         client.send(binary("\x0bMSH|^~\\&|A|B|C|D||ORM^O01|1|P|2.5\x1c\x0d"));
         handler_entered.waitForZero();
 
-        hash<auto> cthreads = getPrivateMember(listener, "MllpUtil::MllpListener", "client_threads");
-        assertEq(1, cthreads.size(), "MllpListener must track active client thread");
-        int client_tid = cthreads.keys()[0].toInt();
+        assertEq(1, getPrivateMember(listener, "MllpUtil::MllpListener", "clients").size(),
+            "MllpListener must track the active client");
 
-        cancel_thread(client_tid);
+        cancel_thread(client_tids.get());
 
-        # serveClient()'s on_exit first removes the thread and then the client, and counts the client down last: when
-        # the counter is 0, both are gone
+        # serveClient()'s on_exit removes the client, and the thread is counted down last: when the counter is 0, the
+        # client is gone
         Counter ac = getPrivateMember(listener, "MllpUtil::MllpListener", "active_clients");
         assertEq(0, ac.waitForZero(30s), "serveClient()'s on_exit must finish");
 
-        assertEq(0, getPrivateMember(listener, "MllpUtil::MllpListener", "client_threads").size(),
-            "MllpListener client_threads must be empty after cancelled serveClient()");
         assertEq(0, getPrivateMember(listener, "MllpUtil::MllpListener", "clients").size(),
             "MllpListener clients must be empty after cancelled serveClient()");
         assertEq(0, ac.getCount(),
