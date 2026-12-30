@@ -506,7 +506,10 @@ auto result = p.callFunction("main");
     its own %Program
     |marking a socket as a server's connection (\c Socket::setServerOwned())|allowed|refused
     |cancellation deferral (@ref Qore::defer_thread_cancel() "defer_thread_cancel()", destructors, thread \
-    teardown) and the time of @ref sandbox_limit_cleanup "cleanups" after a limit|kept, as for trusted code|none
+    teardown)|kept, as for trusted code|none
+    |the time of @ref sandbox_limit_cleanup "cleanups" after a time limit of the sandbox itself|one second budget (see \
+    @ref sandbox_program_deletion_limit)|none
+    |the memory of cleanups after a memory limit, and their time after \c requestInterrupt()|as for trusted code|none
     |uncontrolled APIs (@ref sandbox_uncontrolled_api)|allowed|refused
 
     A manager reaches the later users of what the code that it governs registers in two ways: through the
@@ -6332,6 +6335,10 @@ sm.setMemoryLimit(10 * 1024 * 1024);  # 10MB
       limit again.  A call with a memory limit and no time limit has no limit for the time of its cleanups.
     - Only the code of the cleanup itself has this time.  Sandboxed code that it calls, and the exit blocks and
       destructors of sandboxed code, end at their next check point.
+    - The 5 seconds are not for the code that the sandbox of the limit itself governs, also if the sandbox trusts it
+      (@ref Qore::SandboxManager::setUncontrolledApiPolicy() "setUncontrolledApiPolicy(True)"): its cleanups have the
+      second budget that @ref sandbox_program_deletion_limit describes, with everything that they call.  A destructor
+      or an exit block of the host that runs below them has its 5 seconds.
     - The @ref sandbox_stack_limit "stack size limit" has rules of its own.
 
     The code that follows the block that was left has no time left: it raises the exception of the limit at its next

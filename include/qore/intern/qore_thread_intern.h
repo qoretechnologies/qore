@@ -5561,6 +5561,8 @@ private:
     bool suspended = false;
     //! true if the destructor must not run
     bool skip_dtor = false;
+    //! true if the destructor was recorded as a cleanup in a call of a sandbox (see qore_cleanup_is_governed())
+    bool marked = false;
 };
 
 //! The deadline of a wait with a timeout whose condition wait can end before the timeout without its predicate
@@ -9092,6 +9094,8 @@ protected:
     //! exit_work: the context pushed the record of a lent Program call (ThreadData::lent_program_info) when it entered
     //! a Program that module code created (see qore_program_private_base::module_created; qore#8703)
     static constexpr uint8_t EXIT_LENT_RECORD = 8;
+    //! exit_work: the context set the Program of the thread's innermost cleanup (see qore_cleanup_is_governed())
+    static constexpr uint8_t EXIT_CLEANUP_MARK = 16;
 
     //! set() raised an exception; see enterFailed()
     bool failed = false;
@@ -10328,6 +10332,17 @@ DLLLOCAL const QoreStackLocation* qore_exit_block_call_stack_end();
     after a memory limit (see "Cleanup after a limit" in design/sandbox-resource-limits.md)
 */
 DLLLOCAL bool qore_thread_in_cleanup();
+
+//! Returns true if the cleanup that runs on the current thread is that of code that the sandbox governs
+/** Only while qore_thread_in_cleanup() is true.  The code of a sandbox that trusts it (see
+    SandboxManager::setUncontrolledApiPolicy()) is trusted code as well, but after a time limit of its own sandbox it has
+    one second budget (qore#9788), and not the time for the cleanups of the code that called or serves the sandbox.
+    What it calls in its cleanup belongs to that cleanup, also a function of the host, unless a destructor or an exit
+    block of the host runs there
+
+    @param sm the sandbox of a budget
+*/
+DLLLOCAL bool qore_cleanup_is_governed(const QoreSandboxManager* sm);
 
 //! Returns true if an exit block of trusted code runs on the current thread in a call of a sandbox
 /** It goes on for the same time after an interrupt of the sandbox; a trusted destructor is not ended by one at all

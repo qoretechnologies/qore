@@ -30,6 +30,11 @@ class InDestructor {
     destructor() { usleep(1ms); c(); }
 }
 sub in_destructor(code c) { InDestructor o(c); while (True) {} }
+sub in_late_exit(code c) { on_exit { usleep(300ms); c(); } }
+sub in_exit_memory(code exceed, code note) {
+    on_exit { list<auto> l = map strmul('y', 10000), xrange(50); note(l.size() + ' strings'); }
+    exceed();
+}
 # keeps an object of the host at each level up to the stack limit, and runs until another limit ends it there
 int sub deep(code make) {
     auto o = make();
@@ -124,6 +129,11 @@ class Row {
 
     Program getProgram() {
         return p;
+    }
+
+    #! makes it a sandbox that trusts its code
+    open() {
+        sm.setUncontrolledApiPolicy(True);
     }
 
     setLimit(string kind) {
@@ -536,6 +546,92 @@ sub add_sandbox_code(string form) {
     });
 }
 map add_sandbox_code($1), ("exit block", "destructor");
+
+# a sandbox that trusts its code: after a time limit, its own cleanups have the second budget of qore#9788 and no more,
+# with all that they call; a cleanup of the host has its time, wherever it runs
+sub add_open(string kind) {
+    add(kind + ", open sandbox: a loop of the host that the sandbox's destructor calls ends with the second budget",
+        string sub (Row r) {
+            r.open();
+            r.setLimit(kind);
+            string err = r.call(sub () { r.note("begun"); r.exceed(kind); }, 0, "in_destructor");
+            return sprintf("%s; %s; %s", err, r.left(), r.took(2 * Limit, 3000));
+        });
+    foreach string form in ("destructor", "exit block") {
+        add(sprintf("%s, open sandbox: the host's %s below the sandbox's destructor finishes", kind, form),
+            string sub (Row r) {
+                r.open();
+                r.setLimit(kind);
+                string err = r.call(sub () {
+                    if (form == "destructor") {
+                        Holder h(sub () { r.cleanup(300); });
+                        r.exceed(kind);
+                    }
+                    on_exit r.cleanup(300);
+                    r.exceed(kind);
+                }, 2 * Held, "in_destructor");
+                return sprintf("%s; %s; %s", err, r.left(), r.took(2 * Limit, 4000));
+            });
+    }
+    foreach string function in ("in_exit", "in_exit_loop") {
+        add(sprintf("%s, open sandbox: its own exit block gets nothing (%s)", kind, function), string sub (Row r) {
+            r.open();
+            r.setLimit(kind);
+            string err = r.call(sub () { r.note("RUN"); }, 0, function);
+            return sprintf("%s; %s; %s", err, r.left(), r.took(0, 2000));
+        });
+    }
+    add(kind + ", open sandbox: the host's cleanup has its time", string sub (Row r) {
+        r.open();
+        r.setLimit(kind);
+        string err = r.call(sub () { on_exit r.cleanup(300); r.exceed(kind); }, 2 * Held);
+        return sprintf("%s; %s; %s", err, r.left(), r.took(0, 4000));
+    });
+    add(kind + ", open sandbox: its code that the host's cleanup calls ends with the second budget",
+        string sub (Row r) {
+            r.open();
+            r.setLimit(kind);
+            string err = r.call(sub () {
+                on_exit {
+                    try {
+                        r.getProgram().callFunction("loop");
+                    } catch (hash<ExceptionInfo> ex) {
+                        r.note(ex.err);
+                    }
+                    r.cleanup(300);
+                }
+                r.exceed(kind);
+            }, 2 * Held);
+            return sprintf("%s; %s; %s", err, r.left(), r.took(2 * Limit, 4000));
+        });
+}
+map add_open($1), ("wall", "cpu");
+
+add("memory, open sandbox: its own exit block uses a little memory", string sub (Row r) {
+    r.open();
+    r.setLimit("memory");
+    string err;
+    try {
+        r.getProgram().callFunction("in_exit_memory", sub () { r.exceed("memory"); }, sub (string text) {
+            r.note(text);
+        });
+        err = "returned";
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    return sprintf("%s; %s", err, r.left());
+});
+
+add("an open sandbox under the limit of another one: its exit block has the time", string sub (Row r) {
+    r.setLimit("wall");
+    Row inner("inner", string sub (Row i) { return ""; });
+    inner.open();
+    string err = r.call(sub () {
+        inner.getProgram().callFunction("in_late_exit", sub () { r.cleanup(); });
+        r.exceed("wall");
+    }, Held);
+    return sprintf("%s; %s; %s", err, r.left(), r.took(300, 3000));
+});
 
 add("the outer one of two sandboxes has the limit", string sub (Row r) {
     r.setLimit("wall");

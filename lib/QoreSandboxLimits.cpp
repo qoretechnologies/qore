@@ -1945,8 +1945,8 @@ void QoreSandboxBudgetStack::captureOwnerUnique(const void* owner, QoreSandboxBu
     }
 }
 
-//! Returns true if the manager of a budget, \a manager, is \a sm or one of its constituents
-static bool qore_sandbox_budget_of(const QoreSandboxManager* manager, const QoreSandboxManager* sm) {
+// documented in the header
+bool qore_sandbox_budget_of(const QoreSandboxManager* manager, const QoreSandboxManager* sm) {
     if (!sm) {
         return false;
     }
@@ -2301,26 +2301,33 @@ void QoreSandboxBudgetStack::markUsedUp(const void* owner, const QoreSandboxBudg
     }
 }
 
+QoreSandboxCallBudget* QoreSandboxBudgetStack::findEnding(QoreSandboxCallBudget* budget) const {
+    if (!budget->isExpired()) {
+        return nullptr;
+    }
+    // an unexpired cleanup budget currently on the stack supersedes this expired budget during
+    // post-expiry cleanup of an uncontrolled sandbox; if the cleanup budget itself expired on the
+    // stack, report the cleanup budget so its exact budget ID is carried (qore#9788)
+    if (QoreSandboxCallBudget* cb = budget->getCleanupBudget()) {
+        if (hasBudgetOnFrames(cb)) {
+            if (!cb->isOver()) {
+                return nullptr;
+            }
+            if (cb->isExpired()) {
+                return cb;
+            }
+        }
+    }
+    return budget;
+}
+
 const QoreSandboxCallBudget* QoreSandboxBudgetStack::findExpired() const {
     if (lost_owner) {
         return qore_sandbox_lost_budget(lost_kinds);
     }
     for (const Frame& frame : frames) {
-        if (frame.budget->isExpired()) {
-            // an unexpired cleanup budget currently on the stack supersedes this expired budget during
-            // post-expiry cleanup of an uncontrolled sandbox; if the cleanup budget itself expired on the
-            // stack, report the cleanup budget so its exact budget ID is carried (qore#9788)
-            if (const QoreSandboxCallBudget* cb = frame.budget->getCleanupBudget()) {
-                if (hasBudgetOnFrames(cb)) {
-                    if (!cb->isOver()) {
-                        continue;
-                    }
-                    if (cb->isExpired()) {
-                        return cb;
-                    }
-                }
-            }
-            return frame.budget;
+        if (const QoreSandboxCallBudget* budget = findEnding(frame.budget)) {
+            return budget;
         }
     }
     return nullptr;
@@ -2331,13 +2338,13 @@ const QoreSandboxCallBudget* QoreSandboxBudgetStack::findExpiredInCleanup(bool& 
         return qore_sandbox_lost_budget(lost_kinds);
     }
     for (const Frame& frame : frames) {
-        if (!frame.budget->isExpired()) {
-            continue;
+        if (QoreSandboxCallBudget* budget = findEnding(frame.budget)) {
+            // code that the sandbox governs has its cleanup budget and no more
+            if (qore_cleanup_is_governed(budget->manager) || !budget->cleanupTimeLeft()) {
+                return budget;
+            }
+            extra = true;
         }
-        if (!frame.budget->cleanupTimeLeft()) {
-            return frame.budget;
-        }
-        extra = true;
     }
     return nullptr;
 }

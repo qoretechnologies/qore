@@ -2210,6 +2210,19 @@ public:
     //! the unit of the count of exit blocks in dtor_cancel_defer_count; the count of destructors is below it
     static constexpr uint64_t CLEANUP_EXIT_BLOCK = 1ull << 32;
 
+    //! A cleanup of trusted code that runs in a call of a sandbox (see qore_cleanup_is_governed())
+    struct CleanupMark {
+        //! the innermost Program context of the thread when the cleanup began
+        const ProgramThreadCountContextHelper* ctx;
+        //! the Program whose code the cleanup is, if it ran in it already when it began; nullptr for builtin code and for
+        //! code whose Program is entered for it.  The thread runs in it or in its code, so it is not deleted
+        const QoreProgram* pgm;
+    };
+
+    // the cleanups that dtor_cancel_defer_count counts and that began in a call of a sandbox, innermost last; only the
+    // owning thread reads or writes it
+    std::vector<CleanupMark> cleanup_marks;
+
     //! Returns true if the destructor of a trusted class runs (see dtor_cancel_defer_count)
     DLLLOCAL bool inTrustedDestructor() const {
         return static_cast<uint32_t>(dtor_cancel_defer_count);
@@ -12483,6 +12496,12 @@ void ProgramThreadCountContextHelper::suspendDeferral(ThreadData* td) {
 }
 
 void ProgramThreadCountContextHelper::finishExitWork() {
+    if (exit_work & EXIT_CLEANUP_MARK) {
+        exit_work &= ~EXIT_CLEANUP_MARK;
+        ThreadData* td = thread_data.get();
+        assert(td && !td->cleanup_marks.empty());
+        td->cleanup_marks.back().pgm = nullptr;
+    }
     if (exit_work & EXIT_SCOPE_BARRIER) {
         exit_work &= ~EXIT_SCOPE_BARRIER;
         ThreadData* td = thread_data.get();
@@ -12931,8 +12950,16 @@ void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgr
         // restricted code never runs with cancellation deferred, also when it is called in its own Program from
         // code that defers it (a builtin class's destructor runs in its caller's Program; thread teardown); the code
         // of a trusted (governed) sandbox keeps the deferral of its caller, as other trusted code does (qore#7737)
-        if ((td->cancel_defer_count || td->dtor_cancel_defer_count) && qore_program_is_restricted(pgm)) {
-            suspendDeferral(td);
+        if (td->cancel_defer_count || td->dtor_cancel_defer_count) {
+            if (qore_program_is_restricted(pgm)) {
+                suspendDeferral(td);
+            } else if (!td->cleanup_marks.empty() && !td->cleanup_marks.back().pgm
+                    && td->cleanup_marks.back().ctx == td->current_pgm_ctx) {
+                // code of the current Program that the destructor of a builtin class calls: for as long as it runs, it is
+                // the Program's cleanup (see qore_cleanup_is_governed())
+                td->cleanup_marks.back().pgm = pgm;
+                exit_work |= EXIT_CLEANUP_MARK;
+            }
         }
         // the current Program is not always the entered one: it is also set to parse or commit a Program, or to
         // look up its metadata, and code that runs then enters the Program here, which runs its entry handler; a
@@ -33436,6 +33463,63 @@ bool qore_thread_in_exit_block_cleanup() {
     return td && td->inTrustedExitBlock() && qore_thread_in_cleanup(td);
 }
 
+//! Returns true if one of the sandboxes of the Program is that of a budget, \a sm
+static bool qore_program_is_governed_by(const QoreProgram* pgm, const QoreSandboxManager* sm) {
+    if (!pgm) {
+        return false;
+    }
+    qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
+    if (!pp->hasSandboxManager()) {
+        return false;
+    }
+    QoreSandboxManager* own_ptr;
+    QoreSandboxManager* creator_ptr;
+    pp->getSandboxManagerRefs(own_ptr, creator_ptr);
+    ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+    return qore_sandbox_budget_of(sm, *own) || qore_sandbox_budget_of(sm, *creator);
+}
+
+// documented in qore_thread_intern.h
+bool qore_cleanup_is_governed(const QoreSandboxManager* sm) {
+    const ThreadData* td = thread_data.get();
+    assert(td && td->dtor_cancel_defer_count);
+    if (!sm) {
+        return false;
+    }
+    // a cleanup that began outside of the calls of sandboxes has no mark: every Program of the thread is looked at
+    const ThreadData::CleanupMark mark = td->cleanup_marks.empty() ? ThreadData::CleanupMark{nullptr, nullptr}
+        : td->cleanup_marks.back();
+    // code compiled in another Program than the one that it runs in is that Program's
+    const QoreProgram* code_pgm = qore_foreign_calling_code_program();
+    if (qore_program_is_governed_by(code_pgm, sm)) {
+        return true;
+    }
+    // the Programs entered since the cleanup began: code of the sandbox that it called, and what that code called
+    const QoreProgram* pgm = td->current_pgm;
+    for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ch != mark.ctx; ch = ch->getOldContext()) {
+        // the end of the list without the mark: the context was replaced, and what is not known gets no time
+        if (!ch) {
+            return true;
+        }
+        if ((!code_pgm || ch != td->current_pgm_ctx) && qore_program_is_governed_by(pgm, sm)) {
+            return true;
+        }
+        pgm = ch->getOldProgram();
+    }
+    return qore_program_is_governed_by(td->cleanup_marks.empty() ? pgm : mark.pgm, sm);
+}
+
+//! Records a cleanup that starts in a call of a sandbox; returns false if there is no memory for it
+static bool qore_push_cleanup_mark(ThreadData* td, const QoreProgram* pgm) {
+    try {
+        td->cleanup_marks.push_back({td->current_pgm_ctx, pgm});
+    } catch (std::bad_alloc&) {
+        return false;
+    }
+    return true;
+}
+
 // documented in qore_thread_intern.h
 bool qore_exit_block_cleanup_begin_intern() {
     ThreadData* td = thread_data.get();
@@ -33445,7 +33529,10 @@ bool qore_exit_block_cleanup_begin_intern() {
     }
     // the code whose cleanup runs decides
     const QoreProgram* code_pgm = qore_foreign_calling_code_program();
-    if (qore_program_is_restricted(code_pgm ? code_pgm : td->current_pgm)) {
+    if (!code_pgm) {
+        code_pgm = td->current_pgm;
+    }
+    if (qore_program_is_restricted(code_pgm) || !qore_push_cleanup_mark(td, code_pgm)) {
         return false;
     }
     td->dtor_cancel_defer_count += ThreadData::CLEANUP_EXIT_BLOCK;
@@ -33457,6 +33544,8 @@ void qore_exit_block_cleanup_end(unsigned count) {
     ThreadData* td = thread_data.get();
     assert(td && td->dtor_cancel_defer_count / ThreadData::CLEANUP_EXIT_BLOCK >= count);
     td->dtor_cancel_defer_count -= count * ThreadData::CLEANUP_EXIT_BLOCK;
+    assert(td->cleanup_marks.size() >= count);
+    td->cleanup_marks.resize(td->cleanup_marks.size() - count);
 }
 
 //! Checks the sandbox call budgets and the memory limits of a thread with a pending QCR_SANDBOX_LIMIT request
@@ -34103,6 +34192,12 @@ QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed, const qor
     if (!sandboxed) {
         ++td->dtor_cancel_defer_count;
         pushed = true;
+        // whose cleanup it is counts when a time limit of a sandbox has run out: the destructor of a class whose Program
+        // is not the current one enters it.  Without memory for the mark, that of the cleanup around it counts
+        if (!td->sandbox_budgets.empty()) {
+            marked = qore_push_cleanup_mark(td, cls && !cls->sys && cls->isSourceProgram(td->current_pgm)
+                ? td->current_pgm : nullptr);
+        }
         return;
     }
     // sandboxed code never runs under a deferral, neither one of a trusted destructor that releases the object nor
@@ -34141,6 +34236,10 @@ uint64_t qore_thread_destructor_runs() {
 }
 
 QoreDestructorCancelHelper::~QoreDestructorCancelHelper() {
+    if (marked) {
+        assert(!td->cleanup_marks.empty());
+        td->cleanup_marks.pop_back();
+    }
     if (pushed) {
         // an underflow would leave the thread permanently uncancellable, so it is refused in release builds as well
         assert(td->inTrustedDestructor());

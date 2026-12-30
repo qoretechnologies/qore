@@ -545,6 +545,21 @@ subtracts once.  No instruction of the IR and no code of the AOT format is neede
 `qore_thread_in_cleanup()` answers for the check: a mark is active and the code that runs isn't that of a sandboxed
 class or closure that runs in a trusted Program.
 
+### Whose cleanup it is
+
+The code of a sandbox that trusts it (`setUncontrolledApiPolicy(True)`) is trusted code for the marks, but after a time
+limit of its own sandbox it already has a second budget (qore#9788).  The two do not add up: `findExpiredInCleanup()` asks
+`qore_cleanup_is_governed()` for each expired budget, and a cleanup of code that the budget's sandbox governs ends with
+the budget, or with its second one.
+
+`ThreadData::cleanup_marks` has an entry for each cleanup that began in a call of a sandbox: the Program context of the
+thread at that time, and the Program of the cleanup's code if it was current already.  The cleanup is that of governed
+code if this Program is governed, or one that the thread has entered since.  So a function of the host that a governed
+cleanup calls belongs to that cleanup, and a destructor or an exit block of the host that runs in it is a cleanup of its
+own.  Nothing is asked before a limit has run out.  The code of a Program is governed by the Program's own sandbox and
+by that of the code that created it, not by the sandboxes of its callers: under the limit of a caller's sandbox, its
+cleanups have the time.  The memory limit and an interrupt have no second budget, so nothing changes for them.
+
 ### Time
 
 `QORE_SANDBOX_CLEANUP_TIME_US` (5 seconds) in `QoreSandboxLimits.h`.  `QoreSandboxBudgetStack::findExpiredInCleanup()`
@@ -564,8 +579,9 @@ asks every expired budget of the thread for its time (`QoreSandboxCallBudget::cl
 itself has charged at the first check of a cleanup and allows 1 MB more (`cleanup_limit`), also for the checks before a
 large allocation (`qore_sb_check_alloc()`).  A check before an allocation that would be the first to exceed the limit
 sets no value, as the allocation may not be made; if it is made, the 1 MB is counted from the bytes in use with it, so
-the cleanups of a call can exceed the limit by up to about 2 MB in all.  The value is forgotten when no account of the charge is over its limit any
-more.  A call with a memory limit only has no time that ends: its cleanups are bound by their memory.
+the cleanups of a call can exceed the limit by up to about 2 MB for one thread, and by about 1 MB more for each further
+thread that asks at the same moment.  The value is forgotten when no account of the charge is over its limit any more.
+A call with a memory limit only has no time that ends: its cleanups are bound by their memory.
 
 ### Interrupt
 
