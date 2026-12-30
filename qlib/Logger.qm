@@ -3400,8 +3400,8 @@ public class LoggerOwnerDelegation inherits private:internal Qore::Serializable 
         thread cancellation not deferred (it waits for locks of the object that code of a sandbox can hold): when that
         thread is cancelled or its %Program is interrupted, the error of the restore is raised in that thread, not to
         the code that revoked the delegation, which is not told, and the object then logs nothing until the host sets
-        a logger.  A REST client whose logger is removed without its lock, as the lock could not be taken (such as in a
-        thread that is being cancelled, or a lock error), can race a writer that holds the lock: a
+        a logger.  A REST client removes its logger with its lock held also in a thread that is being cancelled; only
+        after a lock error it is removed without the lock, and can race a writer that holds it: a
         @ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()" call that read the borrower's
         logger before then rebuilds the client's masking logger with it.  The sandbox keeps the right when the object is
         later handed to other code without such a call; host code therefore does not take over an object that it

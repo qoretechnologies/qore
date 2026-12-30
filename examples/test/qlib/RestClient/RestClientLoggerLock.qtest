@@ -1,0 +1,335 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The lock of the logger and of the URL path mask of a RestClient is held only while they are read or written: what a
+# change replaces is released after the lock, so that no destructor of an object of other code runs with it.  The logger
+# of a client is therefore removed with the lock held also in a thread that is being cancelled
+# (dropLoggerForDelegation()), so that no writer that holds the lock can store what it built from the removed logger.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires RestClient
+%requires reflection
+
+%exec-class RestClientLoggerLockTest
+
+#! the lock of a client, which records the errors of lock() and calls code before it is released
+class ObservedMutex inherits Mutex {
+    public {
+        #! the errors of lock()
+        list<string> errors = ();
+        #! called when the lock is acquired
+        *code<nothing()> acquired;
+        #! called with the lock held, before it is released
+        *code<nothing()> held;
+        #! True if lock() raises an error without acquiring the lock
+        bool fail = False;
+    }
+
+    lock() {
+        try {
+            if (fail) {
+                throw "LOCK-ERROR", "raised by the test";
+            }
+            Mutex::lock();
+        } catch (hash<ExceptionInfo> ex) {
+            errors += ex.err;
+            rethrow;
+        }
+        if (acquired) {
+            acquired();
+        }
+    }
+
+    unlock() {
+        if (held) {
+            held();
+        }
+        Mutex::unlock();
+    }
+}
+
+#! calls code when it is released
+class ReleaseProbe {
+    private {
+        code<nothing()> released;
+    }
+
+    constructor(code<nothing()> released) {
+        self.released = released;
+    }
+
+    destructor() {
+        released();
+    }
+}
+
+#! a logger that holds a probe
+class ProbedLogger inherits Logger {
+    private {
+        ReleaseProbe probe;
+    }
+
+    constructor(ReleaseProbe probe) : Logger("probed") {
+        self.probe = probe;
+    }
+}
+
+#! a client whose logger is removed as when it could not be given back after a revocation of a delegation
+class DroppingClient inherits RestClient {
+    constructor() : RestClient({"url": "http://127.0.0.1:1"}, True) {
+    }
+
+    drop() {
+        RestClient::dropLoggerForDelegation();
+    }
+}
+
+public class RestClientLoggerLockTest inherits QUnit::Test {
+    constructor() : QUnit::Test("RestClientLoggerLock", "1.0", \ARGV) {
+        foreach bool mask in ((False, True)) {
+            string what = mask ? "a client with a URL path mask" : "a client";
+            addTestCase("dropLoggerForDelegation() of " + what + " in a cancelled thread", \cancelDropTest(), (mask,));
+            addTestCase("dropLoggerForDelegation() of " + what + " whose lock cannot be acquired",
+                \failedLockDropTest(), (mask,));
+            addTestCase("setLogger() of " + what + " releases the old logger without the lock", \releaseLoggerTest(),
+                (mask,));
+        }
+        addTestCase("setLogger() that cannot make a masking logger leaves the client as it was",
+            \failedMaskerSetTest());
+        addTestCase("setLogger() that is cancelled with the lock held leaves the client as it was",
+            \cancelSetTest());
+        addTestCase("setUrlPathMask() releases the old mask without the lock", \releaseMaskTest());
+        set_return_value(main());
+    }
+
+    #! a member of an object, with the reflection API
+    private static Reflection::NormalMember member(string cls, string name) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(name));
+    }
+
+    #! the logger of an object
+    private static auto loggerOf(object o) {
+        return member("Logger::LoggerWrapper", "logger").getValue(o);
+    }
+
+    #! the client and its masking logger, if it has a mask, log into the logger
+    private checkClient(string label, RestClient c, *Logger log, bool mask) {
+        assertTrue(loggerOf(c) === log, label + ": the client's logger");
+        auto masker = member("RestClient::RestClient", "log_masker").getValue(c);
+        assertEq(mask, exists masker, label + ": the client has a masking logger only with a mask");
+        if (masker) {
+            assertTrue(loggerOf(masker) === log, label + ": the masking logger logs into the client's logger");
+        }
+    }
+
+    #! a client, with a mask if asked for, and its lock
+    private static hash<auto> client(bool mask) {
+        DroppingClient c();
+        if (mask) {
+            c.setUrlPathMask(string sub (string s) { return replace(s, "secret", "MASK"); });
+        }
+        ObservedMutex m();
+        member("RestClient::RestClient", "log_mask_lock").setValue(c, m);
+        return {"c": c, "m": m};
+    }
+
+    #! requests the cancellation of the calling thread
+    /** No thread can cancel itself; the wait for the request is deferred, so that it is still to be raised
+    */
+    private static cancelThisThread() {
+        int tid = gettid();
+        defer_thread_cancel(sub () {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                cancel_thread(tid);
+            }();
+            done.waitForZero();
+        });
+    }
+
+    #! a thread that is cancelled already removes the logger with the lock held, and releases it after the lock
+    cancelDropTest(bool mask) {
+        hash<auto> h = client(mask);
+        DroppingClient c = h.c;
+        ObservedMutex m = h.m;
+        list<bool> released = ();
+        setProbedLogger(c, sub () { released += m.lockOwner(); });
+        assertEq((), released, "the client holds the logger");
+        list<bool> removed = ();
+        m.held = sub () {
+            removed += m.lockOwner() && !exists loggerOf(c);
+        };
+        *string err;
+        *string after;
+        bool requested;
+        {
+            # the requested cancellation is for this test only
+            on_exit clear_thread_cancel();
+            cancelThisThread();
+            try {
+                c.drop();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            requested = thread_cancelled();
+            try {
+                Mutex next();
+                next.lock();
+                next.unlock();
+            } catch (hash<ExceptionInfo> ex) {
+                after = ex.err;
+            }
+        }
+        remove m.held;
+        assertEq((), m.errors, "the lock is acquired in the cancelled thread");
+        assertEq((True,), removed, "the logger is removed when the lock is released");
+        assertEq((False,), released, "the logger is released once, without the lock");
+        assertEq(NOTHING, err, "the removal is not interrupted");
+        assertTrue(requested, "the cancellation is still requested after the removal");
+        assertEq("THREAD-CANCELLED", after, "the cancellation is raised at the next cancellation point");
+        checkClient("after the removal", c, NOTHING, mask);
+
+        # the lock is free: another thread changes the logger
+        Logger second("second");
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            c.setLogger(second);
+        }();
+        done.waitForZero();
+        checkClient("after the next change", c, second, mask);
+    }
+
+    #! the client does not keep the logger if its lock cannot be acquired: it is removed without the lock
+    failedLockDropTest(bool mask) {
+        hash<auto> h = client(mask);
+        DroppingClient c = h.c;
+        ObservedMutex m = h.m;
+        Logger log("log");
+        c.setLogger(log);
+        m.fail = True;
+        c.drop();
+        m.fail = False;
+        assertEq(("LOCK-ERROR",), m.errors, "the lock was asked for once");
+        checkClient("after the removal", c, NOTHING, mask);
+        c.setLogger(log);
+        checkClient("after the next change", c, log, mask);
+    }
+
+    #! the client keeps its logger and its masking logger if the masking logger for the new logger cannot be made
+    /** A client whose mask is gone while it still has its masking logger cannot make another one
+    */
+    failedMaskerSetTest() {
+        DroppingClient c = client(True).c;
+        Logger log("log");
+        c.setLogger(log);
+        Logger second("second");
+        Reflection::NormalMember mask_member = member("RestClient::RestClient", "url_path_mask");
+        code<string(string)> mask = mask_member.getValue(c);
+        mask_member.setValue(c, NOTHING);
+        *string err;
+        try {
+            c.setLogger(second);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        mask_member.setValue(c, mask);
+        assertEq("RUNTIME-OVERLOAD-ERROR", err, "the masking logger cannot be made");
+        checkClient("after the error", c, log, True);
+        c.setLogger(second);
+        checkClient("after the next change", c, second, True);
+    }
+
+    #! the client keeps its logger and its masking logger if the thread is cancelled when it has the lock
+    cancelSetTest() {
+        hash<auto> h = client(True);
+        DroppingClient c = h.c;
+        ObservedMutex m = h.m;
+        Logger log("log");
+        c.setLogger(log);
+        Logger second("second");
+        *string err;
+        {
+            # the requested cancellation is for this test only
+            on_exit clear_thread_cancel();
+            m.acquired = sub () { cancelThisThread(); };
+            on_exit remove m.acquired;
+            try {
+                c.setLogger(second);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }
+        assertEq("THREAD-CANCELLED", err, "the change is cancelled");
+        assertFalse(m.lockOwner(), "the lock is released");
+        checkClient("after the cancellation", c, log, True);
+        c.setLogger(second);
+        checkClient("after the next change", c, second, True);
+    }
+
+    #! the destructor of an object that the old logger holds does not run with the lock held
+    releaseLoggerTest(bool mask) {
+        hash<auto> h = client(mask);
+        DroppingClient c = h.c;
+        ObservedMutex m = h.m;
+        list<bool> released = ();
+        setProbedLogger(c, sub () { released += m.lockOwner(); });
+        assertEq((), released, "the client holds the logger");
+        Logger second("second");
+        c.setLogger(second);
+        assertEq((False,), released, "the old logger is released once, without the lock");
+        checkClient("after the change", c, second, mask);
+
+        released = ();
+        setProbedLogger(c, sub () { released += m.lockOwner(); });
+        c.setLogger();
+        assertEq((False,), released, "also when the logger is removed");
+        checkClient("after the removal", c, NOTHING, mask);
+    }
+
+    #! the destructor of an object that the old mask holds does not run with the lock held
+    releaseMaskTest() {
+        hash<auto> h = client(False);
+        DroppingClient c = h.c;
+        ObservedMutex m = h.m;
+        Logger log("log");
+        c.setLogger(log);
+        list<bool> released = ();
+        setProbedMask(c, sub () { released += m.lockOwner(); });
+        assertEq((), released, "the client holds the mask");
+        checkClient("with a mask", c, log, True);
+        # replaced by another mask, then removed
+        c.setUrlPathMask(string sub (string s) { return s; });
+        assertEq((False,), released, "the old mask is released once, without the lock");
+        checkClient("with another mask", c, log, True);
+        released = ();
+        setProbedMask(c, sub () { released += m.lockOwner(); });
+        c.setUrlPathMask();
+        assertEq((False,), released, "also when the mask is removed");
+        checkClient("without a mask", c, log, False);
+    }
+
+    #! gives the client a logger with a probe that only the client's own members hold
+    /** The client also notes a logger that the host gave it, and releases that note after the lock in any case; it is
+        removed here, as a logger that the code of a sandbox gives its own client is not noted
+    */
+    private static setProbedLogger(RestClient c, code<nothing()> released) {
+        c.setLogger(new ProbedLogger(new ReleaseProbe(released)));
+        member("Logger::LoggerOwnerDelegation", "logger_from_host").setValue(c, NOTHING);
+    }
+
+    #! gives the client a mask that holds a probe that nothing else holds
+    private static setProbedMask(RestClient c, code<nothing()> released) {
+        ReleaseProbe probe(released);
+        c.setUrlPathMask(string sub (string s) { return probe ? s : s; });
+    }
+}
