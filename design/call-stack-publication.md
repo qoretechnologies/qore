@@ -222,7 +222,17 @@ gets `<builtin>:-1` as well.  Trusted code that must know where an exception was
   Program that is gone is not seen.
 - **Exceptions made from a hash** (`QoreExceptionBase::from_info`, set by `makeFromInfo()`, kept by copies and by
   the note for those that `QoreException::copyBounded()` leaves out) have no location in this view, as theirs is only
-  what the hash says.  An entry of the call stack given is copied if a weak reference can change it.
+  what the hash says.
+- **Limits and copies when an exception chain is set**: `qore_set_exception_chain()` holds each level with a reference
+  of its own and reads the exception and the next level from that one hash; `makeFromInfo()` holds the list of the call
+  stack and each entry in the same way (`q_exception_info_hold()`).  A hash or a list that a weak reference designates,
+  or did before, is copied once instead (`qore_stable_view_needs_copy()`, `qore_weak_designated_snapshot()`); the copy
+  is flat, as the values in it are held in turn.  Any other costs one reference.  At most `QORE_MAX_EXCEPTIONS` levels
+  are read.  Each level is read as it is at one time; a chain that other code changes between two levels can have an
+  earlier state of one and a later state of the next.
+- **The error that a constant keeps** (`ConstantInitFailure`) has the location of the constant if the error has none.
+  That location is a real one, also if the error was made from a hash, and is seen if the Program that declares the
+  constant is seen as well.
 - **Only the Programs decide** (`qore_exception_location_for_view()`): the code that raised the exception (`loc_pids`)
   and each call stack entry up to the one whose location an exception without its own takes must be seen, also an entry
   whose source is named `<builtin>`.

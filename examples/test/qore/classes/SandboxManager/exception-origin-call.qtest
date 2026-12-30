@@ -176,6 +176,18 @@ class HostApi {
         return "host text";
     }
 
+    #! raises an error that was made from a hash and is not chained to another one; needs a debug build
+    static failGiven(hash<auto> given) {
+        try {
+            throw "FIRST", "first";
+        } catch () {
+            set_exception_chain(given);
+%ifdef QoreDebug
+            dbg_raise_bounded_copy(1, 1);
+%endif
+        }
+    }
+
     #! an error that a builtin function raises for trusted code
     static failBuiltin() {
         create_object("no-such-class"); # @HOST-BUILTIN
@@ -751,6 +763,7 @@ code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
         addTestCase("an exception of such an object is not written to stderr", \droppedObjectOutputTest());
         addTestCase("the call stack of a chain is not changed after it was given", \weakFrameTest());
         addTestCase("the note for exceptions of a chain that a bounded copy leaves out", \boundedCopyTest());
+        addTestCase("the place of a constant whose error has none", \constantPlaceTest());
         addTestCase("the paths of the host in chained errors of the host and of others", \mixedChainTest());
         addTestCase("the code of a module gets the paths of the host", \libraryTest());
         addTestCase("the work to leave the paths of the host out of an error is bounded", \scrubbedTest());
@@ -1582,6 +1595,41 @@ string sub ask() {
             assertHidden(r.next, "a given one");
             assertHidden(r.next.next, "the note");
             assertFalse(exists r.next.next.next);
+        }
+    }
+
+    #! INVARIANT: an error without a place that a constant keeps has the place of the constant, which is a real one
+    constantPlaceTest() {
+        if (!exists_function("dbg_raise_bounded_copy")) {
+            testSkip("only a debug build of the library can raise such an error");
+        }
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            foreach bool restricted in (False, True) {
+                foreach bool placed in (False, True) {
+                    string l = sprintf("%s restricted: %y placed: %y", m.key, restricted, placed);
+                    # restricted by a parse option: code with a sandbox cannot call functions for debugging
+                    Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE | (restricted ? PO_NO_TERMINAL_IO : 0));
+                    p.setExecMode(m.value);
+                    p.importClass("HostApi");
+                    # the constants of a later parse are initialized when they are read
+                    p.parse("%modern\nsub first() {}\n", "first.q");
+                    p.parse(sprintf("%%modern\nconst C = f();\nauto sub read() { return C; }\n"
+                        "auto sub f() { HostApi::failGiven({'err': 'GIVEN', 'desc': 'd'%s}); }\n",
+                        placed ? ", 'file': 'given.q', 'line': 7" : ""), "own.q");
+                    code read = sub () { p.callFunction("read"); };
+                    assertEq("GIVEN", HostApi::ask(read).origin.err, l + ": first read");
+                    # the error that the constant keeps
+                    hash<auto> r = HostApi::ask(read);
+                    assertEq("GIVEN", r.origin.err, l);
+                    # the premise: the catch block gets the place of the constant, or the one that the hash says
+                    assertEq(placed ? ("given.q", 7) : ("own.q", 2), (r.seen.file, r.seen.line), l);
+                    if (restricted || placed) {
+                        assertHidden(r.origin, l);
+                    } else {
+                        assertEq(("own.q", 2), (r.origin.file, r.origin.line), l);
+                    }
+                }
+            }
         }
     }
 
