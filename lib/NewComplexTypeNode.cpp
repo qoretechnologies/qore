@@ -373,8 +373,13 @@ static QoreBufferNode* qore_new_complex_buffer_from_value_intern(const QoreTypeI
         return nullptr;
     }
 
-    return new QoreBufferNode(bti->getBufferElementType(), bti->hasNullableElements(),
-        args_list->retrieveEntry(0).get<const QoreListNode>(), xsink);
+    ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(bti->getBufferElementType(), bti->hasNullableElements(),
+        args_list->retrieveEntry(0).get<const QoreListNode>(), xsink), xsink);
+    // compiled code takes no value from a call that raised an exception
+    if (*xsink) {
+        return nullptr;
+    }
+    return rv.release();
 }
 
 QoreBufferNode* qore_new_complex_buffer_from_value(const QoreTypeInfo* typeInfo, QoreValue val,
