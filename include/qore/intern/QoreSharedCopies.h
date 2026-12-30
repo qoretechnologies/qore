@@ -50,8 +50,13 @@ public:
     DLLLOCAL QoreSharedCopies() = default;
 
     DLLLOCAL ~QoreSharedCopies() {
+        if (copies.empty()) {
+            return;
+        }
+        ExceptionSink xsink;
         for (auto& i : copies) {
-            i.second->deref(nullptr);
+            i.second->deref(&xsink);
+            const_cast<AbstractQoreNode*>(i.first)->deref(&xsink);
         }
     }
 
@@ -79,6 +84,8 @@ public:
         }
         // the element is made first: a std::bad_alloc leaves no reference behind
         if (copies.emplace(src, copy).second) {
+            // the source is kept too: its address cannot be used for another container before this object is gone
+            src->ref();
             copy->ref();
         }
     }

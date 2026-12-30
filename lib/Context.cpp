@@ -56,9 +56,11 @@ struct node_row_list_s {
 
 static int in_list(QoreValue val, node_row_list_s* nlist, int max, int row, QoreWalkWork& work,
         ExceptionSink* xsink) {
+    // each row is compared with each group; a text is counted with its size, as it can be long. A short one can be
+    // held in the value itself, without a node
+    const size_t size = val.getType() == NT_STRING ? QoreStringDataHelper(val).size() : 0;
     for (int i = 0; i < max; ++i) {
-        // each row is compared with each group; a text is counted with its size, as it can be long
-        if (work.add(val.getType() == NT_STRING ? val.get<const QoreStringNode>()->size() : 0, xsink, "summarize")) {
+        if (work.add(size, xsink, "summarize")) {
             return 0;
         }
         bool equal = val.isEqualSoft(nlist[i].val, xsink);

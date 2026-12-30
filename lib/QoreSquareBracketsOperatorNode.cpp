@@ -566,6 +566,8 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
         }
         case NT_STRING: {
             SimpleRefHolder<QoreStringNode> ret(new QoreStringNode);
+            // a short string can be held in the value itself, without a node
+            const size_t string_size = QoreStringDataHelper(l).size();
             for (auto& i : pln->getValues()) {
                 ValueEvalOptimizedRefHolder rh(i, xsink);
                 if (*xsink)
@@ -592,7 +594,7 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBracketsListRange(const QoreVa
                         }
 
                         QoreValue index_value(j);
-                        if (checkStringIndexLimits(j, cancel_check, l.get<const QoreStringNode>()->size(), xsink)
+                        if (checkStringIndexLimits(j, cancel_check, string_size, xsink)
                             || doString(ret, l, index_value, false, string_index_char, negative_offsets, xsink)) {
                             return QoreValue();
                         }
@@ -756,9 +758,10 @@ QoreValue QoreSquareBracketsOperatorNode::doSquareBrackets(const QoreValue l, co
             }
             case NT_STRING: {
                 SimpleRefHolder<QoreStringNode> ret(new QoreStringNode);
+                // a short string can be held in the value itself, without a node
+                const size_t string_size = QoreStringDataHelper(l).size();
                 while (it.next()) {
-                    if (checkStringIndexLimits(it.getValue().getAsBigInt(), it.index(),
-                            l.get<const QoreStringNode>()->size(), xsink)
+                    if (checkStringIndexLimits(it.getValue().getAsBigInt(), it.index(), string_size, xsink)
                         || doString(ret, l, it.getValue(), false, string_index_char, negative_offsets, xsink)) {
                         return QoreValue();
                     }

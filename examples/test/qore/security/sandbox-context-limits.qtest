@@ -47,6 +47,12 @@ class SandboxContextLimitsTest inherits QUnit::Test {
             "where (%k) sortBy (%k) { string s = ''; string k = %k.toString(); subcontext { s += %v; } "
             "h{k} = foldl $1 + $2, sort(map $1.toString(), s.iterator()); } return h;",
             data));
+        # the elements of a buffer<string> are short strings that have no object of their own
+        assertEq(("ac", "b", "d"), sort(call(NOTHING,
+            "buffer<string> b = new buffer<string>(('abc', 'de', 'abc', '')); "
+            "int i = 0; list<auto> l = (); summarize (d) by (b[i++]) { string s = ''; subcontext { s += %v; } "
+            "push l, foldl $1 + $2, sort(map $1.toString(), s.iterator()); } return l;",
+            {"v": ("a", "b", "c", "d")})));
         assertEq((), call(NOTHING, "list<auto> l = (); context (d) sortBy (%k) { push l, %k; } return l;", {"k": ()}));
     }
 

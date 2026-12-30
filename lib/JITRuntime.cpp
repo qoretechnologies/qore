@@ -5068,6 +5068,8 @@ static int qore_rt_apply_list_selector(const QoreValue& result, const QoreValue&
     int64 step = start <= stop ? 1 : -1;
     unsigned cancel_check = 0;
     const bool is_string = seq.getType() == NT_STRING;
+    // a short string can be held in the value itself, without a node
+    const size_t string_size = is_string ? QoreStringDataHelper(seq).size() : 0;
     size_t count = 0;
     for (int64 i = start;; i += step) {
         if (check_cancel && ++cancel_check % 100 == 0
@@ -5075,8 +5077,7 @@ static int qore_rt_apply_list_selector(const QoreValue& result, const QoreValue&
             return -1;
         }
         // the values selected are counted for every type of sequence: a range can go past the end of it
-        if (is_string ? QoreSquareBracketsOperatorNode::checkStringIndexLimits(i, count,
-                    seq.get<const QoreStringNode>()->size(), xsink)
+        if (is_string ? QoreSquareBracketsOperatorNode::checkStringIndexLimits(i, count, string_size, xsink)
                 : (count % 1000 == 999 && qore_check_walk_limits(xsink, "range selector", 1000))) {
             return -1;
         }

@@ -651,19 +651,28 @@ auto sub types(auto a) {
         # more elements in all paths than are copied before the copies are remembered
         auto inner = auto_cast(sharedList(17));
         auto small = auto_cast(map $1, xrange(0, 1000));
+        list<string> slow = ();
         foreach hash<auto> i in ({
             "list": (auto_cast(map inner, xrange(0, 1000)), auto_cast(map small, xrange(0, 300))),
             "hash": (auto_cast(map {"k" + $1: inner}, xrange(0, 1000)),
                 auto_cast(map {"k" + $1: small}, xrange(0, 300))),
         }.pairIterator()) {
             foreach string body in (i.key == "list"
-                ? ("list l = a; push l, 'x'; pop l; return l;", "return cast<list>(a);", "return ('x',) + a;")
-                : ("hash h = a; h.x = 1; remove h.x; return h;", "return cast<hash>(a);", "return {'x': 'x'} + a;")) {
+                ? ("list l = a; push l, 'x'; pop l; return l;", "return cast<list>(a);", "return ('x',) + a;",
+                    "list l = ('x',); l += a; shift l; return l;",
+                    "list l = ('x', 'y'); splice l, 1, 1, a; shift l; return l;",
+                    "list l = ('x', 'y'); extract l, 1, 1, a; shift l; return l;")
+                : ("hash h = a; h.x = 1; remove h.x; return h;", "return cast<hash>(a);", "return {'x': 'x'} + a;",
+                    "hash h = {'x': 1}; h += a; remove h.x; return h;")) {
                 Program p(PO_NEW_STYLE);
                 p.parse("auto sub run(auto a) { " + body + " }", "elements");
                 int start = get_thread_cpu_time_ns();
                 auto result = p.callFunction("run", i.value[0]);
-                assertLt(5000, (get_thread_cpu_time_ns() - start) / 1000000, i.key + ": " + body);
+                # all of them are measured, so that one that is slow does not hide the others
+                int ms = (get_thread_cpu_time_ns() - start) / 1000000;
+                if (ms >= 5000) {
+                    slow += sprintf("%s: %s", i.key, body);
+                }
                 assertEq(i.value[0].size() + (body =~ /'x'\S* \+/ ? 1 : 0), result.size(), i.key + ": " + body);
                 # the values are the same as before
                 result = p.callFunction("run", i.value[1]);
@@ -673,6 +682,7 @@ auto sub types(auto a) {
                 assertTrue(i.value[1] == result, i.key + ": " + body);
             }
         }
+        assertEq((), slow);
     }
 
     #! The parts that host code has after a limit are counted only then, and anew for each call
@@ -680,13 +690,18 @@ auto sub types(auto a) {
         list<auto> values = map ("a": $1, "b": ($1,)), xrange(0, 1000);
         list<auto> same = map ("a": $1, "b": ($1,)), xrange(0, 1000);
         string text = strmul("a", Size);
-        list<bool> done = ();
+        # each part alone: one that is stopped doesn't hide the others
+        hash<string, code<bool()>> parts = {
+            "a comparison": bool sub () { return values == same; },
+            "a range of a string from its end": bool sub () { return text[-1, -2, -3] == "aaa"; },
+            "a compression": bool sub () { return compress(text).size() > 0; },
+        };
+        string part;
+        hash<auto> done = {};
         # host code that a sandbox calls: it is stopped, and looks at its values then
         code<auto()> endless = auto sub () {
             on_exit {
-                done += values == same;
-                done += text[-1, -2, -3] == "aaa";
-                done += compress(text).size() > 0;
+                done{part} = parts{part}();
             }
             list<auto> shared = sharedList(Levels);
             return shared == sharedList(Levels);
@@ -708,11 +723,17 @@ auto sub types(auto a) {
             }
         }
         # more than once: a call leaves nothing for the next one
+        hash<auto> results = {};
         for (int i = 0; i < 3; ++i) {
-            done = ();
-            assertThrows("SANDBOX-TIMEOUT", \sandbox.callFunction(), ("run", endless));
-            assertEq((True, True, True), done, "call " + i);
+            done = {};
+            foreach part in (keys parts) {
+                assertThrows("SANDBOX-TIMEOUT", \sandbox.callFunction(), ("run", endless));
+            }
+            results{"call " + i} = done;
         }
+        # all results at once, so that one that is missing doesn't hide the others
+        hash<auto> expected = map {$1: True}, keys parts;
+        assertEq({"call 0": expected, "call 1": expected, "call 2": expected}, results);
     }
 
     pseudoMethodsTest() {
