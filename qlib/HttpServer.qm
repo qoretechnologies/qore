@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.41";
+    version = "1.42";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,10 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_42 HttpServer 1.42
+    - added @ref HttpServer::HttpServer::replaceDynamicHandler() "replaceDynamicHandler()", which replaces the handler
+      of a dynamic handler with a literal path in its place
 
     @section http1_41 HttpServer 1.41
     - a message body that cannot grow for lack of memory raises \c SOCKET-RECV-ERROR as before, now that appending
@@ -5889,6 +5893,41 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
 
         return getListenerLogOptionsUnlocked(id);
+    }
+
+    #! Replaces the handler of a dynamic handler with a literal path in its place
+    /** The handler registered with setDynamicHandler() under the name is replaced with a new one, in one step under
+        the lock of the dynamic handlers: a request that is matched before the step gets the old handler, a request
+        matched after it the new one; no request sees both or neither, or another handler.  The name, the path, the
+        position among the dynamic handlers (the order in which they are searched), the disabled state (see
+        disableDynamicHandler()) and the count of the calls in progress are kept: removeDynamicHandler() waits for the
+        calls of the old handler and of the new one.  The old handler is not stopped and no method of either handler is
+        called; the calls of the old handler that are in progress go on, and a request that was matched to it before
+        the step is served by it.  The server releases its reference to the old handler after the lock is released.
+
+        @param name the name of the dynamic handler
+        @param expected the handler that the caller expects in the place; compared by identity
+        @param info the new configuration: \c handler is the new handler; \c path must be the path of the place, as
+        given to setDynamicHandler() (a leading \c "/" is ignored, as there), and \c isregex must be @ref False;
+        \c content_types and \c headers are taken from it
+
+        @return @ref True if the handler was replaced; @ref False if there is no dynamic handler with the name, or
+        another handler than \a expected is in its place (it was replaced or removed meanwhile); nothing is changed
+        then
+
+        @throw REPLACEHANDLER-ERROR \c isregex of \a info is @ref True, the handler in the place has a regular
+        expression, or \c path is not the path of the place; nothing is changed
+        @throw HANDLER-ERROR \c handler is missing from \a info
+
+        @note The new handler is checked and prepared before the lock is taken; no exception is raised after anything
+        has changed
+
+        @since %HttpServer 1.42
+    */
+    bool replaceDynamicHandler(string name, HttpServer::AbstractHttpRequestHandler expected,
+            hash<HttpHandlerConfigInfo> info) {
+        noteHandler(info.handler);
+        return dhandlers.replaceHandler(name, expected, info);
     }
 
     #! Disable dynamic handler
@@ -21621,22 +21660,74 @@ class DynamicHttpHandlerList inherits HttpHandlerList {
 
         DynamicHandlerInfo dhi(name, info);
 
+        # pinned for the scope: see @ref httpserver_lock_pin
+        RWLock dhl_pin = dhl;
+        AutoWriteLock awl(dhl_pin);
+
+        if (handlers{name}) {
+            throw "SETHANDLER-ERROR", sprintf("dynamic HTTP request handler %y already exists (dynamic "
+                "handlers: %y)", name, keys handlers);
+        }
+
+        # both entries under the lock: a removal or a replacement cannot come between them
+        if (!info.isregex && info.path) {
+            treeMap.put(info.path, dhi);
+        }
+        handlers{name} = dhi;
+    }
+
+    #! Replaces the handler of a dynamic handler with a literal path in its place; see HttpServer::replaceDynamicHandler()
+    /** @return @ref True if replaced, @ref False if there is no handler with the name, or another handler is in its
+        place in the list or in the tree map of its path
+    */
+    bool replaceHandler(string name, HttpServer::AbstractHttpRequestHandler expected,
+            hash<HttpHandlerConfigInfo> info) {
+        # as in setHandler()
+        if (info.path =~ /^\//) {
+            info.path = info.path.substr(1);
+        }
+        if (info.isregex) {
+            throw "REPLACEHANDLER-ERROR", sprintf("dynamic HTTP request handler %y: the new configuration has a "
+                "regular expression; only a handler with a literal path can be replaced", name);
+        }
+        # made before the lock: an error of the new configuration changes nothing
+        DynamicHandlerInfo dhi(name, info);
+        # the old entry is released after the lock
+        *DynamicHandlerInfo old;
         {
             # pinned for the scope: see @ref httpserver_lock_pin
             RWLock dhl_pin = dhl;
             AutoWriteLock awl(dhl_pin);
 
-            if (handlers{name}) {
-                throw "SETHANDLER-ERROR", sprintf("dynamic HTTP request handler %y already exists (dynamic "
-                    "handlers: %y)", name, keys handlers);
+            old = handlers{name};
+            if (!old || old.obj != expected) {
+                return False;
             }
-
+            if (old.isregex) {
+                throw "REPLACEHANDLER-ERROR", sprintf("dynamic HTTP request handler %y has a regular expression; "
+                    "only a handler with a literal path can be replaced", name);
+            }
+            if (old.path != info.path) {
+                throw "REPLACEHANDLER-ERROR", sprintf("dynamic HTTP request handler %y: the new path %y is not the "
+                    "path %y of the handler", name, info.path, old.path);
+            }
+            # the tree map of the path holds the same entry, as setHandler() put it there
+            if (info.path) {
+                *string unmatched;
+                # an exact match leaves no unmatched part of the path
+                if (treeMap.get(info.path, \unmatched) != old || unmatched) {
+                    return False;
+                }
+            }
+            # the calls of both generations are counted together: removeHandler() waits for all of them
+            dhi.counter = old.counter;
+            # the disabled state is kept by the name; the key of the hash keeps its place in the order of the search
+            if (info.path) {
+                treeMap.put(info.path, dhi);
+            }
             handlers{name} = dhi;
         }
-
-        if (!info.isregex && info.path) {
-            treeMap.put(info.path, dhi);
-        }
+        return True;
     }
 
     #! remove dynamic handler

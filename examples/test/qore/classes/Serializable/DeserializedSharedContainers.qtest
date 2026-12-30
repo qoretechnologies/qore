@@ -290,13 +290,17 @@ class DeserializedSharedContainersTest inherits QUnit::Test {
                     ({"_index": "outer"},), index, True));
                 assertEq(i.value == "list" ? ({"k0": (1, 2)},) : {"k0": ({"k0": 1, "k1": 2},)},
                     outer == "list" ? copy[0] : copy.k0, what + ", all in the index");
-                # a generic container of the index is kept as it is, and one with another element type is refused
+                # a container of the index is kept as it is, with any element type
                 copy = Serializable::deserialize(data(outer, i.key, ({"_index": "outer"},), index, True));
                 value = outer == "list" ? copy[0] : copy.k0;
                 assertEq(i.value == "list" ? ({"k0": (1, 2)},) : {"k0": ({"k0": 1, "k1": 2},)}, value,
                     what + ", all in the index");
                 assertEq(i.value + "<auto>", value.fullType(), what + ", all in the index: type");
-                refused(data(outer, i.key, ({"_index": "inner"},), index, True), what + ", another element type");
+                copy = Serializable::deserialize(data(outer, i.key, ({"_index": "inner"},), index, True));
+                value = outer == "list" ? copy[0] : copy.k0;
+                assertEq(i.value == "list" ? (1, 2) : {"k0": 1, "k1": 2}, value, what + ", another element type");
+                assertEq(i.value == "list" ? "list<int>" : "hash<string, int>", value.fullType(),
+                    what + ", another element type: type");
                 # Qore does not write a value in its place that holds containers of the index
                 refused(data(outer, i.key, (container(i.value, "auto", ({"_index": "middle"},)),), index, False),
                     what + ", both forms");
