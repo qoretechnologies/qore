@@ -83,6 +83,9 @@ class CloseDrainManager inherits HttpClientConnectionManager {
         Mutex made_lock();
         #! connection ID -> every connection that the manager submitted
         hash<string, HttpClientConnection> made = {};
+
+        #! called at the points of the hook of dbgSetAsyncRaceStepHook() for this manager only
+        *code<nothing(string, string)> own_step_hook;
     }
 
     constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
@@ -118,6 +121,22 @@ class CloseDrainManager inherits HttpClientConnectionManager {
             return ex;
         }
         throw "TEST-ERROR", "the race returned a winner to a caller whose deadline had passed";
+    }
+
+    #! Sets or removes the step hook of this manager only
+    /** The hook of dbgSetAsyncRaceStepHook() is called for every manager of the process, also for one of an earlier
+        test case that is deleted late, when a callback gives up the last reference to it
+    */
+    setOwnStepHook(*code<nothing(string, string)> hook) {
+        own_step_hook = hook;
+    }
+
+    #! Calls the hook of this manager, if any
+    private callAsyncRaceStepHook(string key, string point) {
+        if (*code<nothing(string, string)> hook = own_step_hook) {
+            hook(key, point);
+        }
+        HttpClientConnectionManager::callAsyncRaceStepHook(key, point);
     }
 
     #! Records a connection when it is submitted (the race candidates), then submits it
@@ -237,7 +256,7 @@ class HttpClientBackgroundRaceCloseDrainTest inherits QUnit::Test {
         Mutex hm();
         bool held_stepped2;
         bool held_draining;
-        setStepHook(sub (string hook_key, string point) {
+        mgr.setOwnStepHook(nothing sub (string hook_key, string point) {
             if (hook_key == "") {
                 if (point == "closing") {
                     closing.push(True);
@@ -264,7 +283,9 @@ class HttpClientBackgroundRaceCloseDrainTest inherits QUnit::Test {
                 go_stepped2.get(GuardMs);
             }
         });
-        on_exit setStepHook();
+        on_exit if (mgr) {
+            mgr.setOwnStepHook();
+        }
         # every hold is released, and the thread of closeAll() is waited for, also when an assertion fails
         Counter close_done();
         on_exit {
@@ -272,6 +293,12 @@ class HttpClientBackgroundRaceCloseDrainTest inherits QUnit::Test {
             go_draining.push(True);
             close_done.waitForZero(GuardMs);
         }
+        {
+            # that of another manager is not seen
+            CloseDrainManager other = newManager();
+            delete other;
+        }
+        assertEq(0, closing.size() + draining.size(), "the closing of another manager is not that of this one");
 
         # the background race: the caller's deadline has passed, so the race is handed over to the I/O controller,
         # and no candidate settles, as the server is gated
@@ -334,7 +361,7 @@ class HttpClientBackgroundRaceCloseDrainTest inherits QUnit::Test {
             assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
                 sprintf("the %s candidate is closed", conn.getProtocol()));
         }
-        setStepHook();
+        mgr.setOwnStepHook();
         delete mgr;
     }
 
@@ -356,10 +383,5 @@ class HttpClientBackgroundRaceCloseDrainTest inherits QUnit::Test {
         logger.addAppender(capture);
         mgr.setLogger(logger);
         return capture;
-    }
-
-    #! Sets the process-wide step hook of the async races, or removes it (a debug build of the library only)
-    private setStepHook(*code hook) {
-        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook", hook);
     }
 }
