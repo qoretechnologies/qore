@@ -31,6 +31,9 @@ public class TenantTypeStoreTest inherits QUnit::Test {
         const ReplacePath = Prefix + "/replace";
         # a type that lives only in tenant A's per-tenant cache
         const TenantAPath = Prefix + "/tenant-a";
+        # a type the host registers and marks built-in from inside a trusted deferred initializer (SHOULD 2/3,
+        # qore#10127)
+        const DeferredPath = Prefix + "/deferred";
 
         # the isolation domain of tenant A, whose callback cache holds TenantAPath
         const DomainA = Prefix + "-a";
@@ -322,7 +325,81 @@ string sub id_lookup(softint id) {
             \allReadsVisibleOnlyTest());
         addTestCase("a not-found error names only the visible children, never a hidden host type",
             \notFoundErrorVisibleOnlyTest());
+        addTestCase("a module deferred initializer run as trusted deferred init can mark types built-in",
+            \deferredInitCanMarkTest());
+        addTestCase("reads in trusted deferred init see the process-wide cache, not a per-tenant view",
+            \deferredInitSeesProcessWideTest());
         set_return_value(main());
+    }
+
+    #! a trusted system-policy capability a sandboxed tenant calls to drive a structural read of an app, which runs
+    #! the app's deferred initializer as trusted deferred init (qore#10127)
+    static auto triggerAppRead(string app) {
+        return DataProviderActionCatalog::getActions(app, False);
+    }
+
+    #! registers a dynamic app whose deferred initializer runs init(), then drives it from sandboxed, tenant-isolated
+    #! code through a trusted system-policy capability, so init() runs as trusted deferred init (qore#10127)
+    private runAsTrustedDeferredInit(string app, code init) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "tenant type store trusted deferred init test",
+            "desc": "tenant type store trusted deferred init test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+        DataProviderActionCatalog::registerLazyAppActions(app, init);
+        code cap = SandboxManager::createSystemPolicyCall(\TenantTypeStoreTest::triggerAppRead());
+        SandboxManager sm();
+        sm.setIsolationDomain(DomainA);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program tenant(PO_NEW_STYLE);
+        tenant.loadModule("DataProvider");
+        tenant.parse("auto sub run(code cap, string app) { return cap(app); }", "deferred-init-tenant");
+        tenant.setSandboxManager(sm);
+        tenant.callFunction("run", cap, app);
+    }
+
+    deferredInitCanMarkTest() {
+        # SHOULD 2: a module's deferred initializer, run as trusted deferred init even though a sandboxed,
+        # tenant-isolated reader drove it, can register a type and mark it built-in; the restricted-caller gate that
+        # refuses marking for tenant-isolated code (tenantControlTest) does not apply to trusted deferred init
+        # (qore#10127)
+        string app = Prefix + "-deferred-mark_" + get_random_string(8);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        hash<auto> saw;
+        runAsTrustedDeferredInit(app, sub () {
+            DataProvider::registerType(DeferredPath, hashType("d"));
+            DataProvider::markBuiltinTypes((DeferredPath,));
+            saw.marked = True;
+        });
+        assertTrue(saw.marked, "marking a type built-in in trusted deferred init did not raise");
+        # the type the trusted deferred init marked is now visible to a tenant-isolated reader
+        Program p = tenantProgram(DomainA);
+        assertEq("yes", p.callFunction("read", DeferredPath));
+    }
+
+    deferredInitSeesProcessWideTest() {
+        # SHOULD 3: reads made in trusted deferred init use the process-wide cache, not a per-tenant view, so a
+        # host-owned type hidden from tenant-isolated code is visible to the deferred initializer, and the handle it
+        # gets from getTypeCache() is the real process-wide cache, not a forwarding read view (qore#10127)
+        string app = Prefix + "-deferred-read_" + get_random_string(8);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        hash<auto> saw;
+        runAsTrustedDeferredInit(app, sub () {
+            saw.hostonly = exists DataProvider::getType(HostOnlyPath);
+            saw.real_cache = !(DataProvider::getTypeCache() instanceof DataProviderTypeReadView);
+        });
+        assertTrue(saw.hostonly,
+            "trusted deferred init sees the hidden host-owned type through the process-wide cache");
+        assertTrue(saw.real_cache,
+            "trusted deferred init gets the process-wide cache, not a forwarding read view");
     }
 
     #! a frozen, host-owned hash type with one field, suitable for process-wide registration
