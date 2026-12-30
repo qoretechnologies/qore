@@ -43,38 +43,56 @@ start_postgres() {
 setup_postgres_on_host() {
     # add env vars to environment file and load it
     # NOTE: must convert to lower case only, or the psql commands below will fail
+    env_file="${ENV_FILE:-/tmp/env.sh}"
     user=qore_test_`qore -lUtil -ne 'printf("%s", get_random_string(10));' | tr A-Z a-z`
-    echo export QORE_DB_USER=${user} >> /tmp/env.sh
-    echo export QORE_DB_PASS=qore >> /tmp/env.sh
-    echo export QORE_DB_NAME=${user} >> /tmp/env.sh
-    echo export QORE_DB_HOST=${RUNNER_HOST:=pgsql} >> /tmp/env.sh
+    notemp_user="${user}_notemp"
+    echo export QORE_DB_USER=${user} >> "${env_file}"
+    echo export QORE_DB_PASS=qore >> "${env_file}"
+    echo export QORE_DB_NAME=${user} >> "${env_file}"
+    echo export QORE_DB_HOST=${RUNNER_HOST:=pgsql} >> "${env_file}"
     systemdb=pgsql:${user}/qore@${user}%${RUNNER_HOST:=pgsql}
-    echo export QORE_DB_CONNSTR_PGSQL=${systemdb} >> /tmp/env.sh
-    echo export QORE_DB_CONNSTR=${systemdb} >> /tmp/env.sh
+    echo export QORE_DB_CONNSTR_PGSQL=${systemdb} >> "${env_file}"
+    echo export QORE_DB_CONNSTR=${systemdb} >> "${env_file}"
+
+    # Companion role without TEMP privilege for PgsqlPartitionAlignment.qtest (qore#8788);
+    # never print the connection string even when xtrace is enabled.
+    _pg_xtrace=0
+    case $- in *x*) _pg_xtrace=1; set +x;; esac
+    {
+        echo '{ _qore_env_x=0; case $- in *x*) _qore_env_x=1; set +x;; esac; } 2>/dev/null'
+        printf "export QORE_DB_CONNSTR_PGSQL_NOTEMP='pgsql:%s/qore@%s%%%s'\n" \
+            "${notemp_user}" "${user}" "${RUNNER_HOST:=pgsql}"
+        echo '{ [ "$_qore_env_x" = 1 ] && set -x; unset _qore_env_x; } 2>/dev/null'
+    } >> "${env_file}"
+    [ "${_pg_xtrace}" = 1 ] && set -x
+    unset _pg_xtrace
 
     # if we have a password for the local postgres user, then use it and connect to localhost as well
     if [ -n "${POSTGRES_PASSWORD_MAP}" ]; then
         PGPASSWORD=`qore -l Util -ne "printf(\"%s\", parse_to_qore_value(\"${POSTGRES_PASSWORD_MAP}\"){\"${RUNNER_HOST:=pgsql}\"});"`
         if [ -n "${PGPASSWORD}" ]; then
-            echo export PGPASSWORD=${PGPASSWORD} >> /tmp/env.sh
-            echo export PSQL_ARGS=\"-h ${RUNNER_HOST:=pgsql}\" >> /tmp/env.sh
+            echo export PGPASSWORD=${PGPASSWORD} >> "${env_file}"
+            echo export PSQL_ARGS=\"-h ${RUNNER_HOST:=pgsql}\" >> "${env_file}"
         fi
     fi
 
-    . /tmp/env.sh
+    . "${env_file}"
 
     # create user for test; CREATEROLE lets SqlUtil's PgsqlBoundedTransaction.qtest create (and drop) the role its
-    # row-security case needs
+    # row-security case needs; the companion *_notemp role has CONNECT without TEMP for PgsqlPartitionAlignment.qtest
     cat <<EOF | psql -Upostgres ${PSQL_ARGS}
 create database ${QORE_DB_NAME} encoding = 'utf8';
 \connect ${QORE_DB_NAME};
 create extension if not exists vector;
 create extension if not exists postgres_fdw;
+revoke temp on database ${QORE_DB_NAME} from public;
 create user ${QORE_DB_USER} password 'qore' createrole;
 grant usage on foreign data wrapper postgres_fdw to ${QORE_DB_USER};
 grant create, connect, temp on database ${QORE_DB_NAME} to ${QORE_DB_USER};
 grant select on all tables in schema pg_catalog to ${QORE_DB_USER};
 grant all on schema public to ${QORE_DB_USER};
+create user ${QORE_DB_USER}_notemp password 'qore';
+grant connect on database ${QORE_DB_NAME} to ${QORE_DB_USER}_notemp;
 EOF
     echo created pgsql user ${QORE_DB_USER} and db ${QORE_DB_NAME}
 
@@ -86,11 +104,13 @@ EOF
 
 cleanup_postgres_on_host() {
     if [ "${POSTGRES_HOST}" = "1" ]; then
-        # drop postgresql test user
+        # drop postgresql test users and database
         cat <<EOF | psql -Upostgres ${PSQL_ARGS}
 drop owned by ${QORE_DB_USER};
+drop owned by ${QORE_DB_USER}_notemp;
 drop database ${QORE_DB_NAME} with (force);
 drop role ${QORE_DB_USER};
+drop role if exists ${QORE_DB_USER}_notemp;
 EOF
         echo dropped pgsql user ${QORE_DB_USER}
     fi
