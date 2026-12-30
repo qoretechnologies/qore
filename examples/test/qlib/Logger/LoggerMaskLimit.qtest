@@ -1,0 +1,462 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+
+%exec-class LoggerMaskLimitTest
+
+#! The masking of values that are too large to be masked whole
+public class LoggerMaskLimitTest inherits QUnit::Test {
+    public {
+        #! the most parts of a value that is masked whole
+        const MaxParts = 5000;
+        #! what no result may have
+        const Secret = "s3cr3tv4lue";
+    }
+
+    constructor() : Test("LoggerMaskLimit", "1.0") {
+        addTestCase("the limit", \limit());
+        addTestCase("a hash used in several places", \shared());
+        addTestCase("credentials after, across and before the cut", \credentials());
+        addTestCase("texts with a credential across the cut", \textsAcrossTheCut());
+        addTestCase("many arguments of a request", \manyArguments());
+        addTestCase("an ordinary excerpt", \ordinaryExcerpt());
+        addTestCase("the masking of a request context", \requestContext());
+        addTestCase("a large exception", \largeException());
+        addTestCase("an ordinary exception", \ordinaryException());
+        addTestCase("large exceptions that were thrown", \thrownException());
+        addTestCase("the work for all exceptions together", \allExceptions());
+        addTestCase("the levels of a chain of exceptions", \deepExceptions());
+        addTestCase("errors of other types", \otherTypes());
+        addTestCase("one limit for a chain of exceptions", \chainParts());
+        addTestCase("the names of request contexts", \contextNames());
+        addTestCase("a URL at the cut of a long description", \descriptionAcrossTheCut());
+        addTestCase("a number with a very long text", \numbers());
+
+        set_return_value(main());
+    }
+
+    #! asserts that a value was cut, that its text says so, and that it has no secret
+    private assertCut(auto value, string label) {
+        string str = sprintf("%y", value);
+        assertRegex("omitted", str, label);
+        assertTrue(str.find(Secret) == -1, label);
+        assertLt(50000, str.size(), label);
+    }
+
+    limit() {
+        # the list and its elements
+        list<auto!> l = map $1, xrange(MaxParts - 1);
+        assertEq(l, log_mask_value(l));
+        assertEq(l, http_like(l));
+        l += 1;
+        assertCut(log_mask_value(l), "one part more");
+        assertCut(http_like(l), "one part more with a mask object");
+        assertCut(log_mask_query_args({"a": l}), "arguments of a request");
+    }
+
+    #! the masking of a mask object
+    private auto http_like(auto value) {
+        return (new LogQueryMask()).maskValue(value);
+    }
+
+    #! the same hash is masked by the rules of each place, in both orders
+    shared() {
+        hash<auto!> part = {"note": Secret, "n": 1};
+        assertEq({"plain": part, "password": "<masked>"}, log_mask_value({"plain": part, "password": part}));
+        assertEq({"password": "<masked>", "plain": part}, log_mask_value({"password": part, "plain": part}));
+        hash<auto!> loc = {"location": "http://user:" + Secret + "@h.example/p?t=" + Secret};
+        list<auto> rv = log_mask_value((loc, loc, {"password": loc}));
+        assertEq(rv[0], rv[1]);
+        assertTrue(sprintf("%y", rv).find(Secret) == -1);
+
+        # each place counts: 100 places with a list of 100 elements
+        list<auto!> hundred = map $1, xrange(100);
+        assertCut(log_mask_value((map hundred, xrange(100))), "100 places");
+        list<auto> small = map hundred, xrange(40);
+        assertEq(small, log_mask_value(small));
+    }
+
+    credentials() {
+        list<auto!> many = map $1, xrange(MaxParts);
+        # after the cut
+        hash<auto!> h = {"many": many};
+        h.password = Secret;
+        h.item = {"name": "password", "value": Secret};
+        assertCut(log_mask_value(h), "after");
+        # before it
+        assertCut(log_mask_value({"password": Secret, "item": {"name": "token", "value": Secret}} + {"many": many}),
+            "before");
+        # across it: the name of a pair is the first key that is cut, or the last one that is not
+        foreach int count in (17, 18, 19, 20, 21) {
+            h = {"value": Secret};
+            map h{"k" + $1} = $1, xrange(count);
+            h.name = "password";
+            h.many = many;
+            assertCut(log_mask_value(h), sprintf("value first, %d", count));
+            h = {};
+            map h{"k" + $1} = $1, xrange(count);
+            h.name = "password";
+            h.value = Secret;
+            h.many = many;
+            assertCut(log_mask_value(h), sprintf("name first, %d", count));
+        }
+        # a string that is cut
+        string str = strmul("x ", 500) + "password=" + Secret + " " + strmul("y ", MaxParts * 256);
+        str = log_mask_value(str);
+        assertTrue(str.find(Secret) == -1);
+        assertLt(200, str.size());
+    }
+
+    #! a text is masked whole before a part of it is given: what tells that it has a credential can be after the cut
+    textsAcrossTheCut() {
+        list<auto!> many = map $1, xrange(MaxParts);
+        foreach string str in ((
+            "https://oauth2:" + Secret + strmul("t", 1100) + "@host.example/",
+            "password=" + strmul("x", 991) + "\nhttp://user:" + Secret + "@h.example/",
+            "http://user:" + Secret + strmul("t", 300000) + "@h.example/",
+        )) {
+            string label = sprintf("text %d", $#);
+            assertTrue(log_mask_data(str).find(Secret) == -1, label);
+            assertCut(log_mask_value({"s": str, "many": many}), label);
+            assertTrue(sprintf("%y", log_mask_value((str, many))).find(Secret) == -1, label);
+            assertTrue(log_get_masked_excerpt(str).find(Secret) == -1, label);
+            string ex = log_get_masked_exception_string(getException(str, {"s": str, "many": many}));
+            assertTrue(ex.find(Secret) == -1, label);
+            assertRegex("ERR: ", ex, label);
+        }
+        # the texts together have a limit: the size of what is not masked is given
+        list<string> texts = map strmul("text ", 40000), xrange(3);
+        list<auto> rv = log_get_masked_excerpt(texts);
+        assertEq((texts[0].substr(0, 100) + "...", "<omitted: string of 200000 bytes>",
+            "<omitted: string of 200000 bytes>"), rv);
+
+        # long names, of which the end says that the value is a credential
+        foreach int size in (1100, 300000) {
+            string name = strmul("k", size) + "_password";
+            string label = sprintf("name of %d", size);
+            assertCut(log_mask_value({name: Secret, "many": many}), label);
+            assertCut(log_mask_value({"pair": (name, Secret), "many": many}), label);
+            hash<auto> h = log_get_masked_excerpt({name: Secret, "n": 1});
+            assertEq(2, h.size(), label);
+            assertEq("<masked>", h.firstValue(), label);
+        }
+    }
+
+    #! the arguments of a request are not all looked at if they are too many
+    manyArguments() {
+        hash<auto!> args = {"code": Secret, "page": "2"};
+        map args{"a" + $1} = $1, xrange(MaxParts);
+        args.code2 = Secret;
+        hash<auto> rv = log_mask_query_args(args);
+        assertEq("<masked>", rv.code);
+        assertEq("2", rv.page);
+        assertEq(21, rv.size());
+        assertEq(sprintf("%d hash keys omitted", args.size() - 20), rv."_info_");
+        # the first of them can be large as well
+        args.a0 = map $1, xrange(MaxParts);
+        rv = log_mask_query_args(args);
+        assertEq("<masked>", rv.code);
+        assertEq(sprintf("%d hash keys omitted", args.size() - 20), rv."_info_");
+        assertCut(rv, "many arguments with a large one");
+        # the name of a pair and a request context are found also after the arguments that are given
+        args = {"value": Secret, "path": "/a?custom=" + Secret, "raw_path": "/cb%3Fcustom%3D" + Secret};
+        map args{"a" + $1} = $1, xrange(MaxParts);
+        args += {"name": "password", "query_log_mask": {"mode": LogQueryMasking::MaskAll, "names": "custom"}};
+        rv = log_mask_query_args(args);
+        assertEq("<masked>", rv.value);
+        assertEq("/a?<masked>", rv.path);
+        assertEq("<masked>", rv.raw_path);
+        assertEq(-1, sprintf("%y", rv).find(Secret));
+        # few arguments of which one is large
+        rv = log_mask_query_args({"code": Secret, "l": (map $1, xrange(MaxParts))});
+        assertEq("<masked>", rv.code);
+        assertCut(rv, "a large argument");
+    }
+
+    #! an excerpt of an ordinary value has the masking of any other value
+    ordinaryExcerpt() {
+        assertEq({"path": "/a?page=2&token=<masked>"}, log_get_masked_excerpt({"path": "/a?page=2&token=" + Secret}));
+    }
+
+    #! the masking that a request context asks for can be cut: every query value is masked then
+    requestContext() {
+        hash<auto!> h = {"path": "/a?custom=" + Secret};
+        map h{"k" + $1} = $1, xrange(25);
+        h.query_log_mask = {"mode": LogQueryMasking::MaskAll, "names": ()};
+        assertEq("/a?custom=<masked>", log_mask_value(h).path);
+        h.many = map $1, xrange(MaxParts);
+        auto rv = log_mask_value(h);
+        assertCut(rv, "context");
+        assertEq("/a?<masked>", rv.path);
+        # names of a mask or a context, in a part of a path as well
+        foreach string path in ("/cb%3Ftenant_ref%3D" + Secret, "/tenant_ref=" + Secret + "/x",
+                "/a;tenant_ref=" + Secret, "/a?x%3Ftenant_ref%3D" + Secret, "/a#tenant_ref=" + Secret,
+                "http://h.example/tenant_ref=" + Secret) {
+            hash<auto!> large = {"path": path, "many": h.many};
+            LogQueryMask mask(LogQueryMasking::NameMasked, "tenant_ref");
+            hash<auto!> ctx = large + {"query_log_mask": {"mode": LogQueryMasking::NameMasked, "names": "tenant_ref"}};
+            foreach auto masked in (mask.maskValue(large),
+                    log_mask_value(large, LogQueryMasking::NameMasked, "tenant_ref"),
+                    log_mask_value(ctx), log_get_masked_exception_string(getException("text", ctx))) {
+                assertEq(-1, sprintf("%y", masked).find(Secret), path);
+            }
+        }
+        # a path of plain text is given
+        assertEq("/api/v1.0/x_y-z", log_mask_value({"path": "/api/v1.0/x_y-z", "many": h.many}).path);
+    }
+
+    #! an exception with the given description and argument
+    private hash<auto> getException(string desc, auto arg) {
+        return {
+            "type": "User",
+            "file": "a.q",
+            "line": 1,
+            "lang": "Qore",
+            "err": "ERR",
+            "desc": desc,
+            "arg": arg,
+            "callstack": ({"type": "user", "file": "b.q", "line": 2, "lang": "Qore", "function": "f"},),
+        };
+    }
+
+    largeException() {
+        list<auto!> many = map $1, xrange(MaxParts);
+        hash<auto> ex = getException("cannot open password=" + Secret, {"many": many, "password": Secret})
+            + {"next": getException("second", {"ex": getException("source", {"token": Secret})})};
+        string str = log_get_masked_exception_string(ex);
+        assertTrue(str.find(Secret) == -1, str);
+        assertRegex("^User exception: a\\.q:1 \\(Qore\\): ERR: cannot open password=<masked>", str);
+        assertRegex("\n  f\\(\\) called at b\\.q:2 \\(Qore user code\\)", str);
+        assertRegex("chained exception:\nUser exception: a\\.q:1 \\(Qore\\): ERR: second", str);
+        assertRegex("source exception: User exception: a\\.q:1 \\(Qore\\): ERR: source \\(arg: \\{token: ", str);
+        assertRegex("\n\\(the exception is too large: parts of it are omitted\\)$", str);
+        assertLt(20000, str.size());
+
+        # a long description and a long call stack
+        ex = getException(strmul("text ", 2000000), NOTHING);
+        ex.callstack = map ex.callstack[0], xrange(500);
+        str = log_get_masked_exception_string(ex);
+        assertRegex("omitted\\)$", str);
+        assertEq(20, (str =~ x/(called at)/g).size());
+        assertLt(20000, str.size());
+
+        # entries of a call stack that are none are left out
+        ex.callstack = map 1, xrange(MaxParts);
+        assertEq("User exception: a.q:1 (Qore): ERR: <omitted: string of 10000000 bytes>"
+            "\n(the exception is too large: parts of it are omitted)", log_get_masked_exception_string(ex));
+        # an exception of which no string can be made has its error code only
+        assertEq("<masked exception: ERR>",
+            log_get_masked_exception_string(getException("text", 1) + {"callstack": (1,)}));
+    }
+
+    #! the string is that of the whole exception masked
+    ordinaryException() {
+        hash<auto> ex = getException("cannot open http://u:" + Secret + "@h.example/", {
+            "ex": getException("source", {"password": Secret, "l": (1, "a")}),
+            "headers": {"authorization": "Basic " + Secret, "accept": "*/*"},
+        }) + {"next": getException("next", (1, {"token": Secret}))};
+        string str = log_get_masked_exception_string(ex);
+        assertEq(get_exception_string(log_mask_value(ex)), str);
+        assertTrue(str.find(Secret) == -1);
+        assertRegex("source exception: ", str);
+        assertTrue(str !~ /omitted/);
+
+        # a request context sets the masking of the source exceptions and of the chained ones below it too
+        hash<auto> request = {"query_log_mask": {"mode": LogQueryMasking::MaskAll, "names": ()}};
+        ex = getException("d", request + {"ex": getException("source", {"path": "/a?custom=" + Secret})
+            + {"next": getException("chained", {"path": "/b?custom=" + Secret})}});
+        str = log_get_masked_exception_string(ex);
+        assertTrue(str.find(Secret) == -1, str);
+        assertRegex("path: \"/a\\?custom=<masked>\"", str);
+        assertRegex("path: \"/b\\?custom=<masked>\"", str);
+    }
+
+    #! an exception with a real call stack keeps its description, its location and the exceptions chained to it
+    thrownException() {
+        list<auto!> many = map $1, xrange(MaxParts);
+        string str;
+        try {
+            try {
+                raise("first error", many);
+            } catch (hash<ExceptionInfo> ex) {
+                raise("second error: http://u:" + Secret + "@h.example/", {"ex": ex, "password": Secret});
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(value_exceeds(ex, MaxParts));
+            str = log_get_masked_exception_string(ex);
+        }
+        assertRegex("User exception: .*LoggerMaskLimit.qtest:[0-9]+.*: THROWN: second error: http://<masked>@h", str);
+        assertRegex("source exception: User exception: .*: THROWN: first error", str);
+        assertRegex("raise\\(\\) called at .*LoggerMaskLimit.qtest:[0-9]+", str);
+        assertRegex("parts of it are omitted", str);
+        assertEq(-1, str.find(Secret), str);
+    }
+
+    #! the user information of a URL at the cut of a long description, in the forms that only a URL parser finds
+    descriptionAcrossTheCut() {
+        list<auto!> many = map $1, xrange(MaxParts);
+        foreach string url in ("http://user:hunter " + Secret + "@host.example/", "http:/u:" + Secret + "@h.example/",
+                "http://user:" + Secret + "\"x@host.example/", "http://user:" + Secret + "@x@host.example/") {
+            for (int size = 1024 - url.size(); size <= 1024; ++size) {
+                string desc = strmul(" ", size) + url + strmul(" text", 200);
+                string str = log_get_masked_exception_string(getException(desc, many));
+                assertEq(-1, str.find(Secret), sprintf("%s %d", url, size));
+                assertRegex("\\.\\.\\.", str);
+            }
+        }
+    }
+
+    #! a number of a few bytes can have a very long text
+    numbers() {
+        foreach auto v in (1e100000000n, {"a": 1e100000000n}, (1, -1e-100000000n)) {
+            foreach string str in (sprintf("%y", log_mask_value(v)), sprintf("%y", log_get_masked_excerpt(v)),
+                    log_get_masked_exception_string(getException("text", v))) {
+                assertRegex("<omitted: number>", str);
+                assertLt(1000, str.size());
+            }
+        }
+        assertEq(1e100n, log_mask_value(1e100n));
+        assertEq(1e100n, log_get_masked_excerpt(1e100n));
+    }
+
+    #! raises an exception from a call of its own
+    private raise(string desc, auto arg) {
+        throw "THROWN", desc, arg;
+    }
+
+    #! the longer strings of all exceptions have one limit, and the shorter ones are always given
+    allExceptions() {
+        string long = strmul("text ", 20000);
+        hash<auto> ex = getException("last", 1);
+        for (int i = 0; i < 14; ++i) {
+            ex = getException(i % 2 ? long : "short " + i, {"a": long, "b": i}) + {"next": ex};
+        }
+        ex.arg.many = map $1, xrange(MaxParts);
+        string str = log_get_masked_exception_string(ex);
+        # two of the strings of 100,000 bytes fit into 256 KiB
+        assertEq(21 - 2, (str =~ x/(<omitted: string of 100000 bytes>)/g).size());
+        for (int i = 0; i < 14; i += 2) {
+            assertRegex("ERR: short " + i + " ", str);
+        }
+        assertRegex("ERR: last", str);
+        assertLt(100000, str.size());
+    }
+
+    #! no exception is given that is too many levels down to be given in a value that is masked whole
+    deepExceptions() {
+        foreach bool source in (False, True) {
+            hash<auto> ex = getException("text 40.", 1);
+            for (int i = 39; i > 0; --i) {
+                ex = source
+                    ? getException("text " + i + ".", {"ex": ex, "note": i})
+                    : getException("text " + i + ".", i) + {"next": ex};
+            }
+            hash<auto> first = getException("first", map $1, xrange(MaxParts)) + {"next": ex};
+            string str = log_get_masked_exception_string(first);
+            assertRegex("parts of it are omitted", str);
+            assertRegex("<masked: nested too deeply>", str);
+            map assertRegex("ERR: text " + $1 + "\\.", str), xrange(1, 15);
+            map assertEq(-1, str.find("text " + $1 + "."), source + " " + $1), xrange(15, 41);
+        }
+        # the levels in an argument are counted with those above it
+        list<auto> l = ({"note": Secret}, map $1, xrange(MaxParts));
+        for (int i = 0; i < 30; ++i) {
+            l = (l,);
+        }
+        assertEq(-1, log_get_masked_exception_string(getException("text", l)).find(Secret));
+    }
+
+    #! an error code and a description of any type
+    otherTypes() {
+        hash<auto> ex = getException("text", map $1, xrange(MaxParts)) + {"err": (1, 2), "desc": {"password": Secret}};
+        string str = log_get_masked_exception_string(ex);
+        assertRegex("<omitted: list of 2 elements>: <omitted: hash of 1 key", str);
+        assertEq(-1, str.find(Secret));
+    }
+
+    #! all exceptions of a text share one limit: a chain of 100 with an argument just below or above it each
+    chainParts() {
+        foreach int size in ((MaxParts - 100, MaxParts + 100)) {
+            hash<auto!> ex;
+            for (int i = 0; i < 100; ++i) {
+                list<auto!> arg = map sprintf("part-%d-%d", i, $1), xrange(size);
+                ex = getException("text", arg) + (ex ? {"next": ex} : {});
+            }
+            string str = log_get_masked_exception_string(ex);
+            int parts = (str =~ x/(part-[0-9]+-[0-9]+)/g).size();
+            # the last exception that was added is given first
+            assertTrue(str.find("part-99-0") > 0, "the first argument is in the text");
+            # 15 exceptions are given before the others are nested too deeply, with 20 elements of each argument
+            assertEq(15 * 20, parts);
+            assertRegex("the exception is too large: parts of it are omitted", str);
+        }
+        # the parts of source exceptions and of call stacks count too: each exception, or the argument and the call stack
+        # of one, is below the limit alone
+        hash<auto!> ex = getException("text", (map "part-1-" + $1, xrange(MaxParts / 3)));
+        assertEq(MaxParts / 3, (log_get_masked_exception_string(ex) =~ x/(part-[0-9]+-[0-9]+)/g).size());
+        for (int i = 0; i < 3; ++i) {
+            list<string> more = map "part-1-" + $1, xrange(MaxParts / 3);
+            ex = getException("text", {"more": more, "ex": ex});
+        }
+        assertRegex("the exception is too large: parts of it are omitted", log_get_masked_exception_string(ex));
+        ex = getException("text", (map "part-1-" + $1, xrange(MaxParts / 2)));
+        ex.callstack = ();
+        for (int i = 0; i < MaxParts / 16; ++i) {
+            push ex.callstack, {"type": "user", "function": "f" + i, "line": 1, "file": "a.q"};
+        }
+        assertFalse(value_exceeds(ex.arg, MaxParts));
+        assertFalse(value_exceeds(ex.callstack, MaxParts));
+        assertRegex("the exception is too large: parts of it are omitted", log_get_masked_exception_string(ex));
+        # in the excerpt of an argument, a request target is given only as a path of plain text
+        list<auto> many = map $1, xrange(MaxParts);
+        string str = log_get_masked_exception_string(getException("text",
+            {"path": "/a/x=" + Secret + "/b", "sub": {"path": "/plain/path"}, "many": many}));
+        assertEq(-1, str.find(Secret));
+        assertTrue(str.find("{path: \"<masked>\", sub: {path: \"/plain/path\"}") > 0, "the paths");
+        # an argument has the depth of its exception: the same one is masked in the 14th exception, not in the first
+        hash<auto!> deep = {"leaf": "deep-leaf"};
+        for (int i = 0; i < 8; ++i) {
+            deep = {"d": deep};
+        }
+        ex = getException("text", {"deep": deep, "many": many});
+        assertRegex("deep-leaf", log_get_masked_exception_string(ex));
+        for (int i = 0; i < 13; ++i) {
+            ex = getException("text", "x") + {"next": ex};
+        }
+        str = log_get_masked_exception_string(ex);
+        assertTrue(str.find("arg: {deep: {d: ") > 0, "the argument of the 14th exception");
+        assertEq(-1, str.find("deep-leaf"));
+        # below the limit all together: every part is given
+        ex = getException("text", (map "part-1-" + $1, xrange(1000)))
+            + {"next": getException("text", (map "part-2-" + $1, xrange(1000)))};
+        assertEq(2000, (log_get_masked_exception_string(ex) =~ x/(part-[0-9]+-[0-9]+)/g).size());
+    }
+
+    #! with too many names from request contexts, everything after the path of a target is masked
+    contextNames() {
+        list<string> names = map "n-" + $1, xrange(998);
+        hash<auto> h = {"query_log_mask": {"names": names + "extra-name"}, "path": "/a?x=1&extra_name=" + Secret};
+        # with one name of the caller, there are 1,000 names
+        assertEq("/a?x=1&extra_name=<masked>", log_mask_value(h, LogQueryMasking::NameMasked, "other").path);
+        h.a = {"query_log_mask": {"names": "one-more"}, "path": ("/a?x=1", "/b", "/b/x=1")};
+        hash<auto> rv = log_mask_value(h, LogQueryMasking::NameMasked, "other");
+        assertEq("/a?x=1&extra_name=<masked>", rv.path);
+        assertEq(("/a?<masked>", "/b", "<masked>"), rv.a.path);
+        # any number of names and of targets
+        h = {"query_log_mask": {"names": map "n" + $1, xrange(2450)}, "path": map "/=", xrange(2450)};
+        assertFalse(value_exceeds(h, MaxParts));
+        assertEq({"<masked>": True}, map {$1: True}, log_mask_value(h).path);
+        # names that are prepared are taken as they are
+        LogUrlNameChecker checker({"extra_name": True});
+        assertTrue(checker.isSensitiveName("a[extra-name]"));
+        assertFalse(checker.isSensitiveName("a[other]"));
+    }
+}
