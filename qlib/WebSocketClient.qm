@@ -35,7 +35,7 @@
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 3.26
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.71
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
 %requires ProducerClose >= 1.3
@@ -539,6 +539,12 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     - the origin-bound header fields of the \c headers option and the fields of the \c token and \c cookie options
       are sent only to the server of the origin of the URL that the client was created with (see
       @ref websocketclient_login)
+    - trusted code can change the connection of a data provider that was created for sandboxed code again: the
+      \c updateConnectionObjects() method raised \c SANDBOX-OBJECT-ACCESS-ERROR; it still does for a provider that
+      sandboxed code with further restrictions created itself, see
+      @ref WebSocketClient::WebSocketClientDataProviderBase::updateConnectionObjects()
+      "WebSocketClientDataProviderBase::updateConnectionObjects()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @section wsc_v2_25 v2.25
     - AsyncAPI validation honors the document's \c x-qore-perspective mark (swapping \c send and \c receive when
@@ -10882,6 +10888,11 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         bool observers_ready;
     }
 
+    private:internal {
+        #! Calls replaceClientIntern() outside of the sandbox of the provider
+        static *code replace_call = WebSocketClientDataProviderBase::initReplaceCall();
+    }
+
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options, RequiredConstructorOptions);
@@ -10994,8 +11005,19 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         This is useful for event-driven providers that require a connection object to generate events
 
+        The code that calls the method decides if the client can be changed, also if the provider was created for
+        sandboxed code: the old client is disconnected then, whoever created it.  The new client connects under the
+        sandbox of the provider.
+
+        A provider that sandboxed code created itself in a @ref Qore::Program "Program" whose parse options also
+        restrict it from the file system, the network or external information (ex: @ref Qore::PO_NO_FILESYSTEM) can be
+        changed only if its sandbox created both clients.  The same applies if a module that is not a library module
+        (loaded by its path) makes the call.
+
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
-        client and the new client
+        client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
+        restricted as above, or the call is made by a module as above, and the sandbox of the provider did not create
+        both clients; nothing was changed
     */
     updateConnectionObjects(object conn, object connobj) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
@@ -11004,18 +11026,24 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "\"WebSocketClientWithSerialization\" object; got %y instead", self.className(), connobj.className());
         }
         WebSocketClientWithSerialization new_client = cast<WebSocketClientWithSerialization>(connobj);
-        if (logger) {
-            Logger::LoggerWrapper::setLoggerOf(new_client, logger, self);
+        # the client that is judged is also the one that is replaced
+        WebSocketClientWithSerialization old_client = client;
+        # decided before anything is changed
+        code replace = getReplaceCall(old_client, new_client);
+        # the logger, read once, is passed on only to a client that may get it; any other one keeps its own
+        *LoggerInterface l = logger;
+        if (l && Logger::LoggerWrapper::mayGiveLoggerTo(new_client, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(new_client, l, self);
         }
         info("WebSocketClientDataProvider: replacing WebSocket client object %y (%s) with %y (%s)",
-            client.uniqueHash(), client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());
-        client.handoverObservers(new_client);
+            old_client.uniqueHash(), old_client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());
         # shut down the old client's I/O explicitly, then destroy it by reference count (clean
         # async-shutdown drain while valid) rather than force-deleting it while in-flight async I/O
         # callbacks still log through it
-        client.disconnect();
-        remove client;
+        replace(old_client, new_client);
         client = new_client;
+        remove old_client;
+        # with the rights of the provider: the new client connects only where the sandbox of the provider may
         if (!client.isOpen()) {
             client.connect();
         } else {
@@ -11024,6 +11052,81 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         if (observers_ready) {
             client.observersReady();
         }
+    }
+
+    #! Returns the call that replaces the client with the given one for the calling code
+    /** The sandbox of the provider governs what the methods of the provider do, so that the clients of trusted code are
+        not those of the running code even if trusted code calls the method.  The code that made the call decides then.
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the calling code may not change both clients
+    */
+    private:internal code getReplaceCall(WebSocketClientWithSerialization old_client,
+            WebSocketClientWithSerialization new_client) {
+        if (!SandboxManager::isObjectOwnedByCaller(old_client) || !SandboxManager::isObjectOwnedByCaller(new_client)) {
+            # a class of sandboxed code can call this method itself when trusted code calls one of its methods
+            if (replace_call && !SandboxManager::isFromSandboxedProgram(self)
+                && WebSocketClientDataProviderBase::calledByTrustedCode()) {
+                return replace_call;
+            }
+            SandboxManager::checkObjectOwnedByCaller(old_client, "hand over the observers of");
+            SandboxManager::checkObjectOwnedByCaller(new_client, "replace the observers of");
+        }
+        return \WebSocketClientDataProviderBase::replaceClientIntern();
+    }
+
+    #! Returns @ref True if trusted code called the running method, directly or through library modules
+    /** @ref False if the caller is not known, or if it made the call with a call reference or a closure of sandboxed
+        code.  Trusted code that sandboxed code called decides itself what it changes, as for the owner of an HTTP
+        client.  The provider does not count if only a sandbox governed the code that created it; if that code was
+        also restricted from the file system, the network or external information, every caller counts as restricted.
+
+        The code of a module that is not a library module is never trusted code here: a sandbox can load one by its
+        path, and trusted code can call a method of an object that the sandbox made from a class of it.
+    */
+    private:internal static bool calledByTrustedCode() {
+        # sandboxed code called the module that makes the call
+        if (SandboxManager::isCallingCodeSandboxed()) {
+            return False;
+        }
+        list<string> modules = ();
+        while (True) {
+            *hash<ImmediateCallerInfo> caller = modules
+                ? SandboxManager::getImmediateCallerPast(modules)
+                : SandboxManager::getImmediateCaller();
+            if (!caller || caller.restricted) {
+                return False;
+            }
+            if (!caller.library) {
+                # the frames of a module that is not library code are not restricted, whoever loaded it
+                return !exists caller."module";
+            }
+            # a module whose frames were passed already cannot be the caller
+            if (!exists caller."module" || inlist(caller."module", modules)) {
+                return False;
+            }
+            modules += caller."module";
+        }
+    }
+
+    #! Creates the capability that calls replaceClientIntern() outside of the sandbox of the provider
+    /** @return @ref nothing if the module is loaded by sandboxed code for itself
+    */
+    private:internal static *code initReplaceCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \WebSocketClientDataProviderBase::replaceClientIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Hands the observers of a client over to its replacement and disconnects it
+    private:internal static nothing replaceClientIntern(WebSocketClientWithSerialization old_client,
+            WebSocketClientWithSerialization new_client) {
+        DataProvider::Observable::handoverObserversOf(old_client, new_client);
+        old_client.disconnect();
     }
 
     #! Returns connection info
