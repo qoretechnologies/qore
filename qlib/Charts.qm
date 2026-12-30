@@ -1,0 +1,486 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file Charts.qm Charts from records
+
+/*  Charts.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%requires json
+
+module Charts {
+    version = "1.0";
+    desc = "Vega-Lite charts from records";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+/** @mainpage Charts Module
+    @tableofcontents
+
+    @section chartsintro Charts Module Introduction
+
+    Use @ref Charts::make_chart() to build a Vega-Lite v6 specification from finished report rows.
+    The caller groups the complete input before making a bar or line chart. The module supplies no viewer.
+    Use @ref Charts::make_chart_text() for a plain text alternative.
+
+    @code{.q}
+    %requires Charts
+    hash<ChartSpec> report = <ChartSpec>{
+        "kind": ChartKind::Bar, "title": "Orders by city",
+        "x": <ChartField>{"field": "city", "title": "City", "type": ChartFieldType::Category},
+        "y": <ChartField>{"field": "orders", "title": "Orders", "type": ChartFieldType::Number}
+    };
+    hash<ChartResult> chart = make_chart(report, ({"city": "Brno", "orders": 12},));
+    printf("%s\n", make_chart_text(chart));
+    @endcode
+
+    Serialize the spec member as JSON and load it separately from HTML. Treat all labels and output as
+    text and protect the data like the original report. Strings are limited to 4096 characters.
+    A nonempty input must include the y key in at least one row. Missing, null and nonfinite y values
+    produce gaps. Supply an explicit row for each gap. Lines are sorted by x. Bars and lines reject
+    repeated x within a series, including times in the same UTC millisecond and numeric values that
+    round to the same double. Tooltips preserve UTC microseconds and high precision numeric text.
+
+    @section chartsrelnotes Release Notes
+    @subsection charts_1_0 Charts 1.0
+    - initial release
+*/
+#! Chart definitions and output functions
+public namespace Charts {
+    #! Marks supported by make_chart()
+    public enum ChartKind : string { Bar = "bar", Line = "line", Scatter = "scatter", }
+
+    #! Expected type of a selected value
+    public enum ChartFieldType : string { Number = "number", Category = "category", Time = "time", }
+
+    #! A literal top-level record key, its display label and its value type
+    public hashdecl ChartField {
+        #! Literal key of the input record
+        string field;
+        #! The text on the axis or legend; include the unit
+        string title;
+        #! Type expected in this field
+        enum<ChartFieldType> type;
+    }
+
+    #! Bars require category x, lines and scatter require number or time x. All require numeric y.
+    public hashdecl ChartSpec {
+        #! Chart to build
+        enum<ChartKind> kind;
+        #! Chart title
+        string title;
+        #! A text below the title, such as the time of the data
+        *string note;
+        #! Horizontal axis
+        hash<ChartField> x;
+        #! Vertical axis
+        hash<ChartField> y;
+        #! One color for each value
+        *hash<ChartField> series;
+    }
+
+    #! Caller-selected bounds and sampling policy. A sample can miss outliers.
+    public hashdecl ChartOptions {
+        #! Maximum retained records
+        int max_points = 2000;
+        #! Maximum bytes of compact UTF-8 dataset JSON including exact tooltip text
+        int max_bytes = 1048576;
+        #! For scatter only: more points than max_points give a random sample
+        bool sample = False;
+        #! The start value for the sample; the same input and start value give the same sample
+        *int seed;
+        #! For a sample: records read at most; more is an error
+        int max_scan = 10000000;
+    }
+
+    #! Counts for the retained dataset, plus the total number of input rows
+    public hashdecl ChartInfo {
+        #! Input rows consumed
+        int records_read;
+        #! Rows retained in the dataset
+        int points;
+        #! Retained rows without a finite y value
+        int missing_y;
+        #! True only when sampling omitted rows
+        bool sampled;
+        #! UTF-8 bytes of the compact JSON dataset
+        int bytes;
+    }
+
+    #! A self-contained specification and its counts
+    public hashdecl ChartResult {
+        #! Vega-Lite v6 document
+        hash<auto> spec;
+        #! Counts for this result
+        hash<ChartInfo> info;
+    }
+
+    #! Builds a Vega-Lite v6 chart from a list of records
+    /** Supply complete, grouped rows for bars and lines. A missing y is a gap, never an implicit zero.
+        The field names select literal top-level keys. Only selected values are included in the chart.
+        The limits in @ref ChartOptions can be raised by the caller and do not constrain the caller's own code.
+
+        @throw CHART-DATA-ERROR invalid specification or value
+        @throw CHART-LIMIT-EXCEEDED a configured limit was exceeded
+        @throw CHART-DUPLICATE-KEY duplicate group in a bar or line chart
+    */
+    public hash<ChartResult> sub make_chart(hash<ChartSpec> spec, list<hash<auto>> rows,
+            *hash<ChartOptions> opts = NOTHING) {
+        ChartBuilder builder(spec, opts);
+        foreach hash<auto> row in (rows) {
+            builder.add(row);
+        }
+        return builder.finish();
+    }
+
+    #! Consumes an iterator once and propagates its exceptions without returning a partial chart
+    public hash<ChartResult> sub make_chart(hash<ChartSpec> spec, AbstractIterator rows,
+            *hash<ChartOptions> opts = NOTHING) {
+        ChartBuilder builder(spec, opts);
+        while (rows.next()) {
+            builder.add(rows.getValue());
+        }
+        return builder.finish();
+    }
+
+    #! Returns a plain text table from the retained data, including any sample notice
+    public string sub make_chart_text(hash<ChartResult> result) {
+        hash<auto> spec = result.spec;
+        string text = spec.title.text + "\n";
+        foreach string note in (spec.title.subtitle) {
+            text += note + "\n";
+        }
+        foreach hash<auto> field in (spec.encoding.tooltip) {
+            text += (field.field == spec.encoding.tooltip[0].field ? "" : "\t") + field.title;
+        }
+        foreach hash<auto> point in (spec.datasets.points) {
+            text += "\n";
+            foreach hash<auto> field in (spec.encoding.tooltip) {
+                auto v = point{field.field};
+                text += (field.field == spec.encoding.tooltip[0].field ? "" : "\t")
+                    + (v === NULL ? "—" : v.toString());
+            }
+        }
+        return text;
+    }
+
+    #! @cond nodoc
+    class ChartBuilder {
+        private {
+            hash<ChartSpec> spec;
+            hash<ChartOptions> opts;
+            list<hash<auto>> points = ();
+            hash<string, bool> seen;
+            int count = 0;
+            int bytes = 2;
+            int state;
+            bool found_y = False;
+            bool exact_x = False;
+            bool exact_y = False;
+        }
+
+        constructor(hash<ChartSpec> s, *hash<ChartOptions> options) {
+            spec = s;
+            opts = options ?? <ChartOptions>{};
+            if (opts.max_points < 1 || opts.max_bytes < 1 || opts.max_scan < 1
+                    || (opts.sample && spec.kind != ChartKind::Scatter)) {
+                throw "CHART-DATA-ERROR", "invalid chart limits or sampling mode";
+            }
+            if (spec.y.type != ChartFieldType::Number
+                    || (spec.kind == ChartKind::Bar) != (spec.x.type == ChartFieldType::Category)
+                    || (spec.series && spec.series.type != ChartFieldType::Category)) {
+                throw "CHART-DATA-ERROR", "invalid axis or series type";
+            }
+            checkText(spec.title, "title");
+            checkText(spec.note ?? "", "note");
+            foreach *hash<ChartField> f in ((spec.x, spec.y, spec.series)) {
+                if (f) {
+                    checkText(f.title, "title");
+                    checkText(f.field, "field");
+                }
+            }
+            state = opts.seed ?? 0;
+            if (opts.sample && opts.seed === NOTHING) {
+                binary entropy = get_random_bytes(4);
+                for (int j = 0; j < 4; ++j) {
+                    state = 256 * state + entropy[j];
+                }
+            }
+            state %= 2147483646;
+            if (state < 0) {
+                state += 2147483646;
+            }
+            ++state;
+        }
+
+        private checkText(string text, string field) {
+            if (text.length() > 4096) {
+                throw "CHART-LIMIT-EXCEEDED", sprintf("row %d field '%s' exceeds 4096 characters", count, field);
+            }
+        }
+
+        private invalid(string field) {
+            throw "CHART-DATA-ERROR", sprintf("row %d has a missing or invalid field '%s'", count, field);
+        }
+
+        private auto value(hash<ChartField> f, auto v, bool y) {
+            if (v === NOTHING || v === NULL || ((v.typeCode() == NT_FLOAT || v.typeCode() == NT_NUMBER)
+                    && (v.nanp() || v.infp()))) {
+                if (y) {
+                    return NULL;
+                }
+                invalid(f.field);
+            }
+            switch (f.type) {
+                case ChartFieldType::Number:
+                    if (v.typeCode() != NT_INT && v.typeCode() != NT_FLOAT && v.typeCode() != NT_NUMBER) {
+                        invalid(f.field);
+                    }
+                    if (v.typeCode() == NT_NUMBER) {
+                        if (v.toFloat().infp() || (v.toFloat() == 0.0 && v != 0)) {
+                            invalid(f.field);
+                        }
+                        checkText(v.toString(), f.field);
+                    }
+                    return v;
+                case ChartFieldType::Category:
+                    if (v.typeCode() != NT_STRING) {
+                        invalid(f.field);
+                    }
+                    checkText(v, f.field);
+                    return v;
+                case ChartFieldType::Time:
+                    if (v.typeCode() != NT_DATE || v.relative()) {
+                        invalid(f.field);
+                    }
+                    TimeZone utc(0);
+                    return utc.date(v).format("YYYY-MM-DDTHH:mm:SS") + sprintf(".%06dZ", v.microseconds());
+            }
+        }
+
+        # The random sequence belongs to this chart only. Rejection avoids bias in the remainder.
+        private int choose(int n) {
+            int v;
+            int reject = ((9223372036854775807 % n) + 1) % n;
+            do {
+                v = 0;
+                for (int j = 0; j < 3; ++j) {
+                    do {
+                        state = (state * 48271) % 2147483647;
+                    } while (state > 2145386496);
+                    v = (v << 21) | ((state - 1) & 2097151);
+                }
+            } while (v < reject);
+            return v % n;
+        }
+
+        private limit(string name) {
+            throw "CHART-LIMIT-EXCEEDED", sprintf("row %d exceeds %s, use fewer or coarser groups", count, name);
+        }
+
+        # Float toString() uses display precision. Use the same round-trip digits as the dataset.
+        private static string digits(auto v) {
+            return v.typeCode() == NT_FLOAT ? make_json(v) : v.toString();
+        }
+
+        private static bool precise(auto v) {
+            if (v === NULL) {
+                return False;
+            }
+            if (v.typeCode() == NT_INT) {
+                return v >= 1000000000000000 || v <= -1000000000000000;
+            }
+            string text = digits(v);
+            text =~ s/[eE].*$//;
+            text =~ s/[^0-9]//g;
+            return text.size() > 15;
+        }
+
+        private static addText(reference<hash<auto!>> p, string axis) {
+            p{axis + "_text"} = p{axis} === NULL ? NULL : digits(p{axis});
+        }
+
+        add(auto row) {
+            ++count;
+            if (opts.sample && count > opts.max_scan) {
+                limit("max_scan");
+            }
+            if (!opts.sample && count > opts.max_points) {
+                limit("max_points");
+            }
+            if (row.typeCode() != NT_HASH) {
+                invalid("record");
+            }
+            found_y = found_y || exists row{spec.y.field};
+            hash<auto!> p = {"x": value(spec.x, row{spec.x.field}, False),
+                "y": value(spec.y, row{spec.y.field}, True)};
+            if (spec.series) {
+                p.series = value(spec.series, row{spec.series.field}, False);
+            }
+            if (spec.kind != ChartKind::Scatter) {
+                auto k = p.x;
+                if (spec.x.type == ChartFieldType::Number) {
+                    k = sprintf("%.17g", p.x.toFloat() == 0.0 ? 0.0 : p.x.toFloat());
+                } else if (spec.x.type == ChartFieldType::Time) {
+                    k = substr(p.x, 0, 23);
+                }
+                string key = make_json((k, p.series ?? ""));
+                if (seen{key}) {
+                    throw "CHART-DUPLICATE-KEY", sprintf("row %d repeats field '%s' in this series", count,
+                        spec.x.field);
+                }
+                seen{key} = True;
+            }
+
+            int pos = count <= opts.max_points ? count - 1 : choose(count);
+            if (pos >= opts.max_points) {
+                return;
+            }
+            if (pos < points.size()) {
+                bytes -= make_json(points[pos]).size();
+            } else if (pos) {
+                ++bytes;
+            }
+            bool need_x = spec.x.type == ChartFieldType::Time
+                || (spec.x.type == ChartFieldType::Number && precise(p.x));
+            bool need_y = precise(p.y);
+            if ((need_x && !exact_x) || (need_y && !exact_y)) {
+                # Each axis can require a single backfill. Charge its bytes as they are added.
+                for (int j = 0; j < points.size(); ++j) {
+                    if (j == pos) {
+                        continue;
+                    }
+                    bytes -= make_json(points[j]).size();
+                    if (need_x && !exact_x) {
+                        addText(\points[j], "x");
+                    }
+                    if (need_y && !exact_y) {
+                        addText(\points[j], "y");
+                    }
+                    bytes += make_json(points[j]).size();
+                    if (bytes > opts.max_bytes) {
+                        limit("max_bytes");
+                    }
+                }
+                exact_x = exact_x || need_x;
+                exact_y = exact_y || need_y;
+            }
+            if (exact_x) {
+                addText(\p, "x");
+            }
+            if (exact_y) {
+                addText(\p, "y");
+            }
+            bytes += make_json(p).size();
+            if (bytes > opts.max_bytes) {
+                limit("max_bytes");
+            }
+            points[pos] = p;
+        }
+
+        private static hash<auto> channel(hash<ChartField> f, string name) {
+            hash<auto!> c = {"field": name, "title": f.title};
+            switch (f.type) {
+                case ChartFieldType::Number:
+                    c.type = "quantitative";
+                    break;
+                case ChartFieldType::Category:
+                    c.type = "nominal";
+                    c.sort = NULL;
+                    break;
+                case ChartFieldType::Time:
+                    c.type = "temporal";
+                    c.scale = {"type": "utc"};
+                    c.title += " (UTC)";
+            }
+            return c;
+        }
+
+        hash<ChartResult> finish() {
+            if (count && !found_y) {
+                invalid(spec.y.field);
+            }
+            hash<string, bool> series_order;
+            if (spec.kind == ChartKind::Line) {
+                if (spec.series) {
+                    foreach hash<auto> p in (points) {
+                        series_order{p.series} = True;
+                    }
+                }
+                points = sort(points, int sub (hash<auto> a, hash<auto> b) {
+                    return a.x <=> b.x;
+                });
+            }
+            int size = make_json(points).size();
+            if (size > opts.max_bytes) {
+                limit("max_bytes");
+            }
+            int missing = 0;
+            foreach hash<auto> p in (points) {
+                if (p.y === NULL) {
+                    ++missing;
+                }
+            }
+            hash<auto!> enc = {"x": channel(spec.x, "x"), "y": channel(spec.y, "y")};
+            list<hash<auto>> tips = ();
+            foreach string axis in (("x", "y")) {
+                bool exact = axis == "x" ? exact_x : exact_y;
+                tips += {"field": exact ? axis + "_text" : axis, "title": enc{axis}.title,
+                    "type": exact ? "nominal" : enc{axis}.type};
+            }
+            if (spec.series) {
+                enc.color = channel(spec.series, "series");
+                if (series_order.size()) {
+                    enc.color.sort = keys series_order;
+                }
+                tips += {"field": "series", "type": "nominal", "title": spec.series.title};
+                if (spec.kind == ChartKind::Bar) {
+                    enc.xOffset = {"field": "series", "type": "nominal", "sort": NULL};
+                }
+            }
+            if (spec.kind == ChartKind::Bar) {
+                enc.y.scale = {"zero": True};
+            }
+            enc.tooltip = tips;
+            list<string> notes = ();
+            if (spec.note) {
+                notes += spec.note;
+            }
+            if (!count) {
+                notes += "No data";
+            } else if (count > points.size()) {
+                notes += sprintf("Random sample: %d of %d points", points.size(), count);
+            }
+            hash<auto!> title = {"text": spec.title};
+            if (notes.size()) {
+                title.subtitle = notes;
+            }
+            hash<auto> chart = {"$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+                "title": title, "data": {"name": "points"}, "datasets": {"points": points},
+                "mark": {"type": spec.kind == ChartKind::Bar ? "bar" :
+                    (spec.kind == ChartKind::Line ? "line" : "point")}, "encoding": enc};
+            return <ChartResult>{"spec": chart, "info": <ChartInfo>{"records_read": count,
+                "points": points.size(), "missing_y": missing, "sampled": count > points.size(), "bytes": size}};
+        }
+    }
+    #! @endcond
+}
