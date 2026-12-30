@@ -13,15 +13,16 @@
 
 #! A loop whose copy of a list that a weak reference designates cannot be allocated raises MEMORY-ALLOCATION-ERROR
 /** Native code reads the entries of a counted loop over a list without an index check from a copy of a list that a
-    weak reference designates (qore_rt_list_loop_source()); when the copy's storage cannot be allocated, the helper
-    raises MEMORY-ALLOCATION-ERROR, which the script catches, and the loop reads no entry.  The AST and the IR
+    weak reference designated before (qore_rt_list_loop_source()); when the copy's storage cannot be allocated, the
+    helper raises MEMORY-ALLOCATION-ERROR, which the script catches, and the loop reads no entry.  The AST and the IR
     interpreter read the list itself and make no copy, so the armed failure (dbg_fail_allocation(), debug builds) does
-    not apply to them.
+    not apply to them; the fixture prints the lists that one call copies (dbg_get_container_copy_count()): the loop's
+    copy in native code, none in ast and ir.
 */
 class IRLoopSourceAllocFailureTest inherits QUnit::Test {
     public {
-        const Expected = "before 12497500\nvalue 12497500\nafter 12497500 5000\n";
-        const ExpectedNative = "before 12497500\nraised MEMORY-ALLOCATION-ERROR\nafter 12497500 5000\n";
+        const Expected = "before 12497500\ncopies 0\nvalue 12497500\nafter 12497500 5000\n";
+        const ExpectedNative = "before 12497500\ncopies 1\nraised MEMORY-ALLOCATION-ERROR\nafter 12497500 5000\n";
     }
 
     private {
