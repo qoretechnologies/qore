@@ -287,8 +287,21 @@ public class OllamaRestConnection inherits RestClient::RestConnection {
     @ref QoreRagUtils::OllamaEmbedder which calls Ollama's native
     \c /api/embed endpoint (richer response shape than the
     OpenAI-compat variant).
+
+    Ollama chooses tools automatically. The OpenAI-compatible endpoint ignores forced choices, so the
+    provider sends the tools without a tool choice.
 */
 public class OllamaLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider {
+    #! Omit choices that Ollama ignores and honor a prohibition by omitting the tools
+    hash<auto> mergeRequestBodyOptions(hash<auto> body, *hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        hash<auto> merged = OpenAiLlmProvider::mergeRequestBodyOptions(body, opts);
+        if (merged.tool_choice == "none") {
+            remove merged.tools;
+        }
+        remove merged.tool_choice;
+        return merged;
+    }
+
     public {
         const DefaultUrl = "http://localhost:11434";
     }
