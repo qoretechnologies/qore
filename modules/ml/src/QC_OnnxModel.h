@@ -153,6 +153,7 @@ struct OnnxSessionSource {
 
 struct OnnxBoundOrtValue;
 struct OnnxBoundOutput;
+struct OnnxOutputTarget;
 class QoreOnnxIoBinding;
 class QoreOnnxRunOptions;
 
@@ -462,13 +463,13 @@ private:
     //! Convert an Ort::Value output tensor to an ML::Tensor object
     /** @param name the name of the output
         @param tensor the output
-        @param input_memory true if the memory of the output belongs to an input: a host output is copied, a device
-        output is refused
+        @param copy_memory true if the result must not use the memory of the output, which belongs to an input or to
+        a Tensor that restricted code bound: a host output is copied, a device output, which is an input, is refused
         @param bound_tensor the Tensor that the memory of the output belongs to if it was bound by the caller; the
         result holds a reference to it; otherwise nullptr
         @param xsink exception sink
     */
-    DLLLOCAL QoreValue convertOutputTensorToTensor(const char* name, Ort::Value&& tensor, bool input_memory,
+    DLLLOCAL QoreValue convertOutputTensorToTensor(const char* name, Ort::Value&& tensor, bool copy_memory,
         QoreTensor* bound_tensor, ExceptionSink* xsink);
 
     //! Shared inference implementation
@@ -493,18 +494,29 @@ private:
     DLLLOCAL std::unique_ptr<OnnxBoundOrtValue> prepareOutputTensorValue(const TensorMeta& meta,
         const QoreObject* tensor_obj, ExceptionSink* xsink);
 
-    //! Gets the outputs of a binding after a run and binds each output again that has the memory of an input
+    //! Gets the outputs of a binding after a run
     /** @param binding the binding that was run
         @param inputs the values bound as inputs
-        @param outputs the values bound as preallocated outputs
+        @param targets what the outputs are bound to
         @param result the outputs of the run
         @param xsink exception sink
 
-        @return 0 for OK, -1 if an exception was raised; then an output can still have the memory of an input
+        ONNX Runtime does not write an output that is an input of the model into the Tensor bound to it: the values
+        are copied to that Tensor here.
+
+        @return 0 for OK, -1 if an exception was raised
     */
     DLLLOCAL int getBoundOutputs(Ort::IoBinding& binding,
         const std::vector<std::unique_ptr<OnnxBoundOrtValue>>& inputs,
-        const std::vector<std::unique_ptr<OnnxBoundOrtValue>>& outputs, std::vector<OnnxBoundOutput>& result,
+        const std::vector<std::unique_ptr<OnnxOutputTarget>>& targets, std::vector<OnnxBoundOutput>& result,
+        ExceptionSink* xsink);
+
+    //! Copies the values of an output that ONNX Runtime left in the memory of an input to the Tensor bound to it
+    /** The value of \a output is then one over the memory of the bound Tensor.
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int fillBoundTensor(OnnxBoundOutput& output, OnnxBoundOrtValue& tensor,
         ExceptionSink* xsink);
 
     //! Converts bound outputs to a Qore hash
@@ -623,12 +635,21 @@ private:
     QoreOnnxModel* model = nullptr;
     std::unique_ptr<Ort::IoBinding> binding;
     std::vector<std::unique_ptr<OnnxBoundOrtValue>> bound_inputs;
-    std::vector<std::unique_ptr<OnnxBoundOrtValue>> bound_outputs;
     std::vector<std::string> bound_input_names;
-    std::vector<std::string> bound_output_names;
+    //! What each output is bound to, in the order in which the outputs were bound first
+    std::vector<std::unique_ptr<OnnxOutputTarget>> output_targets;
 
     DLLLOCAL void bindInputUnlocked(const char* name, QoreValue value, ExceptionSink* xsink);
     DLLLOCAL void bindOutputUnlocked(const char* name, ExceptionSink* xsink);
+    //! Binds an output to \a target, which replaces an earlier target of the output
+    /** @param target the new target of the output
+        @param dev the device for the text of an exception, or nullptr
+        @param xsink exception sink
+
+        @return 0 for OK, -1 if an exception was raised; then the earlier target is kept
+    */
+    DLLLOCAL int bindTarget(std::unique_ptr<OnnxOutputTarget> target, const QoreBufferDeviceInfo* dev,
+        ExceptionSink* xsink);
     //! Binds one output to the device that the policy or \a device selects; counts nothing
     /** @return true if the output was bound to host because the active provider is an EP-acceleration provider
             (a provider host resolution for the caller to count once the output stays bound), else false

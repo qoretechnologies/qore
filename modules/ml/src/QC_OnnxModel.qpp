@@ -271,7 +271,12 @@ nothing OnnxIoBinding::bindOutputsDevice(*hash<auto> device) [flags=NAMED_ARGS; 
 
     With \c tensors set to \c True, run() returns a @ref ML::Tensor of its own for this output, which uses the memory
     of \a output without a copy and keeps that memory for as long as the result, or a buffer or view of it, is used.
-    Its values change with the next run and when \a output is changed.
+    Its values change with the next run and when \a output is changed.  When code that is restricted from shared objects
+    called this method, the result is a copy instead and does not change.
+
+    An output that is bound again, here or with bindOutput(), is bound to its last target only.
+
+    \a output must not share memory with an input that the model returns as another output.
 
     @note Calling @ref OnnxIoBinding::run() or @ref OnnxModel::runBound() on a
     shared binding remains allowed for restricted callers and writes the
@@ -345,15 +350,23 @@ nothing OnnxIoBinding::clearOutputs() {
 /** @param options optional per-run options
     @param tensors when True, return outputs as @ref ML::Tensor objects
 
-    @return a hash keyed by output tensor name
+    @return a hash keyed by output tensor name; without \a tensors in the same format as @ref OnnxModel::run()
 
     @note
     - with \a tensors, each result keeps the memory of its values; an output bound with bindOutputTensor() shares the
       memory of the bound Tensor
-    - an output of a model that is also one of its inputs is returned as a copy of the input
+    - each run allocates new memory for an output that is not bound to a Tensor: the results of earlier runs do not
+      change, and the shape of the output can be another one
+    - an output of a model that is also one of its inputs is returned as a copy of the input; if a Tensor is bound to
+      it, the values are copied to that Tensor, and the result shares its memory as for any other output
+    - the bindings stay as they are when a run fails; a Tensor bound to an output can then have a part of the new values
+    - the outputs are bound again at the start of each run; if that fails, no output stays bound
 
-    @throw ML-ONNX-DEVICE-BINDING-ERROR with \a tensors, an output that is also an input of the model is in device
-    memory; bind such an output to host memory
+    @throw ML-ONNX-BINDING-ERROR there are no bound inputs or outputs, an output cannot be bound again, or an output
+    that is also an input of the model has another shape than the Tensor bound to it
+    @throw ML-ONNX-DEVICE-BINDING-ERROR an output that is also an input of the model is in device memory, and a Tensor
+    is bound to it or \a tensors is set; bind such an output to host memory
+    @throw ML-ONNX-INFERENCE-ERROR the run failed (ex: the output has another shape than the Tensor bound to it)
 */
 hash<auto> OnnxIoBinding::run(*OnnxRunOptions options, bool tensors = False)
         [flags=NAMED_ARGS] {
@@ -368,7 +381,7 @@ list<string> OnnxIoBinding::getBoundInputNames() [flags=RET_VALUE_ONLY] {
 }
 
 //! Returns currently bound output names
-/** @return names in the order outputs were bound
+/** @return names in the order outputs were bound; an output that was bound again is listed once, in its first place
 */
 list<string> OnnxIoBinding::getBoundOutputNames() [flags=RET_VALUE_ONLY] {
     return binding->getBoundOutputNames(xsink);
@@ -604,7 +617,9 @@ OnnxModel::copy() {
     @param output_names optional output tensor names to materialize; when omitted,
         all model outputs are returned
 
-    @return a hash where keys are output tensor names and values are the output data
+    @return a hash where keys are output tensor names and values are the output data as nested lists in the shape of
+    the tensor; a last dimension of 1 gives the element itself: a tensor of shape (2, 1) is returned as a list of two
+    elements (@ref OnnxModel::runTensors() "runTensors()" keeps the shape)
 
     @par Example:
     @code{.py}
