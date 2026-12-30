@@ -406,7 +406,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         poll_op.setWarningCallback(getSseWarningCallback(cid));
 
         # Create and register the connection
-        ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
+        ServerSentEventConnection conn = newConnection(sock, cx, hdr, cid);
         conn.setAsyncPollOp(poll_op);
         poll_op.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
@@ -444,7 +444,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         sse_conn.setHeartbeat(heartbeat * 1000, heartbeat_msg);
         configureSseStream(sse_conn, cx, cid);
 
-        ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
+        ServerSentEventConnection conn = newConnection(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_conn);
         sse_conn.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
@@ -483,7 +483,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         sse_stream.setHeartbeat(heartbeat * 1000, heartbeat_msg);
         configureSseStream(sse_stream, cx, cid);
 
-        ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
+        ServerSentEventConnection conn = newConnection(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
         sse_stream.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
@@ -525,7 +525,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         sse_stream.setHeartbeat(heartbeat * 1000, heartbeat_msg);
         configureSseStream(sse_stream, cx, cid);
 
-        ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
+        ServerSentEventConnection conn = newConnection(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
         sse_stream.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
@@ -638,6 +638,15 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         return str;
     }
 
+    #! Creates the connection object for a new SSE stream and checks its class
+    private:internal ServerSentEventConnection newConnection(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) {
+        # subclasses override createConnectionIntern() as well
+        ServerSentEventConnection rv = createConnectionIntern(sock, cx, hdr, cid);
+        HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass(self, rv, "SSE-HANDLER-ERROR");
+        return rv;
+    }
+
     #! Creates the connection object for a new SSE stream
     /** Internal seam called by all three \c setupAsyncSseConnection*() variants; the
         default implementation simply delegates to @ref getConnectionImpl().
@@ -660,6 +669,12 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     }
 
     #! Called when a connection is established; the default implementation creates a ServerSentEventConnection object
+    /** The class of the object can be of a restricted %Program only if the class of this handler is as well (see
+        @ref HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass()
+        "AbstractHttpSocketHandlerInterface::checkConnectionClass()"): otherwise the stream is ended with
+        \c SSE-HANDLER-ERROR.  A handler does not pass itself, \a sock, \a cx or \a hdr to code of a restricted
+        %Program.
+    */
     ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr, string cid) {
         return new ServerSentEventConnection(self, sock, cx, hdr, cid);
     }

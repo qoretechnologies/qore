@@ -31,7 +31,7 @@
 %modern
 %allow-weak-references
 
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.31
 %requires HttpServerAsyncIo
 %requires AsyncSocketIo >= 3.3
 %requires Util
@@ -44,7 +44,7 @@
 %requires reflection
 
 module ServerSentEventHandler {
-    version = "1.9";
+    version = "1.10";
     desc = "User module for handling SSE connections";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -89,6 +89,12 @@ hash<HttpHandlerResponseInfo> getEvents(hash<auto> cx, *hash<auto> ah) {
     @endcode
 
     @section serversenteventhandler_relnotes ServerSentEventHandler Release History
+
+    @subsection serversenteventhandler_v1_10 Version 1.10
+    - <b>backwards compatibility</b>: a handler whose class is not of a restricted %Program refuses a connection object
+      of a class of a restricted %Program with \c SSE-HANDLER-ERROR (see
+      @ref ServerSentEventHandler::ServerSentEventHandler::getConnectionImpl()
+      "ServerSentEventHandler::getConnectionImpl()")
 
     @subsection serversenteventhandler_v1_9 Version 1.9
     - added the \c asyncapi_perspective option to @ref ServerSentEventHandler::ServerSentEventHandler

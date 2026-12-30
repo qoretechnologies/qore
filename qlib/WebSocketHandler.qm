@@ -25,7 +25,7 @@
 # minimum Qore version
 %requires qore >= 1.10
 
-%requires HttpServerUtil >= 1.17
+%requires HttpServerUtil >= 1.31
 %requires WebSocketUtil >= 1.7
 %requires Util
 %requires AsyncSocketIo >= 3.10
@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.27";
+    version = "2.28";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,11 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_28 Version 2.28
+    - <b>backwards compatibility</b>: a handler whose class is not of a restricted %Program refuses a connection object
+      of a class of a restricted %Program with \c WEBSOCKET-HANDLER-ERROR (see
+      @ref WebSocketHandler::WebSocketHandler::getConnectionImpl() "WebSocketHandler::getConnectionImpl()")
 
     @section websockethandler_v2_27 Version 2.27
     - a stream is ended at once if its close timer is refused as the sandbox of the handler has too many timers
@@ -853,8 +858,13 @@ public class WebSocketConnection {
     /** Called from
         @ref WebSocketHandler::WebSocketHandler::getConnectionImpl() "WebSocketHandler::getConnectionImpl()", which
         can be overridden in subclasses to allow a subclass of this class to be used as the connection object
+
+        @throw WEBSOCKET-HANDLER-ERROR the class of the object is of a restricted %Program, and the class of the handler
+        is not
     */
     constructor(WebSocketHandler handler) {
+        HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass(handler, self,
+            "WEBSOCKET-HANDLER-ERROR");
         self.handler = handler;
     }
 
@@ -5756,7 +5766,12 @@ handler.setCloseTimeout(2s);
         # the async I/O controller for the handler's code, as the handler's code would get it (qore#7213)
         *AsyncSocketIo::AsyncSocketIoController async_ctrl = AsyncSocketIo::getGlobalAsyncIoController();
         # get new connection object
-        WebSocketConnection wsc = doNewConnection(cx, hdr, cid);
+        WebSocketConnection wsc;
+        {
+            # a connection that is not created has no extensions
+            on_error remove pending_extensions{cid};
+            wsc = doNewConnection(cx, hdr, cid);
+        }
         # True once the end of an asynchronous connection has been handed to its poll operation or stream processor,
         # which then runs it when the connection ends (see getAsyncConnectionEnd()); set up as soon as the
         # connection is registered, so that a connection whose setup raises an exception is deregistered, gets
@@ -5771,6 +5786,8 @@ handler.setCloseTimeout(2s);
         on_exit if (!deferred) {
             WebSocketHandler::endInThisThread(self, wsc, ws_poll_op, cid, ws_stream_ctx, log_error);
         }
+        # a subclass can override doNewConnection()
+        HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass(self, wsc, "WEBSOCKET-HANDLER-ERROR");
         sock.setEncoding("UTF-8");
         wsc.setSocket(sock);
         # Publish the listener id and observe whether the listener has already been stopped.
@@ -6776,6 +6793,11 @@ handler.setCloseTimeout(2s);
     #! called when a connection is established; the default implementation creates a WebSocketConnection object
     /** If a process-wide registration accepted the server, the object cannot be made while sandboxed code is on the call
         stack; see @ref sandbox_registered_objects
+
+        The class of the object can be of a restricted %Program only if the class of this handler is as well (see
+        @ref HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass()
+        "AbstractHttpSocketHandlerInterface::checkConnectionClass()"): otherwise the connection is ended with
+        \c WEBSOCKET-HANDLER-ERROR.  A handler does not pass itself, \a cx or \a hdr to code of a restricted %Program.
     */
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
         return new WebSocketConnection(self);
@@ -6784,6 +6806,7 @@ handler.setCloseTimeout(2s);
     #! called when a connection is established; registers the new connection internally
     WebSocketConnection doNewConnection(hash<auto> cx, hash<auto> hdr, string cid) {
         WebSocketConnection rv = getConnectionImpl(cx, hdr, cid);
+        HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass(self, rv, "WEBSOCKET-HANDLER-ERROR");
 
         if (asyncapi_validator && asyncapi_channel && !rv.getAsyncApiValidator()) {
             rv.setAsyncApiValidator(asyncapi_validator, asyncapi_channel, asyncapi_perspective);

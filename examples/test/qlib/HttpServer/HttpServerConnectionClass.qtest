@@ -1,0 +1,596 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-platform: macos - live WebSocket and event-stream connections over HTTP/1.1, HTTP/2 (TLS) and HTTP/3 (QUIC)
+
+/*  The class of the connection object of a WebSocketHandler or a ServerSentEventHandler can be of a restricted Program
+    if the class of the handler is as well; a handler of the host has connection objects of classes of the host.  The
+    class of the object decides, also if it inherits a class of the host, not the code that created or holds it.
+
+    Each test case can be run alone with --include=<name>; the names end with the protocol.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpClientIo
+%requires ServerSentEventClient
+%requires ServerSentEventHandler
+%requires WebSocketClient
+%requires WebSocketHandler
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerConnectionClassTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the text that a connection object sends when it is registered
+const Greeting = "registered";
+
+#! the error of a refused connection object of each handler
+const Errors = {
+    "ws": "WEBSOCKET-HANDLER-ERROR",
+    "sse": "SSE-HANDLER-ERROR",
+};
+
+#! the classes, for a Program of the host and restricted ones
+const ClassSource = "%modern
+%requires HttpServer
+%requires HttpServerUtil
+%requires ServerSentEventHandler
+%requires WebSocketHandler
+
+class WsBase inherits WebSocketConnection {
+    private:internal {
+        Queue seen;
+    }
+
+    constructor(WebSocketHandler handler, Queue seen) : WebSocketConnection(handler) {
+        self.seen = seen;
+        seen.push('made');
+    }
+
+    registered() {
+        send('registered');
+        seen.push('sent');
+    }
+}
+
+class SseBase inherits ServerSentEventConnection {
+    private:internal {
+        Queue seen;
+    }
+
+    constructor(ServerSentEventHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid, Queue seen)
+            : ServerSentEventConnection(handler, sock, cx, hdr, cid) {
+        self.seen = seen;
+        seen.push('made');
+    }
+
+    registered() {
+        send(<SseMessageInfo>{'data': 'registered'});
+        seen.push('sent');
+    }
+}
+
+# the arguments of the parent class's constructor use the socket
+class SseSocketUser inherits ServerSentEventConnection {
+    constructor(ServerSentEventHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid, Queue seen)
+            : ServerSentEventConnection(handler, use_socket(sock, seen), cx, hdr, cid) {
+        seen.push('made');
+    }
+}
+
+Socket sub use_socket(Socket sock, Queue seen) {
+    try {
+        call_object_method(sock, 'sendErrorResponse', 418, {'content-type': 'text/plain'}, 'own');
+        seen.push('sent a response');
+    } catch (hash<ExceptionInfo> ex) {
+        seen.push(ex.err + ': ' + ex.desc);
+    }
+    return sock;
+}
+
+class OwnWsHandler inherits WebSocketHandler {
+    private:internal {
+        Queue seen;
+    }
+
+    constructor(Queue seen) {
+        self.seen = seen;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new WsBase(self, seen);
+    }
+}
+
+class OwnSseHandler inherits ServerSentEventHandler {
+    private:internal {
+        Queue seen;
+    }
+
+    constructor(Queue seen) {
+        self.seen = seen;
+    }
+
+    ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr, string cid) {
+        return new SseBase(self, sock, cx, hdr, cid, seen);
+    }
+}
+
+WebSocketHandler sub make_ws_handler(Queue seen) {
+    return new OwnWsHandler(seen);
+}
+
+ServerSentEventHandler sub make_sse_handler(Queue seen) {
+    return new OwnSseHandler(seen);
+}
+
+WebSocketConnection sub make_ws(WebSocketHandler handler, Queue seen) {
+    return new WsBase(handler, seen);
+}
+
+ServerSentEventConnection sub make_sse(ServerSentEventHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr,
+        string cid, Queue seen) {
+    return new SseBase(handler, sock, cx, hdr, cid, seen);
+}
+
+ServerSentEventConnection sub make_sse_user(ServerSentEventHandler handler, Socket sock, hash<auto> cx,
+        hash<auto> hdr, string cid, Queue seen) {
+    return new SseSocketUser(handler, sock, cx, hdr, cid, seen);
+}
+
+our *object held;
+
+object sub hold(object o) {
+    held = o;
+    return o;
+}
+
+object sub call_code(code c) {
+    return c();
+}
+";
+
+#! a WebSocket handler of the host whose connection objects are made by a closure
+class HostWsHandler inherits WebSocketHandler {
+    public {
+        #! gets an entry for each connection that was in the handler's list, at the latest when the server has stopped
+        Queue listed();
+    }
+
+    private {
+        code make;
+    }
+
+    constructor(code make) {
+        self.make = make;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return make(self);
+    }
+
+    deregisterConnectionImpl(WebSocketConnection wsc) {
+        listed.push(True);
+    }
+}
+
+#! a WebSocket handler of the host that makes its connections without the method of its parent class
+/** It adds no connection to its list
+*/
+class HostNewWsHandler inherits WebSocketHandler {
+    private {
+        code make;
+    }
+
+    constructor(code make) {
+        self.make = make;
+    }
+
+    WebSocketConnection doNewConnection(hash<auto> cx, hash<auto> hdr, string cid) {
+        return make(self);
+    }
+}
+
+#! an event-stream handler of the host whose connection objects are made by a closure
+class HostSseHandler inherits ServerSentEventHandler {
+    public {
+        #! gets an entry for each connection that was in the handler's list, before its request ends
+        Queue listed();
+    }
+
+    private {
+        code make;
+    }
+
+    constructor(code make) {
+        self.make = make;
+    }
+
+    ServerSentEventHandler::ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) {
+        return make(self, sock, cx, hdr, cid);
+    }
+
+    connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        listed.push(True);
+    }
+}
+
+#! counts the lines of the server's log with a text
+class CountAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex lck();
+        list<string> lines();
+    }
+
+    constructor() : LoggerAppenderWithLayout("connection-class", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lck);
+            push lines, params;
+        }
+    }
+
+    int count(string text) {
+        AutoLock al(lck);
+        int rv = 0;
+        foreach string line in (lines) {
+            if (line.find(text) >= 0) {
+                ++rv;
+            }
+        }
+        return rv;
+    }
+}
+
+#! records the events of an event-stream client
+class EventObserver inherits DataProvider::Observer {
+    public {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == EVENT_SSE_DATA) {
+            events.push(data_.data);
+        }
+    }
+}
+
+class HttpServerConnectionClassTest inherits QUnit::Test {
+    private {
+        #! the Programs of the classes and the handlers, which are never deleted
+        Program host;
+        Program owner;
+        Program other;
+        list<object> kept();
+    }
+
+    constructor() : Test("HttpServerConnectionClass", "1.0", \ARGV) {
+        host = getProgram("host", False);
+        owner = getProgram("owner", True);
+        other = getProgram("other", True);
+
+        foreach string proto in ("h1", "h2", "h3") {
+            foreach string kind in ("ws", "sse") {
+                addTestCase(sprintf("a class of the host %s %s", kind, proto), \hostTest(), (kind, proto));
+                addTestCase(sprintf("an object of the host that another Program holds %s %s", kind, proto),
+                    \heldTest(), (kind, proto));
+                addTestCase(sprintf("a handler and an object of one Program %s %s", kind, proto), \ownTest(),
+                    (kind, proto));
+                addTestCase(sprintf("a handler of the host %s %s", kind, proto), \refusedTest(), (kind, proto));
+                addTestCase(sprintf("an object made for another handler %s %s", kind, proto), \otherHandlerTest(),
+                    (kind, proto));
+                addTestCase(sprintf("an object made below a call of another Program %s %s", kind, proto),
+                    \belowCallTest(), (kind, proto));
+            }
+            addTestCase("a copy ws " + proto, \copyTest(), proto);
+            addTestCase("an own doNewConnection() ws " + proto, \newConnectionTest(), proto);
+        }
+        addTestCase("a handler of the host with a request socket sse h1", \requestSocketTest());
+        foreach string proto in ("h2", "h3") {
+            addTestCase("a class of the host with a response filter sse " + proto, \filterTest(), proto);
+            addTestCase("the socket of the request with a response filter sse " + proto, \socketTest(), proto);
+        }
+
+        # exit() ends the process without deleting the Programs, also after a failure or an exception
+        int rc = 1;
+        try {
+            rc = main();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+        }
+        flush();
+        exit(rc);
+    }
+
+    private static Program getProgram(string name, bool restricted) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.parse(ClassSource, name);
+        if (restricted) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        return p;
+    }
+
+    #! returns a handler of the host whose connection objects are of a class of the given Program
+    private object getHandler(string kind, Program p, Queue seen, string func = "make_sse") {
+        return kind == "ws"
+            ? new HostWsHandler(object sub (WebSocketHandler h) {
+                return p.callFunction("make_ws", h, seen);
+            })
+            : new HostSseHandler(object sub (ServerSentEventHandler h, Socket s, hash<auto> cx, hash<auto> hdr,
+                    string cid) {
+                return p.callFunction(func, h, s, cx, hdr, cid, seen);
+            });
+    }
+
+    private HttpServer getServer(object handler, CountAppender log, bool filter) {
+        kept += handler;
+        Logger logger("connection-class", LoggerLevel::getLevelError());
+        logger.addAppender(log);
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("conn", "/conn", NOTHING, handler);
+        if (filter) {
+            server.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr,
+                    hash<HttpResponseInfo> rv, *AbstractHttpRequestHandler h) {
+                return rv;
+            });
+        }
+        return server;
+    }
+
+    private static int addListener(HttpServer server, string proto) {
+        hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (proto != "h1") {
+            lopt.cert = new SSLCertificate(TestCertificates::CertPem);
+            lopt.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        int port = proto == "h3" ? server.addQuicListener(lopt).port : server.addListener(lopt).port;
+        server.waitForAsyncIo();
+        return port;
+    }
+
+    private static string getHttpVersion(string proto) {
+        return proto == "h3" ? "3.0" : (proto == "h2" ? "2.0" : "1.1");
+    }
+
+    private static WebSocketClient getWsClient(string proto, int port, Queue got, Queue ended) {
+        return new WebSocketClient(sub (*data msg) {
+            if (exists msg) {
+                got.push(msg);
+            } else {
+                ended.push(True);
+            }
+        }, {
+            "url": sprintf("%s://127.0.0.1:%d/conn", proto == "h1" ? "ws" : "wss", port),
+            "http_version": getHttpVersion(proto),
+            "ssl_verify_cert": False,
+            "connect_timeout": HangGuard,
+        });
+    }
+
+    #! called while the client is connected: the connection is in the list before its object is registered
+    private assertOneConnection(object handler) {
+        assertEq(1, (handler.getConnectionIds() ?? ()).size(), "the handler has the connection");
+    }
+
+    #! the connection is made, and its object sends to the client
+    private assertServed(string kind, string proto, object handler, Queue seen, bool filter = False) {
+        CountAppender log();
+        HttpServer server = getServer(handler, log, filter);
+        on_exit server.stop();
+        int port = addListener(server, proto);
+        if (kind == "ws") {
+            Queue got();
+            WebSocketClient client = getWsClient(proto, port, got, new Queue());
+            on_exit client.disconnect();
+            client.connect();
+            assertEq(Greeting, got.get(HangGuard), "the client gets the message of the connection object");
+            assertOneConnection(handler);
+        } else {
+            ServerSentEventClientIo client({
+                "url": sprintf("%s://127.0.0.1:%d/conn", proto == "h1" ? "sse" : "sses", port),
+                "http_version": getHttpVersion(proto),
+                "ssl_verify_cert": False,
+                # the data of an event is JSON by default
+                "serialization": "json",
+            });
+            EventObserver observer();
+            client.registerObserver(observer);
+            on_exit client.disconnect();
+            client.connect();
+            assertEq(Greeting, observer.events.get(HangGuard), "the client gets the event of the connection object");
+            assertOneConnection(handler);
+        }
+        assertEq("made", seen.get(HangGuard), "the object is made");
+        assertEq("sent", seen.get(HangGuard), "the object is registered");
+        server.stop();
+        if (handler instanceof HostWsHandler || handler instanceof HostSseHandler) {
+            assertTrue(handler.listed.get(HangGuard), "the handler recorded the connection");
+            assertEq(0, handler.listed.size(), "the handler recorded no other connection");
+        }
+        assertEq(0, log.count(Errors{kind}), "the server logs no refusal");
+    }
+
+    #! the connection ends, the handler has none, and the server goes on serving
+    private assertRefused(string kind, string proto, object handler, bool filter = False) {
+        CountAppender log();
+        HttpServer server = getServer(handler, log, filter);
+        on_exit server.stop();
+        int port = addListener(server, proto);
+        Queue got();
+        if (kind == "ws") {
+            Queue ended();
+            WebSocketClient client = getWsClient(proto, port, got, ended);
+            on_exit try { client.disconnect(); } catch () {}
+            bool connected = False;
+            try {
+                client.connect();
+                connected = True;
+            } catch (hash<ExceptionInfo> ex) {
+                # the server can end the connection before the client's connect returns
+            }
+            if (connected) {
+                assertTrue(ended.get(HangGuard), "the connection ends");
+            }
+        } else if (proto == "h1") {
+            Socket client();
+            client.connect("127.0.0.1:" + port, HangGuard);
+            on_exit client.close();
+            client.send("GET /conn HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n"
+                "Connection: close\r\n\r\n");
+            client.readHTTPHeader(HangGuard);
+            *string err;
+            try {
+                got.push(client.recv(1, HangGuard));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("SOCKET-CLOSED", err, "the connection ends");
+        } else {
+            HttpClientIo::HttpClientConnectionManager client(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "protocol": proto,
+                "request_timeout": HangGuard,
+                "connect_timeout": HangGuard,
+            });
+            on_exit client.closeAll();
+            *string err;
+            try {
+                client.request("https://127.0.0.1:" + port, "GET", "/conn", {"Accept": "text/event-stream"});
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err + ": " + ex.desc;
+            }
+            assertRegex("^HTTPCLIENT-REQUEST-ERROR: .*STREAM-RESET", err, "the stream ends");
+        }
+        assertEq(0, got.size(), "the client gets nothing from the connection object");
+        # no request is in progress when the server has stopped
+        server.stop();
+        if (!(handler instanceof HostNewWsHandler)) {
+            assertEq(0, handler.listed.size(), "the connection was never in the handler's list");
+        }
+        assertEq(1, log.count(Errors{kind}), "the server logs the refusal once");
+        assertEq(1, log.count("of a restricted Program cannot serve a connection of the handler of class"),
+            "the error names the class and the handler");
+    }
+
+    hostTest(string kind, string proto) {
+        Queue seen();
+        assertServed(kind, proto, getHandler(kind, host, seen), seen);
+    }
+
+    heldTest(string kind, string proto) {
+        Queue seen();
+        object handler = kind == "ws"
+            ? new HostWsHandler(object sub (WebSocketHandler h) {
+                return owner.callFunction("hold", host.callFunction("make_ws", h, seen));
+            })
+            : new HostSseHandler(object sub (ServerSentEventHandler h, Socket s, hash<auto> cx, hash<auto> hdr,
+                    string cid) {
+                return owner.callFunction("hold", host.callFunction("make_sse", h, s, cx, hdr, cid, seen));
+            });
+        assertServed(kind, proto, handler, seen);
+    }
+
+    ownTest(string kind, string proto) {
+        Queue seen();
+        assertServed(kind, proto, owner.callFunction(sprintf("make_%s_handler", kind), seen), seen);
+    }
+
+    refusedTest(string kind, string proto) {
+        Queue seen();
+        assertRefused(kind, proto, getHandler(kind, owner, seen));
+        assertEq(0, seen.size(), "the constructor of the class does not run");
+    }
+
+    otherHandlerTest(string kind, string proto) {
+        Queue seen();
+        object own = owner.callFunction(sprintf("make_%s_handler", kind), seen);
+        kept += own;
+        object handler = kind == "ws"
+            ? new HostWsHandler(object sub (WebSocketHandler h) {
+                return owner.callFunction("make_ws", own, seen);
+            })
+            : new HostSseHandler(object sub (ServerSentEventHandler h, Socket s, hash<auto> cx, hash<auto> hdr,
+                    string cid) {
+                return owner.callFunction("make_sse", own, s, cx, hdr, cid, seen);
+            });
+        assertRefused(kind, proto, handler);
+        assertEq("made", seen.get(HangGuard), "the object is made");
+        assertEq(0, seen.size(), "the object is not registered");
+    }
+
+    belowCallTest(string kind, string proto) {
+        Queue seen();
+        object handler = kind == "ws"
+            ? new HostWsHandler(object sub (WebSocketHandler h) {
+                return other.callFunction("call_code", object sub () {
+                    return owner.callFunction("make_ws", h, seen);
+                });
+            })
+            : new HostSseHandler(object sub (ServerSentEventHandler h, Socket s, hash<auto> cx, hash<auto> hdr,
+                    string cid) {
+                return other.callFunction("call_code", object sub () {
+                    return owner.callFunction("make_sse", h, s, cx, hdr, cid, seen);
+                });
+            });
+        assertRefused(kind, proto, handler);
+        assertEq(0, seen.size(), "the constructor of the class does not run");
+    }
+
+    copyTest(string proto) {
+        Queue seen();
+        WebSocketHandler own = owner.callFunction("make_ws_handler", seen);
+        kept += own;
+        WebSocketConnection conn = owner.callFunction("make_ws", own, seen);
+        kept += conn;
+        assertRefused("ws", proto, new HostWsHandler(object sub (WebSocketHandler h) {
+            return conn.copy();
+        }));
+    }
+
+    newConnectionTest(string proto) {
+        Queue seen();
+        WebSocketHandler own = owner.callFunction("make_ws_handler", seen);
+        kept += own;
+        assertRefused("ws", proto, new HostNewWsHandler(object sub (WebSocketHandler h) {
+            return owner.callFunction("make_ws", own, seen);
+        }));
+        assertEq("made", seen.get(HangGuard), "the object is made");
+        assertEq(0, seen.size(), "the object is not registered");
+    }
+
+    requestSocketTest() {
+        Queue seen();
+        object handler = getHandler("sse", owner, seen);
+        handler.setHandlerSocketView();
+        assertRefused("sse", "h1", handler);
+        assertEq(0, seen.size(), "the constructor of the class does not run");
+    }
+
+    filterTest(string proto) {
+        Queue seen();
+        assertServed("sse", proto, getHandler("sse", host, seen), seen, True);
+    }
+
+    socketTest(string proto) {
+        Queue seen();
+        assertRefused("sse", proto, getHandler("sse", owner, seen, "make_sse_user"), True);
+        assertRegex("^HTTP[23]-HANDLER-SOCKET-ERROR: .*the server has a response filter", seen.get(HangGuard),
+            "the socket sends no response");
+        assertEq(0, seen.size(), "the constructor of the class does not run");
+    }
+}

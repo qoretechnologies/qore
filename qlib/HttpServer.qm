@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.40";
+    version = "1.41";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,10 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_41 HttpServer 1.41
+    - while a handler sets up an event stream over HTTP/2 or HTTP/3, code of a restricted %Program starts no response
+      through the socket of the request if the server has a response filter
 
     @section http1_40 HttpServer 1.40
     - a stop of a server or a listener no longer waits for callbacks of sandboxed code that do not belong to it
@@ -11939,8 +11943,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     # session only; the listener's socket stays in the server's wake callback (qore#6953)
                     Socket handler_sock = request_helper.handler_sock ?? s;
                     if (sock_handler) {
+                        request_helper.holdResponseSends(True);
                         sse_conn = call_object_method(handler, "setupAsyncSseConnectionHttp3",
                             handler_sock, h_cx, h_hdr, cid, session_id, stream_id, wake_cb);
+                        # not after an error
+                        request_helper.holdResponseSends(False);
                     } else {
                         sse_conn = new HttpServerAsyncIo::Http3SseStream(handler_sock, session_id, stream_id,
                             wake_cb, True);
@@ -11962,8 +11969,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     # only; the connection's socket stays in the server's wake callback (qore#7214)
                     Socket handler_sock = request_helper.handler_sock ?? s;
                     if (sock_handler) {
+                        request_helper.holdResponseSends(True);
                         sse_conn = call_object_method(handler, "setupAsyncSseConnectionHttp2",
                             handler_sock, h_cx, h_hdr, cid, stream_id, wake_cb);
+                        # not after an error
+                        request_helper.holdResponseSends(False);
                     } else {
                         sse_conn = new HttpServerAsyncIo::Http2SseStream(handler_sock, stream_id, wake_cb, True);
                     }
@@ -23047,6 +23057,14 @@ class RequestHelper {
         }
     }
 
+    #! Sets or ends the hold of the sends of restricted code on the socket of the request (see
+    #! HandlerSocketState::holdResponseSends())
+    holdResponseSends(bool hold) {
+        if (hs_state) {
+            hs_state.holdResponseSends(hold);
+        }
+    }
+
     #! Returns True if the socket of the request refused to start or send a response for the request (qore#9253)
     /** While the server has a response filter, the socket of the request of a handler of restricted code sends no
         response (see HandlerSocketState::setResponseSendGate()): a handler that returns \c reply_sent after a send
@@ -23281,6 +23299,8 @@ class HandlerSocketState {
         #! True once the server handed the handler the stream of a response that the filter accepted: while the gate
         #! reports a filter, the socket then sends on that stream only and starts no response (qore#9253)
         bool send_handed_over = False;
+        #! True while the server's response filter state bounds the sends of restricted code (see holdResponseSends())
+        bool send_held = False;
         #! True once a send of the socket was refused for the request (see checkResponseSend(); qore#9253)
         bool send_refused = False;
         #! the server's response filter state, for every request: restrictResponseSends() makes it bound the sends
@@ -23320,6 +23340,7 @@ class HandlerSocketState {
         send_gate = gate;
         self.server_gate = server_gate;
         send_handed_over = False;
+        send_held = False;
         send_refused = False;
         response_filtered = False;
     }
@@ -23337,6 +23358,16 @@ class HandlerSocketState {
             send_gate = server_gate;
         }
         return send_gate.isActive();
+    }
+
+    #! Makes the server's response filter state bound the sends of restricted code on the socket, or ends that
+    /** The server sets it while a handler sets up the connection object of an event stream.  The sends of other code
+        are not bounded by it, and the gate of the request (see setResponseSendGate()) is not changed
+
+        @param hold True to set it, False to end it
+    */
+    holdResponseSends(bool hold) {
+        send_held = hold;
     }
 
     #! Records that the response filter saw the response that the server sends for the request
@@ -23366,7 +23397,7 @@ class HandlerSocketState {
         for one that sends on the started stream of the request (its data, its trailers, its end)
     */
     checkResponseSend(string err, string method, bool starts = True) {
-        *ResponseFilterGate gate = send_gate;
+        *ResponseFilterGate gate = getSendGate();
         if (gate && gate.isActive() && (starts || !send_handed_over)) {
             send_refused = True;
             throw err, sprintf("Socket::%s(): the server has a response filter: a handler of restricted code gives "
@@ -23377,6 +23408,11 @@ class HandlerSocketState {
         }
     }
 
+    #! Returns the response filter state that bounds a send of the calling code
+    private:internal *ResponseFilterGate getSendGate() {
+        return send_gate ?? (send_held && SandboxManager::isRestricted() ? server_gate : NOTHING);
+    }
+
     #! Returns True if the socket refused a send for the current request (see checkResponseSend())
     bool responseSendsRefused() {
         return send_refused;
@@ -23384,7 +23420,7 @@ class HandlerSocketState {
 
     #! Returns True if the socket may send only on the stream of the request's response (see handOverResponseStream())
     bool responseSendsOwnStreamOnly() {
-        *ResponseFilterGate gate = send_gate;
+        *ResponseFilterGate gate = getSendGate();
         return send_handed_over && gate && gate.isActive();
     }
 
