@@ -506,7 +506,10 @@ auto result = p.callFunction("main");
     its own %Program
     |marking a socket as a server's connection (\c Socket::setServerOwned())|allowed|refused
     |cancellation deferral (@ref Qore::defer_thread_cancel() "defer_thread_cancel()", destructors, thread \
-    teardown)|kept, as for trusted code|never deferred
+    teardown)|kept, as for trusted code|none
+    |the time of @ref sandbox_limit_cleanup "cleanups" after a time limit of the sandbox itself|one second budget (see \
+    @ref sandbox_program_deletion_limit)|none
+    |the memory of cleanups after a memory limit, and their time after \c requestInterrupt()|as for trusted code|none
     |uncontrolled APIs (@ref sandbox_uncontrolled_api)|allowed|refused
 
     A manager reaches the later users of what the code that it governs registers in two ways: through the
@@ -709,6 +712,35 @@ class Catalog {
     the threads that the constructor of an object starts, such as those of a pool. Start them at startup, let a thread
     that the host started there start them, or use
     @ref Qore::SandboxManager::createSystemThreadCall() "SandboxManager::createSystemThreadCall()" in a module.
+
+    @since %Qore 3.0
+
+    @subsection sandbox_exception_origin Finding Out Whether Trusted Code Raised an Error
+
+    While sandboxed code or code with an isolation domain is on the call stack, a catch block of the host also gets
+    errors without the places (\c file, \c line, \c callstack) that this code does not see. A host that shows a tenant
+    the text of its own errors only, and not that of a module or a remote server, has to know who raised the error. It
+    registers a fixed callback for this with
+    @ref Qore::SandboxManager::createExceptionOriginCall() "SandboxManager::createExceptionOriginCall()" at startup and
+    calls the capability in its catch block:
+
+    @code{.py}
+# trusted startup
+const OwnReason = SandboxManager::createExceptionOriginCall(\Host::ownReason());
+
+try {
+    run_tenant_request();
+} catch (hash<ExceptionInfo> ex) {
+    # the callback judges the error with its real places; only what it returns gets here
+    answer(OwnReason() ?? "the request failed");
+}
+    @endcode
+
+    The callback gets the places in the code of %Programs that are not restricted; every other place stays hidden, also
+    if a restricted %Program gave its source the name of a file of the host. Return a text only if the place of the
+    error and of every @ref rethrow "rethrow" in its call stack is trusted, and never return the places themselves.
+    A trusted place does not make every word of the text trusted: an error of the host that quotes an argument, such as
+    a name that was not found, holds what the restricted code gave.
 
     @since %Qore 3.0
 
@@ -3247,7 +3279,9 @@ SandboxManager::checkPublishedObjects({"entry": h});
     "SandboxManager::getCallerIsolationDomain()" raises \c SANDBOX-ISOLATION-ERROR for it, and so do the creation of
     a sandbox by its sandboxed code, the creation of a %Program and the start of a thread; a trusted build that it
     calls runs the code of none of those domains, only the build's own code and the code of sandboxes without a
-    domain.
+    domain.  The threads that serve every caller, such as those of the async I/O controller, do not run for the code
+    that starts them: such code can use them (for a call on a socket, for example) also when they have to be started
+    first.
 
     Isolation applies between the sandboxes that have a domain: a host that isolates tenants gives every tenant's
     sandbox a domain.  A sandbox without a domain is the host's (as the sandboxes of system policies are) and is
@@ -3700,8 +3734,8 @@ SandboxManager::checkPublishedObjects({"entry": h});
       otherwise leaves it open to be closed when it is released
       (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>).  Only the object that took a
       closure uses it: the destructor of a copy, which also runs for a copy that failed, closes nothing; the same holds
-      for \c ServerSentEventClient, \c HttpClientResponseStream and
-      \c ServerSentEventClientWaitForMessageDataProvider, whose destructors also act on state that a copy shares.  Code
+      for \c ServerSentEventClient, \c HttpClientResponseStream, \c ServerSentEventClientWaitForMessageDataProvider and
+      \c WebSocketClientWaitForMessageDataProvider, whose destructors also act on state that a copy shares.  Code
       that a sandbox restricts cannot copy these objects, and neither can the host copy one that such code created
       (\c COPY-ERROR, see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as a copy
       shares the state of the original; other code copies them
@@ -4658,6 +4692,12 @@ c();               # the host's user name: a closure that the host's code handed
       the controller's debug trace (\c QORE_ASYNC_IO_TRACE) keeps the text that submitting code chose on its line:
       its line breaks and other control characters except tab are escaped (backslash is kept) and a \c % is printed as
       it is (qore#7216)
+    - the text of all values in the report (the errors, descriptions and arguments of the chain) has at most 1 MiB, but
+      each value can have 1 KiB; a list or hash that is used in several places is written in each of them.  Lists and
+      hashes are written to a depth of 250 levels, and the names have at most 4 KiB each.  A text that is cut ends with
+      <tt>...&lt;truncated&gt;</tt>.  The report has the first 1000 entries of each call stack, and says how many it
+      leaves out.  The limits of the sandbox do not stop the report.  In the report of other code, lists and hashes
+      have the same limits, and other texts and call stacks have none
 
     The marked report on @ref Qore::stderr "stderr" is a compact form of the report of other code: for each exception of
     the chain, the location where it was raised, the error, description and argument, and the function, file and line
@@ -5020,7 +5060,13 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
       paths or temporary directory (see @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" for which words are paths);
       the exceptions that it raises itself, also in the builtins that it calls and in the builtin methods of lent
       objects (of builtin classes or inherited from them), keep their text.  Text that module code copies from an
-      exception into a value of its own is not an exception and keeps its paths
+      exception into a value of its own is not an exception and keeps its paths.  In the \c arg
+      of an exception of trusted code, a weak reference to a list or hash has no value for such code, and a list or
+      hash that a weak reference designates, or did, is given as a copy, or without a value if it cannot be read at
+      that time.
+      If a limit of the sandbox or an interrupt is due while a long value is checked for paths, the code receives the
+      error of the limit in place of the exception; of chained exceptions, it receives those before that one, and none
+      after it (not in a callback or an event that it registered for before, where its limits are not looked at)
 
     Every other message gives a path that the code passed itself as passed, with its directories
     (ex: a time zone path), and the paths of a @ref Qore::Dir "Dir" object relative to the current
@@ -6110,8 +6156,8 @@ try {
     - @ref Qore::defer_thread_cancel() "defer_thread_cancel()" in trusted code defers a timeout like any other
       cancellation, so that cleanup code can finish; sandboxed code is never deferred, also when it has the
       \c THREAD_CONTROL functional domain or when trusted code calls it in a cleanup section (see
-      @ref cancel_security).  The destructor of a trusted class, which completes on a cancelled thread, does not defer
-      a timeout or a memory limit; see @ref cancel_destructors.
+      @ref cancel_security).  The destructors and exit blocks of trusted code have a limited time after a timeout; see
+      @ref sandbox_limit_cleanup.
     - If the resources to track a call's limits cannot be allocated, the call fails with \c SANDBOX-ERROR
       instead of running without them: at its next cancellation point, and, if it has a stack limit, at its next
       call.  The exception names the limits that cannot be enforced, and its \c arg hash has a key for each of them
@@ -6152,39 +6198,45 @@ try {
     The limits of the host parts belong to each object: in a deletion and outside of one, the destructors of one object
     have one limit for its classes of the sandbox and one for all of its other classes.  The
     @ref thread_release_passes "passes" in which their code stores new values are counted as for any other code.  The
-    destructor of a host class can end with a limit of the sandbox when the sandbox's code created the object: cleanup
-    that must always be done belongs in an object that the host's code creates.
+    destructor of a host class can end with a limit of the sandbox when the sandbox's code created the object, after the
+    time that @ref sandbox_limit_cleanup "cleanups" have: cleanup that must always be done belongs in an object that
+    the host's code creates.
 
     A deletion takes as long as the destructors that it runs, up to the time limits that are set (see also
     @ref thread_release_passes).
 
-    Outside the deletion of a %Program and outside a running call of its sandbox, releasing an object that a sandbox
-    governs also shares one budget of each limit of its sandbox across the destructors run while releasing that
-    object's members (including objects created during those destructors and any deferred deletions they trigger).
-    The wall time counts from the first governed destructor that starts a budget in that release (host member
-    destructors released before any governed destructor do not count toward it, while host member destructors run
-    after it do), and CPU time counts only while governed code runs.  Inside an already-running call of the sandbox,
-    no separate release scope is started and the call's own budget applies.  For a restricted sandbox (default,
-    without @ref Qore::SandboxManager::setUncontrolledApiPolicy() "setUncontrolledApiPolicy(True)"), once that budget
-    expires, \c SANDBOX-TIMEOUT is reported once and remaining destructors of classes governed by that sandbox in the
-    same release are skipped, while destructors of host classes, native builtin cleanup, member release, and
-    destructors governed by other sandboxes continue normally.  For an uncontrolled sandbox
-    (\c setUncontrolledApiPolicy(True)), destructors of objects that already existed are never skipped, so the time
-    spent after expiry grows with the number of existing objects (bounded by the sandbox's memory limit); straight-line
-    cleanup code runs, while loops or waits can still be cut short once the budget is over.  To allow ordinary cleanup
-    (such as constructing a guard class of the sandbox's own or running cleanup callbacks through a host helper) after
-    the first budget expires, one further budget with the same limit is granted once per outermost call, release, or
-    Program deletion.  This second budget is not restricted to cleanup: sandboxed code that catches \c SANDBOX-TIMEOUT
-    and calls a host function that calls back into the sandbox can also use it, so the total time remains bounded by
-    two limits.  This does not apply to a sandbox whose only limit is the CPU time for each period: like a call of such
-    a sandbox, its cleanup is not limited in total and can go on as long as it stays below the limit in each period.
-    Once that second budget expires as well (or if it cannot be allocated), creating any new object whose class
-    hierarchy has a destructor and at least one class governed by that sandbox (via construction, \c copy(), or
-    deserialization), starting new threads from code governed by that sandbox, and host-to-sandbox calls all fail with
-    \c SANDBOX-TIMEOUT.  Host classes starting threads for their own work continue normally.  \c SANDBOX-TIMEOUT is
-    reported once per expired budget.  Host objects do not start
-    such a scope, and ordinary calls made from host destructors into a sandbox (including host objects held as members
-    of a governed object) and independent sandbox objects held by a host object or container each keep their own limits.
+    When an object that a sandbox governs is released outside the deletion of a %Program and outside a running call of
+    the sandbox, the destructors that run while its members are released also share one budget of each limit of the
+    sandbox.  When it is used up, \c SANDBOX-TIMEOUT is raised once, and the remaining destructors of the sandbox's
+    classes in this release are skipped.  An object that is released in a running call of the sandbox uses the budget
+    of that call instead.  In detail:
+    - <b>What shares the budget</b>: also the destructors of objects that are created during those destructors, and any
+      deferred deletions that they trigger.
+    - <b>When the time starts</b>: the wall time counts from the first destructor of the sandbox that runs in the
+      release.  The destructors of host members that are released before it do not count, those that run after it do.
+      CPU time counts only while code of the sandbox runs.
+    - <b>What always runs</b>: the destructors of host classes and of classes that other sandboxes govern, the native
+      cleanup of builtin classes, and the release of the members.
+    - <b>A second budget</b>: so that ordinary cleanup is still possible after the first budget (such as creating a
+      guard object of a class of the sandbox, or running cleanup callbacks through a host helper), one more budget with
+      the same limit is granted, once for each outermost call, release or deletion of a %Program.  It is not restricted
+      to cleanup: code of the sandbox that catches \c SANDBOX-TIMEOUT and calls a host function that calls back into
+      the sandbox can use it as well, so the total time is bounded by two limits.
+    - <b>What is refused after the second budget</b> (or if it cannot be allocated), with \c SANDBOX-TIMEOUT: creating
+      an object (also with \c copy() or by deserialization) whose class hierarchy has a destructor and at least one
+      class of the sandbox, starting a thread from code of the sandbox, and calls of the host into the sandbox.  Host
+      classes can still start threads for their own work.  \c SANDBOX-TIMEOUT is reported once for each budget that is
+      used up.
+    - <b>Only a CPU time limit for each period</b>: a sandbox that has no other limit has no such total: like a call of
+      this sandbox, its cleanup can go on as long as it stays below the limit in each period.
+    - <b>Uncontrolled sandboxes</b> (with
+      @ref Qore::SandboxManager::setUncontrolledApiPolicy() "setUncontrolledApiPolicy(True)"): the destructors of
+      objects that already existed are never skipped, so the time after the end of the budget grows with the number of
+      these objects (bounded by the memory limit of the sandbox).  Their straight-line code runs; loops and waits can
+      still be cut short.
+    - <b>Host objects</b> start no such budget.  Ordinary calls that host destructors make into a sandbox (also those of
+      host objects that are members of an object of the sandbox), and independent objects of the sandbox that a host
+      object or container holds, each have limits of their own.
 
     @subsection sandbox_cpu_limit CPU Time Limit
 
@@ -6306,6 +6358,51 @@ sm.setMemoryLimit(10 * 1024 * 1024);  # 10MB
     - A call charges memory if the sandbox has a memory limit when the call starts; a change of a non-zero limit
       takes effect at once.
     - Hash members are charged with an estimate of their size (the member, its key and its index entries).
+
+    @subsection sandbox_limit_cleanup Cleanup of Trusted Code After a Limit
+
+    Trusted code that sandboxed code calls, such as a method of the host's API, can hold a lock or an open transaction
+    when a limit of the call runs out or the sandbox is interrupted.  Its cleanup can still give them back:
+
+    |!Cleanup of trusted code|!After a time limit|!After the memory limit|!After \c requestInterrupt()|!On a \
+        cancelled thread
+    |an @ref on_exit "on_exit", @ref on_success "on_success" or @ref on_error "on_error" block|goes on for 5 \
+        seconds|can use 1 MB more|goes on for 5 seconds|ends at its next check point
+    |the destructor of a class|goes on for 5 seconds|can use 1 MB more|completes|completes
+
+    - All cleanups of one call share these 5 seconds, also those in the threads and tasks that the call started; they
+      start with the first cleanup that reaches a check point after the limit.  An interrupt gives 5 seconds of its
+      own, which all of the calls that it ends share.  The cleanup then ends at its next check point, with the
+      exception that it would have raised without the time.  A thread or task that a cleanup starts has no time of
+      its own.
+    - The time counts for all nested sandboxes: a cleanup ends when the first of the times that apply to it ends.
+    - An operation that a cleanup began in this time and that makes no check while it waits, such as a rollback, runs to
+      its own end, also when the time ends meanwhile.  After an interrupt, the database driver that can cancel the
+      operation cancels it at the end of the 5 seconds instead of at once.
+    - The memory is counted from what the call uses at the first cleanup after the limit, until the call is below its
+      limit again.  A call with a memory limit and no time limit has no limit for the time of its cleanups.
+    - Only the code of the cleanup itself has this time.  Sandboxed code that it calls, and the exit blocks and
+      destructors of sandboxed code, end at their next check point.
+    - The 5 seconds are not for the code that the sandbox of the limit itself governs, also if the sandbox trusts it
+      (@ref Qore::SandboxManager::setUncontrolledApiPolicy() "setUncontrolledApiPolicy(True)"): its cleanups have the
+      second budget that @ref sandbox_program_deletion_limit describes, with everything that they call.  A destructor
+      or an exit block of the host that runs below them has its 5 seconds.
+    - The @ref sandbox_stack_limit "stack size limit" has rules of its own.
+
+    The code that follows the block that was left has no time left: it raises the exception of the limit at its next
+    check point.  To protect a longer cleanup of trusted code from every cancellation and limit, use
+    @ref Qore::defer_thread_cancel() "defer_thread_cancel()", which has no limit for the time.
+
+    @code{.py}
+# host code, called by sandboxed code: the lock is given back also if the limit runs out in update()
+sub hostUpdate(hash<auto> data) {
+    lock.lock();
+    on_exit lock.unlock();
+    on_error ds.rollback();
+    on_success ds.commit();
+    update(ds, data);
+}
+    @endcode
 
     @subsection sandbox_stack_limit Stack Size Limit
 

@@ -3420,8 +3420,8 @@
           "message": "Déclencher lorsqu'une commande est terminée"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.desc": {
-          "source": "Fires when an order is completed in ClickFunnels",
-          "message": "Se déclenche lorsqu'une commande est terminée dans ClickFunnels"
+          "source": "Fires once for each order when its service status becomes `completed`: when a one-time order was paid, or when the service period of a subscription order has run out. Orders that were completed before the start of the trigger are not reported",
+          "message": "Se déclenche une fois pour chaque commande lorsque son état de service devient `completed` : lorsqu'une commande unique a été payée ou lorsque la période de service d'une commande d'abonnement est écoulée. Les commandes terminées avant le démarrage du déclencheur ne sont pas signalées"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.d29ya3NwYWNlX2lk.display_name": {
           "source": "Workspace ID",
@@ -3452,12 +3452,12 @@
           "message": "Date de début"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Détecter uniquement les enregistrements créés après cette date"
+          "source": "Only detect orders completed after this date",
+          "message": "Détecter uniquement les commandes terminées après cette date"
         },
         "app.Q2xpY2tGdW5uZWxz.action.b3JkZXItY29tcGxldGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Détecter uniquement les enregistrements créés après cette date et cette heure"
+          "source": "Only detect orders completed after this date/time",
+          "message": "Détecter uniquement les commandes terminées après cette date et cette heure"
         },
         "app.Q2xpY2tGdW5uZWxz.action.Zm9ybS1zdWJtaXNzaW9uLWNyZWF0ZWQ.display_name": {
           "source": "Form submission created",

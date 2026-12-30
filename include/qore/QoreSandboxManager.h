@@ -1290,6 +1290,9 @@ private:
     //! The number of running threads that this sandbox governs and counts against @ref max_threads
     std::atomic<int> active_threads;
 
+    // calls the cancel callbacks
+    friend class QoreInterruptCleanupTimer;
+
     //! Disallow copying via assignment
     QoreSandboxManager& operator=(const QoreSandboxManager&) = delete;
 

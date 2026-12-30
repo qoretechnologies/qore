@@ -12,8 +12,8 @@
           "message": "Integrace cloudového řízení výroby a zásob (MRP) Katana"
         },
         "app.S2F0YW5h.desc": {
-          "source": "Katana is a cloud-based manufacturing and inventory management (MRP) platform. This integration provides full CRUD operations for products, materials, variants, manufacturing orders, sales orders, purchase orders, customers, suppliers, locations, stock adjustments, tax rates, and webhooks, plus inventory visibility, batch stock tracking, and native webhook and polling event triggers.",
-          "message": "Katana je cloudová platforma pro řízení výroby a zásob (MRP). Tato integrace poskytuje kompletní CRUD operace pro produkty, materiály, varianty, výrobní zakázky, prodejní objednávky, nákupní objednávky, zákazníky, dodavatele, lokace, úpravy zásob, daňové sazby a webhooky, a navíc přehled o zásobách, sledování šarží a nativní triggery událostí pomocí webhooků a dotazování (polling)."
+          "source": "Katana is a cloud-based manufacturing and inventory management (MRP) platform. This integration provides full CRUD operations for products, materials, variants, manufacturing orders, sales orders, purchase orders, customers, suppliers, locations, stock adjustments, tax rates, and webhooks, plus inventory visibility, batch stock tracking, and event triggers, which ask Katana for changes every 120 seconds by default.",
+          "message": "Katana je cloudová platforma pro řízení výroby a zásob (MRP). Tato integrace poskytuje kompletní CRUD operace pro produkty, materiály, varianty, výrobní zakázky, prodejní objednávky, nákupní objednávky, zákazníky, dodavatele, lokace, úpravy zásob, daňové sazby a webhooky, a navíc přehled o zásobách, sledování šarží a triggery událostí, které se služby Katana dotazují na změny ve výchozím nastavení každých 120 sekund."
         },
         "app.S2F0YW5h.action.bWFrZS1hcGktY2FsbA.display_name": {
           "source": "Make an API call",
@@ -492,48 +492,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -1356,48 +1356,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -2092,48 +2092,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -2676,48 +2676,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -3384,48 +3384,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -4312,48 +4312,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -4784,48 +4784,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -5312,48 +5312,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -5940,48 +5940,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -6464,48 +6464,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -7148,48 +7148,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -7632,48 +7632,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8088,48 +8088,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8240,48 +8240,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8468,48 +8468,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8892,48 +8892,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -9016,48 +9016,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -9176,48 +9176,48 @@
           "message": "Vytvořeno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku v UTC"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo později (ISO 8601, např. `2026-04-09T16:58:14Z`); čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Vytvořeno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem v UTC"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Vrátit pouze záznamy vytvořené k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy vytvořené k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Aktualizováno (min)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku v UTC"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/po tomto časovém razítku"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo později"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo později; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Aktualizováno (max)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem v UTC"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Vrátit pouze záznamy aktualizované k/před tímto časovým razítkem"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku v UTC nebo dříve"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Vrátit pouze záznamy aktualizované k tomuto časovému razítku nebo dříve; čas bez časového pásma je v časovém pásmu serveru"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -9876,8 +9876,8 @@
           "message": "Spustit při vytvoření prodejní objednávky"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.desc": {
-          "source": "Fires when a new sales order is created in Katana (native webhook)",
-          "message": "Spustí se při vytvoření nové prodejní objednávky v Katana (nativní webhook)"
+          "source": "Fires when a new sales order is created in Katana (via polling)",
+          "message": "Spustí se při vytvoření nové prodejní objednávky v Katana (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -9912,8 +9912,8 @@
           "message": "Spustit při aktualizaci prodejní objednávky"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.desc": {
-          "source": "Fires when a sales order is updated in Katana (native webhook)",
-          "message": "Spustí se při aktualizaci prodejní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a sales order is updated in Katana (via polling)",
+          "message": "Spustí se při aktualizaci prodejní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -9948,8 +9948,8 @@
           "message": "Spustit při smazání prodejní objednávky"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.desc": {
-          "source": "Fires when a sales order is deleted in Katana (native webhook)",
-          "message": "Spustí se při smazání prodejní objednávky v Katana (nativní webhook)"
+          "source": "Fires when a sales order is deleted in Katana (via polling)",
+          "message": "Spustí se při smazání prodejní objednávky v Katana (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -9984,8 +9984,8 @@
           "message": "Spustit při zabalení prodejní objednávky"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.desc": {
-          "source": "Fires when a sales order is packed in Katana (native webhook)",
-          "message": "Spustí se při zabalení prodejní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a sales order is packed in Katana (via polling)",
+          "message": "Spustí se při zabalení prodejní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10020,8 +10020,8 @@
           "message": "Spustit při doručení prodejní objednávky"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.desc": {
-          "source": "Fires when a sales order is delivered in Katana (native webhook)",
-          "message": "Spustí se při doručení prodejní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a sales order is delivered in Katana (via polling)",
+          "message": "Spustí se při doručení prodejní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10056,8 +10056,8 @@
           "message": "Spustit při vytvoření nákupní objednávky"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.desc": {
-          "source": "Fires when a new purchase order is created in Katana (native webhook)",
-          "message": "Spustí se při vytvoření nové nákupní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a new purchase order is created in Katana (via polling)",
+          "message": "Spustí se při vytvoření nové nákupní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10092,8 +10092,8 @@
           "message": "Spustit při aktualizaci nákupní objednávky"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.desc": {
-          "source": "Fires when a purchase order is updated in Katana (native webhook)",
-          "message": "Spustí se při aktualizaci nákupní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a purchase order is updated in Katana (via polling)",
+          "message": "Spustí se při aktualizaci nákupní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10128,8 +10128,8 @@
           "message": "Spustit při smazání nákupní objednávky"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.desc": {
-          "source": "Fires when a purchase order is deleted in Katana (native webhook)",
-          "message": "Spustí se při smazání nákupní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a purchase order is deleted in Katana (via polling)",
+          "message": "Spustí se při smazání nákupní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10164,8 +10164,8 @@
           "message": "Spustit při částečném přijetí nákupní objednávky"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.desc": {
-          "source": "Fires when a purchase order is partially received in Katana (native webhook)",
-          "message": "Spustí se při částečném přijetí nákupní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a purchase order is partially received in Katana (via polling)",
+          "message": "Spustí se při částečném přijetí nákupní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10200,8 +10200,8 @@
           "message": "Spustit při přijetí nákupní objednávky"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.desc": {
-          "source": "Fires when a purchase order is fully received in Katana (native webhook)",
-          "message": "Spustí se při úplném přijetí nákupní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a purchase order is fully received in Katana (via polling)",
+          "message": "Spustí se při úplném přijetí nákupní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10236,8 +10236,8 @@
           "message": "Spustit při vytvoření řádku nákupní objednávky"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.desc": {
-          "source": "Fires when a purchase order row is created in Katana (native webhook)",
-          "message": "Spustí se při vytvoření řádku nákupní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a purchase order row is created in Katana (via polling)",
+          "message": "Spustí se při vytvoření řádku nákupní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10272,8 +10272,8 @@
           "message": "Spustit při aktualizaci řádku nákupní objednávky"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.desc": {
-          "source": "Fires when a purchase order row is updated in Katana (native webhook)",
-          "message": "Spustí se při aktualizaci řádku nákupní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a purchase order row is updated in Katana (via polling)",
+          "message": "Spustí se při aktualizaci řádku nákupní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10308,8 +10308,8 @@
           "message": "Spustit při smazání řádku nákupní objednávky"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.desc": {
-          "source": "Fires when a purchase order row is deleted in Katana (native webhook)",
-          "message": "Spustí se při smazání řádku nákupní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a purchase order row is deleted in Katana (via polling)",
+          "message": "Spustí se při smazání řádku nákupní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10344,8 +10344,8 @@
           "message": "Spustit při přijetí řádku nákupní objednávky"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.desc": {
-          "source": "Fires when a purchase order row is received in Katana (native webhook)",
-          "message": "Spustí se při přijetí řádku nákupní objednávky v Kataně (nativní webhook)"
+          "source": "Fires when a purchase order row is received in Katana (via polling)",
+          "message": "Spustí se při přijetí řádku nákupní objednávky v Kataně (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10596,8 +10596,8 @@
           "message": "Spustit při vytvoření nových prodejních objednávek (přes polling)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.desc": {
-          "source": "Fires when a new sales order is detected in Katana (via polling); complements the `sales-order-created` webhook event",
-          "message": "Spustí se při zjištění nové prodejní objednávky v Kataně (přes polling); doplňuje událost webhooku `sales-order-created`"
+          "source": "Fires when a new sales order is detected in Katana (via polling); complements the `sales-order-created` event",
+          "message": "Spustí se při zjištění nové prodejní objednávky v Kataně (přes polling); doplňuje událost `sales-order-created`"
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10632,8 +10632,8 @@
           "message": "Spustit při aktualizaci prodejních objednávek (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.desc": {
-          "source": "Fires when a sales order is updated in Katana (via polling); complements the `sales-order-updated` webhook event",
-          "message": "Spustí se při aktualizaci prodejní objednávky v Kataně (pomocí dotazování); doplňuje webhook událost `sales-order-updated`"
+          "source": "Fires when a sales order is updated in Katana (via polling); complements the `sales-order-updated` event",
+          "message": "Spustí se při aktualizaci prodejní objednávky v Kataně (pomocí dotazování); doplňuje událost `sales-order-updated`"
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10668,8 +10668,8 @@
           "message": "Spustit při vytvoření nových nákupních objednávek (přes polling)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.desc": {
-          "source": "Fires when a new purchase order is detected in Katana (via polling); complements the `purchase-order-created` webhook event",
-          "message": "Spustí se při zjištění nové nákupní objednávky v Kataně (přes polling); doplňuje událost webhooku `purchase-order-created`"
+          "source": "Fires when a new purchase order is detected in Katana (via polling); complements the `purchase-order-created` event",
+          "message": "Spustí se při zjištění nové nákupní objednávky v Kataně (přes polling); doplňuje událost `purchase-order-created`"
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10704,8 +10704,8 @@
           "message": "Spustit při aktualizaci nákupních objednávek (pomocí dotazování)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.desc": {
-          "source": "Fires when a purchase order is updated in Katana (via polling); complements the `purchase-order-updated` webhook event",
-          "message": "Spustí se při aktualizaci nákupní objednávky v Kataně (pomocí dotazování); doplňuje webhook událost `purchase-order-updated`"
+          "source": "Fires when a purchase order is updated in Katana (via polling); complements the `purchase-order-updated` event",
+          "message": "Spustí se při aktualizaci nákupní objednávky v Kataně (pomocí dotazování); doplňuje událost `purchase-order-updated`"
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

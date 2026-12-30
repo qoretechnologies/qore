@@ -172,7 +172,7 @@ public class PineconeDataProviderTest inherits QUnit::Test {
             assertEq(0, p.source_webhooks, sprintf("%s: no webhooks", i.key));
         }
         assertEq(28, PineconeSchema::ControlProvenance.source_operations);
-        assertEq(24, PineconeSchema::DataProvenance.source_operations);
+        assertEq(29, PineconeSchema::DataProvenance.source_operations);
         assertEq(4, PineconeSchema::InferenceProvenance.source_operations);
 
         map assertTrue(is_file(PineconeSchema::getSchemaPath($1)),
@@ -331,14 +331,16 @@ public class PineconeDataProviderTest inherits QUnit::Test {
             dat.getOperationEx("search-records").getRequestType().getFields(){"match_terms"}
                 .getType().getFields(){"strategy"}.getAllowedValues() ?? ()));
 
-        # "score_by" is declared as an array of scoring clauses whose "oneOf" only constrains it; read
-        # as a union it generated as "any", and the clause type could not be offered at all
+        # Each scoring method now has its own schema, including the two embedding methods.
         AbstractDataField score_by =
             dat.getOperationEx("search-documents").getRequestType().getFields(){"score_by"};
-        assertEq("softlist<DocumentScoringMethod>", score_by.getType().getName());
-        assertEq(("dense_vector", "sparse_vector", "text", "query_string"),
-            (map $1.value, score_by.getType().getElementType().getFields(){"type"}.getAllowedValues()
-                ?? ()));
+        assertEq("Score by", score_by.getDisplayName());
+        assertEq(("dense_vector", "sparse_vector", "text", "query_string", "embed", "sparse_embed"),
+            (map $1.value, PineconeManifest::ScoringMethodValues));
+        auto clauses = cast<QoreUnionDataType>(
+            PineconeSchema::getDataSchema().getTypeForReference("DocumentScoringMethod")).getUnionTypes();
+        assertEq(("DenseVectorScoring", "SparseVectorScoring", "TextScoring", "QueryStringScoring",
+            "EmbedScoring", "SparseEmbedScoring"), (map $1.getName(), clauses));
 
         # embed and rerank declare an optional body while marking its properties required, so the
         # overlay narrows the ones the API actually needs back to required

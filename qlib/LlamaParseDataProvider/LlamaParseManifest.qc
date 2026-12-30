@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore LlamaParseDataProvider module: the exported LlamaIndex Cloud operations
 
-/** LlamaParseManifest.qc Copyright 2026 Qore Technologies, s.r.o.
+/* LlamaParseManifest.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

@@ -1346,6 +1346,7 @@ private:
     SimpleRefHolder<BinaryNode> body;
     bool is_connect = false;
     bool initialized = false;
+    bool peer_eof = false;
     bool controller_deferred_init = false;
     int controller_deferred_tid = -1;
 
@@ -1423,10 +1424,12 @@ public:
         current_chunk = nullptr;
         endRateWaitOnRelease();
         // Notify the peer and clean up the stream through the socket's
-        // async-aware reset path.
-        ExceptionSink rst_xsink;
-        sock->resetHttp2StreamAsync(stream_id, &rst_xsink);
-        rst_xsink.clear();
+        // async-aware reset path; the stream of an inherited session is the parent process's (qore#10143)
+        if (!hasInheritedSession()) {
+            ExceptionSink rst_xsink;
+            sock->resetHttp2StreamAsync(stream_id, &rst_xsink);
+            rst_xsink.clear();
+        }
         qore_socket_poll_claim::release(this);
         SocketPollSocketOperationBase::abort(xsink);
     }
@@ -1478,6 +1481,9 @@ private:
     DLLLOCAL void endRateEndedBodies(Http2Session& session);
     //! Resets the stream and raises STREAM-SEND-TIMEOUT for the connection's minimum rate
     DLLLOCAL void endForRate(Http2Session& session, ExceptionSink* xsink);
+    //! Returns true if the session was made by a parent process, before fork()
+    DLLLOCAL bool hasInheritedSession() const;
+
     //! Ends the operation's wait for the client without a verdict when it is aborted or released
     DLLLOCAL void endRateWaitOnRelease();
     //! Records the response's progress for renewsTimeout() while the connection's bounds are set
@@ -2208,6 +2214,11 @@ public:
     */
     DLLLOCAL bool isGoawayReceived() const {
         return h2_session && h2_session->isGoawayReceived();
+    }
+
+    //! Returns a description of the connection-error GOAWAY sent by the client (e.g. "PROTOCOL_ERROR (1)"), or ""
+    DLLLOCAL std::string getGoawayErrorSentDescription() const {
+        return h2_session ? h2_session->getGoawayErrorSentDescription() : std::string();
     }
 
     //! Resets a stream whose response nobody takes any more; the next pass sends the RST_STREAM frame
@@ -3381,9 +3392,12 @@ public:
         endRateWaitOnRelease();
         // Cancel the stream through the socket's async-aware cancellation path.
         if (quic_session) {
-            ExceptionSink cancel_xsink;
-            qore_socket_object_private(sock).cancelQuicStreamAsync(session_id, stream_id, &cancel_xsink);
-            cancel_xsink.clear();
+            // the stream of an inherited session is the parent process's (qore#10143)
+            if (!quic_session->isInherited()) {
+                ExceptionSink cancel_xsink;
+                qore_socket_object_private(sock).cancelQuicStreamAsync(session_id, stream_id, &cancel_xsink);
+                cancel_xsink.clear();
+            }
             quic_session.reset();
         }
         {

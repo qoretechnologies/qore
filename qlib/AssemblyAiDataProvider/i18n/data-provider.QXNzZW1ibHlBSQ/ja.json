@@ -7962,6 +7962,150 @@
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.desc": {
           "source": "Positive polling time budget. Defaults to 30 minutes. A timeout leaves the server job running; use its ID to retrieve or delete it.",
           "message": "肯定的なポーリング時間の予算。デフォルトは 30 分です。タイムアウトが発生すると、サーバー ジョブは実行されたままになります。その ID を使用して取得または削除します。"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.ZW5hYmxlZA.display_name": {
+          "source": "Enabled",
+          "message": "有効"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.ZW5hYmxlZA.short_desc": {
+          "source": "Set to 'false' to stop the token from opening this product",
+          "message": "このトークンによるこの製品の利用を禁止するには 'false' に設定します"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.ZW5hYmxlZA.desc": {
+          "source": "Set to `false` to stop the token from opening this product.",
+          "message": "このトークンによるこの製品の利用を禁止するには `false` に設定します。"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.bW9kZWxz.display_name": {
+          "source": "Models",
+          "message": "モデル"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.bW9kZWxz.short_desc": {
+          "source": "Limits per model id",
+          "message": "モデル ID ごとの制限"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.bW9kZWxz.desc": {
+          "source": "Limits per model id. Only `llm_gateway` takes `models`.",
+          "message": "モデル ID ごとの制限。`llm_gateway` のみが `models` を受け付けます。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Byb21wdF9zaXpl.display_name": {
+          "source": "Max prompt size",
+          "message": "最大プロンプトサイズ"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Byb21wdF9zaXpl.short_desc": {
+          "source": "The longest prompt, in characters",
+          "message": "プロンプトの最大長（文字数）"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Byb21wdF9zaXpl.desc": {
+          "source": "The longest prompt, in characters. Unset, 5000.",
+          "message": "プロンプトの最大長（文字数）。未設定の場合は 5000。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Rva2Vucw.display_name": {
+          "source": "Max tokens",
+          "message": "最大トークン数"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Rva2Vucw.short_desc": {
+          "source": "The largest 'max_tokens' a request may set",
+          "message": "リクエストが設定できる 'max_tokens' の最大値"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Rva2Vucw.desc": {
+          "source": "The largest `max_tokens` a request may set.",
+          "message": "リクエストが設定できる `max_tokens` の最大値。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.cnBt.display_name": {
+          "source": "Rpm",
+          "message": "RPM"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.cnBt.short_desc": {
+          "source": "Requests per minute made with this token",
+          "message": "このトークンによる 1 分あたりのリクエスト数"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.cnBt.desc": {
+          "source": "Requests per minute made with this token. Unset, the model gets 10.",
+          "message": "このトークンによる 1 分あたりのリクエスト数。未設定の場合、モデルには 10 が適用されます。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.dHBt.display_name": {
+          "source": "Tpm",
+          "message": "TPM"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.dHBt.short_desc": {
+          "source": "Tokens per minute made with this token",
+          "message": "このトークンによる 1 分あたりのトークン数"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.dHBt.desc": {
+          "source": "Tokens per minute made with this token. Unset, it is derived from `rpm`.",
+          "message": "このトークンによる 1 分あたりのトークン数。未設定の場合、`rpm` から算出されます。"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.ZW5hYmxlZA.display_name": {
+          "source": "Enabled",
+          "message": "有効"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.ZW5hYmxlZA.short_desc": {
+          "source": "Set to 'false' to stop the token from opening this product",
+          "message": "このトークンによるこの製品の利用を禁止するには 'false' に設定します"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.ZW5hYmxlZA.desc": {
+          "source": "Set to `false` to stop the token from opening this product.",
+          "message": "このトークンによるこの製品の利用を禁止するには `false` に設定します。"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.bW9kZWxz.display_name": {
+          "source": "Models",
+          "message": "モデル"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.bW9kZWxz.short_desc": {
+          "source": "Limits per model id",
+          "message": "モデル ID ごとの制限"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.bW9kZWxz.desc": {
+          "source": "Limits per model id. Only `llm_gateway` takes `models`.",
+          "message": "モデル ID ごとの制限。`llm_gateway` のみが `models` を受け付けます。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Byb21wdF9zaXpl.display_name": {
+          "source": "Max prompt size",
+          "message": "最大プロンプトサイズ"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Byb21wdF9zaXpl.short_desc": {
+          "source": "The longest prompt, in characters",
+          "message": "プロンプトの最大長（文字数）"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Byb21wdF9zaXpl.desc": {
+          "source": "The longest prompt, in characters. Unset, 5000.",
+          "message": "プロンプトの最大長（文字数）。未設定の場合は 5000。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Rva2Vucw.display_name": {
+          "source": "Max tokens",
+          "message": "最大トークン数"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Rva2Vucw.short_desc": {
+          "source": "The largest 'max_tokens' a request may set",
+          "message": "リクエストが設定できる 'max_tokens' の最大値"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Rva2Vucw.desc": {
+          "source": "The largest `max_tokens` a request may set.",
+          "message": "リクエストが設定できる `max_tokens` の最大値。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.cnBt.display_name": {
+          "source": "Rpm",
+          "message": "RPM"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.cnBt.short_desc": {
+          "source": "Requests per minute made with this token",
+          "message": "このトークンによる 1 分あたりのリクエスト数"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.cnBt.desc": {
+          "source": "Requests per minute made with this token. Unset, the model gets 10.",
+          "message": "このトークンによる 1 分あたりのリクエスト数。未設定の場合、モデルには 10 が適用されます。"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.dHBt.display_name": {
+          "source": "Tpm",
+          "message": "TPM"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.dHBt.short_desc": {
+          "source": "Tokens per minute made with this token",
+          "message": "このトークンによる 1 分あたりのトークン数"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.dHBt.desc": {
+          "source": "Tokens per minute made with this token. Unset, it is derived from `rpm`.",
+          "message": "このトークンによる 1 分あたりのトークン数。未設定の場合、`rpm` から算出されます。"
         }
       }
     }

@@ -1,0 +1,111 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class DecimalBufferArithmeticTest
+
+class DecimalBufferArithmeticTest inherits QUnit::Test {
+    constructor() : QUnit::Test("DecimalBufferArithmetic", "1.0", \ARGV) {
+        addTestCase("scales and operand order", \scales());
+        addTestCase("missing values on both sides", \missing());
+        addTestCase("decimal128 boundaries", \limits());
+        addTestCase("unsupported inputs and lengths", \inputs());
+        addTestCase("float and integer operands", \floatOperands());
+        set_return_value(main());
+    }
+
+    private scales() {
+        auto a = new buffer<decimal128>((1.25n, -2.50n, 3n));
+        auto b = new buffer<decimal128>((0.001n, 1.125n, -0.5n));
+        auto c = new buffer<int64>((2, -4, 0));
+        assertEq((1.251n, -1.375n, 2.5n), try_decimal_buffer_op(a, b, "+").toList());
+        assertEq((-1.249n, 3.625n, -3.5n), try_decimal_buffer_op(b, a, "-").toList());
+        assertEq((0.00125n, -2.8125n, -1.5n), try_decimal_buffer_op(a, b, "*").toList());
+        assertEq((2.5n, 10n, 0n), try_decimal_buffer_op(c, a, "*").toList());
+        assertEq((-0.75n, 1.5n, 3n), try_decimal_buffer_op(a, c, "-").toList());
+        assertEq((-1.05n, 2.7n, -2.8n), try_decimal_buffer_op(0.2n, a, "-").toList());
+        assertEq((2.25n, -1.5n, 4n), try_decimal_buffer_op(a, 1, "+").toList());
+        assertEq((0.02n, -0.04n, 0n), try_decimal_buffer_op(c, 0.01n, "*").toList());
+    }
+
+    private missing() {
+        auto a = new buffer<*decimal128>((1.2n, NOTHING, 3n, NOTHING));
+        auto b = new buffer<*int64>((2, 4, NOTHING, NOTHING));
+        auto result = try_decimal_buffer_op(a, b, "*");
+        assertEq("buffer<*decimal128>", result.fullType());
+        assertEq(1, result.count());
+        assertEq((2.4n, NOTHING, NOTHING, NOTHING), result.toList());
+        assertEq((3.2n, NOTHING, NOTHING, NOTHING), try_decimal_buffer_op(b, a, "+").toList());
+        assertEq((0.8n, NOTHING, -1n, NOTHING), try_decimal_buffer_op(2, a, "-").toList());
+    }
+
+    private limits() {
+        number large = 99999999999999999999999999999999999999n;
+        auto a = new buffer<decimal128>((0n, large, -large));
+        assertEq((0n, large, -large), try_decimal_buffer_op(a, 0, "+").toList());
+        assertEq((0n, -large, large), try_decimal_buffer_op(0, a, "-").toList());
+        assertEq((0n, -large, large), try_decimal_buffer_op(a, -1, "*").toList());
+        # The second or third element exceeds the decimal precision or the temporary integer width.
+        assertEq(NOTHING, try_decimal_buffer_op(a, 1, "+"));
+        assertEq(NOTHING, try_decimal_buffer_op(a, 1, "-"));
+        assertEq(NOTHING, try_decimal_buffer_op(a, a, "+"));
+        assertEq(NOTHING, try_decimal_buffer_op(a, 0.1n, "-"));
+        assertEq(NOTHING, try_decimal_buffer_op(a, 2, "*"));
+        assertEq(NOTHING, try_decimal_buffer_op(a, number("1e1000000"), "+"));
+        assertEq(NOTHING, try_decimal_buffer_op(a, number("1e-1000000"), "*"));
+        auto tiny = new buffer<decimal128>((1e-38n,));
+        assertEq((1e-38n,), try_decimal_buffer_op(tiny, 1, "*").toList());
+        assertEq(NOTHING, try_decimal_buffer_op(tiny, 0.1n, "*"));
+    }
+
+    private floatOperands() {
+        auto a = new buffer<*float64>((0.1, -0.3, NOTHING, 1.1));
+        auto b = new buffer<*float64>((0.2, 0.1, 0.0, NOTHING));
+        assertEq((0.3, -0.2, NOTHING, NOTHING), try_decimal_float_op(a, b, "+").toList());
+        assertEq((-0.1, -0.4, NOTHING, NOTHING), try_decimal_float_op(a, b, "-").toList());
+        assertEq((0.5, -3.0, NOTHING, NOTHING), try_decimal_float_op(a, b, "/").toList());
+        assertEq((0.1, 0.0, NOTHING, NOTHING), try_decimal_float_op(a, b, "%").toList());
+        assertEq((0.3, -0.9, NOTHING, 3.3), try_decimal_float_op(3, a, "*").toList());
+        assertEq((0.3,), try_decimal_float_op(new buffer<int64>((3,)), 0.1, "*").toList());
+        # In units of the smallest subnormal the exact product is just below 2024022533073207.5.
+        # Rounding first to 53 bits makes a tie and rounds up to the wrong (even) neighbor.
+        float tiny = try_decimal_float_op(1e-300, 1.00000000000005e-8, "*");
+        assertEq(2024022533073207.0, (tiny * pow(2.0, 1023.0)) * pow(2.0, 51.0));
+        # The opposite side of a midpoint would incorrectly round down after two roundings.
+        tiny = try_decimal_float_op(1e-300, 1.0000000000001e-8, "*");
+        assertEq(2024022533073309.0, (tiny * pow(2.0, 1023.0)) * pow(2.0, 51.0));
+        # True half-way values use the binary path (the dividend has more than 15 digits).
+        # Both 1.5 and 2.5 units round to the even neighbor, 2.
+        foreach int n in (3, 5) {
+            tiny = try_decimal_float_op(n * pow(2.0, -1022.0), pow(2.0, 53.0), "/");
+            assertEq(2.0, (tiny * pow(2.0, 1023.0)) * pow(2.0, 51.0));
+        }
+        assertEq(0.0, try_decimal_float_op(1e-300, 1e-300, "*"));
+        assertEq(@inf@, try_decimal_float_op(1e300, 1e300, "*"));
+        assertEq(1.0, try_decimal_float_op(1e300, 1e-300, "*"));
+        assertEq(1234567890123456.0, try_decimal_float_op(1234567890123456.0, 1, "*"));
+        assertThrows("DIVISION-BY-ZERO", \try_decimal_float_op(), (0.1, 0, "/"));
+        assertThrows("DIVISION-BY-ZERO", \try_decimal_float_op(), (b, 0.0, "%"));
+        assertThrows("BUFFER-SIZE-ERROR", \try_decimal_float_op(), (a, new buffer<int64>((1,)), "*"));
+        assertEq(NOTHING, try_decimal_float_op(1, 2, "+"));
+        assertEq(NOTHING, try_decimal_float_op(1n, 2.0, "+"));
+        assertEq(NOTHING, try_decimal_float_op(1.0, 2, "^"));
+    }
+
+    private inputs() {
+        auto a = new buffer<decimal128>((1.2n,));
+        auto empty = buffer<int64>::filled(0, 0);
+        assertEq(0, try_decimal_buffer_op(empty, 1n, "+").size());
+        assertThrows("BUFFER-SIZE-ERROR", \try_decimal_buffer_op(), (a, empty, "*"));
+        assertEq(NOTHING, try_decimal_buffer_op(1n, 2, "+"));
+        assertEq(NOTHING, try_decimal_buffer_op(a, 2, "/"));
+        assertEq(NOTHING, try_decimal_buffer_op(a, 2, "++"));
+        assertEq(NOTHING, try_decimal_buffer_op(a, @nan@n, "+"));
+        assertEq(NOTHING, try_decimal_buffer_op(a, new buffer<float64>((0.1,)), "*"));
+    }
+}

@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.22
+%requires(reexport) RestSchemaValidator >= 2.24
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.68
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.19";
+    version = "1.22";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -343,7 +343,7 @@ qore-openapi3-gen -f json -t "My API" -s "https://api.example.com" src/*.qclass
     follows.
 
     |!Construct|!Handling
-    |\c type as a list (ex: <tt>[&quot;string&quot;, &quot;null&quot;]</tt>)|the first non-\c "null" entry is the schema type; a \
+    |\c type as a list (ex: <tt>[&quot;string&quot;, &quot;null&quot;]</tt>)|each non-\c "null" entry is an alternative; a \
 \c "null" entry sets @ref RestSchemaValidator::AbstractSchemaObject::nullable "nullable"
     |\c type as the scalar string \c "null"|the schema is unconstrained (type \c "any") and \
 @ref RestSchemaValidator::AbstractSchemaObject::nullable "nullable"; @ref OpenApi3::SchemaObject::nullType "nullType" \
@@ -390,7 +390,15 @@ or a date, and a \c date-time string property of an object alternative a date
     @subsection openapi3_not Schemas with not
 
     A \c not refuses a value that matches its schema.  If that cannot be decided, the value is refused with an error
-    that says so and names the keywords.  These keywords are evaluated:
+    that says so and names the keywords.  For example:
+
+    |!Schema|!Accepted|!Refused
+    |<tt>{not: {type: string, pattern: "^x"}}</tt>|\c "abc"; also \c 5, as it is not a string|\c "xyz"
+    |<tt>{not: {pattern: "^x"}}</tt>|\c "abc"|\c "xyz"; also \c 5, as every number matches a \c pattern
+    |<tt>{not: {multipleOf: 2}}</tt>|\c 3|\c 4; also \c 1e31 as not decided, as such a large number may not be held \
+        exactly
+
+    These keywords are evaluated:
     - \c type, \c enum and \c const; \c nullable in OpenAPI 3.0
     - \c minLength, \c maxLength and \c pattern for texts
     - \c minimum, \c maximum, \c exclusiveMinimum, \c exclusiveMaximum and \c multipleOf for numbers
@@ -408,20 +416,34 @@ or a date, and a \c date-time string property of an object alternative a date
     Every value matches a keyword that the version of the document does not have, such as \c contains in OpenAPI 3.0;
     the error of a \c not names those that are directly in its schema.  The result can be undecided because of a
     \c "$dynamicRef", a \c "$ref" to another place or below an \c "$id", a schema that refers back to itself for the
-    same value, a \c pattern that cannot be used, a keyword with an invalid value, an \c "unevaluated..." keyword
-    beside a composition, a condition, a reference or \c contains, a missing property that is required only in the
-    other direction (\c readOnly, \c writeOnly), or a received date value without a format in the schema that matches
-    only as a day or only as a time.  If it depends on the text of a binary value, or of a sent date value without a
-    format, the value is accepted; for an object, the check of the schema of the \c not then decides whether it is
-    accepted or refused with that error.
+    same value, a pattern that cannot be used and is only found when a value is checked (such as a name in
+    \c patternProperties), a keyword with an invalid value, an \c "unevaluated..." keyword beside a composition, a
+    condition, a reference or \c contains, a missing property that is required only in the other direction
+    (\c readOnly, \c writeOnly), or a received date value without a format in the schema that matches only as a day or
+    only as a time.  If it depends on the text of a binary value, or of a sent date value without a format, the value
+    is accepted; for an object, the check of the schema of the \c not then decides whether it is accepted or refused
+    with that error.
+
+    In both requests and responses, when sending or receiving an object, the property check treats \c null
+    (@ref NOTHING) for an optional, non-nullable property as missing. It rejects \c null for a required,
+    non-nullable property. A nullable property can retain its explicit \c null. The check omits skipped properties
+    when it builds the result from other properties. If none remain, it keeps the original object.
+
+    A \c not constraint sees the properties actually received or sent. For example, with optional, non-nullable
+    \c a and integer \c b, the check of \c {"a":null,"b":1} against \c {"not":{"required":["a"]}} refuses
+    the received object because \c a is present. When sending the same object, the check accepts it because only
+    \c b is sent.
 
     In a \c not, a value is read exactly as the text of the schema says, also where the check of a value without \c not
     is more generous or stricter: an integral number such as 5.0 is an \c integer as of OpenAPI 3.1, a property without
-    a value is \c null and not missing, a single value is a list only for the schema with the \c not, and a number is
-    not equal to its text in an \c enum.  A property without a value that is left out of a request or response is not
-    checked.  The value is the one that is received, before the check converts it, or the one that is sent: a date or a
-    binary value is judged as the text or integer that it is sent as.  A single value for a schema of the type \c array
-    is a list with one element there, as the check accepts it.
+    a value is \c null and not missing, and a number is not equal to its text in an \c enum.  A property without a value
+    that is left out of a request or response is not checked.  The value is the one that is received, before the check
+    converts it, or the one that is sent: a date or a binary value is judged as the text or integer that it is sent as.
+
+    A single value is taken as a list with one element if the schema beside the \c not has the type \c array, but not
+    because a schema inside the \c not has it.  The schema
+    <tt>{type: object, not: {type: object, properties: {a: {type: array, items: {type: integer}}}}}</tt> therefore
+    accepts <tt>{a: 1}</tt> and refuses <tt>{a: [1]}</tt>.
 
     These limits apply:
     - an alternative with a \c not that is not decided does not count if another alternative accepts the value
@@ -473,9 +495,12 @@ or a date, and a \c date-time string property of an object alternative a date
 @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts
     |\c string|any text that fits the \c format, \c pattern, \c enum and length of the schema
 
-    Lists of several types (OpenAPI 3.1), such as <tt>[&quot;integer&quot;, &quot;string&quot;]</tt>, are not fully
-    supported yet: a text is converted to the first type that is not \c "null", without this check
-    (<a href="https://github.com/qoretechnologies/qore/issues/10388">issue 10388</a>).
+    For a list of several non-null types (OpenAPI 3.1), text in a parameter is tried in declaration order.
+    A boolean must be \c true or \c false and a number must use JSON syntax. For example, with
+    <tt>[&quot;integer&quot;, &quot;string&quot;]</tt>, \c 7 gives an integer, while \c 007, \c +7, dates and
+    the text \c null stay strings. Each alternative must also meet the limits for its type.
+    Each compatible type receives the format. For example, \c unix-time applies to integers and strings,
+    \c date-time to strings, \c int32 and \c int64 to integers, and \c float and \c double to numbers.
 
     If the document of a service declares a wrong type, such as an integer for an ID that also has letters, a client
     can use a corrected copy of the document, or send the request without this check with
@@ -500,15 +525,14 @@ or a date, and a \c date-time string property of an object alternative a date
     a restricted %Program, the value is checked and the handler gets the text of the field.  The names of the fields are
     compared without regard to case.
 
-    If the schema does not have a single type, as with a list of types or an \c anyOf of an integer and \c null, or if
+    If the schema does not have a single type, as with an \c anyOf of an integer and \c null, or if
     this is so for the elements of an array or the properties of an object, the text cannot always be converted; nor can
     it be for a parameter with \c content in a media type that this module cannot read.  If the case of the field's name
     differs from the declared name, a value that the check then refuses is given to the handler as it was received, and
-    sent by a client as it was given
-    (<a href="https://github.com/qoretechnologies/qore/issues/10388">issue 10388</a>).
+    sent by a client as it was given.
 
     A client can give a header parameter as a value of its type or as the text of the field; the text is checked and
-    sent as it is.  A value for a list of several types is not converted.
+    sent as it is.
 
     A header parameter with the name \c Accept, \c Content-Type or \c Authorization is ignored, as the OpenAPI
     Specification requires: its value is not checked, and a request without it is not refused.
@@ -551,6 +575,25 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_22 OpenApi3 v1.22
+    - scalar oneOf and anyOf parameters are converted before validation. Object query parameters retain their
+      properties and sibling parameters, including commas encoded in property values (issue #10355).
+    - operation headers override inherited headers regardless of case. Boolean query and header values are sent as
+      \c true or \c false. The generator diagnoses a \c P parameter absent from the path (issue #10355).
+    - a scalar or array declared with a \c not constraint keeps its declared type in data provider fields
+
+    @section openapi3_1_21 OpenApi3 v1.21
+    - object values retain the conversions made by the matching oneOf or first matching anyOf alternative (issue #10341)
+    - OpenAPI 3.1 lists of types accept each listed type and publish their union. Parameter text is tried in
+      declaration order using JSON spellings for numbers and booleans (issue #10388).
+    - more forms of a published schema give their types to every user of the schema
+
+    @section openapi3_1_20 OpenApi3 v1.20
+    - an escaped comma in a query array belongs to its item, except in arrays of numbers, booleans and dates; a scalar
+      value beside a query array is kept in a request, and an empty array adds no query parameter
+    - the values of numeric cookie parameters are checked before they are converted
+      (<a href="https://github.com/qoretechnologies/qore/issues/10355">issue 10355</a>)
 
     @section openapi3_1_19 OpenApi3 v1.19
     - fixed the schema generator for parameters whose name is in the path, with or without the prefix \c P: they are
@@ -1236,14 +1279,9 @@ public class ParameterGroup inherits Qore::Serializable {
         */
         hash<string, ParameterObject> parameters();
 
-        #! The object-valued query parameter that collects undeclared query arguments, if any
-        /** An object-valued query parameter can act as a catch-all: a query argument the operation
-            does not declare is folded into it, which is how an API that accepts arbitrary
-            \c "name[key]=value" arguments is described.
-
-            That only works when there is <b>exactly one</b> such parameter, because otherwise there is
-            no unambiguous destination — so this is set only in that case, and cleared as soon as a
-            second object-valued query parameter is declared.
+        #! The sole object-valued query parameter in this group, if any
+        /** Only an exploded form object that allows additional properties can collect undeclared query
+            arguments. It must be the only object-valued query parameter after operation overrides.
 
             @see @ref query_objs for every object-valued query parameter, however many there are
         */
@@ -1327,6 +1365,24 @@ public hashdecl ComponentInfo {
     the calling code gives; resolve such a reference with a schema built from its document
 */
 public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
+    #! An empty separator means one value per occurrence of the name.
+    private static hash<string, string> querySeparators(PathItemObject pio, OperationObject op, hash<UriQueryInfo> h,
+            bool writing = False) {
+        hash<string, string> rv = {};
+        foreach string name in (keys h.params) {
+            *ParameterObject p = op.parameters{name} ?? pio.parameters{name};
+            if (p.inLoc == "query" && !p.content && p.schema.type == "array") {
+                if (!writing && p.style == "form" && acceptsEncodedComma(p.schema.items)) {
+                    continue;
+                }
+                # Keep accepting a single comma-separated form field even for an exploded parameter.
+                rv{name} = p.style == "spaceDelimited" ? " " : p.style == "pipeDelimited" ? "|"
+                    : writing && p.explode ? "" : ",";
+            }
+        }
+        return rv;
+    }
+
     private:internal {
         #! The external references that the document itself names, also in the files of its external references,
         #! and whether the code that created the schema may read local files (qore#6980): only they are read, and
@@ -1580,9 +1636,6 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
 
         #! The schema objects whose \c "allOf" is composed when the outermost one is read (qore#9810)
         transient list<SchemaObject> pending_compositions = ();
-
-        #! The declarations of the schemas referred to, by reference, while the document is read; see hasSeveralTypes()
-        transient hash<string, auto> schema_declarations = {};
 
         #! type map; identifer -> {Y,N} -> type
         hash<string, hash<string, AbstractDataProviderType>> typemap;
@@ -2090,7 +2143,6 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
     private:internal resolveDiscriminatorMappings() {
         on_exit {
             unresolved_mappings = ();
-            schema_declarations = {};
         }
         for (int i = 0; i < unresolved_mappings.size(); ++i) {
             unresolved_mappings[i].resolveDiscriminatorMappings();
@@ -2323,56 +2375,6 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         return ref;
     }
 
-    #! Returns @ref True if a schema has a list with several types besides \c "null", as OpenAPI 3.1 allows
-    /** For this module only, not part of the API; removed with qore#10388.
-
-        Its schema object has only the first one of them.  References are followed, and a schema without a type of its
-        own has the types of the members of its composition.
-
-        @param declaration the schema as declared in the document
-        @param items if @ref True, the types of the elements of the array are looked at
-
-        @return @ref True if the schema has a list with several types besides \c "null"
-
-        @note this is known only while the document is read
-    */
-    bool hasSeveralTypes(auto declaration, bool items = False) {
-        hash<string, bool> seen;
-        return hasSeveralTypesIntern(declaration, items, \seen);
-    }
-
-    #! Returns @ref True if a schema has several types; \a seen has the references followed so far
-    private bool hasSeveralTypesIntern(auto declaration, bool items, reference<hash<string, bool>> seen) {
-        if (declaration.typeCode() != NT_HASH) {
-            return False;
-        }
-        if (declaration."$ref".typeCode() == NT_STRING) {
-            string refstr = declaration."$ref";
-            if (seen{refstr}) {
-                return False;
-            }
-            seen{refstr} = True;
-            return hasSeveralTypesIntern(schema_declarations{refstr}, items, \seen);
-        }
-        if (items) {
-            if (declaration.items.typeCode() == NT_HASH) {
-                return hasSeveralTypesIntern(declaration.items, False, \seen);
-            }
-        } else if (declaration.hasKey("type")) {
-            return declaration.type.typeCode() == NT_LIST && (select declaration.type, $1 != "null").size() > 1;
-        }
-        foreach string keyword in ("allOf", "anyOf", "oneOf") {
-            if (declaration{keyword}.typeCode() == NT_LIST) {
-                foreach auto member in (declaration{keyword}) {
-                    if (hasSeveralTypesIntern(member, items, \seen)) {
-                        return True;
-                    }
-                }
-            }
-        }
-        return False;
-    }
-
     #! resolves a reference to a parameter
     /** @throw INVALID-REFERENCE invalid reference
     */
@@ -2558,6 +2560,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         method = method.lwr();
         PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
+        op.readQueryObjects(path, pio, \h);
+        splitQueryArrays(path, \h, querySeparators(pio, op, h));
 
         op.parseRequest(pio, \h, \body, \headers);
         return <RestRequestServerInfo>{
@@ -2859,9 +2863,6 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             OpenApi3Schema::addExtRefs(h, \refs);
             ext_refs.addOwn(refs);
         }
-        if (!load_complete) {
-            schema_declarations{refstr} = int_ref ? h{int_ref} : h;
-        }
         if (int_ref) {
             if (!h.hasKey(int_ref))
                 throw "INVALID-REFERENCE", sprintf("%y: external reference %y loaded (%d bytes) and parsed, but "
@@ -2960,6 +2961,11 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (needsTypeBuild()) {
             return runTypeBuild(AbstractDataProviderType sub () {
                 return getType(path, typestr, format, arrayItems, required, strict);
+            });
+        }
+        if (needsNestedTypeBuild()) {
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return OpenApi3Schema::getType(path, typestr, format, arrayItems, required, strict);
             });
         }
         string id;
@@ -3317,7 +3323,12 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         hash<string, hash<string, AbstractDataField>> params;
         # required flag map for type: loc -> bool
         hash<string, bool> req_map;
+        # Operation parameters follow inherited ones. Publish only the last spelling of each header.
+        hash<string, string> headers = map {$1.name.lwr(): $1.name}, parameters.iterator(), $1.inLoc == "header";
         foreach hash<auto> i in (parameters.pairIterator()) {
+            if (i.value.inLoc == "header" && headers{i.value.name.lwr()} != i.value.name) {
+                continue;
+            }
             switch (i.value.inLoc) {
                 # body and formData parameters are handled directly under the operation
                 case "query": {
@@ -3392,6 +3403,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         method = method.lwr();
         PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
+        op.readQueryObjects(path, pio, \h);
+        splitQueryArrays(path, \h, querySeparators(pio, op, h));
 
         # perform validation
         # The URI already contains wire values; content parameters must be decoded before validating
@@ -3421,14 +3434,27 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
         # rebuild URI query after processing
         if (h.params) {
+            string query_arg_separator = (path =~ x/([;&])/)[0] ?? ";";
+            list<string> object_args = ();
             foreach string name in (keys h.params) {
                 *ParameterObject param = op.parameters{name} ?? pio.parameters{name};
                 if (param.content) {
                     h.params{name} = param.serializeContent(h.params{name});
+                } else if (param.schema.type == "object" && h.params{name}.typeCode() == NT_HASH) {
+                    string part = param.writeQueryObject(remove h.params{name}, query_arg_separator);
+                    if (part.val()) {
+                        object_args += part;
+                    }
                 }
             }
-            string query_arg_separator = (path =~ x/([;&])/)[0] ?? ";";
-            rv.uri_path = make_uri_query(cast<hash<UriQueryInfo>>(h), query_arg_separator);
+            foreach string key in (keys h.params) {
+                h.params{key} = RestSchemaValidator::AbstractParameterObject::wireBooleans(h.params{key});
+            }
+            rv.uri_path = makeQueryPath(h, query_arg_separator, querySeparators(pio, op, h, True));
+            if (object_args) {
+                rv.uri_path += (rv.uri_path.find("?") < 0 ? "?" : query_arg_separator)
+                    + join(query_arg_separator, object_args);
+            }
         }
 
         if (!exists body) {
@@ -3725,12 +3751,6 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (value.typeCode() != NT_HASH)
             throw "INVALID-FIELD-TYPE", sprintf("OpenApi3 Object: invalid definition datatype %y (val %y) for key %y",
                 value.type(), value, key);
-        if (!load_complete) {
-            # a reference can have the name with or without escapes
-            foreach string token in (key, replace(replace(key, "~", "~0"), "/", "~1")) {
-                schema_declarations{"#/components/schemas/" + token} = value;
-            }
-        }
         return components.schemas{key} = SchemaObject::newSchemaObject(key, value, self, NOTHING, NOTHING,
             AbstractRestSchemaObject::childSchemaIdentity("#/components/schemas", key));
     }
@@ -5153,7 +5173,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         converting it to a string would give, because that is what APIs taking form-encoded bodies document
         and accept.  A date with no explicit conversion is written in ISO-8601 in UTC.
     */
-    private static string formScalar(auto value) {
+    static string formScalar(auto value) {
         switch (value.typeCode()) {
             case NT_BOOLEAN:
                 return value ? "true" : "false";
@@ -5164,6 +5184,83 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             }
         }
         return value.toString();
+    }
+
+    #! Group object properties before validation. Collect exploded fields separately as one can have its object's name.
+    readQueryObjects(string uri, PathItemObject pio, reference<hash<UriQueryInfo>> h) {
+        if ((!query_objs && !pio.query_objs) || !h.params) {
+            return;
+        }
+        hash<string, ParameterObject> objects;
+        foreach string key in (keys (pio.query_objs + query_objs)) {
+            ParameterObject po = parameters{key} ?? pio.parameters{key};
+            if (po.inLoc == "query" && !po.content && po.schema.type == "object") {
+                objects{key} = po;
+            }
+        }
+        if (!objects) {
+            return;
+        }
+
+        # Split the raw value so that an encoded comma stays in the corresponding key or value.
+        foreach hash<UriQueryParamInfo> pair in (parse_uri_query_params(uri.substr(uri.find("?") + 1))) {
+            *ParameterObject po = objects{pair.name};
+            if (po && !(po.style == "form" && po.explode)) {
+                if (h.params{pair.name}.typeCode() != NT_STRING || !exists pair.value || po.style == "deepObject") {
+                    error("SCHEMA-VALIDATION-ERROR", "invalid object query parameter %y", pair.name);
+                }
+                string raw = pair.raw.substr(pair.raw.find("=") + 1);
+                h.params{pair.name} = po.readQueryPairs(path, method, raw);
+            }
+        }
+        hash<string, hash<auto>> grouped;
+        foreach string key in (keys h.params) {
+            *ParameterObject named = objects{key};
+            if ((parameters{key} || pio.parameters{key}) && !(named && named.style == "form" && named.explode)) {
+                continue;
+            }
+            *string owner;
+            string prop = key;
+            foreach hash<auto> item in (objects.pairIterator()) {
+                ParameterObject po = item.value;
+                if (po.style == "deepObject") {
+                    string prefix = item.key + "[";
+                    if (key.find(prefix) != 0 || key !~ /\]$/) {
+                        continue;
+                    }
+                    prop = key.substr(prefix.size(), key.size() - prefix.size() - 1);
+                } else if (po.style != "form" || !po.explode || !po.schema.properties{key}) {
+                    continue;
+                }
+                if (exists owner) {
+                    error("SCHEMA-VALIDATION-ERROR", "ambiguous query property %y", key);
+                }
+                owner = item.key;
+            }
+            if (!exists owner && named && h.params{key} === "") {
+                # An empty named argument stands for {} unless it names a declared property.
+                remove h.params{key};
+                if (!grouped.hasKey(key)) {
+                    grouped{key} = {};
+                }
+                continue;
+            }
+            if (!exists owner && objects.size() == 1) {
+                ParameterObject only = objects.firstValue();
+                if (only.style == "form" && only.explode && only.schema.additionalProperties) {
+                    owner = only.name;
+                }
+            }
+            if (exists owner) {
+                if (grouped{owner} && grouped{owner}.hasKey(prop)) {
+                    error("SCHEMA-VALIDATION-ERROR", "duplicate query property %y", prop);
+                }
+                grouped{owner}{prop} = objects{owner}.readQueryProperty(path, method, prop, remove h.params{key});
+            } else if (named) {
+                error("SCHEMA-VALIDATION-ERROR", "No query parameter named %y defined for this path and method", key);
+            }
+        }
+        h.params += grouped;
     }
 
     #! processes a REST API client-side request to the operation
@@ -5183,24 +5280,13 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             *bool freeform) {
         PathItemObject real_pio = cast<PathItemObject>(pio);
 
-        # check query parameters
-        *string query_obj = self.query_obj ?? real_pio.query_obj;
-        if (exists query_obj) {
-            h.params{query_obj} = map {$1: remove h.params{$1}}, keys h.params,
-                !parameters{$1} && !real_pio.parameters{$1};
-        }
-
         foreach string key in (keys h.params) {
             # find URI parameter object
             *ParameterObject po = parameters{key} ?? real_pio.parameters{key};
             if (!po) {
-                if (exists (*string op = (query_obj ?? real_pio.query_obj))) {
-                    h.params{op}{key} = remove h.params{key};
-                } else {
-                    error("SCHEMA-VALIDATION-ERROR", "No query parameter named %y defined for this path and method; "
-                        "known query parameters: %y", key, (map $1.key,
-                        (real_pio.parameters + parameters).pairIterator(), $1.value.inLoc == "query"));
-                }
+                error("SCHEMA-VALIDATION-ERROR", "No query parameter named %y defined for this path and method; "
+                    "known query parameters: %y", key, (map $1.key,
+                    (real_pio.parameters + parameters).pairIterator(), $1.value.inLoc == "query"));
             }
             if (po.inLoc != "query") {
                 error("SCHEMA-VALIDATION-ERROR", "invalid parameter %y given in the URI query; expected location %y",
@@ -5208,11 +5294,6 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             }
 
             po.check(serialize, True, path, method, key, \h.params{key});
-        }
-        # when serializing query args of type hash (OpenAPI 3+ compatibility), merge the object's keys back into the
-        # hash
-        if (exists query_obj && serialize) {
-            h.params = remove h.params{query_obj};
         }
 
         # check header parameters; the fields of a request received are under its "headers" key, and also at its
@@ -5340,7 +5421,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         hash<string, ParameterObject> rv = {};
         # a parameter of the operation replaces that of the path with its name
         map rv{$1.key.lwr()} = $1.value, pio.parameters.pairIterator(),
-            $1.value.inLoc == "header" && !parameters{$1.key} && !$1.value.isIgnored();
+            $1.value.inLoc == "header" && !overridesParameter(parameters, $1.key, "header") && !$1.value.isIgnored();
         map rv{$1.key.lwr()} = $1.value, parameters.pairIterator(),
             $1.value.inLoc == "header" && !$1.value.isIgnored();
         return rv;
@@ -5632,7 +5713,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             hash<string, ParameterObject> parameters, *hash<string, ParameterObject> child_params) {
         foreach hash<auto> ph in (parameters.pairIterator()) {
             # don't check if child params already checked or if it's the single message body param
-            if (child_params{ph.key} || ph.value.inLoc == "body" || ph.value.inLoc == "formData"
+            if (overridesParameter(child_params, ph.key, ph.value.inLoc)
+                    || ph.value.inLoc == "body" || ph.value.inLoc == "formData"
                 || ph.value.isIgnored())
                 continue;
             switch (ph.value.inLoc) {
@@ -5656,7 +5738,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             *reference<hash<string, auto>> cookies) {
         foreach hash<auto> ph in (parameters.pairIterator()) {
             # don't check if child params already checked or if it's the single message body param
-            if (child_params{ph.key} || ph.value.inLoc == "body" || ph.value.isIgnored())
+            if (overridesParameter(child_params, ph.key, ph.value.inLoc)
+                    || ph.value.inLoc == "body" || ph.value.isIgnored())
                 continue;
             if (exists (auto val = ph.value.getDefaultValue())) {
                 switch (ph.value.inLoc) {
@@ -5703,7 +5786,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             *hash<string, auto> cookies) {
         foreach hash<auto> ph in (parameters.pairIterator()) {
             # don't check if child params already checked
-            if (child_params{ph.key} || ph.value.inLoc == "body" || ph.value.isIgnored())
+            if (overridesParameter(child_params, ph.key, ph.value.inLoc)
+                    || ph.value.inLoc == "body" || ph.value.isIgnored())
                 continue;
             if (ph.value.required) {
                 switch (ph.value.inLoc) {
@@ -5860,6 +5944,9 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     #! Converts a cookie wire value for a given schema (scalar or array) without exposing the value on error
     private static auto convertCookieValueForSchema(SchemaObject schema, string path, string method, string name,
             auto value) {
+        if (ParameterObject::listedSchema(schema)) {
+            return ParameterObject::convertListed(schema, path, method, name, value);
+        }
         if (schema.type == "array") {
             list<auto> parts;
             switch (value.typeCode()) {
@@ -5878,8 +5965,10 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             }
             list<auto> rv = ();
             foreach auto item in (parts) {
-                rv += OperationObject::convertCookieScalar(schema.items.type, schema.items.format, path, method, name,
-                    item);
+                SchemaObject elem = cast<SchemaObject>(schema.items);
+                rv += ParameterObject::listedSchema(elem)
+                    ? ParameterObject::convertListed(elem, path, method, name, item)
+                    : OperationObject::convertCookieScalar(elem.type, elem.format, path, method, name, item);
             }
             return rv;
         }
@@ -5976,37 +6065,14 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                 auto prop_val = parts[i + 1];
                 *SchemaObject prop_schema = cast<*SchemaObject>(po.schema.properties{prop_name});
                 if (prop_schema) {
-                    prop_val = OperationObject::convertCookieScalar(prop_schema.type, prop_schema.format, path,
-                        method, prop_name, prop_val);
+                    prop_val = OperationObject::convertCookieValueForSchema(prop_schema, path, method, prop_name,
+                        prop_val);
                 }
                 obj{prop_name} = prop_val;
             }
             return obj;
         }
-        if (po.schema.type == "array") {
-            list<auto> parts;
-            switch (value.typeCode()) {
-                case NT_STRING:
-                    parts = value.val() ? value.split(",") : ();
-                    break;
-                case NT_LIST:
-                    parts = value;
-                    break;
-                default:
-                    parts = exists value ? (value,) : ();
-                    break;
-            }
-            if (!po.schema.items) {
-                return parts;
-            }
-            list<auto> rv = ();
-            foreach auto item in (parts) {
-                rv += OperationObject::convertCookieScalar(po.schema.items.type, po.schema.items.format, path,
-                    method, name, item);
-            }
-            return rv;
-        }
-        return OperationObject::convertCookieScalar(po.schema.type, po.schema.format, path, method, name, value);
+        return OperationObject::convertCookieValueForSchema(po.schema, path, method, name, value);
     }
 
     #! Converts one scalar cookie wire value to its declared schema type without including the value in any error
@@ -6015,70 +6081,21 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         if (value.typeCode() != NT_STRING) {
             return value;
         }
-        switch (type) {
-            case "integer": {
-                if (format == "unix-time"
-                        && value =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-2][0-9]:[0-5][0-9]:[0-5][0-9])?/) {
-                    try {
-                        return date(value).getEpochSeconds();
-                    } catch (hash<ExceptionInfo> ex) {
-                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of type "
-                            "\"integer\" is invalid (%s)", name, path, method, ex.err);
-                    }
-                }
-                if (value !~ /^[+-]?[0-9]+$/) {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of type "
-                        "\"integer\" is invalid", name, path, method);
-                }
-                return value.toInt();
-            }
-            case "number": {
-                if (value !~ /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/) {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of type "
-                        "\"number\" is invalid", name, path, method);
-                }
-                return value.toNumber();
-            }
-            case "boolean": {
-                string lval = value.lwr();
-                if (lval == "true" || lval == "1") {
+        # Cookies accept only these four boolean spellings.
+        if (type == "boolean") {
+            switch (value.lwr()) {
+                case "true":
+                case "1":
                     return True;
-                }
-                if (lval == "false" || lval == "0") {
+                case "false":
+                case "0":
                     return False;
-                }
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of type "
-                    "\"boolean\" is invalid", name, path, method);
             }
-            case "string": {
-                switch (format) {
-                    case "date":
-                    case "date-time":
-                        try {
-                            return date(value);
-                        } catch (hash<ExceptionInfo> ex) {
-                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of "
-                                "type \"date\" is invalid (%s)", name, path, method, ex.err);
-                        }
-                    case "binary":
-                        try {
-                            return binary(value);
-                        } catch (hash<ExceptionInfo> ex) {
-                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of "
-                                "type \"binary\" is invalid (%s)", name, path, method, ex.err);
-                        }
-                    case "byte":
-                        try {
-                            return parse_base64_string(value);
-                        } catch (hash<ExceptionInfo> ex) {
-                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of "
-                                "type \"binary\" is invalid (%s)", name, path, method, ex.err);
-                        }
-                }
-                break;
-            }
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of type "
+                "\"boolean\" is invalid", name, path, method);
         }
-        return value;
+        return RestSchemaValidator::AbstractParameterObject::convertQueryArg(type, format, NOTHING, path,
+            method, name, value, False, False);
     }
 
     #! Formats one cookie parameter value into a wire \c "name=value" (or repeated pairs for exploded arrays)
@@ -6357,17 +6374,6 @@ public class ParameterBase inherits ObjectBase, RestSchemaValidator::AbstractPar
         };
     }
 
-    private {
-        #! If the schema has a list with several types besides \c "null", of which the schema object has only the first
-        /** The text of such a parameter is converted to the first type without the check that it is a value of this
-            type, as it can be a value of another one; removed with qore#10388
-        */
-        bool severalTypes = False;
-
-        #! If the elements of an array have a list with several types besides \c "null"; removed with qore#10388
-        bool severalItemTypes = False;
-    }
-
     #! Creates the object
     public constructor(hash<auto> oh) : ObjectBase(oh) {
     }
@@ -6415,10 +6421,6 @@ public class ParameterBase inherits ObjectBase, RestSchemaValidator::AbstractPar
         if (optional_field(obj_type, oh, "schema", NT_HASH, \schemaObj)) {
             schema = SchemaObject::newSchemaObject(name, schemaObj, openapi3, True, NOTHING,
                 ParameterBase::schemaIdentity(inLoc, name));
-            if (inLoc == "path" || inLoc == "query" || inLoc == "header") {
-                severalTypes = openapi3.hasSeveralTypes(schemaObj);
-                severalItemTypes = openapi3.hasSeveralTypes(schemaObj, True);
-            }
         }
 
         if (optional_field(obj_type, oh, "style", NT_STRING, \style)) {
@@ -6641,8 +6643,12 @@ public class ParameterObject inherits ParameterBase {
                 value = inLoc == "cookie" ? deserializeCookieContent(value) : deserializeContent(value);
             }
         } else if (inLoc == "query") {
-            if (severalTypes || severalItemTypes) {
-                value = convertSeveralTypes(path, method, name, value);
+            if (schema.type == "array" && schema.items && listedSchema(cast<SchemaObject>(schema.items))) {
+                list<auto> parts = RestSchemaValidator::AbstractParameterObject::convertQueryArg("array", NOTHING,
+                    NOTHING, path, method, name, value);
+                value = map convertListed(cast<SchemaObject>(schema.items), path, method, name, $1), parts;
+            } else if (listedSchema(schema)) {
+                value = convertListed(schema, path, method, name, value);
             }
             value = RestSchemaValidator::AbstractParameterObject::convertQueryArg(schema.type, schema.format,
                 schema.items, path, method, name, value, allowEmptyValue);
@@ -6669,19 +6675,21 @@ public class ParameterObject inherits ParameterBase {
         }
         if (content && serialize && (inLoc == "header" || inLoc == "cookie")) {
             value = serializeContent(value);
+        } else if (serialize && inLoc == "header") {
+            value = RestSchemaValidator::AbstractParameterObject::wireBooleans(value, ",");
         }
     }
 
     #! Returns @ref True if the text of a header field can be converted to the type that the schema declares
-    /** This is so for a single type; the elements of an array and the properties of an object must have a single type
-        other than array and object.  For a parameter with \c content, this is so if the module can read its media type.
+    /** This includes scalar alternatives. The elements of an array and the properties of an object must
+        themselves have scalar types.  For a parameter with \c content, this is so if the module can read its media type.
     */
     private bool convertsText() {
         if (content) {
             return exists MimeDataTypes{content}.deserialize;
         }
-        if (severalTypes || severalItemTypes) {
-            return False;
+        if (listedSchema(schema)) {
+            return True;
         }
         switch (schema.type) {
             case "string":
@@ -6704,7 +6712,8 @@ public class ParameterObject inherits ParameterBase {
 
     #! Returns @ref True if a schema has a single type other than array and object
     private static bool isSingleValue(object part) {
-        return part.type == "string" || part.type == "integer" || part.type == "number" || part.type == "boolean";
+        return inlist(part.type, ("string", "integer", "number", "boolean"))
+            || exists listedSchema(cast<SchemaObject>(part));
     }
 
     #! Returns the text of a received header field that came in several lines
@@ -6717,10 +6726,10 @@ public class ParameterObject inherits ParameterBase {
             return value;
         }
         if (!content) {
-            if (!severalTypes && (schema.type == "array" || schema.type == "object")) {
+            if (schema.type == "array" || schema.type == "object") {
                 return value;
             }
-            if (severalTypes || !SchemaObject::ScalarTypes{schema.type}) {
+            if (!SchemaObject::ScalarTypes{schema.type}) {
                 try {
                     auto lines = value;
                     schema.check(False, request, path, method, name, \lines);
@@ -6735,41 +6744,77 @@ public class ParameterObject inherits ParameterBase {
         return foldl $1 + ", " + $2, value;
     }
 
-    #! Converts the texts of a query parameter with several types if the first one is integer, number or boolean
-    /** Any other value is returned as it is
-    */
-    private auto convertSeveralTypes(string path, string method, string name, auto value) {
-        if (schema.type != "array") {
-            return ParameterObject::convertFirstType(schema.type, path, method, name, value);
+    #! A reference may be wrapped in an allOf with one member
+    static *SchemaObject listedSchema(SchemaObject obj) {
+        for (int depth = 0; depth < 64; ++depth) {
+            if (obj.type_list || (!obj.own_type && (obj.oneOf || obj.anyOf)
+                    && !(map True, (obj.oneOf ? obj.oneOf : obj.anyOf),
+                        !$1.nullType && !inlist($1.type, ("integer", "number", "boolean", "string"))))) {
+                return obj;
+            }
+            if (obj.allOf.size() != 1 || obj.own_type) {
+                break;
+            }
+            obj = obj.allOf[0];
         }
-        if (!schema.items) {
-            return value;
-        }
-        list<auto> parts = RestSchemaValidator::AbstractParameterObject::convertQueryArg("array", NOTHING, NOTHING,
-            path, method, name, value);
-        return map ParameterObject::convertFirstType(schema.items.type, path, method, name, $1), parts;
     }
 
-    #! Converts the text of a query parameter to the first one of several types, without the check of a single type
-    private static auto convertFirstType(*string type, string path, string method, string name, auto value) {
-        if (value.typeCode() == NT_STRING) {
-            switch (type) {
-                case "integer":
-                    if (value =~ /[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-2][0-9]:[0-5][0-9]:[0-5][0-9])?/) {
-                        return date(value).getEpochSeconds();
-                    }
-                    if (value !~ /^([+-])?[0-9]+$/) {
-                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y of type "
-                            "\"integer\" is invalid", name, path, method);
-                    }
-                    return value.toInt();
-                case "number":
-                    return value.toNumber();
-                case "boolean":
-                    return parse_boolean(value);
+    #! Try a parameter's text in declaration order, leaving format conversion to the final validation
+    static auto convertListed(SchemaObject obj, string path, string method, string name, auto value) {
+        if (value.typeCode() != NT_STRING) {
+            return value;
+        }
+        SchemaObject declaration = listedSchema(obj);
+        foreach SchemaObject branch in (declaration.oneOf ? declaration.oneOf : declaration.anyOf) {
+            if (branch.nullType) {
+                continue;
+            }
+            if (declaration.type_list) {
+                switch (branch.type) {
+                    case "integer":
+                        if (value !~ /^-?(?:0|[1-9][0-9]*)\z/) {
+                            continue;
+                        }
+                        break;
+                    case "number":
+                        if (value !~ /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z/) {
+                            continue;
+                        }
+                        break;
+                    case "boolean":
+                        if (value != "true" && value != "false") {
+                            continue;
+                        }
+                        break;
+                    case "string":
+                        break;
+                    default:
+                        continue;
+                }
+            }
+            try {
+                auto candidate = branch.type == "string" ? value
+                    : RestSchemaValidator::AbstractParameterObject::convertQueryArg(branch.type, NOTHING, NOTHING,
+                        path, method, name, value, False, False);
+                # Retrying the integer as a float must not make an ambiguous oneOf unique.
+                if (branch.type == "number" && declaration.oneOf && value =~ /^[+-]?[0-9]+\z/
+                        && (map True, declaration.oneOf, $1.type == "integer")
+                        && value.toNumber() == value.toInt()) {
+                    candidate = value.toInt();
+                }
+                auto probe = candidate;
+                branch.check(False, True, path, method, name, \probe);
+                probe = candidate;
+                obj.check(False, True, path, method, name, \probe);
+                return candidate;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SCHEMA-VALIDATION-ERROR") {
+                    rethrow;
+                }
             }
         }
-        return value;
+        throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method %y matches no listed type",
+            name, path, method);
     }
 
     #! Converts the text of a path parameter in a URI path to the type its schema declares for it
@@ -6795,20 +6840,6 @@ public class ParameterObject inherits ParameterBase {
         if (content) {
             return decode_url(raw);
         }
-        if (severalTypes) {
-            # the text can be a value of a type that the schema object does not have
-            string value = decode_url(raw);
-            switch (schema.type) {
-                case "integer":
-                    return value.toInt();
-                case "number":
-                    return value.toNumber();
-                case "boolean":
-                    return parse_boolean(value);
-            }
-            return value;
-        }
-
         bool is_list = schema.type == "array";
         bool is_hash = schema.type == "object";
         bool split_value = is_list || is_hash;
@@ -6865,8 +6896,7 @@ public class ParameterObject inherits ParameterBase {
         @param value the value of the field; for a field with several lines a list, which are the parts of one array
         or object
 
-        @return the value to validate against the parameter's schema; a value that is not a text, and a value for a
-        schema with a list of several types, is returned as it is
+        @return the value to validate against the parameter's schema
 
         @throw SCHEMA-VALIDATION-ERROR the text does not have the form of the parameter's style or cannot be read as
         the type declared for it
@@ -6874,7 +6904,7 @@ public class ParameterObject inherits ParameterBase {
         @since OpenApi3 1.19
     */
     auto convertHeaderArg(string path, string method, auto value) {
-        if (content || severalTypes || severalItemTypes) {
+        if (content) {
             return value;
         }
         bool is_list = schema.type == "array";
@@ -6894,6 +6924,49 @@ public class ParameterObject inherits ParameterBase {
         return is_list
             ? (map convertPathScalar(cast<*SchemaObject>(schema.items), path, method, name, $1), parts)
             : convertObjectParts(path, method, parts, False);
+    }
+
+    #! Read a form object given by name, decoding each property after splitting.
+    hash<auto> readQueryPairs(string path, string method, string raw) {
+        list<string> parts = raw == "" ? () : raw.split(",", False, True);
+        if (parts.size() % 2) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("Unpaired query property in parameter %y", name);
+        }
+        hash<auto> rv = {};
+        for (int i = 0; i < parts.size(); i += 2) {
+            string key = decode_url(parts[i]);
+            if (key.contains(chr(0)) || rv.hasKey(key)) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Invalid query property in parameter %y", name);
+            }
+            rv{key} = readQueryProperty(path, method, key, decode_url(parts[i + 1]));
+        }
+        return rv;
+    }
+
+    #! Read a decoded property as a scalar parameter.
+    auto readQueryProperty(string path, string method, string key, auto value) {
+        *SchemaObject part = cast<*SchemaObject>(schema.properties{key});
+        if (!part && schema.additionalProperties instanceof SchemaObject) {
+            part = schema.additionalProperties;
+        }
+        return part && listedSchema(part) ? convertListed(part, path, method, key, value)
+            : RestSchemaValidator::AbstractParameterObject::convertQueryArg(part.type, part.format, part.items,
+                path, method, key, value);
+    }
+
+    #! Serialize a query object with delimiters outside the encoded property names and values.
+    string writeQueryObject(hash<auto> value, string separator = "&") {
+        list<string> parts = ();
+        foreach hash<auto> item in (value.pairIterator()) {
+            string key = encode_url(style == "deepObject" ? name + "[" + item.key + "]" : item.key, True);
+            string text = encode_url(OperationObject::formScalar(item.value), True);
+            if (explode || style == "deepObject") {
+                parts += key + "=" + text;
+            } else {
+                parts += (key, text);
+            }
+        }
+        return explode || style == "deepObject" ? join(separator, parts) : encode_url(name, True) + "=" + join(",", parts);
     }
 
     #! Converts the parts of the text of an object to the types of its properties
@@ -6933,6 +7006,9 @@ public class ParameterObject inherits ParameterBase {
     #! Converts one decoded integer, number or boolean of a path parameter; any other value is returned as it is
     private static auto convertPathScalar(*SchemaObject schema, string path, string method, string name,
             string value) {
+        if (schema && listedSchema(schema)) {
+            return convertListed(schema, path, method, name, value);
+        }
         switch (schema.type) {
             case "integer":
             case "number":
@@ -7354,6 +7430,13 @@ public class OpenApi3HashDataType inherits HashDataType {
     #! Syncs read-only response_fields onto a copy derived while this type was still building (qore#9671)
     private syncBuiltFieldsTo(HashDataType target) {
         HashDataType::syncBuiltFieldsTo(target);
+        syncBuiltDataTo(target);
+    }
+
+    #! Copies the read-only response_fields onto a type that got the fields of this one
+    syncBuiltDataTo(HashDataType target) {
+        # checked as in addResponseField(), before the target is changed
+        target.checkChange("fields");
         if (target instanceof OpenApi3HashDataType) {
             OpenApi3HashDataType ot = cast<OpenApi3HashDataType>(target);
             if (response_fields) {
@@ -8261,6 +8344,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         */
         bool own_type = False;
 
+        #! Whether the alternatives in \c anyOf come from a list of types in the declaration
+        bool type_list = False;
+
         #! If the schema declares the JSON Schema \c null type and nothing else.
         /** Set when the schema's \c type is the scalar string \c "null" or a list containing only \c "null"; such a
             schema carries no type information of its own and is only meaningful as a member of an \c anyOf or
@@ -8464,10 +8550,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @throws REQUIRED-FIELD-MISSING required field is missing
     */
     private constructor(string name, hash<auto> oh, OpenApi3Schema openapi3, *string hash_str, *bool require_items,
-            *bool composed, *string location, hash<string, bool> keywords)
+            *bool composed, *string location, hash<string, bool> keywords, bool listed = False)
             : ObjectBase(oh), SchemaBase("Schema", oh, keywords) {
         self.name = name;
         self.openapi3 := openapi3;
+        type_list = listed;
+        if (listed && keywords."enum") {
+            # A string key alone cannot distinguish "5" from 5 in a mixed enumeration.
+            enumValueList = select oh."enum", exists $1;
+        }
         # set before any schema it declares is parsed, which can refer back to it
         schema_identity = location;
         has_const = exists keywords."const";
@@ -8501,7 +8592,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         types += t;
                     }
                 }
-                # Get the primary type (first non-null type)
+                # Several distinct non-null types have already been expanded into alternatives.
                 if (types.size() > 0) {
                     type = types[0];
                     if (!ReferenceTypes{type})
@@ -8937,6 +9028,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (member.additionalProperties && !exists additionalProperties) {
             additionalProperties = member.additionalProperties;
         }
+        inheritMapValueSchema(member);
         # schemas composed of each other: the member does not have the properties of its own members yet
         if (member.composing) {
             foreach SchemaObject inherited in (member.allOf) {
@@ -9227,6 +9319,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 return getAlternativeDataType(rest);
             });
         }
+        if (schema && schema.needsNestedTypeBuild()) {
+            return schema.runTypeBuild(AbstractDataProviderType sub () {
+                return SchemaObject::getAlternativeDataType(rest);
+            });
+        }
         # an orphaned shared object reads its cache, and writes none (qore#6843)
         if (!schema && isOrphanedSharedObject() && alternativeDataType) {
             return alternativeDataType;
@@ -9309,13 +9406,30 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         update_shared_cache(self, sub () { alternativeDataType = record.prev; });
     }
 
+    #! Whether the type can be built from just the scalar or array declaration and its constraints
+    private bool hasSimpleType() {
+        # A not constraint keeps a declared scalar or array type.
+        if (type == "object" || properties || (notSchema && type == "any")) {
+            return False;
+        }
+        # Without an object declaration, additionalProperties alone does not exclude scalars.
+        if (type == "any" && allOf && getMapValueSchema() !== True) {
+            foreach SchemaObject member in (allOf) {
+                if (member.type == "object") {
+                    return False;
+                }
+            }
+        }
+        return True;
+    }
+
     #! Returns @ref True if getDataType() returns a plain scalar or array type, which getAlternativeDataType() builds itself
     private bool isPlainAlternative() {
         return (prefix_items ? False : additional_items)
             && !(discriminatorMapping && !oneOf && !anyOf)
             && !isAllOfWrapper()
             && !((oneOf || anyOf) && !isConstraintOnlyComposition())
-            && type != "object" && !properties && !notSchema;
+            && hasSimpleType();
     }
 
     #! Releases the types and fields that this object caches
@@ -9486,7 +9600,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             return orNothingDataType;
         }
-        if (type != "object" && !properties && !notSchema) {
+        if (hasSimpleType()) {
             # scalar and array types are shared by schemas of the same type and format, so a schema with
             # constraints gets its own copy
             if (required) {
@@ -9780,7 +9894,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     */
     private bool isAllOfWrapper() {
         return described_reference
-            || (allOf.size() == 1 && !own_type && !properties && !oneOf && !anyOf && !notSchema);
+            || (allOf.size() == 1 && !own_type && !properties && !oneOf && !anyOf && !notSchema
+                && additionalProperties === True);
     }
 
     #! Returns @ref True if a schema only describes a use of the one schema it refers to
@@ -10124,6 +10239,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (!exists value && nullable) {
             return;
         }
+        if (type_list && enumValueList) {
+            checkEnumValueList(path, method, name, value);
+        }
         if (nullType) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y must be null",
                 method.upr(), path, name);
@@ -10194,7 +10312,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not satisfy %s",
                         method.upr(), path, name, keyword);
                 }
-                value = accepted;
+                if (matches) {
+                    value = accepted;
+                }
             }
         }
 
@@ -10458,9 +10578,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     }
 
     #! Refuses an object if the schema of the \c "not" accepts it, where a text in the object that decides it is not known
-    /** The text is not known if an alternative of a composition converts the value, as the converted value is dropped.
-        When it is kept (<a href="https://github.com/qoretechnologies/qore/issues/10341">issue 10341</a>), the text is known
-        and this method can go.
+    /** A raw binary value can still have unknown text even after an alternative has converted the dates.
     */
     private checkUnknownNot(bool serialize, bool request, string path, string method, string name, hash<auto> v,
             hash<auto> value, *NotSchemaValue not_value) {
@@ -10524,12 +10642,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (budget) {
             budget.useAlternative(ValueCheckAccess::Counted, start, value);
         }
-        # the members of a composition check an object without converting it, but they have the formats of received dates
-        return serialize && value.typeCode() == NT_HASH
-            ? getOwnNotValue(serialize, value, before)
-            : getOwnNotValue(serialize, getAlternativeValue(serialize, anyOf, getAlternativeValue(serialize, oneOf,
-                getMemberValue(serialize, 0, value, before), before + {"member": NOTHING}),
-                before + {"member": NOTHING}), before);
+        # The enclosing schema checks the merged properties of an allOf object once.
+        if (value.typeCode() != NT_HASH || !serialize) {
+            value = getMemberValue(serialize, 0, value, before);
+        }
+        hash<auto> alternative_info = before + {"member": NOTHING};
+        value = getAlternativeValue(serialize, oneOf, value, alternative_info);
+        value = getAlternativeValue(serialize, anyOf, value, alternative_info);
+        return getOwnNotValue(serialize, value, before);
     }
 
     #! Returns a value as the members of the \c "allOf" send it one after the other, beginning with the given one
@@ -10708,15 +10828,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             ValueCheckAccess budget = cast<ValueCheckAccess>(
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             int matches = 0;
+            hash<auto> accepted;
             list<string> matched_schemas;
             NotSchemaAlternatives alternatives(not_value);
             # the properties are checked again by the schema that has this one in its "allOf"
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
-            # only this check uses the values that an alternative converts
-            *bool unsent = NotSchemaCheck::setUnsent(True);
-            on_exit NotSchemaCheck::setUnsent(unsent);
             foreach SchemaObject schema in (oneOf) {
                 budget.useAlternative(mode, start, value);
                 if (schema.excludesObject(request, value)) {
@@ -10734,6 +10852,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                         \test_value, NOTHING, True);
                     if (alternatives.isClear()) {
+                        accepted = test_value;
                         ++matches;
                         matched_schemas += schema.name;
                     }
@@ -10754,6 +10873,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y matches multiple oneOf schemas "
                     "(%y); must match exactly one", method.upr(), path, name, matched_schemas);
             }
+            if (matches) {
+                value = accepted;
+            }
         }
 
         # check "anyOf" schemas, if any - value must match at least one schema
@@ -10766,9 +10888,6 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
-            # only this check uses the values that an alternative converts
-            *bool unsent = NotSchemaCheck::setUnsent(True);
-            on_exit NotSchemaCheck::setUnsent(unsent);
             foreach SchemaObject schema in (anyOf) {
                 budget.useAlternative(mode, start, value);
                 if (schema.excludesObject(request, value)) {
@@ -10781,6 +10900,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                         \test_value, NOTHING, True);
                     if (alternatives.isClear()) {
+                        value = test_value;
                         matched = True;
                         break;
                     }
@@ -10905,12 +11025,78 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (rv) {
             return rv;
         }
+        # Keep the cache key of the declaration. Move each type-specific restriction to the alternatives
+        # where it applies. In particular, never replicate nested properties or items under unrelated types.
+        bool listed = False;
+        if (oh.type.typeCode() == NT_LIST) {
+            hash<string, bool> types = {};
+            foreach string t in (oh.type) {
+                types{t} = True;
+            }
+            bool with_null = remove types."null" ?? False;
+            if (types.size() > 1) {
+                listed = True;
+                hash<auto!> wide = oh;
+                oh = wide;
+                remove oh.type;
+                if (with_null) {
+                    oh.nullable = True;
+                }
+                if (oh.hasKey("anyOf")) {
+                    list<auto!> both = oh.allOf ?? ();
+                    push both, {"anyOf": remove oh.anyOf};
+                    oh.allOf = both;
+                }
+                list<auto!> members = ();
+                list<string> moved = ();
+                *string fmt = oh.hasKey("format") ? checked_field_value("Schema", oh, "format", NT_STRING) : NOTHING;
+                if (exists fmt) {
+                    moved += "format";
+                }
+                foreach string t in (keys types) {
+                    hash<auto!> member = {"type": t};
+                    list<string> fields = ();
+                    switch (t) {
+                        case "integer":
+                        case "number":
+                            fields = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf");
+                            break;
+                        case "string":
+                            fields = ("minLength", "maxLength", "pattern");
+                            break;
+                        case "array":
+                            fields = ("items", "prefixItems", "minItems", "maxItems", "uniqueItems");
+                            break;
+                        case "object":
+                            fields = ("properties", "required", "additionalProperties", "minProperties", "maxProperties",
+                                "patternProperties", "propertyNames", "dependentRequired");
+                            break;
+                    }
+                    # Preserve custom string formats. unix-time belongs to both integers and strings.
+                    if (exists fmt && ((t == "integer" && ValidIntFormatsHash{fmt})
+                            || (t == "number" && ValidNumberFormatsHash{fmt})
+                            || (t == "string" && (ValidStringFormatsHash{fmt}
+                                || (!ValidIntFormatsHash{fmt} && !ValidNumberFormatsHash{fmt}))))) {
+                        member.format = fmt;
+                    }
+                    foreach string field in (fields) {
+                        if (oh.hasKey(field)) {
+                            member{field} = oh{field};
+                            moved += field;
+                        }
+                    }
+                    push members, member;
+                }
+                oh -= moved;
+                oh.anyOf = members;
+            }
+        }
         # Record presence once for both constructors. A declared null keyword still requires validation.
         hash<string, bool> keywords = map {$1: True}, keys oh;
         openapi3.beginSchemaObject();
         {
             on_error openapi3.endSchemaObject(True);
-            rv = new SchemaObject(name, oh, openapi3, hash_str, require_items, composed, location, keywords);
+            rv = new SchemaObject(name, oh, openapi3, hash_str, require_items, composed, location, keywords, listed);
         }
         openapi3.endSchemaObject();
         return rv;
@@ -12674,6 +12860,10 @@ public class OpenApi3SchemaGenerator {
                         }
                     }
                     continue;
+                }
+                if (param.location == "path") {
+                    throw "OPENAPI3-SCHEMA-ERROR", sprintf("%s %s has no placeholder for path parameter %y",
+                        method_info.http_method, path, param.name);
                 }
                 # a parameter without a prefix is in the query for GET and otherwise in the body
                 string location = param.location == "body" && method_info.http_method == "GET"

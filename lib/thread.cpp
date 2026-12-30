@@ -2200,7 +2200,38 @@ public:
     // while code of a Program with a sandbox manager runs (ProgramThreadCountContextHelper) and while the destructor
     // of a sandboxed class runs, so sandboxed code never gets it.  Only the owning thread reads or writes it.
     // See "Destructors" in design/cooperative-cancellation.md
-    unsigned dtor_cancel_defer_count = 0;
+    //
+    // The high half counts the exit blocks of trusted code that run in calls of sandboxes (CLEANUP_EXIT_BLOCK for each
+    // one; see qore_exit_block_cleanup_begin()): they defer no thread cancellation.  Both halves mark the cleanup of
+    // trusted code, which goes on for a limited time after a sandbox limit (see "Cleanup after a limit" in
+    // design/sandbox-resource-limits.md).  One word, so that the entry of a Program makes one test
+    uint64_t dtor_cancel_defer_count = 0;
+
+    //! the unit of the count of exit blocks in dtor_cancel_defer_count; the count of destructors is below it
+    static constexpr uint64_t CLEANUP_EXIT_BLOCK = 1ull << 32;
+
+    //! A cleanup of trusted code that runs in a call of a sandbox (see qore_cleanup_is_governed())
+    struct CleanupMark {
+        //! the innermost Program context of the thread when the cleanup began
+        const ProgramThreadCountContextHelper* ctx;
+        //! the Program whose code the cleanup is, if it ran in it already when it began; nullptr for builtin code and for
+        //! code whose Program is entered for it.  The thread runs in it or in its code, so it is not deleted
+        const QoreProgram* pgm;
+    };
+
+    // the cleanups that dtor_cancel_defer_count counts and that began in a call of a sandbox, innermost last; only the
+    // owning thread reads or writes it
+    std::vector<CleanupMark> cleanup_marks;
+
+    //! Returns true if the destructor of a trusted class runs (see dtor_cancel_defer_count)
+    DLLLOCAL bool inTrustedDestructor() const {
+        return static_cast<uint32_t>(dtor_cancel_defer_count);
+    }
+
+    //! Returns true if an exit block of trusted code runs in a call of a sandbox (see dtor_cancel_defer_count)
+    DLLLOCAL bool inTrustedExitBlock() const {
+        return dtor_cancel_defer_count >= CLEANUP_EXIT_BLOCK;
+    }
 
     // the QorePendingRequestHold in effect, if any (qore#9787); only the owning thread reads or writes these members
     QorePendingRequestHold* request_hold = nullptr;
@@ -11984,6 +12015,11 @@ struct QoreModuleCleanupWork : public QoreForkHandler {
         return *state;
     }
 };
+
+// created during static initialization, so that its fork handler is not registered while another registered lock is
+// held: the first command of the module cleanup can be made with the lock of a poll operation held (see
+// design/fork-handlers.md)
+[[maybe_unused]] QoreModuleCleanupWork& module_cleanup_work_init = QoreModuleCleanupWork::get();
 }
 
 void qore_module_cleanup_work_begin() {
@@ -12455,13 +12491,22 @@ ProgramThreadCountContextHelper::~ProgramThreadCountContextHelper() {
 void ProgramThreadCountContextHelper::suspendDeferral(ThreadData* td) {
     assert(!(exit_work & EXIT_DEFER_SUSPENDED));
     saved_defer = td->cancel_defer_count;
-    saved_dtor_defer = td->dtor_cancel_defer_count;
+    saved_dtor_defer = static_cast<uint32_t>(td->dtor_cancel_defer_count);
+    saved_exit_blocks = td->dtor_cancel_defer_count / ThreadData::CLEANUP_EXIT_BLOCK;
+    assert(saved_defer == td->cancel_defer_count
+        && saved_exit_blocks * ThreadData::CLEANUP_EXIT_BLOCK + saved_dtor_defer == td->dtor_cancel_defer_count);
     td->cancel_defer_count = 0;
     td->dtor_cancel_defer_count = 0;
     exit_work |= EXIT_DEFER_SUSPENDED;
 }
 
 void ProgramThreadCountContextHelper::finishExitWork() {
+    if (exit_work & EXIT_CLEANUP_MARK) {
+        exit_work &= ~EXIT_CLEANUP_MARK;
+        ThreadData* td = thread_data.get();
+        assert(td && !td->cleanup_marks.empty());
+        td->cleanup_marks.back().pgm = nullptr;
+    }
     if (exit_work & EXIT_SCOPE_BARRIER) {
         exit_work &= ~EXIT_SCOPE_BARRIER;
         ThreadData* td = thread_data.get();
@@ -12479,7 +12524,7 @@ void ProgramThreadCountContextHelper::finishExitWork() {
         // pushed while the context is active (the thread function returned in its Program), and stays
         assert(!td->dtor_cancel_defer_count);
         td->cancel_defer_count += saved_defer;
-        td->dtor_cancel_defer_count += saved_dtor_defer;
+        td->dtor_cancel_defer_count += saved_exit_blocks * ThreadData::CLEANUP_EXIT_BLOCK + saved_dtor_defer;
     }
     if (exit_work & EXIT_FOREIGN_HOLD) {
         exit_work &= ~EXIT_FOREIGN_HOLD;
@@ -12910,8 +12955,16 @@ void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgr
         // restricted code never runs with cancellation deferred, also when it is called in its own Program from
         // code that defers it (a builtin class's destructor runs in its caller's Program; thread teardown); the code
         // of a trusted (governed) sandbox keeps the deferral of its caller, as other trusted code does (qore#7737)
-        if ((td->cancel_defer_count || td->dtor_cancel_defer_count) && qore_program_is_restricted(pgm)) {
-            suspendDeferral(td);
+        if (td->cancel_defer_count || td->dtor_cancel_defer_count) {
+            if (qore_program_is_restricted(pgm)) {
+                suspendDeferral(td);
+            } else if (!td->cleanup_marks.empty() && !td->cleanup_marks.back().pgm
+                    && td->cleanup_marks.back().ctx == td->current_pgm_ctx) {
+                // code of the current Program that the destructor of a builtin class calls: for as long as it runs, it is
+                // the Program's cleanup (see qore_cleanup_is_governed())
+                td->cleanup_marks.back().pgm = pgm;
+                exit_work |= EXIT_CLEANUP_MARK;
+            }
         }
         // the current Program is not always the entered one: it is also set to parse or commit a Program, or to
         // look up its metadata, and code that runs then enters the Program here, which runs its entry handler; a
@@ -17954,18 +18007,20 @@ static bool qore_mark_code_entered(const void* td, const QoreStackLocation* stac
         // the code of the frames entered after the mark: builtin code acts for the code that calls it, which has a
         // frame of its own after the mark if it was entered after it; module code that sandboxed code called after
         // the mark has the frame of that code below its own
+        QoreFrameOwnerWalk owners;
         for (const QoreStackLocation* w = t->current_stack_location.load(std::memory_order_relaxed); w != stack_loc;
                 w = w->getNext()) {
             // the mark's frame is no longer on the stack (fails closed)
             if (!w) {
                 return true;
             }
+            // asked for every frame of the walk
+            const QoreProgram* pgm = owners.get(w);
             if (w->getCallType() == CT_BUILTIN) {
                 continue;
             }
             // the Program that compiled the frame's code, or, for a frame of a module (ex: foreign-language code),
             // the Program that it runs in
-            const QoreProgram* pgm = qore_stack_loc_code_program(w);
             if (!pgm) {
                 pgm = w->getProgram();
             }
@@ -27520,7 +27575,7 @@ static void qore_exit_process_intern(int rc, bool last_thread) {
         if (!QSM.stopForExit()) {
             if (last_thread) {
                 // as below
-                fflush(nullptr);
+                qore_flush_streams_at_exit();
             }
             _Exit(rc);
         }
@@ -27542,8 +27597,8 @@ static void qore_exit_process_intern(int rc, bool last_thread) {
         qore_sandbox_watchdog_stop();
         // as is the condition waker; no other thread can be waiting any more
         qore_stop_cond_waker();
-        // in a child process whose modules use libraries with exit-time code that is not safe after fork(), the
-        // process ends with _exit() after the standard I/O streams are flushed (see qore_fork_child_exit_quickly())
+        // a child process created with fork() ends with _exit() after the standard I/O streams are flushed: exit() is
+        // not safe there (see qore_fork_child_exits_quickly())
         qore_fork_child_quick_exit(rc);
         exit(rc);
     }
@@ -27552,7 +27607,7 @@ static void qore_exit_process_intern(int rc, bool last_thread) {
     if (last_thread) {
         // no thread that runs Qore code is left to write to the streams: their buffers are written as when the last
         // thread of the process ends
-        fflush(nullptr);
+        qore_flush_streams_at_exit();
     }
     _Exit(rc);
 }
@@ -29211,10 +29266,7 @@ QoreValue do_op_background(const QoreValue left, ExceptionSink* xsink) {
     reaper; Qore code that runs afterwards (the destructors of the objects of a Program that outlives the modules: see
     qore_program_private::clearRemainingPrograms()) cannot start a thread at all (qore#6045)
 */
-//! raises SANDBOX-ISOLATION-ERROR if the sandboxes of different tenants govern the code that starts a thread
-/** Such code belongs to no tenant, and the thread would keep their composite for good (qore#7009)
-*/
-static int q_check_thread_start_isolation(ExceptionSink* xsink) {
+int qore_check_thread_start_isolation(ExceptionSink* xsink) {
     if (QoreSandboxComposition::callerIsMixed()) {
         xsink->raiseException("SANDBOX-ISOLATION-ERROR", "code that the sandboxes of more than one isolation domain "
             "govern together cannot start a thread");
@@ -29230,10 +29282,15 @@ static int q_check_thread_start_allowed(ExceptionSink* xsink, int flags) {
             "up");
         return -1;
     }
-    if (!(flags & QTF_NO_SANDBOX_INHERIT) && qore_sandbox_check_post_expiry_thread(xsink)) {
+    // a thread that serves every caller keeps nothing of the code that happens to start it: whether that code can use
+    // it must not depend on whether the thread is running already
+    if (flags & QTF_NO_SANDBOX_INHERIT) {
+        return 0;
+    }
+    if (qore_sandbox_check_post_expiry_thread(xsink)) {
         return -1;
     }
-    return q_check_thread_start_isolation(xsink);
+    return qore_check_thread_start_isolation(xsink);
 }
 
 //! raises THREAD-CREATION-FAILURE if a background thread cannot be started because the library is being cleaned up
@@ -29250,7 +29307,7 @@ static int q_check_background_start_allowed(ExceptionSink* xsink) {
     if (qore_sandbox_check_post_expiry_thread(xsink)) {
         return -1;
     }
-    return q_check_thread_start_isolation(xsink);
+    return qore_check_thread_start_isolation(xsink);
 }
 
 //! creates the parameters of a background thread with the arguments given
@@ -30542,11 +30599,26 @@ static const QoreProgram* qore_stack_loc_code_program(const QoreStackLocation* w
     return nullptr;
 }
 
+const QoreProgram* QoreFrameOwnerWalk::get(const QoreStackLocation* w) {
+    if (!w) {
+        return nullptr;
+    }
+    if (reached && w != owner_frame) {
+        const QoreInternalStackLocation* isl = dynamic_cast<const QoreInternalStackLocation*>(w);
+        owner_frame = isl ? isl->getCodeOwnerFrame() : w;
+        // nearly every frame names its own owner: its type is not looked up a second time
+        owner = owner_frame != w ? qore_stack_loc_code_program(owner_frame) : isl ? isl->getCodeProgram() : nullptr;
+    }
+    reached = w == owner_frame;
+    return owner;
+}
+
 //! Shared predicate for both visibleTids() and stackRunsProgram() (qore#9219 B1): returns true iff any frame on
 //! @p loc runs code compiled by @p pgm_id.
 static bool qore_stack_runs_program(const QoreStackLocation* loc, qore_program_id_t pgm_id) {
+    QoreFrameOwnerWalk owners;
     for (const QoreStackLocation* w = loc; w; w = w->getNext()) {
-        const QoreProgram* pgm = qore_stack_loc_code_program(w);
+        const QoreProgram* pgm = owners.get(w);
         if (pgm && pgm->getProgramId() == pgm_id) {
             return true;
         }
@@ -30853,9 +30925,10 @@ QoreListNode* qore_get_thread_call_stack(ExceptionSink* xsink) {
             return thread_list.getCallStack(loc);
         }
         ReferenceHolder<QoreListNode> stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), nullptr);
+        QoreFrameOwnerWalk owners;
         for (const QoreStackLocation* w = loc; w; w = w->getNext()) {
             // the list takes the hash whatever the outcome of the push
-            stack->push(view.getFrameHash(*w), nullptr);
+            stack->push(view.getFrameHash(*w, owners), nullptr);
         }
         return stack.release();
     } catch (const std::bad_alloc&) {
@@ -30911,7 +30984,8 @@ QoreHashNode* qore_get_parent_caller_location_for_caller(size_t offset, Exceptio
     try {
         // as get_thread_call_stack() gives the frame to the calling code (qore#9255)
         QoreCallStackLocationView view;
-        return view.getFrameHash(*w);
+        QoreFrameOwnerWalk owners;
+        return view.getFrameHash(*w, owners);
     } catch (const std::bad_alloc&) {
         qore_raise_allocation_failure(xsink, "get_parent_caller_location()");
         return nullptr;
@@ -31059,18 +31133,29 @@ QoreHashNode* qore_get_location_for_caller_and_receiver(const QoreHashNode* loc,
     }
 }
 
-QoreCallStackFramePids qore_get_runtime_location_pids() {
-    QoreCallStackFramePids rv;
+QoreRuntimeLocationPids qore_get_runtime_location_pids() {
+    QoreRuntimeLocationPids rv;
     ThreadData* td = thread_data.get();
     if (!td) {
         return rv;
     }
     const QoreStackLocation* w = td->current_stack_location.load(std::memory_order_relaxed);
+    // code that runs in another Program than the one that compiled it (qore#7202: ThreadData::foreign_code_entries,
+    // QoreRuntimePoState::code_pgm) is not looked for here: a function, a method, a closure and a call reference enter
+    // the Program that compiled them, so no Qore code makes a call whose frame and current Program both name another
+    // one.  An entry alone would not tell either: it is there as well while other code runs that such code called.
+
     // while builtin code runs, the runtime location is the call site of its frame: the location is classified as that
     // of the frame (qore_get_call_stack_frame_pids())
     if (w && w->getCallType() == CT_BUILTIN) {
         rv = qore_get_call_stack_frame_pids(w);
         rv.callee_pid = 0;
+        // code that the builtin code runs or parses in another Program without a frame of its own: top-level code
+        // (Program::run()), a source and its initializers (Program::parse())
+        if (td->current_pgm != w->getProgram()) {
+            rv.entered = true;
+            rv.entered_pid = td->current_pgm ? td->current_pgm->getProgramId() : 0;
+        }
         return rv;
     }
     // otherwise as the call-site location of a frame made here: the recorded Program is the current Program, and the
@@ -31087,10 +31172,15 @@ QoreCallStackFramePids qore_get_runtime_location_pids() {
 }
 
 QoreCallStackFramePids qore_get_call_stack_frame_pids(const QoreStackLocation* w) {
+    QoreFrameOwnerWalk owners;
+    return qore_get_call_stack_frame_pids(w, owners);
+}
+
+QoreCallStackFramePids qore_get_call_stack_frame_pids(const QoreStackLocation* w, QoreFrameOwnerWalk& owners) {
     assert(w);
-    const QoreProgram* cpgm = qore_stack_loc_code_program(w);
+    const QoreProgram* cpgm = owners.get(w);
     const QoreProgram* fpgm = w->getProgram();
-    const QoreProgram* lpgm = w->getNext() ? qore_stack_loc_code_program(w->getNext()) : cpgm;
+    const QoreProgram* lpgm = w->getNext() ? owners.get(w->getNext()) : cpgm;
     QoreCallStackFramePids rv;
     rv.callee_pid = cpgm ? cpgm->getProgramId() : 0;
     rv.loc_caller_pid = fpgm ? fpgm->getProgramId() : 0;
@@ -31312,9 +31402,25 @@ bool QoreCallStackLocationView::pidInTenant(qore_program_id_t pid) {
     return ok;
 }
 
+bool QoreCallStackLocationView::pidTrusted(qore_program_id_t pid) {
+    assert(pid);
+    auto it = tenant_cache.find(pid);
+    if (it != tenant_cache.end()) {
+        return it->second;
+    }
+    // a Program that is gone has unknown restrictions (fails closed)
+    ProgramRefGuard guard(qore_program_private::getReferencedProgram(pid));
+    bool ok = guard.pgm && !qore_program_code_is_restricted_or_untrusted(guard.pgm);
+    tenant_cache.emplace(pid, ok);
+    return ok;
+}
+
 bool QoreCallStackLocationView::locVisible(qore_program_id_t pid) {
     if (!pid) {
         return false;
+    }
+    if (trusted_code) {
+        return pidTrusted(pid);
     }
     if (scope_pgm_id && pid == scope_pgm_id) {
         return true;
@@ -31327,16 +31433,21 @@ bool QoreCallStackLocationView::keepLocation(const QoreCallStackFramePids& f) {
     return !restricted || (locVisible(f.loc_caller_pid) && locVisible(f.loc_next_pid));
 }
 
+bool QoreCallStackLocationView::keepLocation(const QoreRuntimeLocationPids& l) {
+    return keepLocation(static_cast<const QoreCallStackFramePids&>(l))
+        && (!trusted_code || !l.entered || locVisible(l.entered_pid));
+}
+
 qore_program_id_t QoreCallStackLocationView::redactedProgramId(const QoreCallStackFramePids& f) {
     // only the visible Program of the frame's code: host Program IDs are never given (qore#9219)
     return locVisible(f.callee_pid) ? f.callee_pid : 0;
 }
 
-QoreHashNode* QoreCallStackLocationView::getFrameHash(const QoreStackLocation& w) {
+QoreHashNode* QoreCallStackLocationView::getFrameHash(const QoreStackLocation& w, QoreFrameOwnerWalk& owners) {
     if (!restricted) {
         return QoreThreadList::getCallStackHash(w);
     }
-    QoreCallStackFramePids f = qore_get_call_stack_frame_pids(&w);
+    QoreCallStackFramePids f = qore_get_call_stack_frame_pids(&w, owners);
     if (keepLocation(f)) {
         return QoreThreadList::getCallStackHash(w);
     }
@@ -31440,8 +31551,9 @@ QoreHashNode* QoreThreadList::getAllCallStacks(const QoreThreadVisibility& vis) 
 
     auto snapshot_frames = [](const QoreStackLocation* loc) -> std::vector<PendingFrame> {
         std::vector<PendingFrame> out;
+        QoreFrameOwnerWalk owners;
         for (const QoreStackLocation* w = loc; w; w = w->getNext()) {
-            QoreCallStackFramePids pids = qore_get_call_stack_frame_pids(w);
+            QoreCallStackFramePids pids = qore_get_call_stack_frame_pids(w, owners);
             PendingFrame pf;
             pf.callee_pid = pids.callee_pid;
             pf.loc_caller_pid = pids.loc_caller_pid;
@@ -31601,12 +31713,13 @@ QoreListNode* QoreThreadList::getCallStack(const QoreStackLocation* stack_locati
         qore_program_id_t cut_pgm_id) const {
     ReferenceHolder<QoreListNode> stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), nullptr);
 
+    QoreFrameOwnerWalk owners;
     for (const QoreStackLocation* w = stack_location; w; w = w->getNext()) {
         // with a cut, only the frames compiled by the Program are given (qore#6750); keep the call-site location
         // only when BOTH the recorded call-site Program (w->getProgram()) and the next outer frame's compiled code
         // owner match cut_pgm_id, otherwise redact its location fields to <builtin>:-1 (qore#9219)
         if (cut_pgm_id) {
-            const QoreProgram* pgm = qore_stack_loc_code_program(w);
+            const QoreProgram* pgm = owners.get(w);
             if (!pgm || pgm->getProgramId() != cut_pgm_id) {
                 continue;
             }
@@ -31615,7 +31728,7 @@ QoreListNode* QoreThreadList::getCallStack(const QoreStackLocation* stack_locati
             // among them a function of the cut Program that is called through a child Program that imported it
             // (qore#9219)
             const QoreProgram* call_site_pgm = w->getProgram();
-            const QoreProgram* loc_pgm = w->getNext() ? qore_stack_loc_code_program(w->getNext()) : pgm;
+            const QoreProgram* loc_pgm = w->getNext() ? owners.get(w->getNext()) : pgm;
             if (!call_site_pgm || call_site_pgm->getProgramId() != cut_pgm_id
                     || !loc_pgm || loc_pgm->getProgramId() != cut_pgm_id) {
                 stack->push(qore_get_call_stack_hash_redacted_loc(*w, cut_pgm_id), nullptr);
@@ -32878,7 +32991,7 @@ int qore_fast_route_guard_probe(const char* kind, const ResolvedCallReferenceNod
 */
 static bool qore_cancel_limits_only() {
     ThreadData* td = thread_data.get();
-    return td && td->dtor_cancel_defer_count;
+    return td && td->inTrustedDestructor();
 }
 
 //! The implementation of the cancellable condition waits, for any kind of condition variable with a pthread mutex
@@ -33218,18 +33331,22 @@ static bool qore_check_program_interrupt(ExceptionSink* xsink, const char* opera
 #endif
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
     if (smh) {
-        if (xsink) {
-            if (smh->checkIOInterrupt(xsink, operation)) {
-                return true;
+        // the exit blocks of trusted code go on for a limited time (see QoreSandboxInterruptCleanup)
+        const bool cleanup = qore_thread_in_exit_block_cleanup();
+        auto interrupted = [xsink, operation, cleanup](QoreSandboxManager* sm) -> bool {
+            if (cleanup && QoreSandboxInterruptCleanup::timeLeft(*sm)) {
+                return false;
             }
-        } else if (smh->isInterruptRequested()) {
+            return xsink ? sm->checkIOInterrupt(xsink, operation) : sm->isInterruptRequested();
+        };
+        if (interrupted(smh.get())) {
             return true;
         }
         // a sandbox that governs its code alone runs inside of the sandboxes of its callers: a request made at one of
         // them ends the code as well, without any mark on the governing sandbox, which other callers use
         if (ThreadData* td = thread_data.get()) {
-            auto check = [xsink, operation](QoreSandboxManager* sm) -> bool {
-                return !(xsink ? sm->checkIOInterrupt(xsink, operation) : sm->isInterruptRequested());
+            auto check = [&interrupted](QoreSandboxManager* sm) -> bool {
+                return !interrupted(sm);
             };
             return !visit_thread_call_sandboxes(td, false, check);
         }
@@ -33373,7 +33490,7 @@ void q_dbg_sandbox_interrupt_at_check(QoreSandboxManager* sm, int64 n) {
 
 //! counts a check of the current thread for q_dbg_sandbox_interrupt_at_check(), and requests the interrupt at the last
 static QORE_INTERN_NOINLINE void dbg_count_interruptible_check(ThreadData* td) {
-    if (!td || td->cancel_defer_count || td->dtor_cancel_defer_count) {
+    if (!td || td->cancel_defer_count || td->inTrustedDestructor()) {
         return;
     }
     {
@@ -33389,8 +33506,116 @@ static QORE_INTERN_NOINLINE void dbg_count_interruptible_check(ThreadData* td) {
 }
 #endif
 
+//! Returns true if the cleanup of trusted code runs on the thread: the destructor of a trusted class, or an exit block
+//! of trusted code in a call of a sandbox
+/** The code of a sandbox that a cleanup calls has no part in it: entering its Program suspends the marks
+    (ProgramThreadCountContextHelper::suspendDeferral()), and code compiled in a restricted Program that runs in another
+    one is told here
+*/
+static bool qore_thread_in_cleanup(const ThreadData* td) {
+    return td->dtor_cancel_defer_count && !qore_program_is_restricted(qore_foreign_calling_code_program());
+}
+
+// documented in qore_thread_intern.h
+bool qore_thread_in_cleanup() {
+    const ThreadData* td = thread_data.get();
+    return td && qore_thread_in_cleanup(td);
+}
+
+// documented in qore_thread_intern.h
+bool qore_thread_in_exit_block_cleanup() {
+    const ThreadData* td = thread_data.get();
+    return td && td->inTrustedExitBlock() && qore_thread_in_cleanup(td);
+}
+
+//! Returns true if one of the sandboxes of the Program is that of a budget, \a sm
+static bool qore_program_is_governed_by(const QoreProgram* pgm, const QoreSandboxManager* sm) {
+    if (!pgm) {
+        return false;
+    }
+    qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
+    if (!pp->hasSandboxManager()) {
+        return false;
+    }
+    QoreSandboxManager* own_ptr;
+    QoreSandboxManager* creator_ptr;
+    pp->getSandboxManagerRefs(own_ptr, creator_ptr);
+    ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+    return qore_sandbox_budget_of(sm, *own) || qore_sandbox_budget_of(sm, *creator);
+}
+
+// documented in qore_thread_intern.h
+bool qore_cleanup_is_governed(const QoreSandboxManager* sm) {
+    const ThreadData* td = thread_data.get();
+    assert(td && td->dtor_cancel_defer_count);
+    if (!sm) {
+        return false;
+    }
+    // a cleanup that began outside of the calls of sandboxes has no mark: every Program of the thread is looked at
+    const ThreadData::CleanupMark mark = td->cleanup_marks.empty() ? ThreadData::CleanupMark{nullptr, nullptr}
+        : td->cleanup_marks.back();
+    // code compiled in another Program than the one that it runs in is that Program's
+    const QoreProgram* code_pgm = qore_foreign_calling_code_program();
+    if (qore_program_is_governed_by(code_pgm, sm)) {
+        return true;
+    }
+    // the Programs entered since the cleanup began: code of the sandbox that it called, and what that code called
+    const QoreProgram* pgm = td->current_pgm;
+    for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ch != mark.ctx; ch = ch->getOldContext()) {
+        // the end of the list without the mark: the context was replaced, and what is not known gets no time
+        if (!ch) {
+            return true;
+        }
+        if ((!code_pgm || ch != td->current_pgm_ctx) && qore_program_is_governed_by(pgm, sm)) {
+            return true;
+        }
+        pgm = ch->getOldProgram();
+    }
+    return qore_program_is_governed_by(td->cleanup_marks.empty() ? pgm : mark.pgm, sm);
+}
+
+//! Records a cleanup that starts in a call of a sandbox; returns false if there is no memory for it
+static bool qore_push_cleanup_mark(ThreadData* td, const QoreProgram* pgm) {
+    try {
+        td->cleanup_marks.push_back({td->current_pgm_ctx, pgm});
+    } catch (std::bad_alloc&) {
+        return false;
+    }
+    return true;
+}
+
+// documented in qore_thread_intern.h
+bool qore_exit_block_cleanup_begin_intern() {
+    ThreadData* td = thread_data.get();
+    // outside of the calls of sandboxes there is no limit, and no Program entry pays for the mark
+    if (!td || (!td->cancel_scope_call_depth && td->sandbox_budgets.empty() && !td->inherited_sandbox_context)) {
+        return false;
+    }
+    // the code whose cleanup runs decides
+    const QoreProgram* code_pgm = qore_foreign_calling_code_program();
+    if (!code_pgm) {
+        code_pgm = td->current_pgm;
+    }
+    if (qore_program_is_restricted(code_pgm) || !qore_push_cleanup_mark(td, code_pgm)) {
+        return false;
+    }
+    td->dtor_cancel_defer_count += ThreadData::CLEANUP_EXIT_BLOCK;
+    return true;
+}
+
+// documented in qore_thread_intern.h
+void qore_exit_block_cleanup_end(unsigned count) {
+    ThreadData* td = thread_data.get();
+    assert(td && td->dtor_cancel_defer_count / ThreadData::CLEANUP_EXIT_BLOCK >= count);
+    td->dtor_cancel_defer_count -= count * ThreadData::CLEANUP_EXIT_BLOCK;
+    assert(td->cleanup_marks.size() >= count);
+    td->cleanup_marks.resize(td->cleanup_marks.size() - count);
+}
+
 //! Checks the sandbox call budgets and the memory limits of a thread with a pending QCR_SANDBOX_LIMIT request
-/** Clears the request if the thread has no expired budget and no memory limit that is exceeded any more
+/** Clears the request if the thread has no expired budget and no memory limit that is exceeded any more.  The cleanup
+    of trusted code goes on for a limited time, or with a limited amount of memory, and the request stays
 */
 static bool qore_check_sandbox_limits(ThreadData* td, int tid, ExceptionSink* xsink, const char* operation) {
     assert(td);
@@ -33401,7 +33626,10 @@ static bool qore_check_sandbox_limits(ThreadData* td, int tid, ExceptionSink* xs
         }
         return true;
     }
-    if (const QoreSandboxCallBudget* budget = td->sandbox_budgets.findExpired()) {
+    const bool cleanup = qore_thread_in_cleanup(td);
+    bool extra = false;
+    if (const QoreSandboxCallBudget* budget = cleanup ? td->sandbox_budgets.findExpiredInCleanup(extra)
+            : td->sandbox_budgets.findExpired()) {
         if (xsink) {
             td->sandbox_budgets.raise(budget, xsink, operation);
         }
@@ -33409,10 +33637,17 @@ static bool qore_check_sandbox_limits(ThreadData* td, int tid, ExceptionSink* xs
     }
     // a memory limit: raised until the memory in use is below the limit again
     if (QoreSandboxMemoryAccount* account = qore_sb_find_over_limit()) {
-        if (xsink) {
-            qore_sb_raise_memory_limit(account, xsink, operation);
+        if (!cleanup || !qore_sb_cleanup_allows()) {
+            if (xsink) {
+                qore_sb_raise_memory_limit(account, xsink, operation);
+            }
+            return true;
         }
-        return true;
+        extra = true;
+    }
+    if (extra) {
+        // the first check after the cleanup raises it
+        return false;
     }
     // the thread has left the call since the bit was set (or the TID was reused): the bit is stale
     thread_list.clearSandboxLimit(tid, td->sandbox_budgets);
@@ -33440,10 +33675,10 @@ static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const
         return true;
     }
     // the destructor of a trusted class completes on a cancelled or interrupted thread; the request is left untouched
-    // and raised after the destructor returns.  A sandbox limit was checked above: it is never deferred here, so a
-    // destructor running in a sandbox call cannot run unbounded (see "Destructors" in
+    // and raised after the destructor returns.  A sandbox limit was checked above: it is deferred for a limited time
+    // only, so a destructor running in a sandbox call cannot run unbounded (see "Destructors" in
     // design/cooperative-cancellation.md)
-    if (td && td->dtor_cancel_defer_count) {
+    if (td && td->inTrustedDestructor()) {
         return false;
     }
     // one test for both requests that raise THREAD-CANCELLED, so that a check with no request pending makes no more
@@ -33611,6 +33846,16 @@ unsigned qore_get_cancel_raise_count() {
     return td ? td->cancel_raise_count : 0;
 }
 
+#ifdef DEBUG
+// documented in qore_thread_intern.h
+void qore_dbg_bump_cancel_raise_count() {
+    ThreadData* td = thread_data.get();
+    if (td) {
+        ++td->cancel_raise_count;
+    }
+}
+#endif
+
 unsigned qore_get_cancel_found_count() {
     ThreadData* td = thread_data.get();
     return td ? td->cancel_found_count : 0;
@@ -33632,7 +33877,7 @@ QorePendingRequestHold::QorePendingRequestHold(bool start) : td(thread_data.get(
     raise_count = td->cancel_raise_count;
     // while the thread's requests are deferred, no check reports one: a hold is not needed, and it is not known whether
     // the request that the work is counted for is still pending
-    if (!start || td->cancel_defer_count || td->dtor_cancel_defer_count) {
+    if (!start || td->cancel_defer_count || td->inTrustedDestructor()) {
         return;
     }
     // the check itself, not qore_check_cancel(): what it finds ends no work, so it is not counted
@@ -34022,6 +34267,12 @@ QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed, const qor
     if (!sandboxed) {
         ++td->dtor_cancel_defer_count;
         pushed = true;
+        // whose cleanup it is counts when a time limit of a sandbox has run out: the destructor of a class whose Program
+        // is not the current one enters it.  Without memory for the mark, that of the cleanup around it counts
+        if (!td->sandbox_budgets.empty()) {
+            marked = qore_push_cleanup_mark(td, cls && !cls->sys && cls->isSourceProgram(td->current_pgm)
+                ? td->current_pgm : nullptr);
+        }
         return;
     }
     // sandboxed code never runs under a deferral, neither one of a trusted destructor that releases the object nor
@@ -34060,10 +34311,14 @@ uint64_t qore_thread_destructor_runs() {
 }
 
 QoreDestructorCancelHelper::~QoreDestructorCancelHelper() {
+    if (marked) {
+        assert(!td->cleanup_marks.empty());
+        td->cleanup_marks.pop_back();
+    }
     if (pushed) {
         // an underflow would leave the thread permanently uncancellable, so it is refused in release builds as well
-        assert(td->dtor_cancel_defer_count);
-        if (td->dtor_cancel_defer_count) {
+        assert(td->inTrustedDestructor());
+        if (td->inTrustedDestructor()) {
             --td->dtor_cancel_defer_count;
         }
     } else if (suspended) {
@@ -34072,6 +34327,21 @@ QoreDestructorCancelHelper::~QoreDestructorCancelHelper() {
         assert(!td->dtor_cancel_defer_count);
         td->cancel_defer_count += saved_defer;
         td->dtor_cancel_defer_count += saved_dtor_defer;
+    }
+}
+
+QoreProcessEndCancelDeferralHelper::QoreProcessEndCancelDeferralHelper() : td(thread_data.get()) {
+    if (td) {
+        ++td->dtor_cancel_defer_count;
+    }
+}
+
+QoreProcessEndCancelDeferralHelper::~QoreProcessEndCancelDeferralHelper() {
+    if (td) {
+        assert(td->dtor_cancel_defer_count);
+        if (td->dtor_cancel_defer_count) {
+            --td->dtor_cancel_defer_count;
+        }
     }
 }
 

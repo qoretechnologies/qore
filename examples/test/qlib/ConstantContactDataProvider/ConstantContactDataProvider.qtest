@@ -74,6 +74,9 @@ class FakeConstantContact inherits RestClientIo::RestClientIo {
 
     hash<RestClient::RestResponseInfo> restPut(string path, auto body, *hash<auto> hdr) {
         push requests, {"method": "PUT", "path": path, "body": body};
+        if (path == "contact_custom_fields/f-1") {
+            return <RestClient::RestResponseInfo>{"status_code": 200, "body": body + {"custom_field_id": "f-1"}};
+        }
         if (!body.update_source) {
             throw "REST-RESPONSE-ERROR", "400 Bad Request";
         }
@@ -123,6 +126,7 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
         addTestCase("child provider tests", \childProviderTests());
         addTestCase("data type tests", \dataTypeTests());
         addTestCase("trigger example data tests", \triggerExampleDataTests());
+        addTestCase("update a custom field", \updateCustomFieldTest());
         addTestCase("update a contact", \updateContactTest());
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
@@ -142,6 +146,26 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
         }
 
         set_return_value(main());
+    }
+
+    #! The form supplies both fields of the PUT body (qore#10353)
+    private updateCustomFieldTest() {
+        hash<DataProviderActionInfo> action = DataProvider::DataProviderActionCatalog::getAppAction(
+            ConstantContactDataProvider::AppName, "update-custom-field");
+        assertEq("/custom-fields/update", action.path);
+        assertTrue(action.options.hasKey("type"));
+        assertTrue(action.options.type.required);
+        assertEq(("date", "string"), sort(map $1.value, action.options.type.allowed_values));
+
+        FakeConstantContact service({});
+        ConstantContactDataProvider::ConstantContactDataProvider prov(service);
+        auto update = prov.getChildProvider("custom-fields").getChildProvider("update");
+        foreach auto choice in (action.options.type.allowed_values) {
+            hash<auto> body = {"label": "Anniversary", "type": choice.value};
+            update.doRequest(body + {"custom_field_id": "f-1"});
+            assertEq({"method": "PUT", "path": "contact_custom_fields/f-1", "body": body}, service.requests.last());
+        }
+        assertEq(2, service.requests.size());
     }
 
     #! Tests that the actions that only read declare that they do not change state (qore#7454)

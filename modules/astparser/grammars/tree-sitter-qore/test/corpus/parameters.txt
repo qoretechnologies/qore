@@ -1,0 +1,79 @@
+==================
+Parameters with default values in declarations without a body
+==================
+
+class A {
+    abstract int f(int a = 1, hash<auto> b);
+    synchronized int g(hash<auto> b, int a = 1, int c = 2);
+    private Mutex m(1, x < y);
+}
+
+---
+
+(source_file
+  (class_declaration
+    (identifier)
+    (method_declaration
+      (modifiers
+        (modifier))
+      (type
+        (simple_type))
+      (identifier)
+      (parameter_list
+        (parameter
+          (type
+            (simple_type))
+          (identifier)
+          (primary_expression
+            (literal
+              (integer))))
+        (parameter
+          (type
+            (complex_type
+              (type
+                (simple_type))))
+          (identifier))))
+    (method_declaration
+      (modifiers
+        (modifier))
+      (type
+        (simple_type))
+      (identifier)
+      (parameter_list
+        (parameter
+          (type
+            (complex_type
+              (type
+                (simple_type))))
+          (identifier))
+        (parameter
+          (type
+            (simple_type))
+          (identifier)
+          (primary_expression
+            (literal
+              (integer))))
+        (parameter
+          (type
+            (simple_type))
+          (identifier)
+          (primary_expression
+            (literal
+              (integer))))))
+    (member_declaration
+      (modifiers
+        (modifier
+          (access_modifier)))
+      (type
+        (simple_type
+          (identifier)))
+      (identifier)
+      (argument_list
+        (primary_expression
+          (literal
+            (integer)))
+        (binary_expression
+          (primary_expression
+            (identifier))
+          (primary_expression
+            (identifier)))))))

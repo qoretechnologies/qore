@@ -2196,12 +2196,12 @@
           "message": "Startdatum"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Follow trackings updated after this date",
-          "message": "Sendungen verfolgen, die nach diesem Datum aktualisiert wurden"
+          "source": "Follow trackings updated at or after this date",
+          "message": "Sendungen verfolgen, die ab diesem Datum aktualisiert wurden"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Follow trackings that were updated after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
-          "message": "Sendungen verfolgen, die nach diesem Datum/dieser Uhrzeit aktualisiert wurden. Der erste gefundene Status einer Sendung wird nur gespeichert, jede spätere Änderung wird gemeldet. Ohne Angabe wird ab jetzt begonnen."
+          "source": "Follow trackings that were updated at or after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
+          "message": "Sendungen verfolgen, die ab diesem Datum/dieser Uhrzeit aktualisiert wurden. Der erste gefundene Status einer Sendung wird nur gespeichert, jede spätere Änderung wird gemeldet. Ohne Angabe wird ab jetzt begonnen."
         }
       }
     }

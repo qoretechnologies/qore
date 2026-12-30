@@ -75,7 +75,7 @@ public class Cin7CoreGetSaleDataProvider inherits Cin7CoreDataProviderBase {
         @assert(sale_id.val(), "ID is required");
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: getting sale %y", sale_id));
-        hash<auto> response = doGet("/Sale", {"ID": sale_id});
+        hash<auto> response = getSale(doGet("/sale", {"ID": sale_id}));
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: retrieved sale %y", response.SaleOrderNumber ?? response.ID));
         return response;
     }

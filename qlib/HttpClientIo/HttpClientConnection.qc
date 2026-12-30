@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file HttpClientConnection.qc Abstract base for HTTP client connections
 
-/** HttpClientConnection.qc Copyright 2026 Qore Technologies, s.r.o.
+/* HttpClientConnection.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -777,22 +777,24 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             on_exit close();
             setCloseReason(reason);
             self.setClosed();
-            recordCloseWithManager(reason);
+            closeRecordedWithManager(reason);
         });
     }
 
-    #! Records why the connection is closed with its connection manager, if any, before the connection closes it
+    #! Records why the connection is closed with its connection manager, if any, and closes it
     /** The manager records the connection in the recent closes of its @ref HttpClientConnectionManager::getStats(),
         as when it closes the connection itself; without a manager only the reason is recorded (see
-        @ref setCloseReason()) (qore#9137)
+        @ref setCloseReason()) (qore#9137).  The close is logged after the connection is closed.  An error of the close
+        is not raised.
 
         @param reason why the connection is closed
     */
-    private recordCloseWithManager(string reason) {
+    private closeRecordedWithManager(string reason) {
         if (manager_ref) {
-            HttpClientIoSocketAccess::recordClose(manager_ref, self, reason);
+            HttpClientIoSocketAccess::closeRecorded(manager_ref, self, reason);
         } else {
             setCloseReason(reason);
+            try { close(); } catch () {}
         }
     }
 
@@ -1029,10 +1031,16 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     }
 
     #! Cancels a pending request
+    /** The peer gets the reset also if the calling thread is cancelled or a sandbox limit of its code is over
+    */
     cancelRequest(int stream_id) {
-        log(LoggerLevel::DEBUG, "cancelling request: stream_id=%d", stream_id);
-        cancelRequestImpl(stream_id);
-        notifyPendingData();
+        {
+            # wakes the I/O thread also if a logger ends the call with an exception
+            on_exit defer_thread_cancel(sub () { notifyPendingData(); });
+            cancelRequestImpl(stream_id);
+        }
+        # after the reset: a logger can take any time or raise an exception
+        log(LoggerLevel::DEBUG, "cancelled the request: stream_id=%d", stream_id);
     }
 
     #! Cancels a request that was submitted, but whose submission is stopped by an exception
@@ -1188,11 +1196,17 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     }
 
     #! Closes the connection
+    /** The connection is closed also if the calling thread is cancelled or a sandbox limit of its code is over
+    */
     close(*timeout close_timeout) {
-        closeImpl(close_timeout);
-        # the connection and its poll operation reference each other: the cycle is broken once the connection is
-        # closed, or neither is ever released (#6286)
-        HttpClientIoSocketAccess::clearConnectionOf(getPollOperation(), self);
+        # the locks of the connection would raise the exception of a cancellation or of a limit before the socket is
+        # closed; the wait for the I/O thread that closes it can't be cancelled in any case
+        defer_thread_cancel(sub () {
+            closeImpl(close_timeout);
+            # the connection and its poll operation reference each other: the cycle is broken once the connection is
+            # closed, or neither is ever released (#6286)
+            HttpClientIoSocketAccess::clearConnectionOf(getPollOperation(), self);
+        });
         log(LoggerLevel::DEBUG, "closing connection");
     }
 
@@ -1356,7 +1370,8 @@ public class HttpClientConnectionView {
         any more (see @ref isActive())
     */
     close() {
-        checkActive();
+        # takes the lock of the stream, which a thread that is cancelled or whose time is over does not get otherwise
+        defer_thread_cancel(sub () { checkActive(); });
         conn.close();
     }
 
@@ -1367,7 +1382,8 @@ public class HttpClientConnectionView {
         any more (see @ref isActive()), or it names another request's stream
     */
     cancelRequest(int stream_id) {
-        checkActive();
+        # takes the lock of the stream, which a thread that is cancelled or whose time is over does not get otherwise
+        defer_thread_cancel(sub () { checkActive(); });
         if (restricted && stream_id != stream.getStreamId()) {
             throw "PERMISSION-DENIED", "code that a sandbox restricts cancels only the stream of its own request on "
                 "the pooled connection of a connection manager that it does not own";

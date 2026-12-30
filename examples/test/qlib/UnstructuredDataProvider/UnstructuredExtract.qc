@@ -1,30 +1,4 @@
-#!/usr/bin/env qore
-# -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP connections to loopback test servers
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-
-%modern
-%no-child-restrictions
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires QoreRagTypes
-%requires ../../TestConnectionCount.qm
-%requires Util
-%requires FsUtil
-%requires Mime
-%requires Logger
-%requires HttpServer
-%requires HttpServerUtil
-%requires ConnectionProvider
-%requires DataProvider
-%requires UnstructuredRestClient
-%requires UnstructuredDataProvider
-%requires json
-%requires ../../TestCertificates.qm
-%requires ../../TestInterpreter.qm
-
-%exec-class UnstructuredExtractTest
 
 #! A loopback mock of the Transform API
 class MockTransformHandler inherits AbstractHttpRequestHandler {
@@ -341,7 +315,7 @@ class TestClock {
 }
 
 #! Tests the extract action of the UnstructuredIo app (qore#8146)
-class UnstructuredExtractTest inherits QUnit::Test {
+class UnstructuredExtractBase inherits QUnit::Test {
     public {
         const Schema = {
             "type": "object",
@@ -387,7 +361,18 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         TmpDir tmp("qore-8146-");
     }
 
-    constructor() : QUnit::Test("UnstructuredExtract", "1.0", \ARGV) {
+    private {
+        int part;
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+    }
+
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
         handler = new MockTransformHandler(tmp.path + "/example.pid");
         server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("transform-mock",
             LoggerLevel::getLevelInfo())});
@@ -396,43 +381,43 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
             "service": 0}).port);
         handler.setOrigin(url);
 
-        addTestCase("parse submission and action", \parseTest());
-        addTestCase("parse output errors retain accepted job context", \parseOutputErrorTest());
-        addTestCase("hosted partition, chunker and ping", \hostedTest());
-        addTestCase("Transform jobs and deletion", \jobsTest());
-        addTestCase("Transform submission and poll errors", \transformErrorsTest());
-        addTestCase("parse cancellation", \parseCancelTest());
-        addTestCase("action registration", \registrationTest());
-        addTestCase("Transform API URL", \transformUrlTest());
-        addTestCase("sync 200 with a multipart upload", \syncTest());
-        addTestCase("schema as a hash and as a string", \schemaShapeTest());
-        addTestCase("parse_id JSON request", \parseIdTest());
-        addTestCase("file_path", \filePathTest());
-        addTestCase("data provider from a connection", \connectionTest());
-        addTestCase("202 and polling of the full location", \asyncTest());
-        addTestCase("202 with an absolute or relative location and with poll_url", \asyncLocationTest());
-        addTestCase("202 with an unsafe or no location", \unsafeLocationTest());
-        addTestCase("the URLs in exceptions have their credentials masked", \maskedUrlTest());
-        addTestCase("a Transform API URL with user information polls an absolute location", \userInfoUrlTest());
-        addTestCase("a job location with user information is refused", \userInfoLocationTest());
-        addTestCase("completed_with_warnings and several documents", \warningsTest());
-        addTestCase("HTTP error mapping", \errorMappingTest());
-        addTestCase("failed job", \failedJobTest());
-        addTestCase("bad options are refused before a request", \badOptionTest());
-        addTestCase("bounded wait: polling times out", \pollTimeoutTest());
-        addTestCase("bounded wait: a blocked request times out", \blockedRequestTest());
-        addTestCase("transient poll errors are polled again", \transientPollTest());
-        addTestCase("polls unavailable until the bound: timeout with the job", \unavailablePollTest());
-        addTestCase("final poll errors have the job", \finalPollErrorTest());
-        addTestCase("a result fetched at the bound is kept", \resultAtDeadlineTest());
-        addTestCase("the server wait leaves time for the upload", \preferWaitTest());
-        addTestCase("file_path must be a regular file", \regularFileTest());
-        addTestCase("a request of strings", \stringRequestTest());
-        addTestCase("the example with a schema file and a bound", \exampleTest());
-        addTestCase("max_wait and poll_interval as int and float through the action", \waitOptionTypesTest());
-        addTestCase("max_wait and poll_interval through the client", \clientWaitOptionTypesTest());
-        addTestCase("a waiting thread is cancelled", \cancelTest());
-        addTestCase("file_path is refused for restricted callers", \sandboxTest());
+        addPartCase(1, "parse submission and action", \parseTest());
+        addPartCase(1, "parse output errors retain accepted job context", \parseOutputErrorTest());
+        addPartCase(1, "hosted partition, chunker and ping", \hostedTest());
+        addPartCase(1, "Transform jobs and deletion", \jobsTest());
+        addPartCase(1, "Transform submission and poll errors", \transformErrorsTest());
+        addPartCase(1, "parse cancellation", \parseCancelTest());
+        addPartCase(1, "action registration", \registrationTest());
+        addPartCase(1, "Transform API URL", \transformUrlTest());
+        addPartCase(1, "sync 200 with a multipart upload", \syncTest());
+        addPartCase(1, "schema as a hash and as a string", \schemaShapeTest());
+        addPartCase(1, "parse_id JSON request", \parseIdTest());
+        addPartCase(1, "file_path", \filePathTest());
+        addPartCase(1, "data provider from a connection", \connectionTest());
+        addPartCase(2, "202 and polling of the full location", \asyncTest());
+        addPartCase(2, "202 with an absolute or relative location and with poll_url", \asyncLocationTest());
+        addPartCase(2, "202 with an unsafe or no location", \unsafeLocationTest());
+        addPartCase(2, "the URLs in exceptions have their credentials masked", \maskedUrlTest());
+        addPartCase(2, "a Transform API URL with user information polls an absolute location", \userInfoUrlTest());
+        addPartCase(2, "a job location with user information is refused", \userInfoLocationTest());
+        addPartCase(2, "completed_with_warnings and several documents", \warningsTest());
+        addPartCase(2, "HTTP error mapping", \errorMappingTest());
+        addPartCase(2, "failed job", \failedJobTest());
+        addPartCase(2, "bad options are refused before a request", \badOptionTest());
+        addPartCase(3, "bounded wait: polling times out", \pollTimeoutTest());
+        addPartCase(3, "bounded wait: a blocked request times out", \blockedRequestTest());
+        addPartCase(3, "transient poll errors are polled again", \transientPollTest());
+        addPartCase(3, "polls unavailable until the bound: timeout with the job", \unavailablePollTest());
+        addPartCase(3, "final poll errors have the job", \finalPollErrorTest());
+        addPartCase(3, "a result fetched at the bound is kept", \resultAtDeadlineTest());
+        addPartCase(3, "the server wait leaves time for the upload", \preferWaitTest());
+        addPartCase(3, "file_path must be a regular file", \regularFileTest());
+        addPartCase(3, "a request of strings", \stringRequestTest());
+        addPartCase(3, "the example with a schema file and a bound", \exampleTest());
+        addPartCase(3, "max_wait and poll_interval as int and float through the action", \waitOptionTypesTest());
+        addPartCase(3, "max_wait and poll_interval through the client", \clientWaitOptionTypesTest());
+        addPartCase(3, "a waiting thread is cancelled", \cancelTest());
+        addPartCase(3, "file_path is refused for restricted callers", \sandboxTest());
         set_return_value(main());
     }
 
@@ -709,18 +694,21 @@ string sub extract_doc(object c) {
     jobsTest() {
         TestClock clock();
         UnstructuredRestClient::UnstructuredRestClientIo client = getClient(clock);
+        # The fake clock advances only on sleep. Keep two polls, but leave the real
+        # HTTP transport enough time to receive the accepted job before its deadline.
         handler.configure("pending");
         hash<ExceptionInfo> ex = getException(sub () {
-            client.extractData({"schema": Schema, "file_data": Pdf}, {"max_wait": 2s, "poll_interval": 1s});
+            client.extractData({"schema": Schema, "file_data": Pdf}, {"max_wait": 2m, "poll_interval": 1m});
         });
         assertEq("UNSTRUCTURED-EXTRACT-TIMEOUT", ex.err);
+        assertEq("job-8146", ex.arg.job_id);
         handler.configure("transient", 0);
         assertEq("job-8146", client.waitJob(ex.arg.job_id).id);
         assertEq(3, handler.getRequests().size());
         assertEq("completed", client.getJob("job-8146").status);
         handler.configure("pending");
         assertEq("UNSTRUCTURED-EXTRACT-TIMEOUT", getException(sub () {
-            client.parseData({"file_id": "f1"}, {"max_wait": 2s, "poll_interval": 1s});
+            client.parseData({"file_id": "f1"}, {"max_wait": 2m, "poll_interval": 1m});
         }).err);
         handler.configure("expired");
         assertEq("UNSTRUCTURED-EXTRACT-RESULT-EXPIRED", getException(sub () { client.getJob("job-8146"); }).err);
@@ -1103,11 +1091,12 @@ string sub extract_doc(object c) {
         }
 
         # the bound expires while the job runs: the message gives its location
+        # Three virtual intervals leave time for the real POST before the clock advances.
         handler.configure("pending");
         TestClock clock();
         ex = getException(sub () {
-            getProvider(getClient(clock)).doRequest({"schema": Schema, "file_data": Pdf, "max_wait": 3,
-                "poll_interval": 1});
+            getProvider(getClient(clock)).doRequest({"schema": Schema, "file_data": Pdf, "max_wait": 180,
+                "poll_interval": 60});
         });
         checkMasked("timeout", "UNSTRUCTURED-EXTRACT-TIMEOUT", "may still be running", ex, ("a%2Fb",),
             ("sig=<masked>",));

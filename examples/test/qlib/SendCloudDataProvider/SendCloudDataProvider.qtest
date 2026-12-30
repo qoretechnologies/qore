@@ -282,7 +282,7 @@ public class SendCloudDataProviderTest inherits QUnit::Test {
             ("SendCloudDataProvider::SendCloudWatchParcelStatusChangedDataProvider",
                 "parcel-status-changed", ("id", "tracking_number", "status")),
             ("SendCloudDataProvider::SendCloudWatchReturnUpdatedDataProvider",
-                "return-updated", ("id", "status", "products")),
+                "return-updated", ("id", "incoming_parcel_status", "products")),
         );
 
         foreach list<auto> entry in (cases) {

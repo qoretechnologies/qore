@@ -485,6 +485,13 @@ class RestSchemaRecordWriteCondition {
             }
             return True;
         }
+        # Use the table's search operators after handling the logical ones above. The generic
+        # "Comparison" group also contains functions such as is_blank(). DataProviderCondition
+        # also accepts like and regex-match inside a condition, even though the table does not
+        # offer them as top-level operations.
+        if (!RestSchemaRecordFilter::SearchExpressions.hasKey(op) && op != DP_OP_LIKE && op != DP_OP_REGEX_MATCH) {
+            return False;
+        }
         if (!(arg.args[0] instanceof hash<DataProviderFieldReference>)) {
             return False;
         }

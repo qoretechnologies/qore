@@ -72,6 +72,18 @@ public class KeapTagsDataProvider inherits KeapDataProviderBase {
             },
         };
 
+        #! How the list is asked for and read
+        /** @since KeapDataProvider 1.7
+        */
+        const ListInfo = <KeapListInfo>{
+            "name": "tags",
+            "id_option": "tag_id",
+            "filters": {
+                "name": <KeapFilterInfo>{"name": "name", "fields": ("name",)},
+                "category_id": <KeapFilterInfo>{"name": "category_id", "fields": ("category.id",)},
+            },
+        };
+
         #! Child provider map
         const ChildMap = {
             "create": Class::forName("KeapCreateTagDataProvider"),
@@ -117,29 +129,7 @@ public class KeapTagsDataProvider inherits KeapDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        if (exists search_options.limit && search_options.limit == 0) {
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
-        }
-        # If tag_id provided, get single record
-        if (search_options.tag_id) {
-            hash<auto> result = doGet("tags/" + search_options.tag_id);
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
-                where_cond, search_options);
-        }
-
-        # Build query params
-        hash<auto> params;
-        if (search_options.name) {
-            params.name = search_options.name;
-        }
-        if (search_options.category_id) {
-            params.category_id = search_options.category_id;
-        }
-
-        list<hash<auto>> all_records = fetchAllPages("tags", "tags", params,
-            AbstractDataProvider::getFetchLimit(where_cond, search_options), NOTHING, where_cond, search_options);
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
-            search_options);
+        return searchList(ListInfo, ListInfo.name, where_cond, search_options);
     }
 
     #! Returns static provider info

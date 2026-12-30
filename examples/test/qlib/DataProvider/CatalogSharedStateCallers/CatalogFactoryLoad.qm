@@ -1,0 +1,39 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file CatalogFactoryLoad.qm registers a data provider factory in its initialization, for the tests
+
+/*  CatalogFactoryLoad.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+*/
+
+%modern
+
+%requires DataProvider
+
+module CatalogFactoryLoad {
+    version = "1.0";
+    desc = "registers a data provider factory in its initialization, for tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        DataProvider::registerFactory(new CatalogFactoryLoad::ModuleFactory());
+    };
+}
+
+public namespace CatalogFactoryLoad {
+    public class ModuleFactory inherits AbstractDataProviderFactory {
+        private hash<DataProviderFactoryInfo> getInfoImpl() {
+            return <DataProviderFactoryInfo>{
+                "name": "m-factory",
+                "desc": "test factory",
+            };
+        }
+
+        private hash<DataProviderInfo> getProviderInfoImpl() {
+            return <DataProviderInfo>{"type": "ModuleFactory"};
+        }
+
+        private Class getClassImpl() {
+            return Class::forName("ModuleFactory");
+        }
+    }
+}

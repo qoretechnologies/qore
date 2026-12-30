@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) DataProvider >= 3.67
-%requires(reexport) RestSchemaDataProvider
+%requires(reexport) RestSchemaDataProvider >= 2.15
 %requires(reexport) OpenApi3 >= 1.12
 %requires(reexport) RestClient >= 2.32
 %requires RestClientIo >= 1.19
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.15";
+    version = "1.17";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -504,6 +504,16 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_17 RestSchemaActions v1.17
+    - if a record cannot be created in a table, the description of the error says in more cases that it is not known if
+      the request had an effect, for example if the answer of the service is too large or cannot be read, and with the
+      status codes 408 and 499.  It no longer says so if the request was not sent, for example because no connection was
+      free in time or the host for the request could not be read
+
+    @section restschemaactionsv1_16 RestSchemaActions v1.16
+    - functions of fields in the conditions of table reads and writes are evaluated for each record locally
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
 
     @section restschemaactionsv1_15 RestSchemaActions v1.15
     - @ref RestSchemaActions::RestSchemaTableDataProvider::getSearchOptions() "getSearchOptions()" and

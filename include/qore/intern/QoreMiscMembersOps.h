@@ -703,6 +703,14 @@ public:
     */
     DLLLOCAL QoreSSLTrustStore* getCaTrustStore(ExceptionSink* xsink) const;
 
+    //! Returns the TLS client credentials supplied as objects at construction, if any, and their permitted origins
+    /** The caller owns the references written to \a cert, \a key and \a origins when the function returns true;
+        nothing is written when it returns false.  The private key is passed as its object reference without reading
+        key material out of it
+    */
+    DLLLOCAL bool getOriginTlsCredentials(QoreSSLCertificate*& cert, QoreSSLPrivateKey*& key,
+        QoreListNode*& origins) const;
+
     //! Returns the standard HTTP reason phrase for a status code.
     /** @since %Qore 3.0
     */
@@ -747,6 +755,18 @@ public:
     DLLLOCAL static int64 dbgStreamHoldImpl(QoreHttpClientObject* b, int64 action, ExceptionSink* xsink);
     DLLLOCAL int64 dbgStreamHold(int64 action, ExceptionSink* xsink) {
         return dbgStreamHoldImpl(b, action, xsink);
+    }
+
+    //! Test hook of dbg_http_hold_at(): returns the pinned connection's poll operation object pointer (compared only)
+    DLLLOCAL static const void* dbgPinnedPollOpKeyImpl(const QoreHttpClientObject* b);
+    DLLLOCAL const void* dbgPinnedPollOpKey() const {
+        return dbgPinnedPollOpKeyImpl(b);
+    }
+
+    //! Test hook of dbg_http_hold_at(): returns the pinned connection's AbstractHttpPollConnectionPriv* (compared only)
+    DLLLOCAL static const void* dbgPinnedConnectionKeyImpl(const QoreHttpClientObject* b);
+    DLLLOCAL const void* dbgPinnedConnectionKey() const {
+        return dbgPinnedConnectionKeyImpl(b);
     }
 #endif
 };

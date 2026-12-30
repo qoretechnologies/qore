@@ -99,6 +99,7 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
         started.startWebhook({
             "method": "POST",
             "signature_headers": (SignatureHeader,),
+            "delivery_queue": getDeliveryQueue(secret),
         }, sub (auto request) { handleWebhookEvent(request, secret); },
             DataProvider::WebhookDelivery::getClientCredentials(rest) + secret,
             string sub (string url) {
@@ -173,6 +174,50 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
             return;
         }
         handleVerifiedEvent(payload);
+    }
+
+    #! Returns the parts of the callback for an infrastructure with a queue for deliveries
+    /** Everything is in the delivery here, so nothing is read later.  There is no \c id_header: WooCommerce does not
+        send a delivery again, so its ID is not needed.
+    */
+    private hash<auto> getDeliveryQueue(string secret) {
+        return {
+            "accept": *string sub (auto request) { return checkDelivery(request, secret); },
+            "process": sub (auto request) {
+                if (*hash<auto> payload = getAcceptedPayload(request)) {
+                    handleVerifiedEvent(payload);
+                }
+            },
+        };
+    }
+
+    #! Checks a delivery before it is stored
+    /** @return the reason if it is refused; the test request of WooCommerce, which is not signed, is accepted and has
+        no event
+    */
+    private final *string checkDelivery(auto request, string secret) {
+        if (isPing(request)) {
+            return;
+        }
+        string refusal;
+        if (!DataProvider::WebhookDelivery::getSignedJson(request, secret, SignatureHeader, \refusal, "base64")) {
+            return refusal;
+        }
+    }
+
+    #! Returns the content of a delivery that checkDelivery() accepted, or @ref nothing for the test request
+    private final *hash<auto> getAcceptedPayload(auto request) {
+        if (isPing(request)) {
+            log(LoggerLevel::DEBUG, "%s: ignoring the test request of WooCommerce for a new webhook", self.className());
+            return;
+        }
+        string refusal;
+        *hash<auto> payload = DataProvider::WebhookDelivery::getCheckedJson(request, \refusal);
+        if (!payload) {
+            throw "WOOCOMMERCE-WEBHOOK-ERROR", sprintf("a delivery for %s cannot be processed: %s", getEventType(),
+                refusal);
+        }
+        return payload;
     }
 
     #! Handles the content of a delivery whose signature is right
@@ -258,14 +303,14 @@ class WooCommerceWebhooks inherits WooCommerceDataProviderBase {
     deleteWebhook(string id) {
         try {
             doDelete(sprintf("webhooks/%s", encode_url(id, True)), {"force": "true"});
-            log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: deleted WooCommerce webhook %s", id);
+            log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: deleted WooCommerce webhook %s",
+                DataProvider::WebhookTriggerState::getShownRegistration(id));
         } catch (hash<ExceptionInfo> ex) {
             if (DataProvider::WebhookDelivery::isStop(ex)) {
                 # the state of the trigger keeps the webhook for the next stop
                 rethrow;
             }
-            log(LoggerLevel::ERROR, "WooCommerceBaseEventDataProvider: error deleting WooCommerce webhook %s: %s", id,
-                http_get_masked_exception_string(ex));
+            DataProvider::WebhookDelivery::logDeletionError(logger, "WooCommerceBaseEventDataProvider", id, ex);
         }
     }
 }

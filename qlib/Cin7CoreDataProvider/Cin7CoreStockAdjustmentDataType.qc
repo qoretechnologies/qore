@@ -48,9 +48,21 @@ public class Cin7CoreStockAdjustmentDataType inherits HashDataType {
                 "short_desc": "Adjustment status",
                 "desc": "Status of the stock adjustment",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "DRAFT", "desc": "Draft adjustment"},
-                    <AllowedValueInfo>{"value": "AUTHORISED", "desc": "Authorised adjustment"},
-                    <AllowedValueInfo>{"value": "VOID", "desc": "Voided adjustment"},
+                    <AllowedValueInfo>{
+                        "value": "DRAFT",
+                        "display_name": "Draft",
+                        "desc": "Draft adjustment",
+                    },
+                    <AllowedValueInfo>{
+                        "value": "COMPLETED",
+                        "display_name": "Completed",
+                        "desc": "Completed adjustment",
+                    },
+                    <AllowedValueInfo>{
+                        "value": "VOIDED",
+                        "display_name": "Voided",
+                        "desc": "Voided adjustment",
+                    },
                 ),
             },
             "AdjustmentDate": {
@@ -115,6 +127,26 @@ public class Cin7CoreCreateStockAdjustmentRequestDataType inherits HashDataType 
                 "short_desc": "Warehouse location",
                 "desc": "The warehouse location for the adjustment (required)",
                 "required": True,
+                "ref_data": "locations",
+            },
+            "Status": {
+                "type": StringOrNothingType,
+                "display_name": "Status",
+                "short_desc": "Status of the adjustment",
+                "desc": "The status of the adjustment; only `COMPLETED` changes the stock",
+                "default_value": "DRAFT",
+                "allowed_values": (
+                    <AllowedValueInfo>{
+                        "value": "DRAFT",
+                        "display_name": "Draft",
+                        "desc": "Draft: the stock does not change",
+                    },
+                    <AllowedValueInfo>{
+                        "value": "COMPLETED",
+                        "display_name": "Completed",
+                        "desc": "Completed: the stock changes",
+                    },
+                ),
             },
             "Account": {
                 "type": SoftStringOrNothingType,
@@ -170,20 +202,20 @@ public class Cin7CoreStockAdjustmentLineDataType inherits HashDataType {
             "Quantity": {
                 "type": SoftFloatOrNothingType,
                 "display_name": "Quantity",
-                "short_desc": "Adjustment quantity",
-                "desc": "The quantity to adjust (positive to add, negative to remove)",
+                "short_desc": "New stock quantity",
+                "desc": "The new stock quantity of the product, **not** the difference: `5` sets the stock to 5",
             },
             "UnitCost": {
                 "type": SoftFloatOrNothingType,
                 "display_name": "Unit cost",
                 "short_desc": "Cost per unit",
-                "desc": "The unit cost for the adjustment",
+                "desc": "The cost of one unit. Cin7 Core requires it",
             },
             "Bin": {
                 "type": SoftStringOrNothingType,
                 "display_name": "Bin",
                 "short_desc": "Bin location",
-                "desc": "The bin location within the warehouse",
+                "desc": "The bin location within the warehouse. Cin7 Core does not take it here, so it is not sent",
             },
             "Batch": {
                 "type": SoftStringOrNothingType,

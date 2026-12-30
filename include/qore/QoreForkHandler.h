@@ -156,17 +156,20 @@ DLLEXPORT void qore_fork_reinit_recursive_thread_lock(QoreRecursiveThreadLock& l
 */
 #define _QORE_HAS_FORK_CHILD_QUICK_EXIT 1
 
-//! requests that the child process created by the current \c fork() ends without running exit-time handlers
-/** For modules that use a third-party library whose exit-time code is not safe in a child process created with
-    \c fork(): \c atexit() handlers and C++ static destructors that join the threads that the library started in the
-    parent, take locks that one of those threads can hold while the process is copied, or use kernel objects that the
-    child does not inherit (such as Mach ports on macOS) hang or abort the child when it exits.  The module calls this
-    function from the child handler that it registers with qore_register_fork_handler(); any number of modules can
-    call it, in any rank and order, and calling it again has no further effect.
+//! has no effect: every child process created with \c fork() ends without running exit-time handlers
+/** Modules needed to call this function from a child handler (see qore_register_fork_handler()) if they use a
+    third-party library whose exit-time code is not safe in a child process.  The call is not needed any more and can
+    be left in modules that make it.
 
-    In such a child, each exit made through %Qore does %Qore's own cleanup for that exit and then ends the process
-    with \c _exit() instead of \c exit(), so that no \c atexit() handler and no C++ static destructor of any library
-    runs (see @ref qore_module_fork_exit for the details):
+    \c exit() itself is not safe in a child process of a process with several threads: it takes locks of the C
+    library, such as the one of the \c atexit() handlers, that another thread can have held when the process was
+    copied, and that nothing can unlock in the child.  \c atexit() handlers and C++ static destructors of libraries can
+    also join the threads that the library started in the parent, take locks that one of those threads held, or use
+    kernel objects that the child does not inherit (such as Mach ports on macOS).
+
+    In a child process, each exit made through %Qore therefore does %Qore's own cleanup for that exit and then ends the
+    process with \c _exit() instead of \c exit(), so that no \c atexit() handler and no C++ static destructor of any
+    library runs (see @ref qore_module_fork_exit for the details):
     - the end of the main program of the \c qore and \c qr programs and of executables compiled with \c qcc,
       including an exception that was not caught (exit status 3; 1 in an executable that \c qcc links from script
       objects): the program, its threads and the modules are torn down as usual (module delete functions run), then
@@ -178,31 +181,14 @@ DLLEXPORT void qore_fork_reinit_recursive_thread_lock(QoreRecursiveThreadLock& l
       with \c _Exit(), without flushing, as in any process)
     - an embedding program that returns from \c main() calls qore_fork_child_quick_exit() after qore_cleanup()
 
-    Only the child process created by the current \c fork() is affected: the request is recorded for the fork
-    generation of the process, so it is never in effect in the parent, a child process that this child creates with
-    \c fork() exits quickly only if a module requests it again in that \c fork(), and a program started with
-    \c exec() starts without it.  A call outside of the child handlers of a \c fork() has no effect.
+    The parent is not affected, nor is a program started with \c exec().  With a C library that does not initialize the
+    locks of its streams again in a child process (musl, macOS), only \c stdout and \c stderr are flushed there, and
+    not one that another thread of the parent was using when the process was copied.
 
     Exit-time code of other libraries and modules does not run in such a child: a module that must clean up in a
     child process does it in its delete function or in its own child handler, not in an \c atexit() handler.
     Process termination by a signal (other than a \c SIGTERM that %Qore handles), \c abort() and \c _exit() are not
     affected.
-
-    It takes no lock and allocates no memory, as required in a child handler.
-
-    @par Example:
-    @code{.cpp}
-// the exit-time code of the library joins its worker threads, which exist only in the parent
-static void mymod_fork_child(void* arg) {
-    qore_fork_child_exit_quickly();
-}
-
-static void mymod_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
-    mymod_fork_reg = qore_register_fork_handler(QFR_MODULE_LEAF, "mymod_exit", nullptr, nullptr, mymod_fork_child,
-        nullptr);
-    // ...
-}
-    @endcode
 
     @see qore_fork_child_exits_quickly()
 
@@ -211,8 +197,8 @@ static void mymod_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) 
 DLLEXPORT void qore_fork_child_exit_quickly();
 
 //! returns true if the current process is a child process created with \c fork() that ends without running exit-time handlers
-/** @return true if qore_fork_child_exit_quickly() was called in the child handlers of the \c fork() that created the
-    current process
+/** @return true in every child process created with \c fork() after the library was loaded, also in the children of
+    such a child
 
     @since %Qore 3.0
 */

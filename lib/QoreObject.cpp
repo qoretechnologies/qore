@@ -43,6 +43,7 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/QoreFormatBounds.h"
+#include "qore/intern/QoreFormatPublicMembers.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreAllocFailure.h"
 #ifdef QORE_HAVE_ALLOC_TRACKING
@@ -6328,7 +6329,7 @@ bool qore_object_private::callerReadsNonPublicMembersIntern() const {
 }
 
 QoreHashNode* qore_object_private::copyDataForCaller(ExceptionSink* xsink, bool throw_exception) const {
-    if (callerReadsNonPublicMembers()) {
+    if (!QoreFormatPublicMembersHelper::active() && callerReadsNonPublicMembers()) {
         return copyData(xsink, throw_exception);
     }
     QoreSafeVarRWReadLocker sl(rml);
@@ -8784,7 +8785,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
 
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             q_concat_yaml_key(str, hi.getKey());
@@ -8816,7 +8817,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
         ConstHashIterator hi(*h);
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             ++count;
@@ -8863,7 +8864,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             //if (!class_ctx && priv->checkMemberAccessIntern(hi.getKey(), false, false) == QOA_PRIV_ERROR)
             //   continue;
 
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), false)) {
                 break;
             }
             ++count;

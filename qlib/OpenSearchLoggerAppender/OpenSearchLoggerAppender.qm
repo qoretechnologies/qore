@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file OpenSearchLoggerAppender.qm Qore OpenSearch Logger Appender Module
 
-/** OpenSearchLoggerAppender.qm Copyright 2026 Qore Technologies, s.r.o.
+/* OpenSearchLoggerAppender.qm Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -44,7 +44,7 @@
 %requires json
 
 module OpenSearchLoggerAppender {
-    version = "1.8";
+    version = "1.9";
     desc = "OpenSearch Logger Appender Module";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -270,6 +270,9 @@ module OpenSearchLoggerAppender {
     released.
 
     @section opensearchloggerappenderrelnotes Release Notes
+
+    @subsection opensearchloggerappenderv19 v1.9
+    - an attempt to copy an appender that fails leaves the timer and the waiting events of the original alone
 
     @subsection opensearchloggerappenderv18 v1.8
     - the internal cleanup that takes a lock also completes in a thread that is canceled
@@ -565,6 +568,12 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
     }
 
     private:internal {
+        #! The identity of the object that owns the timer and the batches of this object
+        /** A copy has the members of the original, also this one, but another identity, until copy() has given it a
+            timer and batches of its own; the destructor of a copy that failed before does nothing
+        */
+        *string holder_id;
+
         #! if the documents contain the hostname: not if code restricted from external information created the
         #! appender (qore#7586)
         bool add_host = True;
@@ -689,6 +698,7 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
     */
     constructor(*string name, Logger::LoggerLayout layout, hash<auto> options)
             : LoggerAppenderWithLayout(name, layout) {
+        holder_id = get_object_unique_hash(self);
         if (!options.url) {
             throw "OPENSEARCH-APPENDER-ERROR", "Missing required option 'url'";
         }
@@ -729,6 +739,7 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
     */
     constructor(*string name, Logger::LoggerLayout layout, RestClientIo::RestClientIo rest, hash<auto> options)
             : LoggerAppenderWithLayout(name, layout) {
+        holder_id = get_object_unique_hash(self);
         if (!options.index) {
             throw "OPENSEARCH-APPENDER-ERROR", "Missing required option 'index'";
         }
@@ -752,20 +763,19 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         @throw OPENSEARCH-APPENDER-ERROR sandboxed code cannot copy a log appender
     */
     copy() {
-        # first of all: the destructor of a copy that is refused must not reach the batches of the original
-        timerOwner = "opensearch-logger-appender-" + get_random_string(12);
+        # the destructor of a copy that is refused does nothing: holder_id still names the original
         if (!SandboxManager::isProcessWideRegistrationAllowed()) {
-            # the copy is destroyed after the exception
-            isOpened = False;
-            eventBuffer = ();
             throw "OPENSEARCH-APPENDER-ERROR", "sandboxed code cannot copy a log appender";
         }
+        timerOwner = "opensearch-logger-appender-" + get_random_string(12);
         bufferMutex = new Mutex();
         timerMutex = new Mutex();
         eventBuffer = ();
         remove flushTimerId;
         timerStopped = True;
         initSending();
+        # from here on the copy has only state of its own, which its destructor ends
+        holder_id = get_object_unique_hash(self);
         if (isOpened) {
             startFlushTimer();
         }
@@ -773,6 +783,9 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
 
     #! Destructor - ensures cleanup
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         try {
             closeImpl();
         } catch (hash<ExceptionInfo> ex) {

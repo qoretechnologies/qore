@@ -73,20 +73,29 @@ public class Cin7CoreAddSalePackDataProvider inherits Cin7CoreDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @assert(req.SaleID.val(), "SaleID is required");
 
+        logNotTaken(req, ("Memo", "PickDate"));
+        logNotTaken(req.Lines, "Bin");
+        string task_id = req.TaskID.val() ? req.TaskID : getSaleFulfilment(req.SaleID).TaskID;
         hash<auto!> body = {
-            "SaleID": req.SaleID,
+            "TaskID": task_id,
+            "Status": getStatus(req.Status ?? "DRAFT"),
         };
-
-        # Optional fields
-        if (exists req.Lines) body.Lines = req.Lines;
-        if (exists req.Memo) body.Memo = req.Memo;
-        if (exists req.PickDate) body.PickDate = Cin7CoreDataProviderBase::formatDate(req.PickDate);
-        if (exists req.Location) body.Location = req.Location;
+        if (req.Lines) {
+            code get = hash<auto> sub (hash<auto> line) {
+                return getWithValues(line{"ProductID", "SKU", "Name", "Quantity", "Box"} + {
+                    "BatchSN": line.Batch,
+                    "ExpiryDate": exists line.ExpiryDate
+                        ? Cin7CoreDataProviderBase::formatDate(line.ExpiryDate)
+                        : NOTHING,
+                }) + getLocation(req.Location);
+            };
+            body.Lines = map get($1), req.Lines;
+        }
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: adding pack to sale %y", req.SaleID));
-        hash<auto> response = doPost("/SalePack", body);
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: added pack %y", response.TaskID ?? "n/a"));
-        return response;
+        hash<auto> response = doPost("/sale/fulfilment/pack", body);
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: added pack %y", task_id));
+        return getPack(response, task_id, req.SaleID);
     }
 
     #! Returns the request type
@@ -118,6 +127,32 @@ public class Cin7CoreAddSalePackRequestDataType inherits HashDataType {
                 "required": True,
                 "ref_data": "sales",
             },
+            "TaskID": {
+                "type": StringOrNothingType,
+                "display_name": "Task ID",
+                "short_desc": "Fulfilment task ID",
+                "desc": "The fulfilment that is packed. If it is empty, the only fulfilment of the sale is used; if "
+                    "there are several, the step ends with an error that lists them",
+            },
+            "Status": {
+                "type": StringOrNothingType,
+                "display_name": "Status",
+                "short_desc": "Status of the pack",
+                "desc": "The status of the pack; a draft can still be changed in Cin7 Core",
+                "default_value": "DRAFT",
+                "allowed_values": (
+                    <AllowedValueInfo>{
+                        "value": "DRAFT",
+                        "display_name": "Draft",
+                        "desc": "Draft",
+                    },
+                    <AllowedValueInfo>{
+                        "value": "AUTHORISED",
+                        "display_name": "Authorised",
+                        "desc": "Authorised: the packing is finished",
+                    },
+                ),
+            },
             "Lines": {
                 "type": new ListDataType("Lines", new Cin7CoreFulfilmentLineDataType(), True),
                 "display_name": "Lines",
@@ -128,19 +163,19 @@ public class Cin7CoreAddSalePackRequestDataType inherits HashDataType {
                 "type": StringOrNothingType,
                 "display_name": "Memo",
                 "short_desc": "Pack memo",
-                "desc": "Notes or memo for the pack operation",
+                "desc": "Notes or memo for the pack operation. Cin7 Core does not take it, so it is not sent",
             },
             "PickDate": {
                 "type": DateOrNothingType,
                 "display_name": "Pick date",
                 "short_desc": "Pick date",
-                "desc": "The date the items were picked",
+                "desc": "The date the items were picked. Cin7 Core does not take it, so it is not sent",
             },
             "Location": {
                 "type": StringOrNothingType,
                 "display_name": "Location",
                 "short_desc": "Location",
-                "desc": "The warehouse location for the pack",
+                "desc": "The warehouse location for the pack; it is used for each line",
                 "ref_data": "locations",
             },
         };

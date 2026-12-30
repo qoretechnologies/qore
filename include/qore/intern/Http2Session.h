@@ -62,6 +62,7 @@ class QoreIoUring;
 
 #include "qore/intern/WebSocketCloseRecord.h"
 #include "qore/intern/SendRateWindow.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 // Forward declarations
 class SocketRecvSomePollState;
@@ -528,15 +529,25 @@ public:
     //! Submits a GOAWAY with NO_ERROR and the last stream processed, unless one was submitted already (qore#5899)
     /** Used when the server closes the connection because it stops (RFC 9113 section 6.8): the client learns which
         of its requests were processed and that it must not send more.  Does nothing before the connection preface
-        was submitted.  Performs no socket I/O: the frame is written by the next flush of the session's pending data.
+        was submitted, nor in a child process that inherited the session from the process that called fork(), which can
+        still use it.  Performs no socket I/O: the frame is written by the next flush of the session's pending data.
 
         @return 0 for success, -1 if the frame could not be submitted (an exception is raised)
     */
     DLLLOCAL int submitShutdownGoaway(ExceptionSink* xsink);
 
+    //! Returns true if the session was made by a parent process, before fork()
+    /** The parent goes on using its connection: a child process that ends the session sends nothing on it, also not
+        the frames that wait to be sent (qore#10143)
+    */
+    DLLLOCAL bool isInherited() const {
+        return fork_generation != qore_fork_get_generation();
+    }
+
     //! Submits a GOAWAY with submitShutdownGoaway() and writes it without blocking (qore#5899)
     /** If the socket cannot take the frame, or if the peer has closed the connection, it is not sent and no error is
-        raised (the connection is closed anyway).  Called on the I/O thread of the socket only.
+        raised (the connection is closed anyway).  Writes nothing in a child process that inherited the session from
+        the process that called fork().  Called on the I/O thread of the socket only.
 
         @return 0 for success, -1 if the frame could not be submitted (an exception is raised)
     */
@@ -565,6 +576,9 @@ public:
         std::lock_guard<std::recursive_mutex> lg(m);
         return goaway_error_sent;
     }
+
+    //! Returns a human-readable description (e.g. "PROTOCOL_ERROR (1)") of the connection-error GOAWAY sent, or ""
+    DLLLOCAL std::string getGoawayErrorSentDescription() const;
 
     //! Returns true if startDrain() was called; lock-free, so that the paths that end a stream pay for the
     //! completion check only while draining
@@ -1391,6 +1405,28 @@ public:
     //! Returns the last stream ID from GOAWAY
     DLLLOCAL int32_t getLastStreamId() const { return last_stream_id; }
 
+    //! Temporarily enables keep_open_on_eof on a socket and restores its previous value on scope exit (qore#9967)
+    class KeepOpenOnPeerEofGuard {
+    public:
+        DLLLOCAL explicit KeepOpenOnPeerEofGuard(qore_socket_private* s, bool enable = true);
+        DLLLOCAL ~KeepOpenOnPeerEofGuard();
+        KeepOpenOnPeerEofGuard(const KeepOpenOnPeerEofGuard&) = delete;
+        KeepOpenOnPeerEofGuard& operator=(const KeepOpenOnPeerEofGuard&) = delete;
+
+    private:
+        qore_socket_private* sock;
+        bool prev;
+    };
+
+    //! Returns the underlying qore_socket_private pointer
+    DLLLOCAL qore_socket_private* getSocketPriv() const { return sock; }
+
+    //! Records a fatal I/O or protocol error seen by a background flush helper so the owning poll operation reports it
+    DLLLOCAL void recordDeferredIoError(ExceptionSink* xsink);
+
+    //! Records peer EOF seen by a background flush helper so the owning poll operation reports closure without hanging
+    DLLLOCAL void recordDeferredPeerEof();
+
     //! Returns true if the session wants to read
     DLLLOCAL bool wantRead() const;
 
@@ -1687,6 +1723,8 @@ private:
     // GOAWAY state
     bool goaway_received = false;
     bool goaway_sent = false;
+    //! The fork generation of the process that made the session (see qore_fork_get_generation())
+    const unsigned fork_generation = qore_fork_get_generation();
     //! the error code of the GOAWAY frame of a connection error that the session sent, or -1 if it sent none
     int64_t goaway_error_sent = -1;
     //! the number of HTTP/2 error messages logged for the connection (see takeErrorLogSlot()); changed with m held
@@ -1697,6 +1735,13 @@ private:
     //! true once startDrain() was called; set under m, read without it by isDraining()
     std::atomic<bool> draining{false};
     int32_t last_stream_id = 0;
+
+    //! Deferred error or peer EOF observed by QoreSocketObjectHttp2SessionFlushPollOperation while the owning
+    //! Http2PollOperationPriv was paused at REQUEST_READY; protected by m (qore#9967)
+    std::string deferred_io_err;
+    std::string deferred_io_desc;
+    QoreValue deferred_io_arg;
+    bool deferred_peer_eof = false;
 
     // Request body data for callbacks - owns the data
     struct BodyData {

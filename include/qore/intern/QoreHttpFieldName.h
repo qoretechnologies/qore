@@ -85,7 +85,8 @@ inline int q_http_field_name_desc(const char* name, size_t name_len, bool pseudo
     assert(name || !name_len);
     if (name_len && name[0] == ':') {
         // the pseudo-header fields of an HTTP/2 or HTTP/3 request (RFC 9113 section 8.3.1, RFC 9114 section 4.3.1,
-        // RFC 8441 section 4); a response or push promise is given no pseudo-header field, which the session makes
+        // RFC 8441 section 4); a response is given no pseudo-header field, which the session makes (a push promise
+        // accepts :authority and :scheme)
         static constexpr const char* request_pseudo[] = {":authority", ":method", ":path", ":protocol", ":scheme"};
         if (pseudo_ok) {
             for (const char* pseudo : request_pseudo) {

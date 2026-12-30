@@ -18782,6 +18782,150 @@
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.dGFzaw.desc": {
           "source": "Optional instruction describing the relevance task.",
           "message": "関連性タスクを記述するオプション指示です。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "説明"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Human-readable description of the schedule",
+          "message": "人間が読める形式のスケジュールの説明"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Human-readable description of the schedule.\ne.g., \"Weekday business hours\", \"Wednesday peak load\".",
+          "message": "人間が読める形式のスケジュールの説明。\n例: \"Weekday business hours\"、\"Wednesday peak load\"。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.display_name": {
+          "source": "Disabled",
+          "message": "無効"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.short_desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted",
+          "message": "true の場合、このスケジュールは削除されずに一時的に無効化されます"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted.\nUseful for holidays or temporary schedule changes.",
+          "message": "true の場合、このスケジュールは削除されずに一時的に無効化されます。\n祝日や一時的なスケジュール変更に便利です。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.display_name": {
+          "source": "Duration",
+          "message": "所要時間"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.short_desc": {
+          "source": "Duration that the schedule remains active after the cron trigger",
+          "message": "cron トリガー後にスケジュールが有効であり続ける期間"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.desc": {
+          "source": "Duration that the schedule remains active after the cron trigger.\nMust be between 300 seconds (5 minutes) and 604,800 seconds (7 days),\nand use whole-second precision. Schedules needing longer windows should\nraise the deployment's base min_replica_count instead.\nExample: \"36000s\" = 10 hours (e.g., 8am to 6pm).",
+          "message": "cron トリガー後にスケジュールが有効であり続ける期間。\n300 秒（5 分）から 604,800 秒（7 日）の間で、整数秒精度で指定する必要があります。\nより長いウィンドウが必要なスケジュールでは、代わりにデプロイメントの基本 min_replica_count を引き上げてください。\n例: \"36000s\" = 10 時間（例: 午前 8 時 ～ 午後 6 時）。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.display_name": {
+          "source": "Min replica count",
+          "message": "最小レプリカ数"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.short_desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active",
+          "message": "このスケジュールが有効な間に保証される最小レプリカ数"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active.\nWhen multiple schedules overlap, the effective minimum is the highest\nmin_replica_count across all active schedules (\"max wins\").\nMust be >= 0 and <= the deployment's max_replica_count.",
+          "message": "このスケジュールが有効な間に保証される最小レプリカ数。\n複数のスケジュールが重複する場合、有効な最小値はすべての有効なスケジュールの中で\n最も高い min_replica_count となります（最大値優先）。\n0 以上、デプロイメントの max_replica_count 以下である必要があります。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.display_name": {
+          "source": "Schedule",
+          "message": "スケジュール"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.short_desc": {
+          "source": "Cron expression defining when this schedule's window starts",
+          "message": "このスケジュールのウィンドウ開始時刻を定義する Cron 式"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.desc": {
+          "source": "Cron expression defining when this schedule's window starts.\nStandard 5-field cron format: minute hour day-of-month month day-of-week.\nExamples: \"0 8 * * Mon-Fri\" (8am weekdays), \"0 0 1 * *\" (midnight on 1st of month).",
+          "message": "このスケジュールのウィンドウ開始時刻を定義する Cron 式。\n標準の 5 フィールド cron 形式: 分 時 日 月 曜日。\n例: \"0 8 * * Mon-Fri\"（平日午前 8 時）、\"0 0 1 * *\"（毎月 1 日の午前 0 時）。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "タイムゾーン"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.short_desc": {
+          "source": "IANA timezone for the cron expression",
+          "message": "cron 式に使用する IANA タイムゾーン"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.desc": {
+          "source": "IANA timezone for the cron expression. e.g., \"America/New_York\", \"Europe/London\", \"UTC\".\nRequired because cron expressions without a timezone are ambiguous.\nDST transitions are handled automatically.",
+          "message": "cron 式に使用する IANA タイムゾーン（例: \"America/New_York\"、\"Europe/London\"、\"UTC\"）。\nタイムゾーンのない cron 式は曖昧になるため必須です。\n夏時間（DST）の切り替えは自動的に処理されます。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "説明"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Human-readable description of the schedule",
+          "message": "人間が読める形式のスケジュールの説明"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Human-readable description of the schedule.\ne.g., \"Weekday business hours\", \"Wednesday peak load\".",
+          "message": "人間が読める形式のスケジュールの説明。\n例: \"Weekday business hours\"、\"Wednesday peak load\"。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.display_name": {
+          "source": "Disabled",
+          "message": "無効"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.short_desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted",
+          "message": "true の場合、このスケジュールは削除されずに一時的に無効化されます"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZGlzYWJsZWQ.desc": {
+          "source": "If true, this schedule is temporarily disabled without being deleted.\nUseful for holidays or temporary schedule changes.",
+          "message": "true の場合、このスケジュールは削除されずに一時的に無効化されます。\n祝日や一時的なスケジュール変更に便利です。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.display_name": {
+          "source": "Duration",
+          "message": "所要時間"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.short_desc": {
+          "source": "Duration that the schedule remains active after the cron trigger",
+          "message": "cron トリガー後にスケジュールが有効であり続ける期間"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.ZHVyYXRpb24.desc": {
+          "source": "Duration that the schedule remains active after the cron trigger.\nMust be between 300 seconds (5 minutes) and 604,800 seconds (7 days),\nand use whole-second precision. Schedules needing longer windows should\nraise the deployment's base min_replica_count instead.\nExample: \"36000s\" = 10 hours (e.g., 8am to 6pm).",
+          "message": "cron トリガー後にスケジュールが有効であり続ける期間。\n300 秒（5 分）から 604,800 秒（7 日）の間で、整数秒精度で指定する必要があります。\nより長いウィンドウが必要なスケジュールでは、代わりにデプロイメントの基本 min_replica_count を引き上げてください。\n例: \"36000s\" = 10 時間（例: 午前 8 時 ～ 午後 6 時）。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.display_name": {
+          "source": "Min replica count",
+          "message": "最小レプリカ数"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.short_desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active",
+          "message": "このスケジュールが有効な間に保証される最小レプリカ数"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.bWluUmVwbGljYUNvdW50.desc": {
+          "source": "Minimum number of replicas guaranteed when this schedule is active.\nWhen multiple schedules overlap, the effective minimum is the highest\nmin_replica_count across all active schedules (\"max wins\").\nMust be >= 0 and <= the deployment's max_replica_count.",
+          "message": "このスケジュールが有効な間に保証される最小レプリカ数。\n複数のスケジュールが重複する場合、有効な最小値はすべての有効なスケジュールの中で\n最も高い min_replica_count となります（最大値優先）。\n0 以上、デプロイメントの max_replica_count 以下である必要があります。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.display_name": {
+          "source": "Schedule",
+          "message": "スケジュール"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.short_desc": {
+          "source": "Cron expression defining when this schedule's window starts",
+          "message": "このスケジュールのウィンドウ開始時刻を定義する Cron 式"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.c2NoZWR1bGU.desc": {
+          "source": "Cron expression defining when this schedule's window starts.\nStandard 5-field cron format: minute hour day-of-month month day-of-week.\nExamples: \"0 8 * * Mon-Fri\" (8am weekdays), \"0 0 1 * *\" (midnight on 1st of month).",
+          "message": "このスケジュールのウィンドウ開始時刻を定義する Cron 式。\n標準の 5 フィールド cron 形式: 分 時 日 月 曜日。\n例: \"0 8 * * Mon-Fri\"（平日午前 8 時）、\"0 0 1 * *\"（毎月 1 日の午前 0 時）。"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.display_name": {
+          "source": "Timezone",
+          "message": "タイムゾーン"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.short_desc": {
+          "source": "IANA timezone for the cron expression",
+          "message": "cron 式に使用する IANA タイムゾーン"
+        },
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmRYQmtZWFJsTFdSbGNHeHZlVzFsYm5ROmdhdGV3YXlTY2FsaW5nU2NoZWR1bGUjNjc1ZTQ1MjEzZjE0ZjYzMjY4MjIwZDE1M2RhYWI0ODZiMWU4MTA1YjU1N2U1OGY5MTMyMThjMjBhM2M2Y2YxMw.field.dGltZXpvbmU.desc": {
+          "source": "IANA timezone for the cron expression. e.g., \"America/New_York\", \"Europe/London\", \"UTC\".\nRequired because cron expressions without a timezone are ambiguous.\nDST transitions are handled automatically.",
+          "message": "cron 式に使用する IANA タイムゾーン（例: \"America/New_York\"、\"Europe/London\"、\"UTC\"）。\nタイムゾーンのない cron 式は曖昧になるため必須です。\n夏時間（DST）の切り替えは自動的に処理されます。"
         }
       }
     }

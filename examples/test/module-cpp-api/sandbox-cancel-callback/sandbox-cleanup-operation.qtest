@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A driver's operation, such as a rollback, that trusted code begins in its cleanup after a limit of the sandboxed call
+# ran out or its sandbox was interrupted: it runs to its own end, or its cancel callback ends it at the end of the time
+# that the cleanup has.  The operation makes no check while it waits.
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxCleanupOperationTest
+
+class SandboxCleanupOperationTest inherits QUnit::Test {
+    private {
+        #! the time of an operation that only its callback ends
+        const NoEnd = 60000;
+        #! the time of the cleanups, in milliseconds
+        const CleanupTime = 5000;
+        #! the wall time limit of the calls, in milliseconds
+        const Limit = 200;
+
+        SandboxManager sm;
+        Program p;
+        #! what the last operation gave: whether its callback ended it, and the number of calls of the callback
+        hash<auto> result;
+        #! the time of the last operation in milliseconds
+        int ms;
+    }
+
+    constructor() : QUnit::Test("SandboxCleanupOperationTest", "1.0", \ARGV) {
+        addTestCase("a limit: the operation runs to its end after the time of the cleanup", \limitTest());
+        addTestCase("an interrupt: a short operation runs to its end", \shortTest());
+        addTestCase("an interrupt: a long operation ends with the time of the cleanup", \longTest());
+        addTestCase("an interrupt during the operation of a block that is left normally", \duringTest());
+        addTestCase("an interrupt ends an operation that is no cleanup at once", \bodyTest());
+        addTestCase("a new interrupt after the first one was cleared", \againTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        sm = new SandboxManager();
+        p = new Program(PO_NEW_STYLE);
+        p.parse("auto sub call(code c) { return c(); }", "code");
+        p.setSandboxManager(sm);
+        remove result;
+    }
+
+    #! runs the operation for the given time; started is called when it waits
+    private operation(int timeout_ms, *code started) {
+        date start = now_us();
+        bool ended = sb_cancellable_operation(started ?? nothing sub () {}, timeout_ms);
+        ms = (now_us() - start).durationMilliseconds();
+        result = {"ended": ended, "calls": sb_get_cancellable_operation_calls()};
+    }
+
+    #! calls the code from the sandbox and returns the error
+    private string call(code c) {
+        try {
+            p.callFunction("call", c);
+        } catch (hash<ExceptionInfo> ex) {
+            while (ex.next) {
+                ex = ex.next;
+            }
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    limitTest() {
+        sm.setWallTimeLimit(Limit);
+        assertEq("SANDBOX-TIMEOUT", call(sub () {
+            on_exit operation(CleanupTime + 500);
+            while (True) {}
+        }));
+        assertEq({"ended": False, "calls": 0}, result);
+        # the next call has no time left over
+        remove result;
+        assertEq("SANDBOX-TIMEOUT", call(sub () { while (True) {} }));
+        assertNothing(result);
+    }
+
+    shortTest() {
+        assertEq("PROGRAM-INTERRUPTED", call(sub () {
+            on_exit operation(300);
+            sm.requestInterrupt();
+            while (True) {}
+        }));
+        assertEq({"ended": False, "calls": 0}, result);
+    }
+
+    longTest() {
+        assertEq("PROGRAM-INTERRUPTED", call(sub () {
+            on_exit operation(NoEnd);
+            sm.requestInterrupt();
+            while (True) {}
+        }));
+        assertEq({"ended": True, "calls": 1}, result);
+        assertGe(CleanupTime - 500, ms);
+    }
+
+    duringTest() {
+        foreach int time in (300, NoEnd) {
+            # the call can end normally if nothing checks after its last block
+            call(sub () {
+                int i = 0;
+                on_exit { operation(time, nothing sub () { sm.requestInterrupt(); }); ++i; }
+                ++i;
+            });
+            assertEq(time == NoEnd ? {"ended": True, "calls": 1} : {"ended": False, "calls": 0}, result);
+            sm.clearInterrupt();
+        }
+    }
+
+    bodyTest() {
+        call(sub () { operation(NoEnd, nothing sub () { sm.requestInterrupt(); }); });
+        assertEq({"ended": True, "calls": 1}, result);
+        assertLt(CleanupTime - 500, ms);
+    }
+
+    againTest() {
+        longTest();
+        sm.clearInterrupt();
+        shortTest();
+        sm.clearInterrupt();
+        assertEq("ok", call(sub () { operation(1); }));
+        assertEq({"ended": False, "calls": 0}, result);
+    }
+}

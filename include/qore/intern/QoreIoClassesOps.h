@@ -142,6 +142,12 @@ public:
         return getUserTimeoutImpl(b);
     }
 
+    //! returns the result of the verification of the peer's certificate, or -1 without a TLS connection or on error
+    DLLLOCAL static long verifyPeerCertificateImpl(QoreSocket* b, ExceptionSink* xsink);
+    DLLLOCAL long verifyPeerCertificate(ExceptionSink* xsink) {
+        return verifyPeerCertificateImpl(b, xsink);
+    }
+
     DLLLOCAL static int setNoDelayImpl(QoreSocket* b, int nodelay);
     DLLLOCAL int setNoDelay(int nodelay) {
         return setNoDelayImpl(b, nodelay);
@@ -349,6 +355,12 @@ public:
     DLLLOCAL static int getTimeoutImpl(QoreFtpClient* b);
     DLLLOCAL int getTimeout() {
         return getTimeoutImpl(b);
+    }
+
+    //! returns the result of the verification of the server's certificate, or -1 without a TLS connection or on error
+    DLLLOCAL static long verifyPeerCertificateImpl(QoreFtpClient* b, ExceptionSink* xsink);
+    DLLLOCAL long verifyPeerCertificate(ExceptionSink* xsink) {
+        return verifyPeerCertificateImpl(b, xsink);
     }
 
     DLLLOCAL static void cleanupImpl(QoreFtpClient* b, ExceptionSink* xsink);

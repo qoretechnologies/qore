@@ -94,6 +94,9 @@ public class SquarespaceFulfillOrderDataProvider inherits SquarespaceDataProvide
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string order_id = remove req.order_id;
+        if (req.shipments) {
+            req.shipments = map formatDates($1, "shipDate"), req.shipments;
+        }
         doPost(sprintf("1.0/commerce/orders/%s/fulfillments", order_id), req);
         return {};
     }

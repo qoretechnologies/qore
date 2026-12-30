@@ -362,10 +362,6 @@ int VarRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
         if (ref.id && ref.id->isAutoType() && ref.id->parseGetNarrowedType()) {
             parse_context.pflag |= PF_NARROWED_TYPE;
         }
-    } else if (type == VT_GLOBAL || type == VT_THREAD_LOCAL) {
-        if (ref.var && ref.var->isAutoType() && ref.var->parseGetNarrowedType()) {
-            parse_context.pflag |= PF_NARROWED_TYPE;
-        }
     }
 
     if (parse_context.typeInfo) {
@@ -377,19 +373,6 @@ int VarRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
         if (ref.id && ref.id->isAssigned()) {
             parse_context.analysis.setFlag(QoreParseAnalysis::DefinitelyAssigned);
         }
-        // NOTE: Don't set analysis.narrowed_type here - use parse_context.typeInfo from parseGetTypeInfo() instead
-        // Setting it here creates stale cached information that doesn't reflect post-merge narrowing state
-        //if (ref.id && ref.id->parseGetNarrowedType()) {
-        //    parse_context.analysis.narrowed_type = ref.id->parseGetNarrowedType();
-        //}
-    } else if (type == VT_GLOBAL || type == VT_THREAD_LOCAL) {
-        if (ref.var && ref.var->parseGetNarrowedType()) {
-            parse_context.analysis.narrowed_type = ref.var->parseGetNarrowedType();
-        }
-    }
-
-    if (parse_context.analysis.narrowed_type) {
-        parse_context.analysis.setFlag(QoreParseAnalysis::KnownTypeInfo);
     }
 
     // the assignment state of the variable at this read (qore#5937); the parse is one forward pass, so a read is
@@ -604,10 +587,6 @@ int VarRefDeclNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_contex
     // Set PF_NARROWED_TYPE flag if this variable has a narrowed type
     if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) {
         if (ref.id && ref.id->isAutoType() && ref.id->parseGetNarrowedType()) {
-            parse_context.pflag |= PF_NARROWED_TYPE;
-        }
-    } else if (type == VT_GLOBAL || type == VT_THREAD_LOCAL) {
-        if (ref.var && ref.var->isAutoType() && ref.var->parseGetNarrowedType()) {
             parse_context.pflag |= PF_NARROWED_TYPE;
         }
     }

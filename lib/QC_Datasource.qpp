@@ -892,7 +892,7 @@ qclass Datasource [dom=DATABASE; arg=ManagedDatasource* ds; ns=Qore::SQL; vparen
     @param queue An optional @ref Qore::Thread::Queue "Queue" object to receive datasource events; note that the
     @ref Qore::Thread::Queue "Queue" passed cannot have any maximum size set or a \c QUEUE-ERROR will be thrown;
     passing @ref nothing will clear any event queue
-    @param argument an optional argument to be included in the \c arg key of datasource events
+    @param argument an optional argument to be included in the \c arg key of datasource events. Ignored without a queue.
 
     @par Example:
     @code{.py}
@@ -1016,7 +1016,7 @@ Datasource::constructor(string driver, *string username, *string password, *stri
     @param queue An optional @ref Qore::Thread::Queue "Queue" object to receive datasource events; note that the
     @ref Qore::Thread::Queue "Queue" passed cannot have any maximum size set or a \c QUEUE-ERROR will be thrown;
     passing @ref nothing will clear any event queue
-    @param argument an optional argument to be included in the \c arg key of datasource events
+    @param argument an optional argument to be included in the \c arg key of datasource events. Ignored without a queue.
 
     @par Example:
     @code{.py}
@@ -1069,7 +1069,7 @@ Datasource::constructor(string description, *Qore::Thread::Queue[Queue] queue, a
     @param queue An optional @ref Qore::Thread::Queue "Queue" object to receive datasource events; note that the
     @ref Qore::Thread::Queue "Queue" passed cannot have any maximum size set or a \c QUEUE-ERROR will be thrown;
     passing @ref nothing will clear any event queue
-    @param argument an optional argument to be included in the \c arg key of datasource events
+    @param argument an optional argument to be included in the \c arg key of datasource events. Ignored without a queue.
 
     @par Example:
     @code{.py}
@@ -1108,7 +1108,7 @@ Datasource::constructor(hash<auto> options, *Qore::Thread::Queue[Queue] queue, a
     @param queue An optional @ref Qore::Thread::Queue "Queue" object to receive datasource events; note that the
     @ref Qore::Thread::Queue "Queue" passed cannot have any maximum size set or a \c QUEUE-ERROR will be thrown;
     passing @ref nothing will clear any event queue
-    @param argument an optional argument to be included in the \c arg key of datasource events
+    @param argument an optional argument to be included in the \c arg key of datasource events. Ignored without a queue.
 
     @par Example:
     @code{.py}

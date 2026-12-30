@@ -576,7 +576,7 @@ public class EventActionOptionsTest inherits QUnit::Test {
                         new KeapRestClient::KeapRestClientIo({"token": "x"}));
                 },
                 "connection": keys KeapDataProviderBase::BaseConstructorOptions,
-                "required": {"note-added": ("contact_id",)},
+                "required": {},
             },
             {
                 "app": SmartSheetDataProvider::AppName,
@@ -958,14 +958,17 @@ public class EventActionOptionsTest inherits QUnit::Test {
         hash<string, hash<auto>> versions = {
             GoHighLevelDataProvider::AppName + " new-appointment": {"version": 2},
             GoHighLevelDataProvider::AppName + " new-message": {"version": 2},
+            SendCloudDataProvider::AppName + " parcel-status-changed": {"version": 2},
+            ShippoDataProvider::AppName + " new-order": {"version": 2},
         };
-        # Kit gives no date for them, and BigCommerce none for an address, so that there is nothing to compare a start
-        # with
+        # these records have no date, so that there is nothing to compare a start with
         hash<string, bool> without_start = {
             BigCommerceDataProvider::AppName + " customer-address-created": True,
             BigCommerceDataProvider::AppName + " customer-address-updated": True,
             KitDataProvider::AppName + " subscriber-bounce": True,
             KitDataProvider::AppName + " subscriber-complain": True,
+            SendCloudDataProvider::AppName + " return-updated": True,
+            SystemeIoDataProvider::AppName + " new-tag": True,
         };
         int count = 0;
         foreach hash<auto> app in (getApplications()) {
@@ -1027,17 +1030,19 @@ public class EventActionOptionsTest inherits QUnit::Test {
             KeapEventsDataProvider parent(client);
             list<string> paths = getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED, {"tag_id": 12});
             assertEq(1, paths.size());
-            assertRegex("^contacts\\?.*tag_id=12", paths[0]);
-            assertNRegex("tag_id", getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED)[0]);
+            assertRegex("^tags/-/contacts\\?.*tag_ids%3D%3D12", paths[0]);
+            # without a tag, the tags are listed first
+            assertRegex("^tags\\?", getPaths(parent, client, KeapDataProvider::EVENT_TAG_APPLIED)[0]);
 
             paths = getPaths(parent, client, KeapDataProvider::EVENT_NOTE_ADDED, {"contact_id": 34});
             assertEq(1, paths.size());
             assertRegex("^contacts/34/notes", paths[0]);
+            # without a contact, the event reads the notes of all contacts
             foreach *hash<auto> ctx in ((NOTHING, {"contact_id": ""})) {
-                assertThrows("KEAP-ERROR", "contact_id", \getPaths(), (parent, client,
-                    KeapDataProvider::EVENT_NOTE_ADDED, ctx));
+                paths = getPaths(parent, client, KeapDataProvider::EVENT_NOTE_ADDED, ctx);
+                assertEq(1, paths.size());
+                assertRegex("^notes\\?", paths[0]);
             }
-            assertEq((), client.paths);
         }
         {
             UnbounceTestClient client();

@@ -49,32 +49,7 @@ public class ApolloWatchContactsCreatedDataProvider inherits ApolloWatchDataProv
 
     #! Fetches new contacts since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        list<hash<auto>> all_results = ();
-        int page = 1;
-        while (True) {
-            hash<auto> body = {
-                "sort_by_field": "contact_created_at",
-                "sort_ascending": False,
-                "page": page,
-                "per_page": DefaultPageSize,
-            };
-            hash<auto> response = doRestRequest("POST", "contacts/search", body);
-            list<hash<auto>> records = response.contacts ?? ();
-            if (!records) {
-                break;
-            }
-            # Filter to records created since the given date
-            list<hash<auto>> filtered = select records,
-                ($1.created_at && date($1.created_at) > since);
-            all_results += filtered;
-            # If we got fewer matches than the page size, no more pages
-            # or if some records are older than since (sorted desc), we're done
-            if (records.size() < DefaultPageSize || filtered.size() < records.size()) {
-                break;
-            }
-            ++page;
-        }
-        return all_results;
+        return fetchRecordsSince("POST", "contacts/search", "contacts", "contact_created_at", since);
     }
 
     #! Returns the event name
@@ -121,30 +96,7 @@ public class ApolloWatchContactsUpdatedDataProvider inherits ApolloWatchDataProv
 
     #! Fetches updated contacts since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        list<hash<auto>> all_results = ();
-        int page = 1;
-        while (True) {
-            hash<auto> body = {
-                "sort_by_field": "contact_updated_at",
-                "sort_ascending": False,
-                "page": page,
-                "per_page": DefaultPageSize,
-            };
-            hash<auto> response = doRestRequest("POST", "contacts/search", body);
-            list<hash<auto>> records = response.contacts ?? ();
-            if (!records) {
-                break;
-            }
-            # Filter to records updated since the given date
-            list<hash<auto>> filtered = select records,
-                ($1.updated_at && date($1.updated_at) > since);
-            all_results += filtered;
-            if (records.size() < DefaultPageSize || filtered.size() < records.size()) {
-                break;
-            }
-            ++page;
-        }
-        return all_results;
+        return fetchRecordsSince("POST", "contacts/search", "contacts", "contact_updated_at", since);
     }
 
     #! Returns the record timestamp (use updated_at for updated contacts)
@@ -199,30 +151,7 @@ public class ApolloWatchAccountsCreatedDataProvider inherits ApolloWatchDataProv
 
     #! Fetches new accounts since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        list<hash<auto>> all_results = ();
-        int page = 1;
-        while (True) {
-            hash<auto> body = {
-                "sort_by_field": "account_created_at",
-                "sort_ascending": False,
-                "page": page,
-                "per_page": DefaultPageSize,
-            };
-            hash<auto> response = doRestRequest("POST", "accounts/search", body);
-            list<hash<auto>> records = response.accounts ?? ();
-            if (!records) {
-                break;
-            }
-            # Filter to records created since the given date
-            list<hash<auto>> filtered = select records,
-                ($1.created_at && date($1.created_at) > since);
-            all_results += filtered;
-            if (records.size() < DefaultPageSize || filtered.size() < records.size()) {
-                break;
-            }
-            ++page;
-        }
-        return all_results;
+        return fetchRecordsSince("POST", "accounts/search", "accounts", "account_created_at", since);
     }
 
     #! Returns the event name
@@ -271,26 +200,7 @@ public class ApolloWatchDealsCreatedDataProvider inherits ApolloWatchDataProvide
 
     #! Fetches new deals since the given date
     private list<hash<auto>> fetchRecords(date since) {
-        list<hash<auto>> all_results = ();
-        int page = 1;
-        while (True) {
-            hash<auto> response = doGet("opportunities/search", {
-                "page": page,
-                "per_page": DefaultPageSize,
-            });
-            list<hash<auto>> records = response.opportunities ?? ();
-            if (!records) {
-                break;
-            }
-            list<hash<auto>> filtered = select records,
-                ($1.created_at && date($1.created_at) > since);
-            all_results += filtered;
-            if (records.size() < DefaultPageSize || filtered.size() < records.size()) {
-                break;
-            }
-            ++page;
-        }
-        return all_results;
+        return fetchRecordsSince("GET", "opportunities/search", "opportunities", "opportunity_created_at", since);
     }
 
     #! Returns the event name

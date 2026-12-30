@@ -46,9 +46,8 @@ class Http1ClientPollOperationPriv;
 
 //! SSL/TLS configuration for Http1ClientConnection construction
 /** Passed to the constructor so SSL settings are applied to the socket
-    BEFORE the poll op is submitted to the I/O controller — eliminates the
-    race where the I/O thread starts the SSL handshake before configureSsl()
-    can run.
+    before the poll op is submitted to the I/O controller, whose thread starts
+    the TLS handshake.
 
     @since %Qore 3.0
 */
@@ -200,21 +199,6 @@ public:
         }
     }
 
-    //! Configures SSL settings on this connection's socket
-    /** Must be called before the connection reaches the SSL handshake state.
-        Safe to call immediately after construction — TCP connect is async
-        and the SSL handshake doesn't start until TCP connect completes.
-
-        @param verify_mode SSL verification mode (SSL_VERIFY_NONE or SSL_VERIFY_PEER)
-        @param accept_all if true, accept self-signed certificates
-        @param cert client certificate for mutual TLS (will be ref'd; nullptr = none)
-        @param key client private key for mutual TLS (will be ref'd; nullptr = none)
-
-        @since %Qore 3.0
-    */
-    DLLLOCAL void configureSsl(int verify_mode, bool accept_all,
-        QoreSSLCertificate* cert, QoreSSLPrivateKey* key);
-
     // --- HttpClientConnectionBase overrides ---
 
     //! Returns HttpClientProtocol::NEGOTIATE while proxy-tunnel ALPN negotiation has not been finalized yet
@@ -235,6 +219,11 @@ public:
         the I/O thread, which would then use it before the derived object exists
     */
     std::atomic<int> dbg_max_streams{1};
+
+    //! Returns the poll operation object pointer (compared only, never dereferenced) for dbg_http_hold_at()
+    DLLLOCAL const void* dbgPollOpKey() const {
+        return poll_op_obj;
+    }
 #endif
 
     DLLEXPORT int getActiveStreamCount() const override;
@@ -404,6 +393,18 @@ public:
 
     //! Returns true while the response header has arrived and the connection is waiting for EOF on a close-delimited body
     DLLLOCAL bool isWaitingCloseDelimitedBody();
+
+    //! Returns the socket of the connection with a new reference, or nullptr if there is none (qore#9702)
+    /** Only for a connection that a client is bound to, to which the caller holds a reference: its socket does not
+        change before it is destroyed.  Another connection can give its socket away: takeSocket() for an upgrade, and
+        takeSocketForAlpnEscalation() while its protocol is still negotiated, when no client is bound to it.
+    */
+    DLLLOCAL QoreSocketObject* getReferencedSocket() const;
+
+    //! Returns true if the socket of the connection uses TLS, to the server or to an HTTPS proxy (qore#9702)
+    DLLLOCAL bool usesTls() const {
+        return isSslRequired() || (!proxy_host.empty() && proxy_ssl);
+    }
 
 protected:
     DLLLOCAL QoreHashNode* getReferencedErrorInfo() override;

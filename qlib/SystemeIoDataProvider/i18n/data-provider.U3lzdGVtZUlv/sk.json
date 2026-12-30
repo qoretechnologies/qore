@@ -1464,12 +1464,12 @@
           "message": "Dátum začiatku"
         },
         "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
+          "source": "Only report events at or after this date",
+          "message": "Hlásiť iba udalosti od tohto dátumu"
         },
         "app.U3lzdGVtZUlv.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.display_name": {
           "source": "New tag",
@@ -1480,8 +1480,8 @@
           "message": "Spustiť pri vytvorení novej značky"
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.desc": {
-          "source": "Fires when a new tag is created in Systeme.io",
-          "message": "Spustí sa pri vytvorení novej značky v Systeme.io"
+          "source": "Fires when a new tag is created in Systeme.io. The tags that are there at the first look are not reported; at most 10,000 tags can be watched.",
+          "message": "Spustí sa pri vytvorení novej značky v Systeme.io. Značky, ktoré existujú pri prvom dopyte, sa nehlásia; možno sledovať najviac 10 000 značiek."
         },
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -1494,18 +1494,6 @@
         "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum 60)",
           "message": "Interval dopytovania v sekundách (minimálne 60)"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "Dátum začiatku"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
-        },
-        "app.U3lzdGVtZUlv.action.bmV3LXRhZw.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
         }
       }
     }

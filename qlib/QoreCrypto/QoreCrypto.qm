@@ -227,12 +227,13 @@ string plaintext = cipher.decryptToString(
     @section qorecrypto_relnotes QoreCrypto Module Release Notes
 
     @subsection qorecrypto_1_2 QoreCrypto Module Version 1.2
-    - dates, floats, numbers and strings in other encodings are canonicalized by their exact value (see
-      @ref qorecrypto_aad_values): an envelope that was made with an earlier version and has a date in its AAD, a
-      negative zero as a float, a float or a number with more digits than its short text shows, or a string that is not
-      valid in its encoding or has another size in UTF-8, cannot be decrypted, and a blind index of such a value must be
-      calculated again; a calculated amount such as <tt>cents / 100n</tt> must be rounded to the digits that are stored,
-      as in <tt>round(cents / 100n, 2)</tt>
+    - envelopes and blind indexes made with an earlier version no longer match if their AAD or value has a date, a float
+      \c -0.0, a float or number with more digits than its short text shows, or a string in another encoding whose size
+      in UTF-8 differs.  Decrypt such an envelope with the earlier version and encrypt it again
+      (@ref QoreCrypto::EnvelopeCipher::rewrap() "rewrap()" is not enough), and calculate such a blind index again
+    - values in AAD and in blind indexes are compared by their exact value (see @ref qorecrypto_aad_values); round a
+      calculated amount to the digits that are stored, as in <tt>round(cents / 100n, 2)</tt>
+    - a string that is not valid in its encoding is refused with \c QORE-CRYPTO-AAD-ERROR
 
     @subsection qorecrypto_1_1_1 QoreCrypto Module Version 1.1.1
     - the internal cleanup that takes a lock also completes in a thread that is canceled

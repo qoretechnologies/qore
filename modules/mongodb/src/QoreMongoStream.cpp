@@ -756,12 +756,19 @@ const char* qore_mongo_driver_connection_reason(const mongoc_uri_t* uri) {
     return nullptr;
 }
 
-const char* qore_mongo_gssapi_reason(const mongoc_uri_t* uri, QoreSandboxManager* sm, ExceptionSink* xsink) {
+const char* qore_mongo_gssapi_reason(const mongoc_uri_t* uri, QoreSandboxManager* sm,
+        bool client_created_in_sandbox, ExceptionSink* xsink) {
     const char* mech = mongoc_uri_get_auth_mechanism(uri);
-    if (!sm || !mech || qore_ascii_strcasecmp(mech, "GSSAPI")) {
+    if (!mech || qore_ascii_strcasecmp(mech, "GSSAPI")) {
         return nullptr;
     }
-    // unrestricted: the default policy allows, and there are no host, port or range rules (as for the krb5 module)
+    if (client_created_in_sandbox) {
+        return "authMechanism GSSAPI (Kerberos uses process credentials and contacts KDCs directly)";
+    }
+    if (!sm) {
+        return nullptr;
+    }
+    // Host-created client lent to sandboxed code: allowed only when the borrower's network policy is unrestricted
     ReferenceHolder<QoreHashNode> config(sm->network().getConfiguration(xsink), xsink);
     if (*xsink || !config) {
         return "authMechanism GSSAPI (Kerberos contacts the KDCs itself)";
@@ -824,17 +831,18 @@ mongoc_stream_t* qore_mongo_stream_initiator(
         ? static_cast<const QoreSandboxCapture*>(user_data)->getPolicyManagerRef() : nullptr, &creation_xsink);
     bool sandboxed = smh || creation_policy;
 
-    // the driver connects by itself for some authentication mechanisms, through no stream that the module creates and
-    // so with no check of the sandbox: they are refused for sandboxed code before anything else is done
+    // the driver connects by itself or uses process credentials for some authentication mechanisms, through no stream
+    // that the module creates and so with no check of the sandbox: they are refused for sandboxed code before anything
+    // else is done
     if (sandboxed) {
         const char* reason = qore_mongo_driver_connection_reason(uri);
-        // GSSAPI: each policy that governs the connection must be unrestricted (qoretechnologies/qore#6912)
         ExceptionSink gss_xsink;
-        if (!reason && smh) {
-            reason = qore_mongo_gssapi_reason(uri, smh.get(), &gss_xsink);
-        }
         if (!reason && creation_policy) {
-            reason = qore_mongo_gssapi_reason(uri, *creation_policy, &gss_xsink);
+            reason = qore_mongo_gssapi_reason(uri, *creation_policy, true, &gss_xsink);
+        }
+        if (!reason && smh) {
+            // Host-created client lent to sandboxed code keeps the network-policy rule
+            reason = qore_mongo_gssapi_reason(uri, smh.get(), false, &gss_xsink);
         }
         gss_xsink.clear();
         if (reason) {

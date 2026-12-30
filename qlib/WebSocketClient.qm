@@ -35,11 +35,11 @@
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 3.26
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.71
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
 %requires ProducerClose >= 1.3
-%requires HttpClientIo >= 1.46
+%requires HttpClientIo >= 1.50
 %requires HttpUtil
 %requires AsyncApi >= 1.9
 
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.26";
+    version = "2.28";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -535,10 +535,39 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
 
+    @section wsc_v2_28 v2.28
+    - the server sees the end of a WebSocket stream over HTTP/2 or HTTP/3 also if the time limit of the sandboxed code
+      that connected is over while the I/O thread is busy
+    - a connection that is given up is closed also if the calling thread is canceled or the time limit of the
+      sandboxed code that connected is over
+
+    @section wsc_v2_27 v2.27
+    - the end of a copy of a provider for the \c wait-for-message action, also of a copy that failed, leaves the
+      registration of the original alone; code with sandbox restrictions cannot copy such a provider
+    - a data provider disconnects its client when it is deleted only if the code that created the provider owns the
+      client, whichever code drops the last reference to the provider; the end of a copy of a data provider leaves the
+      client connected; a copy whose connection is replaced has the new client for itself, and the original keeps its
+      client and the observers
+
     @section wsc_v2_26 v2.26
     - the origin-bound header fields of the \c headers option and the fields of the \c token and \c cookie options
       are sent only to the server of the origin of the URL that the client was created with (see
       @ref websocketclient_login)
+    - trusted code can change the connection of a data provider that was created for sandboxed code again: the
+      \c updateConnectionObjects() method raised \c SANDBOX-OBJECT-ACCESS-ERROR; it still does for a provider that
+      sandboxed code with further restrictions created itself, see
+      @ref WebSocketClient::WebSocketClientDataProviderBase::updateConnectionObjects()
+      "WebSocketClientDataProviderBase::updateConnectionObjects()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - the connection of a client that is lent to sandboxed code runs for the owner of the client over HTTP/1.1, HTTP/2
+      and HTTP/3: a time limit of the call that connected no longer ends it, and the callbacks, the heartbeat and the
+      automatic reconnects have the rights of the owner; the connection of a client that sandboxed code
+      created ends up to one second before the time limit of the call that connected (see
+      @ref websocketclient_call_limits)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - the end of a connection is reported to the owner of the client also if the time limit of the sandboxed code that
+      disconnects is over
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @section wsc_v2_25 v2.25
     - AsyncAPI validation honors the document's \c x-qore-perspective mark (swapping \c send and \c receive when
@@ -556,15 +585,6 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       @ref WebSocketClient::WebSocketClientWithSerialization::getStopCall() "getStopCall()" and
       @ref WebSocketClient::WebSocketClientWithSerialization::isNeeded() "isNeeded()" for objects that keep a client
       and are lent
-      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
-    - the connection of a client that is lent to sandboxed code runs for the owner of the client over HTTP/1.1, HTTP/2
-      and HTTP/3: a time limit of the call that connected no longer ends it, and the callbacks, the heartbeat and the
-      automatic reconnects have the rights of the owner; the connection of a client that sandboxed code
-      created ends up to one second before the time limit of the call that connected (see
-      @ref websocketclient_call_limits)
-      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
-    - the end of a connection is reported to the owner of the client also if the time limit of the sandboxed code that
-      disconnects is over
       (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @section wsc_v2_24 v2.24
@@ -3977,11 +3997,14 @@ ws.connect();
             # here (the HCIO manager handles its lifecycle)
             # The `else` ensures we only close when hcio_stream is already gone
             # (i.e., after stopAsyncIo() cleaned up — H1 extraction case).
-            try {
-                async_wake_socket.shutdown();
-                async_wake_socket.close();
-            } catch () {
-            }
+            # also if the thread is cancelled meanwhile
+            defer_thread_cancel(sub () {
+                try {
+                    async_wake_socket.shutdown();
+                    async_wake_socket.close();
+                } catch () {
+                }
+            });
             remove async_wake_socket;
         }
         remove async_wake_conn;
@@ -6594,12 +6617,15 @@ ws.setEventQueue();
                 Qore::AsyncIoController::cancelByOwner(owner: owner);
             }
             if (sock) {
-                try {
-                    sock.shutdown();
-                    sock.close();
-                } catch () {
-                    # closed already
-                }
+                # the time of the code can be over in this thread
+                defer_thread_cancel(sub () {
+                    try {
+                        sock.shutdown();
+                        sock.close();
+                    } catch () {
+                        # closed already
+                    }
+                });
             }
             WebSocketClient::endRunAtLimit(delivery, tasks, runs, c);
         };
@@ -8117,7 +8143,15 @@ ws.setEventQueue();
         }
 
         int tid = startLibraryThread(sub () { doReconnect(token); }, True);
-        logInfo("Disconnected websocket connection; starting reconnect in TID %d", tid);
+        try {
+            logInfo("Disconnected websocket connection; starting reconnect in TID %d", tid);
+        } catch (hash<ExceptionInfo> ex) {
+            # the reconnect runs and keeps its mark: with an error here the caller would remove the mark, and the next
+            # reconnect() would start a second one
+            if (WebSocketClient::isTimeOver()) {
+                rethrow;
+            }
+        }
     }
 
     #! Handles reconnections
@@ -10882,8 +10916,23 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         bool observers_ready;
     }
 
+    private:internal {
+        #! Calls replaceClientIntern() outside of the sandbox of the provider
+        static *code replace_call = WebSocketClientDataProviderBase::initReplaceCall();
+
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing, unless the connection of the copy was replaced
+        */
+        *string holder_id;
+
+        #! Disconnects the client; not set if the code that created this object does not own the client
+        *code<nothing()> stop_call;
+    }
+
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
+        holder_id = get_object_unique_hash(self);
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options, RequiredConstructorOptions);
         if (copts.wsclient) {
             client = copts.wsclient;
@@ -10898,9 +10947,18 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 Logger::LoggerWrapper::setLoggerOf(client, copts.logger, self);
             }
         }
+        takeStopCall();
     }
 
+    #! Deletes the object
+    /** The client is disconnected if the code that created this object owns the client.  It makes no difference which
+        code or thread drops the last reference to this object.  The end of a copy does not disconnect the client,
+        unless the copy got a client of its own with @ref updateConnectionObjects().
+    */
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         if (client) {
             # Shut down the connection and its async I/O explicitly while we still hold the
             # reference, then drop it.  `remove` (not `delete`) destroys the client by reference
@@ -10909,13 +10967,22 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             # (which would throw OBJECT-ALREADY-DELETED).  Doing the I/O shutdown here rather than
             # leaving it to the implicit destructor keeps teardown deterministic.
             on_exit remove client;
-            try {
-                client.disconnect();
-            } catch (hash<ExceptionInfo> ex) {
-                # the client of other code, which this code may not disconnect: it stays connected for its owner
-                if (ex.err != "PERMISSION-DENIED") {
-                    rethrow;
-                }
+            # not set for the client of other code: it stays connected for its owner
+            if (stop_call) {
+                stop_call();
+            }
+        }
+    }
+
+    #! Takes the call that disconnects the client, if the calling code owns the client
+    private:internal takeStopCall() {
+        remove stop_call;
+        try {
+            stop_call = client.getStopCall();
+        } catch (hash<ExceptionInfo> ex) {
+            # sandboxed code that the client was lent to calls this method
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
             }
         }
     }
@@ -10994,8 +11061,22 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         This is useful for event-driven providers that require a connection object to generate events
 
+        The code that calls the method decides if the client can be changed, also if the provider was created for
+        sandboxed code: the old client is disconnected then, whoever created it.  The new client connects under the
+        sandbox of the provider.
+
+        A provider that sandboxed code created itself in a @ref Qore::Program "Program" whose parse options also
+        restrict it from the file system, the network or external information (ex: @ref Qore::PO_NO_FILESYSTEM) can be
+        changed only if its sandbox created both clients.  The same applies if a module that is not a library module
+        (loaded by its path) makes the call.
+
+        A copy of a provider shares its client and the observers with the original, which keeps them: the new client of
+        the copy has no observers.
+
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
-        client and the new client
+        client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
+        restricted as above, or the call is made by a module as above, and the sandbox of the provider did not create
+        both clients; nothing was changed
     */
     updateConnectionObjects(object conn, object connobj) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
@@ -11004,18 +11085,36 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "\"WebSocketClientWithSerialization\" object; got %y instead", self.className(), connobj.className());
         }
         WebSocketClientWithSerialization new_client = cast<WebSocketClientWithSerialization>(connobj);
-        if (logger) {
-            Logger::LoggerWrapper::setLoggerOf(new_client, logger, self);
+        # the client that is judged is also the one that is replaced
+        WebSocketClientWithSerialization old_client = client;
+        # decided before anything is changed
+        code replace = getReplaceCall(old_client, new_client);
+        # the logger, read once, is passed on only to a client that may get it; any other one keeps its own
+        *LoggerInterface l = logger;
+        if (l && Logger::LoggerWrapper::mayGiveLoggerTo(new_client, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(new_client, l, self);
         }
         info("WebSocketClientDataProvider: replacing WebSocket client object %y (%s) with %y (%s)",
-            client.uniqueHash(), client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());
-        client.handoverObservers(new_client);
+            old_client.uniqueHash(), old_client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());
+        # a copy shares the client and its observers with the original, which keeps both
+        bool shared = get_object_unique_hash(self) != holder_id;
         # shut down the old client's I/O explicitly, then destroy it by reference count (clean
         # async-shutdown drain while valid) rather than force-deleting it while in-flight async I/O
         # callbacks still log through it
-        client.disconnect();
-        remove client;
+        if (!shared) {
+            replace(old_client, new_client, !stop_call);
+            if (stop_call) {
+                stop_call();
+            }
+        }
+        if (!shared || new_client !== old_client) {
+            # also a copy has a client of its own from now on
+            holder_id = get_object_unique_hash(self);
+        }
         client = new_client;
+        remove old_client;
+        takeStopCall();
+        # with the rights of the provider: the new client connects only where the sandbox of the provider may
         if (!client.isOpen()) {
             client.connect();
         } else {
@@ -11023,6 +11122,83 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         }
         if (observers_ready) {
             client.observersReady();
+        }
+    }
+
+    #! Returns the call that replaces the client with the given one for the calling code
+    /** The sandbox of the provider governs what the methods of the provider do, so that the clients of trusted code are
+        not those of the running code even if trusted code calls the method.  The code that made the call decides then.
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the calling code may not change both clients
+    */
+    private:internal code getReplaceCall(WebSocketClientWithSerialization old_client,
+            WebSocketClientWithSerialization new_client) {
+        if (!SandboxManager::isObjectOwnedByCaller(old_client) || !SandboxManager::isObjectOwnedByCaller(new_client)) {
+            # a class of sandboxed code can call this method itself when trusted code calls one of its methods
+            if (replace_call && !SandboxManager::isFromSandboxedProgram(self)
+                && WebSocketClientDataProviderBase::calledByTrustedCode()) {
+                return replace_call;
+            }
+            SandboxManager::checkObjectOwnedByCaller(old_client, "hand over the observers of");
+            SandboxManager::checkObjectOwnedByCaller(new_client, "replace the observers of");
+        }
+        return \WebSocketClientDataProviderBase::replaceClientIntern();
+    }
+
+    #! Returns @ref True if trusted code called the running method, directly or through library modules
+    /** @ref False if the caller is not known, or if it made the call with a call reference or a closure of sandboxed
+        code.  Trusted code that sandboxed code called decides itself what it changes, as for the owner of an HTTP
+        client.  The provider does not count if only a sandbox governed the code that created it; if that code was
+        also restricted from the file system, the network or external information, every caller counts as restricted.
+
+        The code of a module that is not a library module is never trusted code here: a sandbox can load one by its
+        path, and trusted code can call a method of an object that the sandbox made from a class of it.
+    */
+    private:internal static bool calledByTrustedCode() {
+        # sandboxed code called the module that makes the call
+        if (SandboxManager::isCallingCodeSandboxed()) {
+            return False;
+        }
+        list<string> modules = ();
+        while (True) {
+            *hash<ImmediateCallerInfo> caller = modules
+                ? SandboxManager::getImmediateCallerPast(modules)
+                : SandboxManager::getImmediateCaller();
+            if (!caller || caller.restricted) {
+                return False;
+            }
+            if (!caller.library) {
+                # the frames of a module that is not library code are not restricted, whoever loaded it
+                return !exists caller."module";
+            }
+            # a module whose frames were passed already cannot be the caller
+            if (!exists caller."module" || inlist(caller."module", modules)) {
+                return False;
+            }
+            modules += caller."module";
+        }
+    }
+
+    #! Creates the capability that calls replaceClientIntern() outside of the sandbox of the provider
+    /** @return @ref nothing if the module is loaded by sandboxed code for itself
+    */
+    private:internal static *code initReplaceCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \WebSocketClientDataProviderBase::replaceClientIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Hands the observers of a client over to its replacement and disconnects it
+    private:internal static nothing replaceClientIntern(WebSocketClientWithSerialization old_client,
+            WebSocketClientWithSerialization new_client, bool disconnect) {
+        DataProvider::Observable::handoverObserversOf(old_client, new_client);
+        if (disconnect) {
+            old_client.disconnect();
         }
     }
 
@@ -11410,14 +11586,41 @@ public class WebSocketClientWaitForMessageDataProvider inherits AbstractDataProv
         WebSocketClientDataProviderBase base;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the object
     constructor(WebSocketClientDataProviderBase base) {
+        holder_id = get_object_unique_hash(self);
         base.register(self);
         self.base = base;
     }
 
-    #! Deletes the object
+    #! Code that a sandbox restricts cannot copy a data provider of this class
+    /** A copy shares the registration of the original with its client's data provider and could outlive the original;
+        code that a sandbox does not restrict copies a data provider of this class as before.  The destructor of a
+        copy, which also runs for a copy that failed, does nothing
+
+        @throw COPY-ERROR the running code is restricted by a sandbox (see
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of an
+        object that such code created, so that the host cannot copy such an object either
+    */
+    copy() {
+        if (SandboxManager::isRestricted()) {
+            throw "COPY-ERROR", sprintf("a %s cannot be copied in code that a sandbox restricts", self.className());
+        }
+    }
+
+    #! Deletes the object; the destructor of a copy does nothing
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         if (base) {
             base.deregister();
         }
@@ -12909,15 +13112,17 @@ public class WebSocketClientHcioPollOp {
         }
     }
 
-    #! Resets the stream, for code whose time limit is over: no lock and nothing else that would raise the exception
-    #! of the limit (qore#10065)
+    #! Resets the stream, for code whose time limit is over (qore#10065)
+    /** The limit does not stop the reset, which waits for the I/O thread; see
+        @ref HttpClientIo::HttpClientConnectionView::cancelRequest()
+    */
     abandonStream() {
         # a logger of the code can raise the exception of the limit in stopListening()
         on_exit {
             try {
                 conn.cancelRequest(stream_id);
             } catch () {
-                # the stream has ended
+                # the stream has ended, or a logger of the code raised the exception of the limit after the reset
             }
         }
         stopListening();

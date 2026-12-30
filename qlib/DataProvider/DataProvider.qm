@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.71";
+    version = "3.74";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1309,8 +1309,8 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - In a list or a hash, a key or a value with a space is written in quotes
       (<tt>(&quot;New York&quot;, Paris)</tt>), but for a date with a time after a space; two values without a
       <tt>,</tt> between them (<tt>(1 2)</tt>) are refused with \c DPQL-E001, and an entry between braces without
-      <tt>=</tt> (<tt>{a, b=1}</tt>) and a quoted value that is joined to other text (<tt>(&quot;a&quot;b)</tt>) with
-      \c DPQL-E013
+      <tt>=</tt> (<tt>{a, b=1}</tt>), a quoted value that is joined to other text (<tt>(&quot;a&quot;b)</tt>) and a
+      bracket that is not closed (<tt>(a, {b=1)</tt>) with \c DPQL-E013
     - Unquoted identifiers are treated as strings: \c \@domain \c == \c example
     - Numbers: \c 123, <tt>45.67</tt>, \c -10
     - Booleans: \c true, \c false
@@ -1336,7 +1336,14 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - in a comparison, a number with a fraction and the digits of the float written with 16 or 17 digits is equal to the
       float too, such as <tt>number(0.1)</tt>, which is \c 0.10000000000000001n; a whole float from \c 1e15 is compared
       with its exact value, also with an integer, and a string with an exponent or more than 15 characters as a number
-    - operations on two floats or two integers keep their usual semantics. NaN and infinity
+    - for a float with a float or integer, <tt>+</tt>, <tt>-</tt>, <tt>*</tt>, <tt>/</tt> and <tt>%</tt>
+      calculate with the shortest decimal values that reproduce the inputs and round once to a float.
+      Thus <tt>0.1 + 0.2 == 0.3</tt> and <tt>0.3 % 0.1 == 0.0</tt>. If either input needs more than
+      15 significant digits the operation uses binary arithmetic, as it does for zero, infinity and NaN.
+      A database that calculates a double precision column in binary can give a different last digit
+      from the client, while exact numeric columns agree.
+      The float aggregates \c sum() and \c avg() still add in binary, including in grouped records.
+    - operations on two integers keep their usual semantics. NaN and infinity
       are converted as with @ref Qore::number() "number()"
 
     @par Function Calls
@@ -2604,6 +2611,79 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_74 DataProvider v3.74
+    - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than
+      @ref DataProvider::SensitiveOptionEntries::MaximumParts "MaximumParts" parts for sensitive as a whole; a list or
+      hash counts in each place where it is used
+    - added @ref DataProvider::WebhookDelivery::logDeletionError() "WebhookDelivery::logDeletionError()", which logs
+      that a service did not delete a webhook; one that the service does not have any more is no error
+    - the errors and log lines of @ref DataProvider::WebhookTriggerState "WebhookTriggerState" show an ID or an address
+      only if it is a plain ID or the plain address of a server;
+      @ref DataProvider::WebhookTriggerState::getShownRegistration() "WebhookTriggerState::getShownRegistration()"
+      gives this text for others
+    - @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction()
+      "DataProviderActionCatalog::registerPendingAppAction()" does not wait for, or fail because of, a registration of
+      the app or of one of its actions in another thread when it defers the initialization; if a module that is loading
+      reads a list then, actions whose initialization has to wait are missing in it and are there after the load,
+      while a read of one application or action raises \c SANDBOX-REGISTRATION-BUSY
+    - actions that a module registered for later are removed when the load of the module fails, also if their app is not
+      registered, is dynamic, or was registered in another thread during the load; they stayed until the next read of
+      the app
+    - added @ref DataProvider::DataProviderActionCatalog::hasOpenRegistrations()
+      "DataProviderActionCatalog::hasOpenRegistrations()", which tells whether a deferred registration of an
+      application is pending or running, without running it
+    - the list of applications and actions that could not be initialized is kept by the code of the host and of
+      modules: the code of a sandboxed %Program that calls
+      @ref DataProvider::DataProviderActionCatalog::reportInitializationFailure() "reportInitializationFailure()" gets
+      \c PERMISSION-DENIED
+    - code that a sandbox governs gets general errors, without the original texts, arguments and module paths, from
+      @ref DataProvider::DataProviderActionCatalog::getInitializationFailures() "getInitializationFailures()" for the
+      applications that it may use, in an \c ACTION-OUTPUT-TYPE-ERROR exception, and in the report of a discovery that
+      it seals, which names every failure in its scope
+    - only the code of the host and of modules changes the catalog's revision:
+      @ref DataProvider::DataProviderActionCatalog::commitDiscoveryCatalogMutation() "commitDiscoveryCatalogMutation()"
+      raises \c PERMISSION-DENIED for the code of a sandboxed %Program
+    - the catalog's lock is not held while code of a restricted or sandboxed caller publishes or changes state; no
+      qualified discovery is published while such a change is made, and
+      @ref DataProvider::DataProviderActionCatalog::publishQualifiedDiscovery() "publishQualifiedDiscovery()" can run
+      such a publisher and then raise \c DATA-PROVIDER-DISCOVERY-STALE, so it must be safe to run again
+    - a thread that is stopped while it registers a REST application gets its error, and the <tt>make-api-call</tt>
+      action of the application is registered when the application is registered again
+    - the limit of @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" also counts the data that the data
+      providers for JSON, YAML, CSV, EDIFACT and fixed-length files keep in memory
+
+    @section dataprovider_v3_73 DataProvider v3.73
+    - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and
+      @ref DataProvider::AbstractDataProcessor::setKeepLimit() "AbstractDataProcessor::setKeepLimit()": trusted code can
+      count and limit the values that the processors without a bound of their own keep until a flush
+    - DPQL arithmetic on floats with floats or integers rounds the decimal result once for inputs of up to
+      15 significant digits in rows and columns (see @ref dpql_number_float "Numbers and Floats"); the remainder of
+      a division with a float is a float (ex: <tt>7.5 % 2</tt> is \c 1.5), and
+      @ref DataProvider::ExpressionTypes::getType() "ExpressionTypes::getType()" gives this type
+    - a filter for columns can have a column of integers as the divisor of a remainder (ex: <tt>\@id % \@size == 1</tt>)
+    - column filters use @ref Qore::try_decimal_buffer_op() "try_decimal_buffer_op()" for exact decimal
+      addition, subtraction and multiplication when the result fits in decimal128
+    - added @ref DataProvider::HashDataType::syncBuiltDataTo() "HashDataType::syncBuiltDataTo()" for the types that
+      @ref DataProvider::HashDataType::finishBuildingFields() "HashDataType::finishBuildingFields()" returns; for these
+      types an override of \c syncBuiltFieldsTo() is not called
+    - fixed the \c group-by processor: records given with
+      @ref DataProvider::AbstractDataProcessor::processRecordsBulk() "processRecordsBulk()" after a single DataFrame
+      block were lost without an error
+
+    @section dataprovider_v3_72 DataProvider v3.72
+    - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" starts at the current
+      time truncated to the whole second when no start date is given, instead of with microseconds, so that a record
+      created in the start second on a service with whole-second timestamps is not dropped
+    - added the key \c delivery_queue to the configuration of
+      @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()", for an
+      infrastructure that stores a delivery, answers the service at once, and processes the delivery later, with
+      @ref DataProvider::WebhookReadLimit "WebhookReadLimit",
+      @ref DataProvider::WebhookDelivery::throwReadError() "WebhookDelivery::throwReadError()" and
+      @ref DataProvider::WebhookDelivery::getCheckedJson() "WebhookDelivery::getCheckedJson()"
+    - a bracket that is not closed in a DPQL text is named with its place
+    - the time to build a block from a list of records grows with the number of records and no longer with its square
+      (see @ref DataProvider::AbstractDataProcessor::alignedRecordsToHashList() "alignedRecordsToHashList()")
+
     @section dataprovider_v3_71 DataProvider v3.71
     - generic expressions use decimal arithmetic with a number operand, including sum, average, median and
       percentile of numbers (see @ref dpql_number_float "Numbers and Floats")
@@ -2656,6 +2736,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       started again while their start still registers the webhook
     - added the class @ref DataProvider::WebhookDelivery "WebhookDelivery", which checks the signature of a webhook
       delivery over its bytes and then parses it
+    - added @ref DataProvider::Observable::handoverObserversOf() "Observable::handoverObserversOf()", with which trusted
+      code hands over the observers of an object that was created for sandboxed code
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @section dataprovider_v3_70_2 DataProvider v3.70.2
     - the error for a start date of a trigger that is no absolute date names the kind of the value instead of the value

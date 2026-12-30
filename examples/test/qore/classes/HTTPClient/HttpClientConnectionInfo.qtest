@@ -1,0 +1,751 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - addresses, TLS and QUIC state of the connection of an HTTPClient over loopback sockets
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    The methods of HTTPClient that describe a connection (qore#9702).  With a persistent client they describe the
+    connection that carries its requests: the server returns the port that it sees for each request, which must be the
+    port that the client reports.  Without a connection to describe they raise an exception; no value would look like a
+    connection without TLS or a server without a certificate.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../TestCertificates.qm
+%requires ../../../TestConnectionCount.qm
+%requires ../../../ServiceTlsTestPki.qm
+
+%include ../TestConnectProxy.qc
+
+%exec-class HttpClientConnectionInfoTest
+
+#! Returns the client's port of each request; a request to "/hold" waits
+class PortHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter held(1);
+        Counter release(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path =~ /hold/) {
+            held.dec();
+            release.waitForZero();
+        }
+        return makeResponse(200, string(cx."peer-info".port), {"Content-Type": "text/plain"}
+            + (cx.raw_path =~ /last/ ? {"Connection": "close"} : NOTHING));
+    }
+}
+
+#! A class derived from HTTPClient
+class DerivedClient inherits HTTPClient {
+    constructor(hash<auto> opts) : HTTPClient(opts) {
+    }
+}
+
+public class HttpClientConnectionInfoTest inherits QUnit::Test {
+    private {
+        #! hang guard for what the test waits for; never waited out when the test passes
+        const Guard = 60s;
+        const Gone = "PERSISTENCE-ERROR";
+        const NotOpen = "SOCKET-NOT-OPEN";
+        const Label = "EXPORTER-Channel-Binding";
+        const Versions = ("1.1", "2", "auto", "3");
+        const Alpn = {"2": "h2", "auto": "h2", "3": "h3"};
+
+        PortHandler handler();
+        HttpServer server;
+        int port;
+        int tls_port;
+        #! another server, with another certificate
+        HttpServer other;
+        int other_port;
+        string other_der;
+        TmpDir tmp;
+        ServiceTlsPki pki;
+        #! why there is no other server
+        *string no_pki;
+        string der = new SSLCertificate(TestCertificates::CertPem).getDER().toHex();
+    }
+
+    constructor() : Test("HttpClientConnectionInfo", "1.0", \ARGV) {
+        addTestCase("a connection without TLS", \plainTest());
+        addTestCase("TLS connections with every HTTP version", \tlsTest());
+        addTestCase("the result of the verification of the server", \verifyTest());
+        addTestCase("the names of the verification results", \codesTest());
+        addTestCase("the client's own socket has another connection", \ownSocketTest());
+        addTestCase("a client that is not persistent", \notPersistentTest());
+        addTestCase("the connection is closed", \closedTest());
+        addTestCase("the connection ends during the call", \endsDuringCallTest());
+        addTestCase("the server resets the connection", \resetTest());
+        addTestCase("the thread is cancelled", \cancelTest());
+        addTestCase("while a request uses the connection", \busyTest());
+        addTestCase("another thread changes the client during the call", \changedDuringCallTest());
+        addTestCase("connections through a proxy", \proxyTest());
+        addTestCase("an HTTP URL through an HTTPS proxy", \tlsProxyTest());
+        addTestCase("calls through the base class and a derived class", \dispatchTest());
+        addTestCase("invalid arguments", \argumentTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelError())});
+        server.setDefaultHandler("port", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        tls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+
+        # the tests that need another server's certificate skip then
+        no_pki = ServiceTlsPki::unavailable();
+        tmp = new TmpDir("qore-9702-");
+        if (no_pki) {
+            return;
+        }
+        pki = new ServiceTlsPki(tmp.path);
+        SSLCertificate other_cert(pki.localhost_cert);
+        other_der = other_cert.getDER().toHex();
+        other = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelError())});
+        other.setDefaultHandler("port", new PortHandler());
+        other_port = other.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": other_cert,
+            "key": new SSLPrivateKey(pki.localhost_key),
+        }).port;
+        other.waitForAsyncIo();
+        assertNeq(der, other_der);
+    }
+
+    globalTearDown() {
+        delete server;
+        delete other;
+        delete tmp;
+    }
+
+    #! skips a test that needs the other server
+    private needOther() {
+        if (no_pki) {
+            testSkip(no_pki);
+        }
+    }
+
+    #! asserts what the methods return that have a value for "no connection"
+    private assertProtocol(HTTPClient hc, *string alpn, int server_port, string msg) {
+        assertEq(alpn == "h2", hc.isHttp2(), msg);
+        assertEq(alpn == "h3", hc.isQuic(), msg);
+        assertEq(server_port, hc.getPort(), msg);
+    }
+
+    #! returns a connected client for the TLS listener
+    private HTTPClient tlsClient(string version, *hash<auto> opts) {
+        HTTPClient hc({
+            "url": sprintf("https://127.0.0.1:%d", tls_port),
+            "http_version": version,
+            "ssl_verify_cert": False,
+            "timeout": Guard,
+        } + opts);
+        hc.connect();
+        return hc;
+    }
+
+    #! the methods that describe a connection
+    private static hash<string, code> methods(HTTPClient hc) {
+        return {
+            "getPeerInfo": auto sub () { return hc.getPeerInfo(False); },
+            "getPeerInfo with a lookup": auto sub () { return hc.getPeerInfo(); },
+            "getSocketInfo": auto sub () { return hc.getSocketInfo(False); },
+            "getSocketInfo with a lookup": auto sub () { return hc.getSocketInfo(); },
+            "getSSLCipherName": auto sub () { return hc.getSSLCipherName(); },
+            "getSSLCipherVersion": auto sub () { return hc.getSSLCipherVersion(); },
+            "getAlpnProtocol": auto sub () { return hc.getAlpnProtocol(); },
+            "verifyPeerCertificate": auto sub () { return hc.verifyPeerCertificate(); },
+            "getRemoteCertificate": auto sub () { return hc.getRemoteCertificate(); },
+            "getTlsExporter": auto sub () { return hc.getTlsExporter(Label, 32); },
+        };
+    }
+
+    #! asserts that every method raises the exception
+    private assertAllThrow(string err, HTTPClient hc, string msg) {
+        foreach hash<auto> i in (methods(hc).pairIterator()) {
+            code c = i.value;
+            assertThrows(err, c, NOTHING, msg + ": " + i.key);
+        }
+    }
+
+    #! asserts that the methods describe the connection that carries the requests
+    private assertDescribed(HTTPClient hc, int server_port, string msg) {
+        assertEq(server_port, hc.getPeerInfo(False).port, msg);
+        assertEq("127.0.0.1", hc.getPeerInfo(False).address, msg);
+        int local = hc.getSocketInfo(False).port;
+        assertEq(string(local), hc.get("/"), msg + ": the port that the server sees");
+        assertEq(local, hc.getSocketInfo(False).port, msg + ": after a request");
+        # with a lookup of the host name
+        assertEq(server_port, hc.getPeerInfo().port, msg + ": with a lookup");
+        assertEq(local, hc.getSocketInfo().port, msg + ": with a lookup");
+    }
+
+    plainTest() {
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "timeout": Guard});
+        hc.connect();
+        hc.setPersistent();
+        assertDescribed(hc, port, "HTTP");
+        # no value: the connection does not use TLS
+        assertNothing(hc.getSSLCipherName());
+        assertNothing(hc.getSSLCipherVersion());
+        assertNothing(hc.getAlpnProtocol());
+        assertNothing(hc.verifyPeerCertificate());
+        assertNothing(hc.getRemoteCertificate());
+        assertThrows("TLS-EXPORTER-ERROR", \hc.getTlsExporter(), (Label, 32));
+        assertProtocol(hc, NOTHING, port, "HTTP");
+    }
+
+    tlsTest() {
+        foreach string version in (Versions) {
+            if (version == "3" && !Option::HAVE_HTTP3) {
+                continue;
+            }
+            HTTPClient hc = tlsClient(version);
+            hc.setPersistent();
+            assertDescribed(hc, tls_port, version);
+            assertEq(der, hc.getRemoteCertificate().getDER().toHex(), version);
+            assertRegex("^TLSv1\\.[23]$", hc.getSSLCipherVersion(), version);
+            assertGt(0, hc.getSSLCipherName().size(), version);
+            assertEq(Alpn{version}, hc.getAlpnProtocol(), version);
+            assertEq("X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT", hc.verifyPeerCertificate(), version);
+            assertProtocol(hc, Alpn{version}, tls_port, version);
+            binary value = hc.getTlsExporter(Label, 32);
+            assertEq(32, value.size(), version);
+            assertEq(value, hc.getTlsExporter(Label, 32), version);
+            # the value is the one of this connection
+            HTTPClient hc2 = tlsClient(version);
+            hc2.setPersistent();
+            assertNeq(value, hc2.getTlsExporter(Label, 32), version + ": another connection");
+            # the calls leave the connection as it was
+            assertEq(string(hc.getSocketInfo(False).port), hc.get("/"), version);
+            assertTrue(hc.isPersistent(), version);
+        }
+    }
+
+    verifyTest() {
+        string ca = tmp.path + DirSep + "self-signed.pem";
+        File f();
+        f.open2(ca, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(TestCertificates::CertPem);
+        f.close();
+        foreach string version in (Versions) {
+            if (version == "3" && !Option::HAVE_HTTP3) {
+                continue;
+            }
+            HTTPClient hc = tlsClient(version, {"ssl_verify_cert": True, "ssl_ca_file": ca});
+            hc.setPersistent();
+            assertEq("X509_V_OK", hc.verifyPeerCertificate(), version + ": trusted");
+        }
+    }
+
+    codesTest() {
+        # the names of all results are different and have a description
+        list<string> names = keys X509_VerificationReasons;
+        map assertEq(True, $1 == "X509_V_OK" || $1 =~ /^X509_V_ERR_/, $1), names;
+        map assertGt(0, X509_VerificationReasons{$1}.size(), $1), names;
+        # the description is another one for each
+        assertEq(names.size(), (map {X509_VerificationReasons{$1}: True}, names).size());
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        # a failed verification always has a name; there is none only without a result
+        assertNothing(call_function("dbg_x509_verify_name", -1));
+        assertEq("X509_V_OK", call_function("dbg_x509_verify_name", 0));
+        for (int i = 1; i < 200; ++i) {
+            string name = call_function("dbg_x509_verify_name", i);
+            assertEq(True, X509_VerificationReasons.hasKey(name), sprintf("%d: %s", i, name));
+        }
+        assertEq("X509_V_ERR_HOSTNAME_MISMATCH", call_function("dbg_x509_verify_name", 62));
+        assertEq("X509_V_ERR_CA_MD_TOO_WEAK", call_function("dbg_x509_verify_name", 68));
+        assertEq("X509_V_ERR_UNSPECIFIED", call_function("dbg_x509_verify_name", 199));
+    }
+
+    ownSocketTest() {
+        needOther();
+        foreach string version in (Versions) {
+            if (version == "3" && !Option::HAVE_HTTP3) {
+                continue;
+            }
+            HTTPClient hc = tlsClient(version);
+            # a certificate is captured only if the verification mode asks for one; a change of these settings ends the
+            # connection, so a new one is made
+            hc.captureRemoteCertificates();
+            hc.setSslVerifyMode(SSL_VERIFY_PEER);
+            hc.acceptAllCertificates();
+            hc.connect();
+            hc.setPersistent();
+            # the client's own socket is connected to another server, with another certificate
+            hc.connectINETSSL("127.0.0.1", string(other_port), Guard);
+            assertDescribed(hc, tls_port, version);
+            assertEq(der, hc.getRemoteCertificate().getDER().toHex(), version);
+            assertEq(Alpn{version}, hc.getAlpnProtocol(), version);
+            assertProtocol(hc, Alpn{version}, tls_port, version);
+
+            # then the own socket is described again
+            hc.clearPersistent();
+            assertProtocol(hc, NOTHING, other_port, version + ": own socket");
+            assertEq(other_port, hc.getPeerInfo(False).port, version);
+            assertEq(other_der, hc.getRemoteCertificate().getDER().toHex(), version);
+            assertEq(NT_STRING, hc.getSSLCipherName().typeCode(), version);
+            assertEq(NT_STRING, hc.verifyPeerCertificate().typeCode(), version);
+            assertEq(32, hc.getTlsExporter(Label, 32).size(), version);
+        }
+    }
+
+    notPersistentTest() {
+        HTTPClient hc();
+        assertAllThrow(NotOpen, hc, "no URL");
+        hc = new HTTPClient({"url": sprintf("https://127.0.0.1:%d", tls_port), "ssl_verify_cert": False,
+            "timeout": Guard});
+        assertAllThrow(NotOpen, hc, "not connected");
+        hc.connect();
+        assertAllThrow(NotOpen, hc, "connected");
+        hc.get("/");
+        assertAllThrow(NotOpen, hc, "after a request");
+        assertThrows(NotOpen, "HTTPClient::getRemoteCertificate\\(\\).*setPersistent", \hc.getRemoteCertificate());
+        hc.setPersistent();
+        assertEq(der, hc.getRemoteCertificate().getDER().toHex());
+        hc.setPersistent();
+        hc.clearPersistent();
+        assertEq(der, hc.getRemoteCertificate().getDER().toHex(), "still persistent");
+        hc.clearPersistent();
+        assertAllThrow(NotOpen, hc, "not persistent any more");
+        assertFalse(hc.isHttp2());
+        assertFalse(hc.isQuic());
+        assertEq(-1, hc.getPort());
+    }
+
+    closedTest() {
+        needOther();
+        foreach string version in (Versions) {
+            if (version == "3" && !Option::HAVE_HTTP3) {
+                continue;
+            }
+            HTTPClient hc = tlsClient(version);
+            hc.setPersistent();
+            assertEq(der, hc.getRemoteCertificate().getDER().toHex(), version);
+            # the connection does not serve the new URL: the client stays persistent, but has no connection
+            hc.setURL(sprintf("https://127.0.0.1:%d", other_port));
+            assertAllThrow(Gone, hc, version);
+            assertProtocol(hc, NOTHING, -1, version + ": closed");
+            # also if the client's own socket is open
+            hc.connectINETSSL("127.0.0.1", string(other_port), Guard);
+            assertAllThrow(Gone, hc, version + ": own socket");
+            assertProtocol(hc, NOTHING, -1, version + ": closed, own socket");
+            hc.disconnect();
+            assertAllThrow(NotOpen, hc, version + ": disconnected");
+        }
+        # the server takes no more requests on the connection
+        HTTPClient hc = tlsClient("1.1");
+        hc.setPersistent();
+        assertEq(NT_STRING, hc.get("/last").typeCode());
+        assertAllThrow(Gone, hc, "last request");
+        assertProtocol(hc, NOTHING, -1, "last request");
+    }
+
+    endsDuringCallTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        foreach string version in (Versions) {
+            if (version == "3" && !Option::HAVE_HTTP3) {
+                continue;
+            }
+            # held before the connection is asked, and with its answer
+            list<auto> calls = map ($1, "client-info"), (keys methods(new HTTPClient())) + "getPort";
+            calls += map ($1, "client-info-read"), ("getPeerInfo", "getSocketInfo", "getSSLCipherName",
+                "getRemoteCertificate", "getTlsExporter", "getPort");
+            foreach list<auto> call in (calls) {
+                (string m, string point) = call;
+                HttpServer https(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelError())});
+                on_exit delete https;
+                https.setDefaultHandler("port", new PortHandler());
+                int p = https.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                }).port;
+                https.waitForAsyncIo();
+                HTTPClient hc = tlsClient(version, {"url": sprintf("https://127.0.0.1:%d", p)});
+                hc.setPersistent();
+                # the call is held until the connection is gone
+                Counter held(1);
+                Counter release(1);
+                on_exit {
+                    if (release.getCount()) {
+                        release.dec();
+                    }
+                    call_function("dbg_http_hold_clear");
+                }
+                call_function("dbg_http_hold_at", point, held, release);
+                Queue result();
+                # getPort() has a value of its own for a closed connection
+                code c = m == "getPort"
+                    ? auto sub () { return hc.getPort(); }
+                    : methods(hc){m};
+                background sub () {
+                    try {
+                        auto v = c();
+                        result.push(v === -1 ? "-1" : sprintf("no exception: %s", v.type()));
+                    } catch (hash<ExceptionInfo> ex) {
+                        result.push(ex.err);
+                    }
+                }();
+                assertEq(0, held.waitForZero(Guard), version + ": " + m);
+                Counter closed(1);
+                call_function("dbg_http_hold_at", "connection-closed", closed, new Counter());
+                https.stop();
+                assertEq(0, closed.waitForZero(Guard), version + ": " + m + ": the client saw the close");
+                release.dec();
+                assertEq(m == "getPort" ? "-1" : Gone, result.get(Guard), version + ": " + m);
+                assertProtocol(hc, NOTHING, -1, version + ": " + m + ": closed");
+            }
+        }
+    }
+
+    #! returns a persistent client and the server's end of its connection
+    private list<auto> resettable() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bindINET("127.0.0.1", "0", True, AF_INET, SOCK_STREAM);
+        listener.listen();
+        HTTPClient hc({
+            "url": sprintf("http://127.0.0.1:%d", listener.getSocketInfo(False).port),
+            "timeout": Guard,
+        });
+        hc.connect();
+        Socket peer = TestConnectionCount::acceptOwn(listener, Guard);
+        hc.setPersistent();
+        return (hc, peer);
+    }
+
+    resetTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        (HTTPClient hc, Socket peer) = resettable();
+        assertGt(0, hc.getPort());
+        # synchronize with hc's I/O thread so handleConnecting() -> handleIdle() has finished and parked hc in
+        # WAIT_READ before arming "continue-poll" and resetting peer
+        assertNothing(hc.getRemoteCertificate());
+        # hold hc's own poll operation right before continuePoll() processes the peer's reset: hc's operation and
+        # socket are still open while the kernel already reports no peer (ENOTCONN); targeting hc keeps other poll
+        # operations (such as server/other QUIC timers) from stealing the one-shot hold, and resetting only hc's peer
+        # before its I/O thread is held cannot deadlock dbg_reset_socket(peer) on that thread
+        Counter held(1);
+        Counter release(1);
+        Counter left(1);
+        bool armed = False;
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            if (release.getCount()) {
+                release.dec();
+            }
+            if (armed) {
+                left.waitForZero(Guard);
+            }
+        }
+        call_function("dbg_http_hold_at", "continue-poll", held, release, hc, left);
+        armed = True;
+        call_function("dbg_reset_socket", peer);
+        assertEq(0, held.waitForZero(Guard), "the I/O thread is held");
+        assertEq(-1, hc.getPort());
+        assertThrows(Gone, sub () { hc.getPeerInfo(False); });
+        assertFalse(hc.isHttp2());
+        assertFalse(hc.isQuic());
+        # the held I/O thread decrements left after leaving release.waitForZero() and dereferencing release, and
+        # marks hc closed right after
+        Counter closed(1);
+        call_function("dbg_http_hold_at", "connection-closed", closed, new Counter(), hc);
+        release.dec();
+        assertEq(0, left.waitForZero(Guard), "the I/O thread left the hold");
+        assertEq(0, closed.waitForZero(Guard), "the connection is closed");
+    }
+
+    #! returns the error of the call in a thread that is cancelled
+    /** @param point where the call is held when it is cancelled; without it, the thread is cancelled before the call
+        @param end ends the connection while the call is held
+    */
+    private string cancelledCall(code c, *string point, *code end) {
+        Counter held(1);
+        Counter release(1);
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            if (point) {
+                call_function("dbg_http_hold_clear");
+            }
+        }
+        if (point) {
+            call_function("dbg_http_hold_at", point, held, release);
+        }
+        Queue result();
+        int tid = background sub () {
+            string err = "no exception";
+            try {
+                if (!point) {
+                    held.dec();
+                    # the cancellation ends this wait
+                    release.waitForZero(Guard);
+                }
+            } catch () {
+            }
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            # the cancellation stays until it is cleared
+            clear_thread_cancel();
+            result.push(err);
+        }();
+        assertEq(0, held.waitForZero(Guard), "the thread is held");
+        if (end) {
+            end();
+        }
+        cancel_thread(tid);
+        if (point) {
+            release.dec();
+        }
+        return result.get(Guard);
+    }
+
+    cancelTest() {
+        # there is no connection to describe
+        HTTPClient hc = tlsClient("1.1");
+        foreach hash<auto> i in (methods(hc).pairIterator()) {
+            assertEq("THREAD-CANCELLED", cancelledCall(i.value), "not persistent: " + i.key);
+        }
+        hc.setPersistent();
+        hc.setURL(sprintf("http://127.0.0.1:%d", port));
+        foreach hash<auto> i in (methods(hc).pairIterator()) {
+            assertThrows(Gone, i.value);
+            assertEq("THREAD-CANCELLED", cancelledCall(i.value), "closed: " + i.key);
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        # the connection ends during the call
+        foreach string point in (("client-info", "client-info-read")) {
+            foreach string m in (keys methods(hc)) {
+                HTTPClient ending = tlsClient("1.1");
+                ending.setPersistent();
+                assertEq("THREAD-CANCELLED", cancelledCall(methods(ending){m}, point, sub () {
+                    ending.setURL(sprintf("http://127.0.0.1:%d", port));
+                }), point + ": " + m);
+            }
+            # returns -1 for a missing connection, but the cancellation is raised
+            HTTPClient ending = tlsClient("1.1");
+            ending.setPersistent();
+            assertEq("THREAD-CANCELLED", cancelledCall(sub () { ending.getPort(); }, point, sub () {
+                ending.setURL(sprintf("http://127.0.0.1:%d", port));
+            }), point + ": getPort");
+        }
+    }
+
+    busyTest() {
+        foreach string version in (Versions) {
+            if (version == "3" && !Option::HAVE_HTTP3) {
+                continue;
+            }
+            handler.held.inc();
+            handler.release.inc();
+            if (handler.held.getCount() == 2) {
+                # the first pass: the counters start at 1
+                handler.held.dec();
+                handler.release.dec();
+            }
+            HTTPClient hc = tlsClient(version);
+            hc.setPersistent();
+            Queue result();
+            background sub () {
+                try {
+                    result.push(string(hc.get("/hold")));
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+            }();
+            assertEq(0, handler.held.waitForZero(Guard), version);
+            int local;
+            {
+                on_exit handler.release.dec();
+                local = hc.getSocketInfo().port;
+                assertEq(tls_port, hc.getPeerInfo().port, version);
+                assertEq(der, hc.getRemoteCertificate().getDER().toHex(), version);
+                assertEq(Alpn{version}, hc.getAlpnProtocol(), version);
+                assertEq("X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT", hc.verifyPeerCertificate(), version);
+                assertEq(32, hc.getTlsExporter(Label, 32).size(), version);
+                assertProtocol(hc, Alpn{version}, tls_port, version);
+            }
+            assertEq(string(local), result.get(Guard), version + ": the request is not disturbed");
+        }
+    }
+
+    #! an HTTP URL through an HTTPS proxy: the TLS connection is the one to the proxy
+    tlsProxyTest() {
+        needOther();
+        # the server answers a request in the absolute form as a proxy does
+        HTTPClient hc({
+            "url": "http://127.0.0.1:1/",
+            "proxy": sprintf("https://127.0.0.1:%d", other_port),
+            "ssl_verify_cert": False,
+            "timeout": Guard,
+        });
+        hc.connect();
+        hc.setPersistent();
+        assertEq(other_port, hc.getPeerInfo(False).port);
+        assertEq(other_der, hc.getRemoteCertificate().getDER().toHex());
+        assertEq(NT_STRING, hc.getSSLCipherName().typeCode());
+        assertRegex("^TLSv1\\.[23]$", hc.getSSLCipherVersion());
+        assertEq(32, hc.getTlsExporter(Label, 32).size());
+        assertEq(NT_STRING, hc.verifyPeerCertificate().typeCode());
+        assertProtocol(hc, NOTHING, other_port, "HTTPS proxy");
+    }
+
+    #! another thread ends the connection or the persistence during the call
+    changedDuringCallTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        hash<string, code> changes = {
+            "disconnect": sub (HTTPClient hc) { hc.disconnect(); },
+            "clearPersistent": sub (HTTPClient hc) { hc.clearPersistent(); },
+            "setURL": sub (HTTPClient hc) { hc.setURL("https://127.0.0.1:1"); },
+            "delete": sub (HTTPClient hc) { delete hc; },
+        };
+        foreach string version in (Versions) {
+            if (version == "3" && !Option::HAVE_HTTP3) {
+                continue;
+            }
+            foreach hash<auto> change in (changes.pairIterator()) {
+                foreach string m in (("getRemoteCertificate", "getSSLCipherName", "getPeerInfo")) {
+                    string msg = sprintf("%s: %s: %s", version, change.key, m);
+                    HTTPClient hc = tlsClient(version);
+                    hc.setPersistent();
+                    Counter held(1);
+                    Counter release(1);
+                    on_exit {
+                        if (release.getCount()) {
+                            release.dec();
+                        }
+                        call_function("dbg_http_hold_clear");
+                    }
+                    call_function("dbg_http_hold_at", "client-info", held, release);
+                    Queue result();
+                    code c = methods(hc){m};
+                    background sub () {
+                        try {
+                            auto v = c();
+                            result.push(v.typeCode() == NT_NOTHING ? "nothing" : "described");
+                        } catch (hash<ExceptionInfo> ex) {
+                            result.push(ex.err);
+                        }
+                    }();
+                    assertEq(0, held.waitForZero(Guard), msg);
+                    code change_code = change.value;
+                    change_code(hc);
+                    release.dec();
+                    # the connection that was selected is described while it is open, and never as one without TLS
+                    assertEq(change.key == "clearPersistent" ? "described" : Gone, result.get(Guard), msg);
+                }
+            }
+        }
+    }
+
+    proxyTest() {
+        needOther();
+        # an HTTP proxy and an HTTPS proxy with a certificate of its own
+        foreach bool tls_proxy in ((False, True)) {
+            TestConnectProxy proxy = tls_proxy
+                ? new TestConnectProxy(NOTHING, new SSLCertificate(pki.localhost_cert),
+                    new SSLPrivateKey(pki.localhost_key))
+                : new TestConnectProxy();
+            on_exit proxy.shutdown();
+            foreach string version in (("1.1", "2")) {
+                string msg = sprintf("HTTPS proxy: %y, version %s", tls_proxy, version);
+                HTTPClient hc = tlsClient(version, {
+                    "proxy": sprintf("%s://127.0.0.1:%d", tls_proxy ? "https" : "http", proxy.getPort()),
+                });
+                hc.setPersistent();
+                assertEq(proxy.getPort(), hc.getPeerInfo(False).port, msg);
+                # the server's identity, never the proxy's
+                assertEq(der, hc.getRemoteCertificate().getDER().toHex(), msg);
+                assertEq(Alpn{version}, hc.getAlpnProtocol(), msg);
+                assertEq(32, hc.getTlsExporter(Label, 32).size(), msg);
+            }
+        }
+    }
+
+    dispatchTest() {
+        DerivedClient dc({"url": sprintf("https://127.0.0.1:%d", tls_port), "ssl_verify_cert": False,
+            "timeout": Guard});
+        dc.connect();
+        dc.setPersistent();
+        assertEq(der, dc.getRemoteCertificate().getDER().toHex());
+        Socket s = dc;
+        assertEq(tls_port, s.getPeerInfo(False).port);
+        assertEq(dc.getSocketInfo(False).port, s.getSocketInfo(False).port);
+        assertEq(der, s.getRemoteCertificate().getDER().toHex());
+        assertEq(dc.getSSLCipherName(), s.getSSLCipherName());
+        assertEq(dc.getSSLCipherVersion(), s.getSSLCipherVersion());
+        assertEq(dc.getAlpnProtocol(), s.getAlpnProtocol());
+        assertEq(dc.verifyPeerCertificate(), s.verifyPeerCertificate());
+        assertTrue(s.isHttp2());
+        assertFalse(s.isQuic());
+        assertEq(tls_port, s.getPort());
+        assertEq(dc.getTlsExporter(Label, 32), s.getTlsExporter(Label, 32));
+        dc.disconnect();
+        assertThrows(NotOpen, \s.getRemoteCertificate());
+        # named arguments
+        dc.connect();
+        dc.setPersistent();
+        assertEq(tls_port, dc.getPeerInfo(host_lookup: False).port);
+        assertFalse(dc.getSocketInfo(host_lookup: False).hasKey("hostname"));
+    }
+
+    argumentTest() {
+        HTTPClient hc = tlsClient("1.1");
+        hc.setPersistent();
+        assertThrows("TLS-EXPORTER-ARG-ERROR", "HTTPClient::getTlsExporter", \hc.getTlsExporter(), ("", 32));
+        assertThrows("TLS-EXPORTER-ARG-ERROR", \hc.getTlsExporter(), (Label, 0));
+        assertThrows("TLS-EXPORTER-ARG-ERROR", \hc.getTlsExporter(), ("master secret", 32));
+        assertEq(string(hc.getSocketInfo(False).port), hc.get("/"));
+    }
+}

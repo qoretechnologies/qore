@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DataProvider webhook support
 
-/** WebhookSupport.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
+/* WebhookSupport.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -41,10 +41,14 @@ public namespace DataProvider {
     - \c perms (*list&lt;string&gt;): optional list of permissions
     - \c signature_headers (*list&lt;string&gt;): the headers that the callback needs to verify a signed delivery; see
       @ref DataProvider::DataProviderWebhook::createWebhook() "createWebhook()"
+    - \c delivery_queue (*hash&lt;auto&gt;): the parts of the callback for an infrastructure with a queue for
+      deliveries; see @ref DataProvider::DataProviderWebhook::createWebhook() "createWebhook()"
 
     Returns a hash with:
     - \c url (string): the public URL for the webhook
     - \c ctx (auto): context object for webhook deletion
+    - \c delivery_queue (*bool): @ref True if the infrastructure uses the parts in \c delivery_queue and not
+      \c callback
 
     @par Webhook Deletion Callback
     The deletion callback takes a hash with \c url and \c ctx keys (as returned by the create callback).  If it
@@ -108,6 +112,8 @@ public class DataProviderWebhook {
         - \c signature_headers (*list&lt;string&gt;): the names of the headers that the callback needs to verify a
           signed delivery, such as the signature and the name of the event, for a webhook without authentication; the
           infrastructure decides which headers it hands over and can refuse others
+        - \c delivery_queue (*hash&lt;auto&gt;): the parts of the callback, for an infrastructure that can store a
+          delivery, answer the service at once, and process the delivery later; see below
 
         Without \c signature_headers, the callback gets the body of the request, parsed.  With it, the callback gets a
         hash with these keys, as a signature covers the bytes that the service sent:
@@ -124,6 +130,36 @@ public class DataProviderWebhook {
         An infrastructure that does not know the key ignores it, and the callback gets the parsed body; it must then
         refuse the delivery, because it cannot verify it.
 
+        With \c delivery_queue, an infrastructure that has a queue for deliveries uses the parts of the callback there
+        in place of \c callback, which is needed all the same for the others.  It has these keys:
+        - \c accept (code): called with the argument of the callback before the service gets its answer; checks the
+          delivery, above all its signature, and makes no request.  It returns @ref nothing if the delivery is accepted
+          and is then stored, or a string with the reason for the log if it is refused; the reason has no value of the
+          delivery
+        - \c read (*code): called later with the argument of the callback; reads the data that the delivery does not
+          have from the service and returns it.  It can be called again for the same delivery, so it makes only requests
+          that can be repeated and raises no event; it must not start a thread or submit a task for another one, as the
+          infrastructure could not tell a late event of such a thread from one of another delivery.  It must end within
+          60 seconds; see @ref WebhookReadLimit.  No other delivery of the webhook is read until this one is
+          read or has failed for good, so a part that can need more time can keep what it has for the next try; it ends
+          with a final error if it gets no further.  The code \c WEBHOOK-READ-RETRY asks for another
+          try; every other exception is final, and so is a call that returns @ref nothing; see
+          @ref WebhookDelivery::throwReadError() "WebhookDelivery::throwReadError()"
+        - \c process (code): called later with the argument of the callback and, if there is \c read, with what it
+          returned as the second argument; raises the events.  The deliveries of a webhook are processed one after the
+          other in the order in which they came; an exception is final.  It does not check the delivery again, also not
+          if the trigger was stopped and started again since \c accept
+        - \c id_header (*string): the name of the header with the ID of the delivery; one with an ID that was accepted
+          already is not processed again
+        - \c id_path (*list&lt;string&gt;): the keys that lead to this ID in the parsed body, in place of
+          \c id_header
+        - \c id_retention_secs (*int): how long such an ID is known
+
+        The cancellation of the thread (\c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED) and a used up limit of a sandbox
+        (\c SANDBOX-TIMEOUT, \c SANDBOX-MEMORY-LIMIT) leave each of them unchanged: such an error says nothing about the
+        delivery or the service.  The
+        infrastructure can leave the login of the request out of the argument of \c read and \c process.
+
         @par Example:
         @code{.py}
 hash<auto> info = DataProviderWebhook::createWebhook({
@@ -138,10 +174,14 @@ hash<auto> info = DataProviderWebhook::createWebhook({
           random part that cannot be guessed, as the address is the only protection of a webhook whose service does not
           sign its deliveries
         - \c ctx (auto): context object needed for webhook deletion
+        - \c delivery_queue (*bool): @ref True if the infrastructure uses the parts in \c delivery_queue and not
+          \c callback
 
         @throw WEBHOOK-API-ERROR if webhook infrastructure is not available
 
-        @since %DataProvider 3.67 \c signature_headers
+        @since
+        - %DataProvider 3.67 \c signature_headers
+        - %DataProvider 3.72 \c delivery_queue
     */
     static hash<auto> createWebhook(hash<auto> config) {
         if (!webhookCreate) {
@@ -446,6 +486,12 @@ private stopTrigger(bool last = False) {
 */
 public class WebhookTriggerState {
     private:internal {
+        #! The characters of a host name
+        const HostCharacters = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-.";
+
+        #! The characters of the ID of a webhook that a text can have as it is
+        const IdCharacters = HostCharacters + "_~=+";
+
         #! The number of the last start or stop
         int number = 0;
 
@@ -668,8 +714,8 @@ public class WebhookTriggerState {
     /** This is for a webhook whose registration ended after the trigger was stopped, and for the stop itself.  An error
         of the service is only logged.  If the calling code was stopped (see @ref WebhookDelivery::isStop()), this
         object keeps \a id, and the next stop with stopWebhook(), also the one of the destructor, deletes the webhook at
-        the service.  A destructor runs with the cancellation of its thread deferred, but the limits of a sandbox apply
-        to it as well.
+        the service.  A destructor runs with the cancellation of its thread deferred, and when a limit of a sandbox was
+        reached before, it has a limited time (see @ref sandbox_limit_cleanup).
 
         @param unregister called with \a id to delete the webhook at the service
         @param id what finds the webhook at the service
@@ -698,8 +744,9 @@ public class WebhookTriggerState {
             }
             if (logger) {
                 string text = log_get_masked_exception_string(ex);
+                # the error can have the address in another form as well
                 logger.error("%s: the webhook %s may be left at the service: %s", name ?? "webhook", shown,
-                    shown == id ? text : replace(text, id, "<masked>"));
+                    shown == id ? text : WebhookDelivery::getMaskedText(text, (id,)));
             }
         }
     }
@@ -708,22 +755,49 @@ public class WebhookTriggerState {
     /** The address of a webhook lets anybody send events, so only its origin is given.  This also works when the
         calling code was stopped: a regular expression, as DataProviderWebhook::getMaskedUrl() has, is then refused as
         a request is.
+
+        @param id the ID of the webhook, or its address if the service has no other name for it
+
+        @return the ID as it is, or a text that shows no more than the origin of an address
+
+        @since %DataProvider 3.74
     */
-    private:internal static string getShownRegistration(string id) {
-        if (id.find("/") == -1) {
+    static string getShownRegistration(string id) {
+        # an ID, and not an address or a part of one
+        if (trim(id, IdCharacters) == "") {
             return id;
         }
         string scheme = id.substr(0, 8).lwr();
         int start = scheme == "https://" ? 8 : scheme.substr(0, 7) == "http://" ? 7 : 0;
         int end = start ? id.find("/", start) : -1;
-        string origin = end == -1 ? "" : id.substr(0, end);
         # an address that is not a plain one of HTTP, that has no path, or that can have a login is not given at all
-        if (origin == "" || id.find("@") != -1 || origin.find("?") != -1 || origin.find("#") != -1
-            || origin.find("\\") != -1 || origin.find("%") != -1 || origin.find(" ") != -1 || origin.find("\t") != -1
-            || origin.find("\r") != -1 || origin.find("\n") != -1) {
-            return "<masked: URL of " + id.size() + " bytes>";
+        if (end == -1 || id.find("@") != -1 || id.lwr().find("%40") != -1
+            || !WebhookTriggerState::isPlainHost(id.substr(start, end - start))) {
+            return "<masked: " + (start ? "URL" : "text") + " of " + id.size() + " bytes>";
         }
-        return origin + "/<masked>";
+        return id.substr(0, end) + "/<masked>";
+    }
+
+    #! Returns @ref True if a text is a host name or an address, with or without a port, and nothing else
+    /** No regular expression and no loop is used: see getShownRegistration()
+    */
+    private:internal static bool isPlainHost(string host) {
+        int end = host.substr(0, 1) == "[" ? host.find("]") + 1 : host.find(":");
+        if (end == -1) {
+            end = host.size();
+        }
+        string name = host.substr(0, end);
+        string port = host.substr(end);
+        # trim() leaves nothing of a text that has only the given characters
+        if (name.substr(0, 1) == "[") {
+            name = name.substr(1, name.size() - 2);
+            if (name == "" || trim(name, "0123456789abcdefABCDEF:.") != "") {
+                return False;
+            }
+        } else if (name == "" || trim(name, HostCharacters) != "") {
+            return False;
+        }
+        return port == "" || (port.substr(0, 1) == ":" && port.size() <= 6 && trim(port.substr(1), "0123456789") == "");
     }
 
     #! Keeps a webhook at the service for the next stop
@@ -810,7 +884,7 @@ observersReady() {
 
         @param config the configuration for
         @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()" without the
-        callback
+        callback; if it has \c delivery_queue, a delivery that comes too late is refused before \c accept there
         @param callback called with the argument of the callback of the webhook for each delivery that comes before the
         trigger is stopped
         @param hidden the values that the error of a registration must not have, such as the credentials of the client
@@ -841,13 +915,23 @@ observersReady() {
         }
         # the infrastructure can call the webhook after the trigger was deleted, and this object is still there then
         WebhookTriggerState state = self;
+        if (*code accept = config.delivery_queue.accept) {
+            config.delivery_queue = config.delivery_queue + {
+                "accept": *string sub (auto request) {
+                    return state.isCurrent(start_number)
+                        ? accept(request)
+                        : "the trigger was stopped, or its start failed";
+                },
+            };
+        }
         hash<auto> info;
         try {
             info = DataProviderWebhook::createWebhook(config + {
                 "callback": auto sub (auto request) {
                     if (!state.isCurrent(start_number)) {
                         if (logger) {
-                            logger.info("%s: dropping a delivery: the trigger was stopped", name ?? "webhook");
+                            logger.info("%s: dropping a delivery: the trigger was stopped, or its start failed",
+                                name ?? "webhook");
                         }
                         return;
                     }
@@ -937,6 +1021,76 @@ private stopEventsIntern(bool last = False) {
             # nothing deletes the others later, either
             throw ex.err, ex.desc + takeLeftRegistrationText(name ?? "webhook"), ex.arg;
         }
+    }
+}
+
+#! The time that a trigger has to read the data of a delivery
+/** This is for the \c read part of the \c delivery_queue of a webhook; see
+    @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()".
+
+    @par Example:
+    @code{.py}
+WebhookReadLimit limit();
+hash<auto> response = rest.restDoRequestWithOptions("GET", path, NOTHING, NOTHING, limit.getRequestOptions());
+    @endcode
+
+    @since %DataProvider 3.72
+*/
+public class WebhookReadLimit {
+    public {
+        #! The time for all requests of a delivery together
+        const DefaultLimit = 60s;
+
+        #! The largest body of an answer in bytes
+        const MaxBodySize = 64 * 1024 * 1024;
+    }
+
+    private:internal {
+        #! The end of the time as a value of the monotonic clock in microseconds
+        int end;
+    }
+
+    #! Starts the time
+    constructor(timeout limit = DefaultLimit) {
+        end = clock_get_monotonic_us() + limit * 1000;
+    }
+
+    #! Returns the milliseconds that are left for the next request
+    /** @return the time, which is greater than 0
+
+        @throw WEBHOOK-READ-RETRY no time is left
+    */
+    int getRemaining() {
+        int rv = (end - clock_get_monotonic_us()) / 1000;
+        if (rv <= 0) {
+            throw "WEBHOOK-READ-RETRY", "the time to read the data of the delivery is over";
+        }
+        return rv;
+    }
+
+    #! Returns @ref True if the time is used up, so that no other request can be made
+    /** The last tenth of a second counts as used up: a request that ran out of time can end a moment before the limit
+    */
+    bool isOver() {
+        return end - clock_get_monotonic_us() < 100000;
+    }
+
+    #! Returns the options for the next request of a client of the RestClientIo module
+    /** With a limit for the body, the client makes a request and the redirects that it follows as one operation, whose
+        time does not start again with each redirect.  It starts again if the client answers a request for
+        authentication, and with each redirect if the request is made on an I/O thread.
+
+        The limit for the body replaces the one of the client: a larger answer is a permanent error.
+
+        @return options for \c RestClientIo::restDoRequestWithOptions(): \c timeout and \c max_response_body_size
+
+        @throw WEBHOOK-READ-RETRY no time is left
+    */
+    hash<auto> getRequestOptions() {
+        return {
+            "timeout": getRemaining(),
+            "max_response_body_size": MaxBodySize,
+        };
     }
 }
 
@@ -1205,11 +1359,43 @@ return id;
         }
         try {
             logger.info("%s: registered webhook %y%s for %s", name, DataProviderWebhook::getMaskedUrl(url),
-                exists id ? sprintf(" (ID: %s)", id) : "",
+                exists id ? sprintf(" (ID: %s)", WebhookTriggerState::getShownRegistration(id)) : "",
                 target.typeCode() == NT_STRING ? target : sprintf("%y", target));
         } catch () {
             # a cancellation stays pending, and no other error of a log may lose the webhook
         }
+    }
+
+    #! Logs that a service did not delete a webhook
+    /** If the service does not have the webhook (HTTP status 404 or 410), there is nothing left to delete: this is no
+        error.  A service that also answers so if the login may not see the webhook needs a text of its own.
+
+        @param logger the logger, if there is one
+        @param name the name of the trigger
+        @param id the ID of the webhook at the service; it must not be its address
+        @param ex the exception of the request; one that stops the calling code must be raised again instead: see
+        isStop()
+
+        @return @ref True if the service does not have the webhook any more
+
+        @since %DataProvider 3.74
+    */
+    static bool logDeletionError(*LoggerInterface logger, string name, string id, hash<ExceptionInfo> ex) {
+        *int status = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code")
+            && ex.arg.status_code.typeCode() == NT_INT ? ex.arg.status_code : NOTHING;
+        bool gone = status == 404 || status == 410;
+        if (!logger) {
+            return gone;
+        }
+        string shown = WebhookTriggerState::getShownRegistration(id);
+        if (gone) {
+            logger.info("%s: the service does not have the webhook %s any more", name, shown);
+            return True;
+        }
+        string text = log_get_masked_exception_string(ex);
+        logger.error("%s: error deleting the webhook %s: %s", name, shown,
+            shown == id ? text : WebhookDelivery::getMaskedText(text, (id,)));
+        return False;
     }
 
     #! Returns a text in one line without the given values
@@ -1340,6 +1526,64 @@ try {
         return ex.err =~ /^(HTTP|READ-HTTP-|SOCKET-|SSL-|QUIC-|ASYNC-IO-|QOREADDRINFO-)/;
     }
 
+    #! Raises the exception of a request that could not read the data of a delivery
+    /** This is for the \c read part of the \c delivery_queue of a webhook; see
+        @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()".
+
+        @param ex the exception of the request; if the service gave an answer, its status must be in the
+        \c status_code key of the \c arg value: see the note of isTemporaryError()
+        @param desc the description of the new exception, without the address of the request, without a value of the
+        delivery or of the answer but the ID of a record
+        @param headers the headers of the answer, if there is one
+
+        @throw WEBHOOK-READ-RETRY the request can succeed later: isTemporaryError() returns @ref True, the status is not
+        above 599, the certificate of the server was not refused, and the server did not send the request on to a place
+        where it cannot go; the \c arg value has \c retry_after, the seconds that the service asks to wait, without a
+        limit, after an answer with the status 429 that says so
+        @throw WEBHOOK-READ-ERROR the error stays the same
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED the thread or the Program was stopped: the exception is raised as
+        it is
+        @throw SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT a limit of a sandbox is used up: the exception is raised as it is
+
+        @since %DataProvider 3.74
+    */
+    static throwReadError(hash<ExceptionInfo> ex, string desc, *hash<auto> headers) {
+        if (WebhookDelivery::isStop(ex) || ex.err == "WEBHOOK-READ-RETRY") {
+            throw ex.err, ex.desc, ex.arg;
+        }
+        auto status = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code") ? ex.arg.status_code : NOTHING;
+        # a person must look at a certificate or at a redirect that cannot be followed, and can process the delivery
+        # again then; a service can have a number in its answer that is no HTTP status
+        if (!WebhookDelivery::isTemporaryError(ex) || WebhookDelivery::isCertificateError(ex)
+            || ex.err =~ /^HTTP-CLIENT-(MAXIMUM-REDIRECTS-EXCEEDED|REDIRECT-ERROR|UNKNOWN-PROTOCOL)$/
+            || (status.typeCode() == NT_INT && status > 599)) {
+            throw "WEBHOOK-READ-ERROR", desc;
+        }
+        *int secs = status === 429 ? WebhookDelivery::getRetrySeconds(headers) : NOTHING;
+        throw "WEBHOOK-READ-RETRY", desc, exists secs ? {"retry_after": secs} : NOTHING;
+    }
+
+    #! Returns the seconds of a \c Retry-After header, which are a number or a date
+    private static *int getRetrySeconds(*hash<auto> headers) {
+        *string value = headers ? WebhookDelivery::getHeader({"hdr": headers}, "retry-after") : NOTHING;
+        if (!value.val()) {
+            return;
+        }
+        value = trim(value);
+        if (regex(value, "^[0-9]{1,9}\\z")) {
+            return value.toInt();
+        }
+        try {
+            # at least one second for a date that is almost there
+            int secs = (date(value) - now_us()).durationSeconds();
+            return secs < 0 ? 0 : secs + 1;
+        } catch (hash<ExceptionInfo> ex) {
+            if (WebhookDelivery::isStop(ex)) {
+                rethrow;
+            }
+        }
+    }
+
     #! Returns @ref True if the certificate of a server was refused
     private static bool isCertificateError(hash<ExceptionInfo> ex) {
         # a client gives the error of its connection in the argument
@@ -1440,6 +1684,26 @@ try {
             "encoding": encoding,
         })) {
             refusal = sprintf("the signature in its %y header is not right", header);
+            return;
+        }
+        return WebhookDelivery::parseObject(body, \refusal);
+    }
+
+    #! Returns the JSON object of a delivery that was checked before
+    /** This is for the \c read and \c process parts of the \c delivery_queue of a webhook, whose \c accept part checked
+        the delivery with getSignedJson() or getJsonWithSecret(); it checks neither a signature nor a secret.
+
+        @param request the argument of the callback of the webhook
+        @param refusal the reason, if there is no such object; it has no value of the delivery
+
+        @return the object, which has at least one key, or @ref nothing if the raw body is missing or is no such object
+
+        @since %DataProvider 3.74
+    */
+    static *hash<auto> getCheckedJson(auto request, reference<string> refusal) {
+        *data body = request.typeCode() == NT_HASH ? WebhookDelivery::getRawBody(request) : NOTHING;
+        if (!exists body) {
+            refusal = "its raw body is not available";
             return;
         }
         return WebhookDelivery::parseObject(body, \refusal);

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore SwaggerRequestDataProvider module definition
 
-/** SwaggerRequestDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* SwaggerRequestDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -135,6 +135,44 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
     */
     auto doRequest(auto req, *hash<auto> request_options) {
         if (!disable_request_type_check) {
+            # Swagger advertises request headers as strings. Format native booleans before a soft string
+            # conversion turns them into digits or rejects a list. Leave explicitly supplied text alone.
+            if (req.typeCode() == NT_HASH && req.header.typeCode() == NT_HASH) {
+                # The input may constrain both hashes to the original boolean or list type.
+                hash<auto> hdr = {} + req.header;
+                bool changed = False;
+                hash<auto> headers;
+                foreach auto field in ((pio.parameters + op.parameters).iterator()) {
+                    if (field.inLoc != "header") {
+                        continue;
+                    }
+                    string key = field.name.lwr();
+                    # The operation follows the path. Only its spelling is published in the request type.
+                    if (headers{key} && hdr.hasKey(headers{key}.name)) {
+                        changed = True;
+                        auto inherited = remove hdr{headers{key}.name};
+                        if (!hdr.hasKey(field.name)) {
+                            hdr{field.name} = inherited;
+                        }
+                    }
+                    headers{key} = field;
+                }
+                foreach auto field in (headers.iterator()) {
+                    if (field instanceof TypedParameter) {
+                        auto value = hdr{field.name};
+                        if ((field.type == "boolean" && value.typeCode() == NT_BOOLEAN)
+                                || (field.type == "array" && field.items.type == "boolean"
+                                    && value.typeCode() == NT_LIST)) {
+                            field.check(True, True, uri_path, op.method, field.name, \value);
+                            hdr{field.name} = value;
+                            changed = True;
+                        }
+                    }
+                }
+                if (changed) {
+                    req = {} + req + {"header": hdr};
+                }
+            }
             push sw_raw_req_stack, extractRawParamStrings(req);
             on_exit pop sw_raw_req_stack;
             return AbstractDataProvider::doRequest(req, request_options);
@@ -547,9 +585,9 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         For a real date value the value's own zone decides the day; with \c utc_dates it is converted to UTC first.
         \c query_date_format never applies to path parameters.
     */
-    private string formatPathDateValue(auto v, string fmt) {
+    private string formatPathDateValue(auto v, string fmt, string delimiter) {
         if (v.typeCode() == NT_LIST) {
-            return (map formatPathDateValue($1, fmt), v).join(",");
+            return (map formatPathDateValue($1, fmt, delimiter), v).join(delimiter);
         }
         if (v.typeCode() == NT_STRING) {
             return encode_url(v, True);
@@ -579,13 +617,16 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
 
     #! Serializes a path parameter as one percent-encoded URI segment
     private string getUriPathArg(string name, auto value) {
-        *string fmt = getParamFormat(op.parameters{name} ?? pio.parameters{name}, value.typeCode() == NT_LIST);
+        *AbstractSwaggerParameterObject parameter = op.parameters{name} ?? pio.parameters{name};
+        *string fmt = getParamFormat(parameter, value.typeCode() == NT_LIST);
+        string delimiter = value.typeCode() == NT_LIST && parameter instanceof Swagger::TypedParameter
+            ? cast<Swagger::TypedParameter>(parameter).getCollectionSeparator(encode_url(name, True)) : ",";
         if (fmt == "date" || fmt == "date-time") {
-            return formatPathDateValue(value, fmt);
+            return formatPathDateValue(value, fmt, delimiter);
         }
         if (value.typeCode() == NT_LIST) {
             return (map encode_url($1.typeCode() == NT_BOOLEAN ? ($1 ? "true" : "false") : $1.toString(), True),
-                value).join(",");
+                value).join(delimiter);
         }
         return encode_url(value.typeCode() == NT_BOOLEAN ? (value ? "true" : "false") : value.toString(), True);
     }
