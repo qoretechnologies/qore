@@ -3565,6 +3565,10 @@ struct QoreAOTLazyClosureIR {
     std::vector<LocalVar*> body_locals;
 };
 
+#ifdef DEBUG
+std::atomic<int> qore_dbg_resolutions_renewed{0};
+#endif
+
 struct QoreAOTLazyFunctionIR {
     struct Entry {
         uint32_t slot_entry_offset = 0;
@@ -3605,6 +3609,9 @@ struct QoreAOTLazyFunctionIR {
         if (resolution_mutex.wasAbandoned()) {
             resolution = new Resolution(pgm, resolution);
             resolution_mutex.clearAbandoned();
+#ifdef DEBUG
+            ++qore_dbg_resolutions_renewed;
+#endif
         }
         return *resolution;
     }

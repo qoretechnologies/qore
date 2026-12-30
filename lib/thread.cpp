@@ -32662,6 +32662,10 @@ void QoreThreadList::forkChild(int tid) {
         entry[tid].os_tid = static_cast<pid_t>(syscall(SYS_gettid));
     }
 #endif
+    // the locks that the forking thread holds are held in the child as well
+    if (ThreadData* td = thread_data.get()) {
+        td->vlock.renewAfterFork();
+    }
     // the main thread ends the process when it ends; a child that another thread created has no main thread and ends
     // when its last thread that runs Qore code ends (qore#7613)
     fork_child_without_main = fork_thread_not_main;

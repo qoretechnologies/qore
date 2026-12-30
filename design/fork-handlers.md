@@ -559,6 +559,23 @@ Besides the locks:
 
   The counts that only change what scans do (`scan_awaiting`, `private_scan_tries`, `collect_pending`) make the child
   advance generations, rescan or take the locking path more often than needed, and nothing else.
+- **Locks of Qore code** (`Mutex`, `RWLock`, `Gate`, the gates of synchronized code; #9941): what such a lock
+  protects can be half changed, so a lock that a vanished thread held is not given up in the child, but a thread that
+  would wait for it gets `LOCK-ERROR` at once, with or without a timeout (`VLock::raiseVanished()`).  Only the paths that
+  wait look for it (the three `VLock::waitOn()`); taking and releasing a free lock only looks whether the current
+  thread is the signal thread (see below).  The holder is known by its
+  `VLock`, which stays readable in the child as the data of vanished threads is never deleted: a `VLock` records the
+  fork generation of its process, and that of the thread that called `fork()` is carried into the child
+  (`VLock::renewAfterFork()`), so its locks stay its own.  The generation also tells the signal threads of two processes
+  apart, which both have TID 0.  A vanished reader of an `RWLock` keeps out writers, and shares the lock with readers.
+  The threads that waited for a lock, or on a condition with it, are dropped before a thread of the child is counted or
+  chosen to be woken (`qore_smart_lock_ops`, `qore_rwlock_intern_ops`), as a wake-up for one of them would be lost.
+  Deleting such a lock is not an error in the child (`AbstractSmartLock::destructor()`), and a module that gives each
+  process a lock of its own can leave the parent's lock alone.  A `Queue` drops the threads that waited for it in the
+  same way (`qore_queue_private::waiting_generation`).
+- **Condition variables** (`QoreCondition`): the copy of a condition variable that threads waited on counts them, and a
+  wake-up in the child could be given to one of them (or its destruction could wait for them); it is initialized again
+  at its first use in the child.
 - **Holds and waiters of read-write locks** (qore#10067, qore#10075): the copy of a `qore_var_rwlock_priv` keeps the
   read locks of vanished threads (`readers`) and counts the threads that waited for it (`write_waiting`,
   `read_waiting`), which also stay counted in its conditions: the destruction of the lock, and a signal or broadcast to
@@ -669,12 +686,14 @@ Besides the locks:
 ## What is not covered
 
 - Per-object locks that a thread of the parent held at the moment of the fork: object r-sections, variable locks,
-  socket, queue and mutex objects, namespaces, the gate of the synchronized static methods of a class.  A child that
-  uses an object whose lock was held then waits forever, as before.  The locks of the DBI objects are the exception
-  (see "What the child repairs").
-  A child can delete a `Mutex`, an `RWLock` or a `Gate` that such a thread held: this is not an error there, as the
-  holder does not exist (`AbstractSmartLock::destructor()`), and a module that gives each process a lock of its own can
-  therefore leave the parent's lock alone.
+  the internal lock of a socket or a queue, namespaces.  A child that uses an object whose lock was held then waits
+  forever, as before.  The locks of the DBI objects are the exception, and a `Mutex`, an `RWLock`, a `Gate` and the
+  gates of synchronized code report it (see "What the child repairs").
+- The internal mutex of a `Mutex`, an `RWLock` or a `Gate` (`AbstractSmartLock::asl_lock`), which a thread holds for a
+  few instructions: a plain mutex records no holder.
+- A wait for something that only a thread of the parent would have done (`Condition::wait()`, `Queue::get()`,
+  `Counter::waitForZero()`): it cannot be told apart from a wait for something that is still to come, and lasts for ever
+  or until its timeout.
 - The data of a Program that changes only while it is parsed or torn down (its namespaces and code, the statement
   index of the debugger): it is not consistent in a child created while another thread parsed or tore down that
   Program.  The teardown of such a Program does not finish in the child, so the Program, and the references that

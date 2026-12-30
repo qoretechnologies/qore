@@ -176,8 +176,8 @@ enum QoreForkLockRank : int {
     //! the stripes of the locks of the caches of generics that belong to one object each (the cache of the concrete
     //! declarations of a generic hashdecl, the specialized IR of a user variant, the extended type counts of an IR type
     //! profile; see qore_cache_stripe_lock()): taken with the generic cache registry's lock held; also of the changes of
-    //! a TreeMap and of the other caches of one object listed in design/fork-handlers.md; their holders take no other registered lock, and only the lock of the reference counts of an object
-    //! besides (RObject::rlck, not registered)
+    //! a TreeMap and of the other caches of one object listed in design/fork-handlers.md; their holders take no other
+    //! registered lock, and only the lock of the reference counts of an object besides (RObject::rlck, not registered)
     QFLR_CACHE_STRIPES = 1025,
     //! the registry of the armed epoch holds of type retirement (QoreTypeEpochHold): taken with the JIT's background
     //! queue lock held; its holders take no other lock

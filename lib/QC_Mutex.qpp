@@ -61,6 +61,13 @@
     and the internal @ref Qore::Thread::AbstractThreadResource::cleanup() "AbstractThreadResource::cleanup()" method
     cannot be overridden or suppressed.
 
+    @note
+    In a child process created with @ref Qore::fork() "fork()", a lock that a thread of the parent process held at that
+    moment is never released, as that thread does not exist in the child: a thread there that would wait
+    for it gets a \c LOCK-ERROR exception at once, with or without a timeout.
+    The locks that the thread that called @ref Qore::fork() "fork()" holds are held by it in the child as well, and it
+    can release them there.
+
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option
  */
 qclass Mutex [dom=THREAD_CLASS; arg=SmartMutex* m; ns=Qore::Thread; vparent=AbstractSmartLock; flags=noQoreValues];

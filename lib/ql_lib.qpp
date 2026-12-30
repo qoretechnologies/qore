@@ -1244,8 +1244,15 @@ if (pid = fork()) {
     - the child process can start threads and use the process-wide services of the library (the environment,
       character encodings, time zones, socket I/O, signal handlers), also when other threads were running when the
       process was copied: fork() waits for threads that briefly hold the library's process-wide locks; an object
-      that another thread was using at that moment (for example a locked @ref Qore::Thread::Mutex "Mutex") cannot be
-      used in the child
+      that another thread was using at that moment cannot be used in the child
+    - a @ref Qore::Thread::Mutex "Mutex", an @ref Qore::Thread::RWLock "RWLock", a @ref Qore::Thread::Gate "Gate" or the
+      lock of a @ref synchronized "synchronized" method that another thread held at that moment is never released in the
+      child: a thread of the child that would wait for it gets a \c LOCK-ERROR exception at once.  The locks that the
+      thread that called fork() holds are held by it in the child as well
+    - a @ref Qore::Thread::Queue "Queue" can be used in the child, unless another thread was inside one of its methods
+      other than in a wait at that moment; the threads of the parent that waited for it do not exist in the child, and a
+      thread of the child that waits for a value that only a thread of the parent would have pushed waits for ever, or
+      until its timeout
     - in a child process created while another thread was compiling code to native code, code is not compiled to
       native code and runs in the IR tier
     - the database connections of the parent (of @ref Qore::SQL::Datasource "Datasource",
