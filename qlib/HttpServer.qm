@@ -586,7 +586,8 @@ log("started listener on %s", lh.desc);
       @ref HttpServer::HttpServer::stopListenerID() "stopListenerID()", and
       @ref HttpServer::HttpServer::stopListener() "stopListener()" now raise \c PROGRAM-INTERRUPTED or
       \c THREAD-CANCELLED when the calling thread is interrupted while waiting for teardown, while completing listener
-      and server teardown in the background
+      and server teardown in the background; when called inside a callback of the async I/O controller, the stop runs
+      inline to avoid callback-flush deadlocks and finishes teardown before raising the interruption
       (<a href="https://github.com/qoretechnologies/qore/issues/10345">issue 10345</a>)
 
     @section http1_40 HttpServer 1.40
@@ -4040,7 +4041,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             err = ex;
         }
         # Only take a logger reference when there is an error to log, so the background thread holds no reference to
-        # server or server.logger across waiter.finish() in the normal path (e.g. server <-> logger GC cycles; qore#10345)
+        # server or server.logger across waiter.finish() in the normal path (server <-> logger GC cycles; qore#10345)
         *LoggerInterface lg;
         if (err) {
             try {
@@ -4684,7 +4685,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - if the calling thread is cancelled or its @ref Qore::SandboxManager "SandboxManager" is interrupted while
           waiting, the caller returns with \c THREAD-CANCELLED or \c PROGRAM-INTERRUPTED while the stop itself
           completes in the background (for a server created by a sandboxed Program, teardown is bounded as far as its
-          handlers are interrupted with it)
+          handlers are interrupted with it); when called inside a callback of the async I/O controller, the stop runs
+          inline to avoid callback-flush deadlocks, so an interruption or exhausted limit finishes teardown (including
+          waiting for running requests) before raising
         - before HttpServer 1.7, this method did not wait for the requests in progress: it closed the connections at
           once, as stopImmediate() does
 
@@ -4820,7 +4823,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 waiter.removeWaiter();
             }
             # release this thread's controller submissions while waiting for the stop thread so a stop called inside a
-            # submission does not deadlock with a callback or controller stop waiting for that submission (qore#8097, #10345)
+            # submission does not deadlock with a callback or controller stop waiting for it (qore#8097, #10345)
             HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
                 waitForStopInProgress(False, waiter, started_stop);
             });
@@ -5239,7 +5242,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! stops a single listener based on its name or bind address; does not return until all connections on the listener have closed
-    /** The connections of the listener are drained first, as with stopListenerID() (qore#7692)
+    /** The connections of the listener are drained first, as with stopListenerID() (qore#7692).  When called inside a
+        callback of the async I/O controller, the stop runs inline to avoid callback-flush deadlocks, so an interruption
+        or exhausted sandbox limit finishes teardown (including waiting for running requests) before raising.
 
         @param bind listener bind address
 
@@ -5385,6 +5390,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         runs in a request of the listener or of its paired QUIC listener, or in a thread that holds the server's lock
         of its listeners (code that the server's stop() runs for a listener, such as its stop notification), where
         it returns at once.  A stop that has started but has not yet stopped accepting connections is not waited for.
+        When called inside a callback of the async I/O controller, the stop runs inline to avoid callback-flush
+        deadlocks, so an interruption or exhausted sandbox limit finishes teardown (including waiting for running
+        requests) before raising.
 
         @param id listener id
 
