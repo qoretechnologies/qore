@@ -572,6 +572,7 @@ class JsonFileDataProviderTest inherits QUnit::Test {
             assertEq(-1, b.find(binary(form)), label + ": no password");
         }
     }
+
     #! A local file that the policy in force does not allow is refused when the provider is created
     confinedTest() {
         TmpDir tmp("json-confined-");
@@ -613,5 +614,16 @@ object sub make(string path) { return new JsonFileWriteDataProvider({'path': pat
         # it cannot name a file itself
         assertThrows("PERMISSION-DENIED", \p.callFunction(), ("make", path + ".2"));
         assertFalse(is_file(path + ".2"), "no second file");
+
+        # the code of a sandbox that denies the network cannot make the provider connect
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        Program np(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        np.parse("sub commit(object dp) { dp.commit(); }", "network borrower");
+        np.setSandboxManager(sm);
+        JsonFileWriteDataProvider dp({"path": "ftp://localhost:1/new"});
+        dp.createRecord({"a": 1});
+        assertThrows("NETWORK-ACCESS-DENIED", \np.callFunction(), ("commit", dp));
+        dp.rollback();
     }
 }

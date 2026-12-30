@@ -100,8 +100,7 @@ module JsonFileDataProvider {
     @subsection jsonfiledataprovider_v1_5 JsonFileDataProvider v1.5
     - A write provider for a local file that the file-system policy in force does not allow is refused when it is
       created, also if the policy is that of a call that is confined to a directory; before, only the write was
-      checked.  Code without file-system access can complete the output of a provider that is lent to it, as with the
-      other write providers
+      checked
 
     @subsection jsonfiledataprovider_v1_4 JsonFileDataProvider v1.4
     - the providers ask the object given with

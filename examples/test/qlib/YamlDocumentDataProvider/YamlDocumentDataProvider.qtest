@@ -10,6 +10,7 @@
 %requires yaml
 %requires DataProvider
 %requires YamlDocumentDataProvider
+%requires FileLocationHandler
 %requires FsUtil
 %requires ../../EncodingCapability.qm
 
@@ -77,6 +78,7 @@ class YamlDocumentDataProviderTest inherits QUnit::Test {
         addTestCase("a file error with the password in another form is masked whole", \maskPathErrorTest());
         addTestCase("a file that the policy in force does not allow is refused at creation", \confinedTest());
         addTestCase("a write provider that is lent to code without file-system access", \lentTest());
+        addTestCase("stream: a repeated commit() after a failed write", \failedStreamTest());
         set_return_value(main());
     }
 
@@ -976,10 +978,15 @@ scalar value";
         code make = AbstractDataProvider sub (string path) {
             return new YamlDocumentWriteDataProvider({"path": path});
         };
-        foreach string path in ((outside + DirSep + "new.yaml", root + DirSep + "link" + DirSep + "new.yaml")) {
-            assertThrows("FILESYSTEM-ACCESS-DENIED", sub () {
-                sm.callWithFilesystemRoot(root, QSEC_READ | QSEC_WRITE | QSEC_CREATE, make, path);
-            });
+        code make_typed = AbstractDataProvider sub (string path) {
+            return new YamlDocumentWriteDataProvider(<YamlDocumentWriteDataProviderOptions>{"path": path});
+        };
+        foreach code create in ((make, make_typed)) {
+            foreach string path in ((outside + DirSep + "new.yaml", root + DirSep + "link" + DirSep + "new.yaml")) {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", sub () {
+                    sm.callWithFilesystemRoot(root, QSEC_READ | QSEC_WRITE | QSEC_CREATE, create, path);
+                });
+            }
         }
         assertFalse(is_file(outside + DirSep + "new.yaml"), "nothing is created");
 
@@ -1006,6 +1013,51 @@ object sub make(string path) { return new YamlDocumentWriteDataProvider({'path':
         # it cannot name a file itself
         assertThrows("PERMISSION-DENIED", \p.callFunction(), ("make", path + ".2"));
         assertFalse(is_file(path + ".2"), "no second file");
+
+        # the code of a sandbox that denies the network cannot make the provider connect
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        Program np(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        np.parse("sub commit(object dp) { dp.commit(); }", "network borrower");
+        np.setSandboxManager(sm);
+        YamlDocumentWriteDataProvider dp({"path": "ftp://localhost:1/new"});
+        dp.createRecord({"a": 1});
+        assertThrows("NETWORK-ACCESS-DENIED", \np.callFunction(), ("commit", dp));
+    }
+
+    #! After a failed write, a repeated commit() neither looks successful nor completes the data after a part of them
+    failedStreamTest() {
+        FailingStream stream();
+        OutputStreamWrapper wrapper(stream, new WaitGroup());
+        YamlDocumentWriteDataProvider dp({"stream": wrapper});
+        dp.createRecord({"a": 1});
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("FAILING-WRITE-ERROR", "^write 1$", \dp.commit(), NOTHING, "call " + i);
+        }
+        # the caller owns the stream: closing it cancels it
+        assertThrows("FAILING-WRITE-ERROR", "^write 1$", \wrapper.close());
+        assertEq((dp.getData().size() / 2, 1, 0), (stream.data.size(), stream.writes, stream.closes));
+    }
+}
+
+#! a stream whose first write() takes half of its data and fails
+class FailingStream inherits Qore::OutputStream {
+    public {
+        binary data = binary();
+        int writes = 0;
+        int closes = 0;
+    }
+
+    write(binary data) {
+        if (++writes == 1) {
+            self.data += data.substr(0, data.size() / 2);
+            throw "FAILING-WRITE-ERROR", "write 1";
+        }
+        self.data += data;
+    }
+
+    close() {
+        ++closes;
     }
 }
 

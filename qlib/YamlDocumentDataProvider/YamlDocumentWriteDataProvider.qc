@@ -291,7 +291,8 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     }
 
     #! Checks the location of the \c path option and binds the access of the code that creates the provider
-    /** The file-system policy in force is applied to a local file already now
+    /** The file-system policy in force is applied to a local file already now.  The parse options of the code that
+        opens the output are not checked again then: those of the creator count
     */
     private:internal prepareOutput() {
         # it must have a value, or the policy is not checked

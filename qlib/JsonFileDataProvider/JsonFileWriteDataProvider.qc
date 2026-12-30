@@ -217,7 +217,8 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
                     "either one or the other");
             }
             path = copts.path;
-            # the file-system policy in force is applied to a local file already now, but only if this has a value
+            # the file-system policy in force is applied to a local file already now, but only if this has a value; the
+            # parse options of the code that opens the output are not checked again then: those of the creator count
             bool local = False;
             opener = FileLocationHandler::prepareOutputStreamForLocation(path, \local);
             prepared_path = path;
