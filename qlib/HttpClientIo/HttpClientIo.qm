@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.49";
+    version = "1.50";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,12 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_50 Version 1.50
+    - the cancellation of a request resets its HTTP/2 or HTTP/3 stream also if the calling thread is cancelled or a
+      sandbox limit of its code is over; before, the server could miss the end of the stream if the I/O thread was busy
+    - @ref HttpClientIo::HttpClientConnection::close() "HttpClientConnection::close()" closes the connection also in
+      such a thread; before, it stayed open
 
     @subsection httpclientio_v1_49 Version 1.49
     - a connection that ends leaves the pool of its connection manager also when the time limit of the sandboxed code

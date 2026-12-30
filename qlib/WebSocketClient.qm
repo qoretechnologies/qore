@@ -39,7 +39,7 @@
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
 %requires ProducerClose >= 1.3
-%requires HttpClientIo >= 1.46
+%requires HttpClientIo >= 1.50
 %requires HttpUtil
 %requires AsyncApi >= 1.9
 
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.27";
+    version = "2.28";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -534,6 +534,12 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_28 v2.28
+    - the server sees the end of a WebSocket stream over HTTP/2 or HTTP/3 also if the time limit of the sandboxed code
+      that connected is over while the I/O thread is busy
+    - a connection that is given up is closed also if the calling thread is canceled or the time limit of the
+      sandboxed code that connected is over
 
     @section wsc_v2_27 v2.27
     - the end of a copy of a provider for the \c wait-for-message action, also of a copy that failed, leaves the
@@ -3991,11 +3997,14 @@ ws.connect();
             # here (the HCIO manager handles its lifecycle)
             # The `else` ensures we only close when hcio_stream is already gone
             # (i.e., after stopAsyncIo() cleaned up — H1 extraction case).
-            try {
-                async_wake_socket.shutdown();
-                async_wake_socket.close();
-            } catch () {
-            }
+            # also if the thread is cancelled meanwhile
+            defer_thread_cancel(sub () {
+                try {
+                    async_wake_socket.shutdown();
+                    async_wake_socket.close();
+                } catch () {
+                }
+            });
             remove async_wake_socket;
         }
         remove async_wake_conn;
@@ -6608,12 +6617,15 @@ ws.setEventQueue();
                 Qore::AsyncIoController::cancelByOwner(owner: owner);
             }
             if (sock) {
-                try {
-                    sock.shutdown();
-                    sock.close();
-                } catch () {
-                    # closed already
-                }
+                # the time of the code can be over in this thread
+                defer_thread_cancel(sub () {
+                    try {
+                        sock.shutdown();
+                        sock.close();
+                    } catch () {
+                        # closed already
+                    }
+                });
             }
             WebSocketClient::endRunAtLimit(delivery, tasks, runs, c);
         };
@@ -13100,15 +13112,17 @@ public class WebSocketClientHcioPollOp {
         }
     }
 
-    #! Resets the stream, for code whose time limit is over: no lock and nothing else that would raise the exception
-    #! of the limit (qore#10065)
+    #! Resets the stream, for code whose time limit is over (qore#10065)
+    /** The limit does not stop the reset, which waits for the I/O thread; see
+        @ref HttpClientIo::HttpClientConnectionView::cancelRequest()
+    */
     abandonStream() {
         # a logger of the code can raise the exception of the limit in stopListening()
         on_exit {
             try {
                 conn.cancelRequest(stream_id);
             } catch () {
-                # the stream has ended
+                # the stream has ended, or a logger of the code raised the exception of the limit after the reset
             }
         }
         stopListening();
