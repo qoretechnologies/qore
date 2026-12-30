@@ -115,13 +115,13 @@ public class PineconeSchema {
 
         #! Where the vendored data-plane description came from
         const DataProvenance = <PineconeSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/70a7509d34958cde7154efa3b76372bd5dacce8e/2026-07/db_data_2026-07.oas.yaml",
-            "source_sha256": "de555d09663b998350701196302f86d80119ba37e39de3eda889ee406d01dcc1",
-            "source_size": 132787,
-            "imported": 2026-09-17,
-            "source_paths": 20,
-            "source_operations": 24,
-            "source_schemas": 68,
+            "source_url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/ba55db9f1929c2783009b98280f04586fb63f5a9/2026-07/db_data_2026-07.oas.yaml",
+            "source_sha256": "6f3d0a87e4b4ec1629eddee8653fd3cea9b598ac036e9909a43771efafbd750a",
+            "source_size": 168442,
+            "imported": 2026-12-27,
+            "source_paths": 22,
+            "source_operations": 29,
+            "source_schemas": 80,
             "source_webhooks": 0,
         };
 

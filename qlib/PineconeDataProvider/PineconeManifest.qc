@@ -412,7 +412,7 @@ public class PineconeManifest {
             },
         );
 
-        #! How a document search scores documents, restored from the document's own \c "x-enum"
+        #! Document scoring methods named by the schema discriminator
         const ScoringMethodValues = (
             <AllowedValueInfo>{
                 "value": "dense_vector",
@@ -435,6 +435,8 @@ public class PineconeManifest {
                 "desc": "Score with a Lucene query string, which carries its own field qualifiers.  "
                     "Naming a field as well is rejected.",
             },
+            <AllowedValueInfo>{"value": "embed", "display_name": "Dense embedding"},
+            <AllowedValueInfo>{"value": "sparse_embed", "display_name": "Sparse embedding"},
         );
 
         #! How many results a listing returns per page
@@ -1917,8 +1919,8 @@ public class PineconeManifest {
                     "- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` — BM25\n"
                     "- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` — Lucene "
                     "syntax; naming a field as well is rejected\n\n"
-                    "Passing a **list** of these scores by several methods at once, which is how hybrid "
-                    "search is expressed here.",
+                    "Use `embed` or `sparse_embed` to score a query with an embedding model. "
+                    "Only `text` and `query_string` clauses can be combined.",
                 "groups": (GroupDocuments,),
                 "host_from": HostIndex,
                 "field_order": ("index", "namespace", "score_by", "top_k", "filter",
@@ -1926,22 +1928,11 @@ public class PineconeManifest {
                 "fields": VersionHeaderFields + {
                     "namespace": NamespacePathOverlay,
                     "score_by": <RestSchemaFieldOverlayInfo>{
-                        # the clause type is an "x-enum" like every other value set in this API, and it
-                        # decides which other members of the clause are needed, so it is restored on the
-                        # element rather than left as free text
-                        "fields": {
-                            "type": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Scoring method",
-                                "short_desc": "How this clause scores documents",
-                                "allowed_values": ScoringMethodValues,
-                            },
-                        },
+                        # Each scoring method is now a separate branch of a discriminated union.
                         "display_name": "Score by",
                         "short_desc": "How documents are scored against the query",
-                        "desc": "How documents are scored: one scoring method, or a list of them for "
-                            "hybrid search.  The `type` is one of `dense_vector`, `sparse_vector`, "
-                            "`text` or `query_string`, and decides which other members are needed — "
-                            "see this action's description.",
+                        "desc": "Use a single `dense_vector`, `sparse_vector`, `embed` or `sparse_embed` clause, "
+                            "or one or more `text` and `query_string` clauses.",
                         "preselected": True,
                     },
                     "top_k": <RestSchemaFieldOverlayInfo>{

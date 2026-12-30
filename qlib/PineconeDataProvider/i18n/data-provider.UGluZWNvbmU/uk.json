@@ -2719,8 +2719,8 @@
           "message": "Скільки кандидатів розглядати перед ранжуванням"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.bWF4Q2FuZGlkYXRlcw.desc": {
-          "source": "An optimization parameter that controls the maximum number of candidate dense vectors to rerank. Reranking computes exact distances to improve recall but increases query latency. Range: top_k – 100000.\nKeep the default for a balance of recall and latency. Increase this value if recall is too low, or decrease it to reduce latency at the cost of accuracy. This parameter is only supported for dedicated (DRN) dense indexes.",
-          "message": "Параметр оптимізації, що визначає максимальну кількість кандидатних щільних векторів для перевпорядкування. Перевпорядкування обчислює точні відстані, підвищуючи повноту, але збільшує затримку запиту. Діапазон: top_k – 100000.\nЗалиште значення за замовчуванням для балансу між повнотою та затримкою. Збільште його, якщо повнота надто низька, або зменште, щоб знизити затримку ціною точності. Цей параметр підтримується лише для виділених (DRN) щільних індексів."
+          "source": "An optimization parameter that controls the maximum number of candidate dense vectors to rerank. Reranking computes exact distances to improve recall but increases query latency. Range: top_k – 100000.\n\nKeep the default for a balance of recall and latency. Increase this value if recall is too low, or decrease it to reduce latency at the cost of accuracy. This parameter is only supported for dedicated (DRN) dense indexes.",
+          "message": "Параметр оптимізації, що визначає максимальну кількість кандидатних щільних векторів для перевпорядкування. Перевпорядкування обчислює точні відстані, підвищуючи повноту, але збільшує затримку запиту. Діапазон: top_k – 100000.\n\nЗалиште значення за замовчуванням для балансу між повнотою та затримкою. Збільште його, якщо повнота надто низька, або зменште, щоб знизити затримку ціною точності. Цей параметр підтримується лише для виділених (DRN) щільних індексів."
         },
         "app.UGluZWNvbmU.action.dXBzZXJ0LXZlY3RvcnM.display_name": {
           "source": "Upsert vectors",
@@ -3355,8 +3355,8 @@
           "message": "Мапа імен полів метаданих та їхніх конфігурацій"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.c2NoZW1h.field.ZmllbGRz.desc": {
-          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
-          "message": "Мапа імен полів метаданих та їхніх конфігурацій. Ім’я поля має бути дійсним іменем метаданих. Ім’я поля має бути унікальним. Максимальна кількість оголошених полів — 50.\nІмена полів не можуть починатися з `$`, що вводить оператор фільтра. При створенні індексу імена, що починаються з `_`, також відхиляються (зарезервовані для внутрішнього використання)."
+          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\n\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
+          "message": "Мапа імен полів метаданих та їхніх конфігурацій. Ім’я поля має бути дійсним іменем метаданих. Ім’я поля має бути унікальним. Максимальна кількість оголошених полів — 50.\n\nІмена полів не можуть починатися з `$`, що вводить оператор фільтра. При створенні індексу імена, що починаються з `_`, також відхиляються (зарезервовані для внутрішнього використання)."
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtbmFtZXNwYWNl.display_name": {
           "source": "Describe namespace",
@@ -3631,8 +3631,8 @@
           "message": "Поле(я), які враховуються для повторної ранжування"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.cmFua19maWVsZHM.desc": {
-          "source": "The field(s) to consider for reranking. Every returned record must contain each\nlisted field; otherwise the request is rejected with `400`.\n\nThe number of fields supported is [model-specific](https://docs.pinecone.io/guides/search/rerank-results#reranking-models).\n",
-          "message": "Поле(я), які враховуються для повторної ранжування. Кожен повернутий запис має містити кожне\nз перелічених полів; інакше запит буде відхилено з кодом `400`.\n\nКількість підтримуваних полів залежить від моделі ([model-specific](https://docs.pinecone.io/guides/search/rerank-results#reranking-models)).\n"
+          "source": "The field(s) to consider for reranking. Every returned record must contain each listed field; otherwise the request is rejected with `400`.\n\nThe number of fields supported is [model-specific](https://docs.pinecone.io/guides/search/rerank-results#reranking-models).",
+          "message": "Поле(я), які враховуються для повторної ранжування. Кожен повернутий запис має містити кожне з перелічених полів; інакше запит буде відхилено з кодом `400`.\n\nКількість підтримуваних полів залежить від моделі ([model-specific](https://docs.pinecone.io/guides/search/rerank-results#reranking-models))."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.dG9wX24.display_name": {
           "source": "Top n",
@@ -3715,8 +3715,8 @@
           "message": "Терміни, які має містити кожен результат"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.desc": {
-          "source": "Specifies which terms must be present in the text of each search hit based on the specified strategy. The match is performed\nagainst the text field specified in the integrated index `field_map` configuration.\n\nTerms are normalized and tokenized into single tokens before matching, and order does not matter.\n\nExample:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` will tokenize\n  to `[\"animal\", \"character\", \"donald\", \"duck\"]`, and would match\n  `\"Donald F. Duck is a funny animal character\"` but would not match `\"A duck is a funny animal\"`.\n\nMatch terms filtering is supported only for sparse indexes with [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding)\nconfigured to use the [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) model.",
-          "message": "Визначає, які терміни мають бути присутні в тексті кожного знайденого результату, згідно з указаною стратегією. Зіставлення виконується\nз текстовим полем, зазначеним у конфігурації `field_map` інтегрованого індексу.\n\nПеред зіставленням терміни нормалізуються й розбиваються на окремі токени; порядок не має значення.\n\nПриклад:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` буде розбито\n  на `[\"animal\", \"character\", \"donald\", \"duck\"]` і збігатиметься з\n  `\"Donald F. Duck is a funny animal character\"`, але не з `\"A duck is a funny animal\"`.\n\nФільтрування за збігом термінів підтримується лише для розріджених індексів із [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding),\nналаштованим на модель [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0)."
+          "source": "Specifies which terms must be present in the text of each search hit based on the specified strategy. The match is performed against the text field specified in the legacy integrated index's `field_map` configuration.\n\nTerms are normalized and tokenized into single tokens before matching, and order does not matter.\n\nExample:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` will tokenize to `[\"animal\", \"character\", \"donald\", \"duck\"]`, and would match `\"Donald F. Duck is a funny animal character\"` but would not match `\"A duck is a funny animal\"`.\n\nMatch terms filtering is supported only for sparse [legacy integrated indexes](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) configured to use the [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) model.",
+          "message": "Визначає, які терміни мають бути присутні в тексті кожного знайденого результату, згідно з указаною стратегією. Зіставлення виконується з текстовим полем, зазначеним у конфігурації `field_map` інтегрованого індексу попереднього покоління.\n\nПеред зіставленням терміни нормалізуються й розбиваються на окремі токени; порядок не має значення.\n\nПриклад:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` буде розбито   на `[\"animal\", \"character\", \"donald\", \"duck\"]` і збігатиметься з   `\"Donald F. Duck is a funny animal character\"`, але не з `\"A duck is a funny animal\"`.\n\nФільтрування за збігом термінів підтримують лише розріджені [інтегровані індекси попереднього покоління](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding), налаштовані на використання моделі [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0)."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.field.c3RyYXRlZ3k.display_name": {
           "source": "Match strategy",
@@ -3795,8 +3795,8 @@
           "message": "Документи для запису"
         },
         "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.desc": {
-          "source": "The list of documents to upsert into the namespace.",
-          "message": "Список документів для записування в простір імен."
+          "source": "The list of documents to upsert into the namespace. At most 1000 documents, or 96 on an index whose schema declares `embed` or `sparse_embed`.\n\n`maxItems` states the general limit. A client that batches documents must size batches at 96 when any field of the index schema declares `embed` or `sparse_embed`.",
+          "message": "Список документів для записування в простір імен.\n\nЗагальне обмеження `maxItems` становить 1000. Якщо будь-яке поле схеми індексу оголошує `embed` або `sparse_embed`, клієнт повинен обмежити кожну партію до 96 елементів."
         },
         "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.field.X2lk.display_name": {
           "source": "ID",
@@ -3819,8 +3819,8 @@
           "message": "Шукати документи за вектором, текстом або рядком запиту"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.desc": {
-          "source": "Searches documents in a namespace and returns the best matches with their scores.\n\n**Score By** chooses how they are scored, and is the whole point of this action:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` — BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` — Lucene syntax; naming a field as well is rejected\n\nPassing a **list** of these scores by several methods at once, which is how hybrid search is expressed here.",
-          "message": "Шукає документи в просторі імен і повертає найкращі збіги з їхніми оцінками.\n\n**Оцінювати за** визначає спосіб оцінювання і є суттю цієї дії:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` — BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` — синтаксис Lucene; додаткове зазначення поля відхиляється\n\nПередавання **списку** цих методів оцінює кількома способами одночасно — саме так тут виражається гібридний пошук."
+          "source": "Searches documents in a namespace and returns the best matches with their scores.\n\n**Score By** chooses how they are scored, and is the whole point of this action:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` — BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` — Lucene syntax; naming a field as well is rejected\n\nUse `embed` or `sparse_embed` to score a query with an embedding model. Only `text` and `query_string` clauses can be combined.",
+          "message": "Шукає документи в просторі імен і повертає найкращі збіги з їхніми оцінками.\n\n**Оцінювати за** визначає спосіб оцінювання і є суттю цієї дії:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` — BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` — синтаксис Lucene; додаткове зазначення поля відхиляється\n\nВикористовуйте `embed` або `sparse_embed`, щоб оцінити запит за допомогою моделі векторизації. Поєднувати можна лише умови типу `text` або `query_string`."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.aW5kZXg.display_name": {
           "source": "Index",
@@ -3855,136 +3855,332 @@
           "message": "Як документи оцінюються відносно запиту"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.desc": {
-          "source": "How documents are scored: one scoring method, or a list of them for hybrid search.  The `type` is one of `dense_vector`, `sparse_vector`, `text` or `query_string`, and decides which other members are needed — see this action's description.",
-          "message": "Як оцінюються документи: один метод оцінювання або їх список для гібридного пошуку.  Значення `type` — одне з `dense_vector`, `sparse_vector`, `text` чи `query_string` — визначає, які інші члени потрібні; див. опис цієї дії."
+          "source": "Use a single `dense_vector`, `sparse_vector`, `embed` or `sparse_embed` clause, or one or more `text` and `query_string` clauses.",
+          "message": "Використовуйте одну умову типу `dense_vector`, `sparse_vector`, `embed` або `sparse_embed` або одну чи кілька умов типу `text` або `query_string`."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGQ.display_name": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGQ.display_name": {
           "source": "Field",
           "message": "Поле"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGQ.short_desc": {
-          "source": "A single field to score against",
-          "message": "Одне поле для оцінки"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "Варіант 'fields' для одного поля"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGQ.desc": {
-          "source": "A single field to score against. Equivalent to a one-element `fields`; prefer `fields`, which can also name more than one field. Either `field` or `fields` must be provided for `dense_vector`, `sparse_vector`, and `text` scoring types, but not both.",
-          "message": "Одне поле для оцінки. Еквівалентно однозначному `fields`; краще використовувати `fields`, який також може назвати більше одного поля. Для типів оцінки `field`, `fields` та `dense_vector` необхідно надати або `sparse_vector`, або `text`, але не обидва."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "Варіант `fields` для одного поля. Укажіть один із параметрів `fields` або `field`, але не обидва."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGRz.display_name": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGRz.display_name": {
           "source": "Fields",
           "message": "Поля"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGRz.short_desc": {
-          "source": "The fields to score against",
-          "message": "Поля для оцінки"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGRz.short_desc": {
+          "source": "The 'dense_vector' field to score against, as a one-element array",
+          "message": "Поле 'dense_vector' для обчислення оцінки у вигляді масиву з одного елемента"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGRz.desc": {
-          "source": "The fields to score against.\n\nEither `fields` or `field` must be provided for `dense_vector`, `sparse_vector`, and `text` scoring types, and neither may be provided for `query_string`. `dense_vector` and `sparse_vector` accept exactly one field; `text` accepts one or more.",
-          "message": "Поля для оцінки.\n\nДля типів оцінки `dense_vector`, `sparse_vector` та `text` необхідно надати або `fields`, або `field`; для типу `query_string` жодне з них не повинно бути надано. Для типів `dense_vector` та `sparse_vector` приймається одне поле; для типу `text` — одне або більше."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGRz.desc": {
+          "source": "The `dense_vector` field to score against, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "Поле `dense_vector` для обчислення оцінки у вигляді масиву з одного елемента. Укажіть один із параметрів `fields` або `field`, але не обидва."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.cXVlcnk.display_name": {
-          "source": "Query",
-          "message": "Запит"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Тип"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.cXVlcnk.short_desc": {
-          "source": "The text query to use for 'text' and 'query_string' scoring types",
-          "message": "Текстовий запит для використання з типами оцінки 'text' та 'query_string'"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "Метод оцінювання"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.cXVlcnk.desc": {
-          "source": "The text query to use for `text` and `query_string` scoring types. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10 KB.",
-          "message": "Текстовий запит для використання з типами оцінки `text` та `query_string`. Пробіли на початку та кінці видаляються; запит, що стає порожнім після видалення пробілів, відхиляється. Макс. 10 КБ."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `dense_vector`.",
+          "message": "Метод оцінювання. Завжди `dense_vector`."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.c3BhcnNlX3ZhbHVlcw.display_name": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
+          "source": "dense_vector",
+          "message": "dense_vector"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dmFsdWVz.display_name": {
+          "source": "Values",
+          "message": "Значення"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dmFsdWVz.short_desc": {
+          "source": "The dense query vector",
+          "message": "Щільний вектор запиту"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dmFsdWVz.desc": {
+          "source": "The dense query vector. Its length must match the field's dimension.",
+          "message": "Щільний вектор запиту. Його довжина має відповідати розмірності поля."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "Поле"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "Варіант 'fields' для одного поля"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "Варіант `fields` для одного поля. Укажіть один із параметрів `fields` або `field`, але не обидва."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "Поля"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGRz.short_desc": {
+          "source": "The 'sparse_vector' field to score against, as a one-element array",
+          "message": "Поле 'sparse_vector' для обчислення оцінки у вигляді масиву з одного елемента"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGRz.desc": {
+          "source": "The `sparse_vector` field to score against, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "Поле `sparse_vector` для обчислення оцінки у вигляді масиву з одного елемента. Укажіть один із параметрів `fields` або `field`, але не обидва."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.c3BhcnNlX3ZhbHVlcw.display_name": {
           "source": "Sparse values",
           "message": "Рідкісні значення"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.c3BhcnNlX3ZhbHVlcw.short_desc": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.c3BhcnNlX3ZhbHVlcw.short_desc": {
           "source": "Vector sparse data",
           "message": "Спірні дані вектора"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.c3BhcnNlX3ZhbHVlcw.desc": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.c3BhcnNlX3ZhbHVlcw.desc": {
           "source": "Vector sparse data. Represented as a list of indices and a list of  corresponded values, which must be with the same length.",
           "message": "Спірні дані вектора. Подані як список індексів та список відповідних значень, які мають однакову довжину."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.aW5kaWNlcw.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.display_name": {
           "source": "Indices",
           "message": "Індекси"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.aW5kaWNlcw.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.short_desc": {
           "source": "The indices of the sparse data",
           "message": "Індекси розріджених даних"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.aW5kaWNlcw.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.desc": {
           "source": "The indices of the sparse data.",
           "message": "Індекси розріджених даних."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.dmFsdWVz.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.display_name": {
           "source": "Values",
           "message": "Значення"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.dmFsdWVz.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.short_desc": {
           "source": "The corresponding values of the sparse data, which must be with the same…",
           "message": "Відповідні значення розріджених даних, які мають бути однакової довжини, що й…"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.dmFsdWVz.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.desc": {
           "source": "The corresponding values of the sparse data, which must be with the same length as the indices.",
           "message": "Відповідні значення розріджених даних, які мають бути однакової довжини, що й індекси."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.display_name": {
-          "source": "Scoring method",
-          "message": "Метод оцінки"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Тип"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.short_desc": {
-          "source": "How this clause scores documents",
-          "message": "Як цей пункт оцінює документи"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "Метод оцінювання"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.desc": {
-          "source": "The scoring method type.\nPossible values: `dense_vector`, `sparse_vector`, `text`, or `query_string`.",
-          "message": "Тип методу оцінки.\nМожливі значення: `dense_vector`, `sparse_vector`, `text` або `query_string`."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `sparse_vector`.",
+          "message": "Метод оцінювання. Завжди `sparse_vector`."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
-          "source": "Dense vector",
-          "message": "Густий вектор"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
+          "source": "sparse_vector",
+          "message": "sparse_vector"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.desc": {
-          "source": "Score by similarity to a dense vector.  Needs `values` and one field.",
-          "message": "Оцінка за подібністю до щільного вектора. Потрібно `values` та одне поле."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "Поле"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
-          "source": "Sparse vector",
-          "message": "Рідкісний вектор"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "Варіант 'fields' для одного поля"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.desc": {
-          "source": "Score by similarity to a sparse vector.  Needs `sparse_values` and one field.",
-          "message": "Оцінка за подібністю до розріджених векторів. Потрібно `sparse_values` та одне поле."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "Варіант `fields` для одного поля. Укажіть один із параметрів `fields` або `field`, але не обидва."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Text (BM25)",
-          "message": "Текст (BM25)"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "Поля"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHQ.desc": {
-          "source": "Score by BM25 text similarity against one or more fields.  Needs `query`.",
-          "message": "Оцінка за подібністю тексту BM25 до одного або кількох полів. Потрібно `query`."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGRz.short_desc": {
+          "source": "The full-text-search fields to score against",
+          "message": "Поля повнотекстового пошуку для обчислення оцінки"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.display_name": {
-          "source": "Query string",
-          "message": "Query String"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGRz.desc": {
+          "source": "The full-text-search fields to score against. Provide `fields` or `field` (one is required, not both).",
+          "message": "Поля повнотекстового пошуку для обчислення оцінки. Укажіть один із параметрів `fields` або `field`, але не обидва."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.desc": {
-          "source": "Score with a Lucene query string, which carries its own field qualifiers.  Naming a field as well is rejected.",
-          "message": "Оцінка за Lucene-запитом, який має вбудовані кваліфікатори полів. Назва поля також вказуватися не може."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "Запит"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dmFsdWVz.display_name": {
-          "source": "Values",
-          "message": "Значення"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.cXVlcnk.short_desc": {
+          "source": "The text query",
+          "message": "Текстовий запит"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dmFsdWVz.short_desc": {
-          "source": "The dense vector values to use for 'dense_vector' scoring type",
-          "message": "Значення щільного вектора для типу оцінки 'dense_vector'"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.cXVlcnk.desc": {
+          "source": "The text query. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "Текстовий запит. Початкові й кінцеві пробільні символи видаляються. Якщо запит стає порожнім, його відхиляють. Не більше 10 000 байтів."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dmFsdWVz.desc": {
-          "source": "The dense vector values to use for `dense_vector` scoring type.",
-          "message": "Значення щільного вектора для типу оцінки `dense_vector`."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Тип"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "Метод оцінювання"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `text`.",
+          "message": "Метод оцінювання. Завжди `text`."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHQ.display_name": {
+          "source": "text",
+          "message": "text"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "Запит"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.cXVlcnk.short_desc": {
+          "source": "The Lucene query string",
+          "message": "Рядок запиту Lucene"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.cXVlcnk.desc": {
+          "source": "The Lucene query string. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "Рядок запиту Lucene. Початкові й кінцеві пробільні символи видаляються. Якщо запит стає порожнім, його відхиляють. Не більше 10 000 байтів."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Тип"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "Метод оцінювання"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `query_string`.",
+          "message": "Метод оцінювання. Завжди `query_string`."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.display_name": {
+          "source": "query_string",
+          "message": "query_string"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "Поле"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "Варіант 'fields' для одного поля"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "Варіант `fields` для одного поля. Укажіть один із параметрів `fields` або `field`, але не обидва."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "Поля"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGRz.short_desc": {
+          "source": "The 'string' field that declares 'embed', as a one-element array",
+          "message": "Поле типу 'string' з оголошенням 'embed' у вигляді масиву з одного елемента"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGRz.desc": {
+          "source": "The `string` field that declares `embed`, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "Поле типу `string` з оголошенням `embed` у вигляді масиву з одного елемента. Укажіть один із параметрів `fields` або `field`, але не обидва."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cGFyYW1ldGVycw.display_name": {
+          "source": "Parameters",
+          "message": "Параметри"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cGFyYW1ldGVycw.short_desc": {
+          "source": "Model parameters for embedding the query in this search",
+          "message": "Параметри моделі для векторизації запиту в цьому пошуку"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cGFyYW1ldGVycw.desc": {
+          "source": "Model parameters for embedding the query in this search. They override the field's `read_parameters`. Only `task_type` can be set, and `GET /models` lists the models that accept it.",
+          "message": "Параметри моделі для векторизації запиту в цьому пошуку. Вони замінюють `read_parameters` поля. Можна встановити лише `task_type`. Список підтримуваних моделей повертає `GET /models`."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "Запит"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cXVlcnk.short_desc": {
+          "source": "The text to embed and score against",
+          "message": "Текст для векторизації й оцінювання"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cXVlcnk.desc": {
+          "source": "The text to embed and score against. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "Текст для векторизації й оцінювання. Початкові й кінцеві пробільні символи видаляються. Якщо запит стає порожнім, його відхиляють. Не більше 10 000 байтів."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Тип"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "Метод оцінювання"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `embed`.",
+          "message": "Метод оцінювання. Завжди `embed`."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVk.display_name": {
+          "source": "embed",
+          "message": "embed"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "Поле"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "Варіант 'fields' для одного поля"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "Варіант `fields` для одного поля. Укажіть один із параметрів `fields` або `field`, але не обидва."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "Поля"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGRz.short_desc": {
+          "source": "The 'string' field that declares 'sparse_embed', as a one-element array",
+          "message": "Поле типу 'string' з оголошенням 'sparse_embed' у вигляді масиву з одного елемента"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGRz.desc": {
+          "source": "The `string` field that declares `sparse_embed`, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "Поле типу `string` з оголошенням `sparse_embed` у вигляді масиву з одного елемента. Укажіть один із параметрів `fields` або `field`, але не обидва."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "Запит"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.cXVlcnk.short_desc": {
+          "source": "The text to embed and score against",
+          "message": "Текст для векторизації й оцінювання"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.cXVlcnk.desc": {
+          "source": "The text to embed and score against. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "Текст для векторизації й оцінювання. Початкові й кінцеві пробільні символи видаляються. Якщо запит стає порожнім, його відхиляють. Не більше 10 000 байтів."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Тип"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "Метод оцінювання"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `sparse_embed`.",
+          "message": "Метод оцінювання. Завжди `sparse_embed`."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV9lbWJlZA.display_name": {
+          "source": "sparse_embed",
+          "message": "sparse_embed"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.dG9wX2s.display_name": {
           "source": "Result count",
@@ -4163,8 +4359,8 @@
           "message": "Одне виправлення на документ, кожне ідентифіковане своїм _id"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.desc": {
-          "source": "The list of partial document updates to apply. Mutually exclusive with `filter`, and with a non-empty `set_fields` or `remove_fields`.",
-          "message": "Список часткових оновлень документів, які слід застосувати. Взаємно виключається з `filter`, а також із непорожнім `set_fields` чи `remove_fields`."
+          "source": "The list of partial document updates to apply. At most 1000 updates, or 96 on an index whose schema declares `embed` or `sparse_embed`. Mutually exclusive with `filter`, and with a non-empty `set_fields` or `remove_fields`.\n\n`maxItems` states the general limit. A client that batches updates must size batches at 96 when any field of the index schema declares `embed` or `sparse_embed`.",
+          "message": "Список часткових оновлень документів, які слід застосувати. Взаємно виключається з `filter`, а також із непорожнім `set_fields` чи `remove_fields`.\n\nЗагальне обмеження `maxItems` становить 1000. Якщо будь-яке поле схеми індексу оголошує `embed` або `sparse_embed`, клієнт повинен обмежити кожну партію до 96 елементів."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.field.X2lk.display_name": {
           "source": "ID",
@@ -4487,8 +4683,8 @@
           "message": "Чи перериває помилковий запис імпорт"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.desc": {
-          "source": "Indicates how to respond to errors during the import process.\nPossible values: `abort` or `continue`.",
-          "message": "Вказує, як реагувати на помилки під час процесу імпорту.\nМожливі значення: `abort` або `continue`."
+          "source": "Indicates how to respond to errors during the import process.\n\nPossible values: `abort` or `continue`.",
+          "message": "Вказує, як реагувати на помилки під час процесу імпорту.\n\nМожливі значення: `abort` або `continue`."
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.allowed-value.c3RyaW5nOmNvbnRpbnVl.display_name": {
           "source": "Continue",

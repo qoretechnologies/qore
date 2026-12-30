@@ -22,7 +22,7 @@ paths:
       tags:
       - "Bulk Operations"
       summary: "List imports"
-      description: "List all recent and ongoing import operations.\n\nBy default, `list_imports` returns up to 100 imports per page. If the `limit` parameter is set, `list` returns up to that number of imports instead. Whenever there are additional IDs to return, the response includes `pagination.next`, a token you pass as `paginationToken` to get the next batch of imports. When the response has no `pagination`, there are no more imports to return.\n\nFor guidance and examples, see [Import data](https://docs.pinecone.io/guides/index-data/import-data)."
+      description: "List all recent and ongoing import operations.\n\nBy default, `list_imports` returns up to 100 imports per page. If the `limit` parameter is set, `list_imports` returns up to that number of imports instead. Whenever there are additional imports to return, the response includes `pagination.next`, a token you pass as `paginationToken` to get the next batch of imports. When the response has no `pagination`, there are no more imports to return.\n\nFor guidance and examples, see [Import data](https://docs.pinecone.io/guides/index-data/import-data)."
       operationId: "listBulkImports"
       parameters:
       - in: "header"
@@ -51,19 +51,19 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "A list of import operations"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ListImportsResponse"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -103,19 +103,19 @@ paths:
               $ref: "#/components/schemas/StartImportRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "Successful import operation"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/StartImportResponse"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -160,19 +160,19 @@ paths:
         example: "101"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "Details of the import operation."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ImportModel"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -216,19 +216,19 @@ paths:
         example: "101"
         style: "simple"
       responses:
-        200:
+        "200":
           description: "Operation cancelled successfully"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CancelImportResponse"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -269,19 +269,19 @@ paths:
               $ref: "#/components/schemas/DescribeIndexStatsRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/IndexDescription"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -322,7 +322,7 @@ paths:
               $ref: "#/components/schemas/QueryRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -341,13 +341,13 @@ paths:
             DeleteMatchedRecord:
               description: "Delete a record returned as a query match."
               operationId: "deleteVectors"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -388,7 +388,7 @@ paths:
               $ref: "#/components/schemas/DeleteRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -401,13 +401,13 @@ paths:
               parameters:
                 ids: "$request.body#/ids/0"
                 namespace: "$request.body#/namespace"
-        400:
-          description: "Bad request. The request body included invalid request parameters."
+        "400":
+          description: "Bad request. Possible causes: invalid request parameters, or the request addressed a namespace alias (reason `WRITE_TO_ALIAS`). Writes must address a namespace directly."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -430,7 +430,7 @@ paths:
       tags:
       - "Vector Operations"
       summary: "Fetch records"
-      description: "Look up and return records by ID from a single namespace. The returned records include the vector data and/or metadata.\nFor on-demand indexes, since vector values are retrieved from object storage, fetch operations may have increased latency. If you only need metadata or IDs, consider using the query operation with `includeValues` set to `false` instead.\nFor guidance and examples, see [Fetch data](https://docs.pinecone.io/guides/manage-data/fetch-data)."
+      description: "Look up and return records by ID from a single namespace. The returned records include the vector data and/or metadata.\n\nFor on-demand indexes, since vector values are retrieved from object storage, fetch operations may have increased latency. If you only need metadata or IDs, consider using the query operation with `includeValues` set to `false` instead.\n\nFor guidance and examples, see [Fetch data](https://docs.pinecone.io/guides/manage-data/fetch-data)."
       operationId: "fetchVectors"
       parameters:
       - in: "header"
@@ -463,19 +463,19 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/FetchResponse"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -498,7 +498,7 @@ paths:
       tags:
       - "Vector Operations"
       summary: "Fetch records by metadata"
-      description: "Look up and return records by metadata from a single namespace. The returned records include the vector data and metadata.\nFor guidance and examples, see [Fetch data](https://docs.pinecone.io/guides/manage-data/fetch-data)."
+      description: "Look up and return records by metadata from a single namespace. The returned records include the vector data and metadata.\n\nFor guidance and examples, see [Fetch data](https://docs.pinecone.io/guides/manage-data/fetch-data)."
       operationId: "fetch_vectors_by_metadata"
       parameters:
       - in: "header"
@@ -516,7 +516,7 @@ paths:
               $ref: "#/components/schemas/FetchByMetadataRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -526,13 +526,13 @@ paths:
             FetchByMetadataNextPage:
               description: "Fetch the next page of metadata matches."
               operationId: "fetch_vectors_by_metadata"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -597,7 +597,7 @@ paths:
           type: "string"
         style: "form"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -619,13 +619,13 @@ paths:
             DeleteListedRecord:
               description: "Delete a record returned by list."
               operationId: "deleteVectors"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -648,7 +648,7 @@ paths:
       tags:
       - "Vector Operations"
       summary: "Update a record"
-      description: "Update records by ID or by metadata in a namespace. Updating by ID changes the vector and/or metadata of a single record. Updating by metadata changes metadata across multiple records using a metadata filter.\nIf a vector value is included, it will overwrite the previous value. If `set_metadata` is included, only the specified metadata fields are modified, and if a specified metadata field does not exist, it is added.\nFor guidance and examples, see [Update data](https://docs.pinecone.io/guides/manage-data/update-data)."
+      description: "Update records in a namespace, either by ID or with a metadata filter. By ID, you can change a single record's vector values, its metadata, or both. A filter updates metadata only, and applies to every record that matches.\n\nIf a vector value is included, it will overwrite the previous value. If `set_metadata` is included, only the specified metadata fields are modified, and if a specified metadata field does not exist, it is added.\n\nFor guidance and examples, see [Update data](https://docs.pinecone.io/guides/manage-data/update-data)."
       operationId: "updateVector"
       parameters:
       - in: "header"
@@ -666,7 +666,7 @@ paths:
               $ref: "#/components/schemas/UpdateRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -679,13 +679,13 @@ paths:
               parameters:
                 ids: "$request.body#/id"
                 namespace: "$request.body#/namespace"
-        400:
-          description: "Bad request. The request body included invalid request parameters."
+        "400":
+          description: "Bad request. Possible causes: invalid request parameters, or the request addressed a namespace alias (reason `WRITE_TO_ALIAS`). Writes must address a namespace directly."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -726,7 +726,7 @@ paths:
               $ref: "#/components/schemas/UpsertRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -748,18 +748,24 @@ paths:
             DeleteUpsertedRecord:
               description: "Delete a record that was just upserted."
               operationId: "deleteVectors"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
+        "409":
+          description: "The upsert addressed a namespace that does not exist, and the namespace could not be created because its name is in use by a namespace alias (reason `NAME_IN_USE_BY_ALIAS`). Writes cannot address an alias. Write to the alias's target namespace directly."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/rpcStatus"
         4XX:
           description: "An unexpected error response."
           content:
@@ -815,19 +821,19 @@ paths:
         example: "prefixExample"
         style: "form"
       responses:
-        200:
+        "200":
           description: "A successful response"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ListNamespacesResponse"
-        400:
+        "400":
           description: "Bad request. The request included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -867,26 +873,26 @@ paths:
               $ref: "#/components/schemas/CreateNamespaceRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/NamespaceDescription"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        409:
-          description: "Namespace of the given name already exists on the index."
+        "409":
+          description: "Namespace of the given name already exists on the index, or the name is in use by a namespace alias (reason `NAME_IN_USE_BY_ALIAS`)."
           content:
             application/json:
               schema:
@@ -908,7 +914,7 @@ paths:
       tags:
       - "Namespace Operations"
       summary: "Describe a namespace"
-      description: "Describe a namespace in a serverless index, including the total number of vectors in the namespace.\n\nFor guidance and examples, see [Manage namespaces](https://docs.pinecone.io/guides/manage-data/manage-namespaces).\n\n**Note:** This operation is not supported for pod-based indexes."
+      description: "Describe a namespace in a serverless index, including the total number of vectors in the namespace.\n\nThe response's `schema` is the namespace's metadata allowlist: the fields declared as filterable when the namespace was created, or inherited from the index's metadata schema. Only those fields are indexed, so filter only on fields listed in `schema`. When `schema` is omitted, metadata fields are indexed automatically from upserted documents. `schema` never includes the index's vector and full-text search fields. To get those, use [`describe_index`](https://docs.pinecone.io/reference/api/2026-07/control-plane/describe_index).\n\nFor guidance and examples, see [Manage namespaces](https://docs.pinecone.io/guides/manage-data/manage-namespaces).\n\n**Note:** This operation is not supported for pod-based indexes."
       operationId: "describeNamespace"
       parameters:
       - in: "header"
@@ -930,31 +936,31 @@ paths:
           maxLength: 512
         style: "simple"
       responses:
-        200:
+        "200":
           description: "A description of a namespace."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/NamespaceDescription"
-        400:
-          description: "Bad request. The request body included invalid request parameters."
+        "400":
+          description: "Bad request. Possible causes: invalid request parameters, or the name belongs to a namespace alias rather than a namespace (reason `NAMESPACE_OPERATION_ON_ALIAS`). Aliases are described via `GET /namespace-aliases/{alias_name}`."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        404:
+        "404":
           description: "Namespace not found. No namespace of the given name exists on the index."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        429:
+        "429":
           description: "Too many requests. This operation is rate limited per index and per namespace. Prefer `GET /namespaces` when describing more than one namespace: it returns the same information for every namespace in a single request."
           content:
             application/json:
@@ -998,25 +1004,25 @@ paths:
           maxLength: 512
         style: "simple"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/DeleteResponse"
-        400:
-          description: "Bad request. The request body included invalid request parameters."
+        "400":
+          description: "Bad request. Possible causes: invalid request parameters, the name belongs to a namespace alias rather than a namespace (reason `NAMESPACE_OPERATION_ON_ALIAS`), or the namespace is the target of one or more aliases (reason `NAMESPACE_TARGETED_BY_ALIAS`) and can only be deleted after every alias pointing at it is repointed or deleted."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/rpcStatus"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
-        404:
+        "404":
           description: "Namespace not found. No namespace of the given name exists on the index."
           content:
             application/json:
@@ -1038,8 +1044,8 @@ paths:
     post:
       tags:
       - "Vector Operations"
-      summary: "Upsert text"
-      description: "Upsert text into a namespace. Pinecone converts the text to vectors automatically using the hosted embedding model associated with the index.\n\nUpserting text is supported only for [indexes with integrated embedding](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models); for any other index the request is rejected with `400`. It is not available on BYOC indexes.\n\nA request can contain at most 1000 records. Each record is identified by `_id`. The service also accepts `id` as an alias, which this schema does not model; a record must not carry both.\n\nFor guidance, examples, and limits, see [Upsert data](https://docs.pinecone.io/guides/index-data/upsert-data)."
+      summary: "Upsert text (legacy Records API)"
+      description: "This is the legacy Records API, for existing legacy integrated indexes. New projects should use the Documents API: [Create an index](https://docs.pinecone.io/reference/api/2026-07/control-plane/create_index), [Upsert documents](https://docs.pinecone.io/reference/api/2026-07/data-plane/upsert_documents) and [Search documents](https://docs.pinecone.io/reference/api/2026-07/data-plane/search_documents). To move an existing index, see [Move to the Documents API](https://docs.pinecone.io/guides/indexes/move-to-the-documents-api).\n\nUpsert text into a namespace. Pinecone converts the text to vectors automatically using the hosted embedding model associated with the index.\n\nUpserting text is supported only for [legacy integrated indexes](https://docs.pinecone.io/guides/index-data/create-an-index#embedding-models); for any other index the request is rejected with `400`. It is not available on BYOC indexes.\n\nA request can contain at most 1000 records. Each record is identified by `_id`. The service also accepts `id` as an alias, which this schema does not model; a record must not carry both.\n\nFor guidance, examples, and limits, see [Upsert data](https://docs.pinecone.io/guides/index-data/upsert-data)."
       operationId: "upsertRecordsNamespace"
       parameters:
       - in: "header"
@@ -1058,7 +1064,7 @@ paths:
           type: "string"
         style: "simple"
       requestBody:
-        description: "Each record in the request body must include an `_id` field and a field that matches your index's `field_map` configuration (such as `chunk_text` or `data`). All other fields are stored as metadata.\n"
+        description: "Each record in the request body must include an `_id` field and a field that matches your index's `field_map` configuration (such as `chunk_text` or `data`). All other fields are stored as metadata."
         content:
           application/x-ndjson:
             schema:
@@ -1067,20 +1073,26 @@ paths:
                 $ref: "#/components/schemas/UpsertRecord"
         required: true
       responses:
-        201:
+        "201":
           description: "A successful response."
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
+        "409":
+          description: "The namespace does not exist and could not be created because its name is in use by a namespace alias. Writes cannot address an alias. Write to the alias's target namespace directly."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         4XX:
           description: "An unexpected error response."
           content:
@@ -1097,8 +1109,8 @@ paths:
     post:
       tags:
       - "Vector Operations"
-      summary: "Search with text"
-      description: "Search a namespace with a query text, query vector, or record ID and return the most similar records, along with their similarity scores. Optionally, rerank the initial results based on their relevance to the query. \n\nSearching with text (`inputs`) is supported only for indexes with [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding); for any other index a text query is rejected with `400`, and it is not available on BYOC indexes; reranking (`rerank`) is likewise unavailable on BYOC indexes. Searching with a query vector (`vector`) or a record ID (`id`) works on any index served by the vectors API.\n\nFor guidance and examples, see [Search](https://docs.pinecone.io/guides/search/search-overview)."
+      summary: "Search with text (legacy Records API)"
+      description: "This is the legacy Records API, for existing legacy integrated indexes. New projects should use the Documents API: [Create an index](https://docs.pinecone.io/reference/api/2026-07/control-plane/create_index), [Upsert documents](https://docs.pinecone.io/reference/api/2026-07/data-plane/upsert_documents) and [Search documents](https://docs.pinecone.io/reference/api/2026-07/data-plane/search_documents). To move an existing index, see [Move to the Documents API](https://docs.pinecone.io/guides/indexes/move-to-the-documents-api).\n\nSearch a namespace with a query text, query vector, or record ID and return the most similar records, along with their similarity scores. Optionally, rerank the initial results based on their relevance to the query. \n\nSearching with text (`inputs`) is supported only for [legacy integrated indexes](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding); for any other index a text query is rejected with `400`, and it is not available on BYOC indexes; reranking (`rerank`) is likewise unavailable on BYOC indexes. Searching with a query vector (`vector`) or a record ID (`id`) works on any index served by the vectors API.\n\nFor guidance and examples, see [Search](https://docs.pinecone.io/guides/search/search-overview)."
       operationId: "searchRecordsNamespace"
       parameters:
       - in: "header"
@@ -1123,19 +1135,19 @@ paths:
               $ref: "#/components/schemas/SearchRecordsRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "A successful search namespace response."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/SearchRecordsResponse"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -1158,7 +1170,7 @@ paths:
       tags:
       - "Document Operations"
       summary: "Upsert documents"
-      description: "Upsert documents into a namespace.\n\nEach document must include an `_id` field and at least one field defined in the index schema; metadata fields may be\nprovided alongside them.\nAny metadata field you provide that is not declared in the schema is stored on the document, returned via include_fields, and\nautomatically indexed for filtering."
+      description: "Upsert documents into a namespace. Each document needs an `_id` and at least one field from the index schema. Fields not in the schema are stored as metadata and indexed for filtering.\n\nFor a `string` field that declares `embed` or `sparse_embed`, send the text and Pinecone generates the vectors. A field with `embed` is required on every document. An index that embeds a field accepts at most 96 documents per request.\n\nEvery request that embeds text is metered, including retries, and the response reports the tokens used in `usage.embed_total_tokens`. If embedding fails, nothing in the request is written.\n\nDocuments with the same `_id` in one request are each written and billed, and the last one wins."
       operationId: "upsertDocuments"
       parameters:
       - in: "header"
@@ -1183,12 +1195,23 @@ paths:
               $ref: "#/components/schemas/UpsertDocumentsRequest"
         required: true
       responses:
-        202:
+        "202":
           description: "The documents were successfully accepted for upsert."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/UpsertDocumentsResponse"
+              examples:
+                without_embedding:
+                  summary: "An upsert that embedded no text, which reports no usage"
+                  value:
+                    upserted_count: 2
+                with_embedding:
+                  summary: "An upsert that embedded text, reporting the tokens it consumed"
+                  value:
+                    upserted_count: 2
+                    usage:
+                      embed_total_tokens: 24
           links:
             FetchUpsertedDocument:
               description: "Look up a document that was just upserted."
@@ -1205,18 +1228,24 @@ paths:
               operationId: "listDocuments"
               parameters:
                 namespace: "$request.path.namespace"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
+        "409":
+          description: "The namespace does not exist and could not be created because its name is in use by a namespace alias. Writes cannot address an alias. Write to the alias's target namespace directly."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         4XX:
           description: "An unexpected error response."
           content:
@@ -1234,7 +1263,7 @@ paths:
       tags:
       - "Document Operations"
       summary: "Search documents"
-      description: "Search for documents in a namespace using one or more scoring methods (dense vector, sparse vector, text, or query string similarity).\n\nReturns the top-k most similar documents along with their scores and requested fields."
+      description: "Search for documents in a namespace using one or more scoring methods (dense vector, sparse vector, text, or query string similarity, or similarity to query text that Pinecone embeds with a field's own model).\n\nReturns the top-k most similar documents along with their scores and requested fields."
       operationId: "searchDocuments"
       parameters:
       - in: "header"
@@ -1257,9 +1286,82 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/SearchDocumentsRequest"
+            examples:
+              text:
+                summary: "Score by BM25 text similarity"
+                value:
+                  include_fields:
+                  - "title"
+                  - "content"
+                  score_by:
+                  - fields:
+                    - "content"
+                    query: "What is machine learning?"
+                    type: "text"
+                  top_k: 10
+              dense_vector:
+                summary: "Score by similarity to a dense vector you supply"
+                description: "The query vector in `values` has as many values as the `your_vector` field's dimension (shortened here). The field holds the dense vectors supplied with each document."
+                value:
+                  include_fields:
+                  - "chunk_text"
+                  score_by:
+                  - fields:
+                    - "your_vector"
+                    type: "dense_vector"
+                    values:
+                    - 0.0123
+                    - -0.0412
+                    - 0.0871
+                  top_k: 10
+              sparse_vector:
+                summary: "Score by similarity to a sparse vector you supply"
+                description: "The query vector in `sparse_values` is given as parallel `indices` and `values` arrays, and is scored against the sparse vectors supplied with each document in `your_sparse_vector`."
+                value:
+                  include_fields:
+                  - "chunk_text"
+                  score_by:
+                  - fields:
+                    - "your_sparse_vector"
+                    sparse_values:
+                      indices:
+                      - 102
+                      - 4071
+                      - 18766
+                      values:
+                      - 0.42
+                      - 0.31
+                      - 0.18
+                    type: "sparse_vector"
+                  top_k: 10
+              embed:
+                summary: "Score by similarity to query text that Pinecone embeds with the field's model"
+                value:
+                  include_fields:
+                  - "title"
+                  - "content"
+                  score_by:
+                  - fields:
+                    - "content"
+                    query: "What is machine learning?"
+                    type: "embed"
+                  top_k: 10
+              embed_task_type:
+                summary: "Choose the query task for one search"
+                description: "The `body` field embeds with `gemini-embedding-2`, and this search embeds the query for fact checking."
+                value:
+                  include_fields:
+                  - "body"
+                  score_by:
+                  - field: "body"
+                    parameters:
+                      task_type: "fact_verification"
+                    query: "Is the Eiffel Tower taller than 300 m?"
+                    type: "embed"
+                  top_k: 5
         required: true
       responses:
-        200:
+        "200":
           description: "A successful search response."
           content:
             application/json:
@@ -1271,13 +1373,13 @@ paths:
               operationId: "fetchDocuments"
               parameters:
                 namespace: "$request.path.namespace"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -1352,7 +1454,7 @@ paths:
                   pagination_token: "Tm90aGluZyB0byBzZWUgaGVyZQo="
         required: true
       responses:
-        200:
+        "200":
           description: "A successful fetch response."
           content:
             application/json:
@@ -1368,6 +1470,7 @@ paths:
                         title: "Introduction to Machine Learning"
                     namespace: "my-namespace"
                     usage:
+                      egress_bytes: 1024
                       read_units: 5
                 by_filter_mid_page:
                   summary: "A page of filter matches with more results to follow"
@@ -1380,6 +1483,7 @@ paths:
                     pagination:
                       next: "Tm90aGluZyB0byBzZWUgaGVyZQo="
                     usage:
+                      egress_bytes: 1024
                       read_units: 5
                 by_filter_last_page:
                   summary: "The final page of filter matches, with no `pagination` token to follow"
@@ -1390,14 +1494,15 @@ paths:
                         title: "Neural Networks in Practice"
                     namespace: "my-namespace"
                     usage:
+                      egress_bytes: 1024
                       read_units: 5
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -1462,7 +1567,7 @@ paths:
                   delete_all: true
         required: true
       responses:
-        202:
+        "202":
           description: "The delete request was successfully accepted."
           content:
             application/json:
@@ -1476,18 +1581,24 @@ paths:
                 by_ids:
                   summary: "A delete by ID or `delete_all`, which reports no count"
                   value: {}
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
+        "412":
+          description: "The request addressed a namespace alias, which cannot be written through. Write to the alias's target namespace directly."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         4XX:
           description: "An unexpected error response."
           content:
@@ -1505,7 +1616,7 @@ paths:
       tags:
       - "Document Operations"
       summary: "Update documents"
-      description: "Apply partial updates to documents in a namespace. Documents are selected either per ID with `documents`, or in bulk with `filter`.\n\n- `documents`: Each update is identified by its `_id`. Any other fields set new values for those fields, and fields listed in `_remove_fields` are removed from the document. Fields that are not mentioned are left unchanged. Updates to a document that does not exist are accepted but have no effect.\n- `filter`: The same patch is applied to every document matching a metadata filter expression. The patch is given by `set_fields` and/or `remove_fields`, at least one of which must be specified. Text-match operators (`$match_phrase`, `$match_all`, `$match_any`) are not supported in a filtered update; they are only supported in search. The response reports `matched_records`, the number of documents the filter matched.\n\n`documents` and the by-filter fields (`filter`, `set_fields`, `remove_fields`) are mutually exclusive."
+      description: "Update documents in a namespace, either by ID with `documents` or in bulk with `filter`. You can't use both in one request.\n\n- `documents`: Each entry is identified by `_id`. Fields you set get new values, fields listed in `_remove_fields` are removed, and other fields don't change.\n- `filter`: Applies `set_fields` and/or `remove_fields` to every matching document. It can change only metadata fields. The response reports `matched_records`.\n\nSetting a field that declares `embed` or `sparse_embed` re-embeds its text. Every request that does this is metered, including retries, and the response reports the tokens used in `usage.embed_total_tokens`. An update to an `_id` that doesn't exist has no effect, but any text it sets is still embedded and metered. An index that embeds a field accepts at most 96 documents per request."
       operationId: "updateDocuments"
       parameters:
       - in: "header"
@@ -1545,12 +1656,12 @@ paths:
                     category:
                       $eq: "news"
                   remove_fields:
-                  - "content"
+                  - "reviewer"
                   set_fields:
                     category: "archive"
         required: true
       responses:
-        202:
+        "202":
           description: "The update request was successfully accepted."
           content:
             application/json:
@@ -1564,18 +1675,29 @@ paths:
                 by_ids:
                   summary: "A per-ID update, which reports no count"
                   value: {}
-        400:
+                by_ids_with_embedding:
+                  summary: "A per-ID update that set a field with integrated embedding, reporting the tokens it consumed"
+                  value:
+                    usage:
+                      embed_total_tokens: 12
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
               schema:
                 $ref: "#/components/schemas/UnauthorizedMessage"
+        "412":
+          description: "The request addressed a namespace alias, which cannot be written through. Write to the alias's target namespace directly."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         4XX:
           description: "An unexpected error response."
           content:
@@ -1618,7 +1740,7 @@ paths:
               $ref: "#/components/schemas/ListDocumentsRequest"
         required: true
       responses:
-        200:
+        "200":
           description: "A successful list response."
           content:
             application/json:
@@ -1635,6 +1757,7 @@ paths:
                     pagination:
                       next: "Tm90aGluZyB0byBzZWUgaGVyZQo="
                     usage:
+                      egress_bytes: 1024
                       read_units: 1
                 last_page:
                   summary: "The final page with no further results"
@@ -1643,6 +1766,7 @@ paths:
                     - _id: "doc-3"
                     namespace: "my-namespace"
                     usage:
+                      egress_bytes: 1024
                       read_units: 1
           links:
             FetchListedDocument:
@@ -1655,13 +1779,13 @@ paths:
               operationId: "listDocuments"
               parameters:
                 namespace: "$request.path.namespace"
-        400:
+        "400":
           description: "Bad request. The request body included invalid request parameters."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        401:
+        "401":
           description: "Unauthorized. Possible causes: missing or invalid API key."
           content:
             text/plain:
@@ -1703,7 +1827,7 @@ components:
       type: "object"
       properties:
         onError:
-          description: "Indicates how to respond to errors during the import process.\nPossible values: `abort` or `continue`."
+          description: "Indicates how to respond to errors during the import process.\n\nPossible values: `abort` or `continue`."
           x-enum:
           - "abort"
           - "continue"
@@ -1738,7 +1862,7 @@ components:
           type: "string"
         status:
           example: "Pending"
-          description: "The status of the operation.\nPossible values: `Pending`, `InProgress`, `Failed`, `Completed`, or `Cancelled`."
+          description: "The status of the operation.\n\nPossible values: `Pending`, `InProgress`, `Failed`, `Completed`, or `Cancelled`."
           x-enum:
           - "Pending"
           - "InProgress"
@@ -1832,16 +1956,18 @@ components:
           description: "The namespace to delete records from, if applicable."
           type: "string"
         filter:
-          description: "If specified, the metadata filter here will be used to select the vectors to delete. This is mutually exclusive with using delete_all=True. See [Delete data](https://docs.pinecone.io/guides/manage-data/delete-data#delete-records-by-metadata)."
+          description: "If specified, the metadata filter here will be used to select the vectors to delete. This is mutually exclusive with `deleteAll`. See [Delete data](https://docs.pinecone.io/guides/manage-data/delete-data#delete-records-by-metadata)."
           type: "object"
           minProperties: 1
-      anyOf:
-      - required:
-        - "ids"
-      - required:
-        - "filter"
-      - required:
-        - "deleteAll"
+      not:
+        not:
+          anyOf:
+          - required:
+            - "ids"
+          - required:
+            - "filter"
+          - required:
+            - "deleteAll"
     DeleteResponse:
       description: "The response for the `delete` operation."
       type: "object"
@@ -1857,7 +1983,7 @@ components:
         dimension: 1024
         indexFullness: 0.4
         namespaces:
-          '':
+          "":
             vectorCount: 50000
           example-namespace-2:
             vectorCount: 30000
@@ -1905,6 +2031,7 @@ components:
       example:
         namespace: "example-namespace"
         usage:
+          egressBytes: 1024
           readUnits: 1
         vectors:
           id-1:
@@ -1927,7 +2054,7 @@ components:
             $ref: "#/components/schemas/Vector"
         namespace:
           example: "example-namespace"
-          description: "The namespace of the vectors."
+          description: "The namespace that served the fetch: the request's namespace, or the alias's target namespace when the request named a namespace alias."
           type: "string"
         usage:
           $ref: "#/components/schemas/Usage"
@@ -1953,7 +2080,7 @@ components:
           $ref: "#/components/schemas/Pagination"
         namespace:
           example: "example-namespace"
-          description: "The namespace of the vectors."
+          description: "The namespace that served the list: the request's namespace, or the alias's target namespace when the request named a namespace alias."
           type: "string"
         usage:
           $ref: "#/components/schemas/Usage"
@@ -1986,37 +2113,22 @@ components:
           minLength: 1
           maxLength: 512
         schema:
-          example:
-            fields:
-              description:
-                filterable: true
-              genre:
-                filterable: true
-              year:
-                filterable: true
-          description: "Schema for the behavior of Pinecone's internal metadata index. By default, all metadata is indexed; when `schema` is present, only fields which are present in the `fields` object with a `filterable: true` are indexed. Note that `filterable: false` is not currently supported."
-          x-component-name: "MetadataSchema"
-          type: "object"
-          properties:
-            fields:
-              description: "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use)."
-              type: "object"
-              additionalProperties:
-                type: "object"
-                properties:
-                  filterable:
-                    description: "Whether the field is indexed and can be used in filters. Must be present and must be `true`: omitting it, or sending `false` or `null`, is rejected with `Field '<name>' is set to filterable: false. Only filterable: true is supported.` To leave a field unindexed, omit it from `fields` entirely."
-                    type: "boolean"
-                    enum:
-                    - true
-                required:
-                - "filterable"
-              maxProperties: 50
+          $ref: "#/components/schemas/MetadataSchema"
       required:
       - "name"
     NamespaceDescription:
       description: "A description of a namespace, including the name and record count."
       type: "object"
+      example:
+        name: "example-namespace"
+        record_count: "20000"
+        schema:
+          fields:
+            genre:
+              filterable: true
+            year:
+              filterable: true
+        size_bytes: "1048576"
       properties:
         name:
           example: "example-namespace"
@@ -2028,34 +2140,9 @@ components:
           type: "string"
           format: "uint64"
         schema:
-          example:
-            fields:
-              description:
-                filterable: true
-              genre:
-                filterable: true
-              year:
-                filterable: true
-          description: "Schema for the behavior of Pinecone's internal metadata index. By default, all metadata is indexed; when `schema` is present, only fields which are present in the `fields` object with a `filterable: true` are indexed. Note that `filterable: false` is not currently supported."
-          x-component-name: "MetadataSchema"
-          type: "object"
-          properties:
-            fields:
-              description: "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use)."
-              type: "object"
-              additionalProperties:
-                type: "object"
-                properties:
-                  filterable:
-                    description: "Whether the field is indexed and can be used in filters. Must be present and must be `true`: omitting it, or sending `false` or `null`, is rejected with `Field '<name>' is set to filterable: false. Only filterable: true is supported.` To leave a field unindexed, omit it from `fields` entirely."
-                    type: "boolean"
-                    enum:
-                    - true
-                required:
-                - "filterable"
-              maxProperties: 50
+          $ref: "#/components/schemas/MetadataSchema"
         indexed_fields:
-          description: "A list of all indexed metatadata fields in the namespace"
+          description: "The metadata fields indexed automatically in a namespace without a `schema`, when Pinecone tracks them to enforce the limit on automatically indexed fields. Omitted for namespaces with a `schema`, and may be omitted otherwise."
           type: "object"
           properties:
             fields:
@@ -2150,27 +2237,20 @@ components:
           maxLength: 512
         scanFactor:
           example: 2.0
-          description: "An optimization parameter for IVF dense indexes in dedicated read node indexes. It adjusts how much of the index is scanned to find vector candidates. Range: 0.5 – 4 (default).\nKeep the default (4.0) for the best search results. If query latency is too high, try lowering this value incrementally (minimum 0.5) to speed up the search at the cost of slightly lower accuracy. This parameter is only supported for dedicated (DRN) dense indexes."
+          description: "An optimization parameter for IVF dense indexes in dedicated read node indexes. It adjusts how much of the index is scanned to find vector candidates. Range: 0.5 – 4 (default).\n\nKeep the default (4.0) for the best search results. If query latency is too high, try lowering this value incrementally (minimum 0.5) to speed up the search at the cost of slightly lower accuracy. This parameter is only supported for dedicated (DRN) dense indexes."
           type: "number"
           format: "float"
           minimum: 0.5
           maximum: 4.0
         maxCandidates:
           example: 1000
-          description: "An optimization parameter that controls the maximum number of candidate dense vectors to rerank. Reranking computes exact distances to improve recall but increases query latency. Range: top_k – 100000.\nKeep the default for a balance of recall and latency. Increase this value if recall is too low, or decrease it to reduce latency at the cost of accuracy. This parameter is only supported for dedicated (DRN) dense indexes."
+          description: "An optimization parameter that controls the maximum number of candidate dense vectors to rerank. Reranking computes exact distances to improve recall but increases query latency. Range: top_k – 100000.\n\nKeep the default for a balance of recall and latency. Increase this value if recall is too low, or decrease it to reduce latency at the cost of accuracy. This parameter is only supported for dedicated (DRN) dense indexes."
           type: "integer"
           format: "int64"
           minimum: 1
           maximum: 100000
       required:
       - "topK"
-      anyOf:
-      - required:
-        - "vector"
-      - required:
-        - "id"
-      - required:
-        - "sparseVector"
       not:
         anyOf:
         - required:
@@ -2179,6 +2259,14 @@ components:
         - required:
           - "id"
           - "sparseVector"
+        - not:
+            anyOf:
+            - required:
+              - "vector"
+            - required:
+              - "id"
+            - required:
+              - "sparseVector"
     QueryResponse:
       description: "The response for the `query` operation. These are the matches found for a particular query vector. The matches are ordered from most similar to least similar."
       type: "object"
@@ -2195,7 +2283,7 @@ components:
           items:
             $ref: "#/components/schemas/ScoredVector"
         namespace:
-          description: "The namespace for the vectors."
+          description: "The namespace that served the query: the request's namespace, or the alias's target namespace when the request named a namespace alias."
           type: "string"
         usage:
           $ref: "#/components/schemas/Usage"
@@ -2347,11 +2435,6 @@ components:
           description: "If `true`, return the number of records that match the `filter`, but do not execute the update. Default is `false`."
           default: false
           type: "boolean"
-      anyOf:
-      - required:
-        - "id"
-      - required:
-        - "filter"
       not:
         anyOf:
         - required:
@@ -2360,6 +2443,12 @@ components:
         - required:
           - "filter"
           - "sparseValues"
+        - not:
+            anyOf:
+            - required:
+              - "id"
+            - required:
+              - "filter"
     UpdateResponse:
       description: "The response for the `update` operation."
       type: "object"
@@ -2398,7 +2487,7 @@ components:
     UpsertRecord:
       example:
         _id: "example-record-1"
-      description: "The request for the `upsert` operation."
+      description: "A record for the legacy Records API's `upsert_records` operation."
       type: "object"
       properties:
         _id:
@@ -2415,11 +2504,11 @@ components:
           inputs:
             text: "your query text"
           top_k: 10
-      description: "A search request for records in a specific namespace."
+      description: "A search request for records in a specific namespace, for the legacy Records API's `search_records` operation."
       type: "object"
       properties:
         query:
-          description: "."
+          description: "The query to search with. Set `top_k` and one of `inputs`, `vector`, or `id`."
           type: "object"
           properties:
             top_k:
@@ -2464,7 +2553,7 @@ components:
               example:
               - "chunk_text"
               - "title"
-              description: "The field(s) to consider for reranking. Every returned record must contain each\nlisted field; otherwise the request is rejected with `400`.\n\nThe number of fields supported is [model-specific](https://docs.pinecone.io/guides/search/rerank-results#reranking-models).\n"
+              description: "The field(s) to consider for reranking. Every returned record must contain each listed field; otherwise the request is rejected with `400`.\n\nThe number of fields supported is [model-specific](https://docs.pinecone.io/guides/search/rerank-results#reranking-models)."
               type: "array"
               items:
                 type: "string"
@@ -2490,6 +2579,7 @@ components:
       - "query"
     SearchRecordsResponse:
       example:
+        namespace: "example-namespace"
         result:
           hits:
           - _id: "example-record-1"
@@ -2497,6 +2587,7 @@ components:
             fields:
               data: "your example text"
         usage:
+          egress_bytes: 1024
           embed_total_tokens: 10
           read_units: 5
       description: "The records search response."
@@ -2514,9 +2605,14 @@ components:
           - "hits"
         usage:
           $ref: "#/components/schemas/SearchUsage"
+        namespace:
+          example: "example-namespace"
+          description: "The namespace that served the search: the request's namespace, or the alias's target namespace when the request named a namespace alias."
+          type: "string"
       required:
       - "usage"
       - "result"
+      - "namespace"
     Hit:
       example:
         _id: "example-record-1"
@@ -2551,6 +2647,12 @@ components:
           description: "The number of read units consumed by this operation."
           type: "integer"
           format: "int64"
+        egressBytes:
+          example: 1024
+          description: "The billed egress for this response, in bytes. Measured on the encoded response payload."
+          type: "integer"
+          format: "int64"
+          minimum: 0
     SearchUsage:
       type: "object"
       properties:
@@ -2559,6 +2661,12 @@ components:
           description: "The number of read units consumed by this operation."
           type: "integer"
           format: "int32"
+          minimum: 0
+        egress_bytes:
+          example: 1024
+          description: "The billed egress for this response, in bytes. Measured on the encoded response payload."
+          type: "integer"
+          format: "int64"
           minimum: 0
         embed_total_tokens:
           example: 2
@@ -2647,11 +2755,13 @@ components:
             $ref: "#/components/schemas/MetadataValue"
       required:
       - "id"
-      anyOf:
-      - required:
-        - "values"
-      - required:
-        - "sparseValues"
+      not:
+        not:
+          anyOf:
+          - required:
+            - "values"
+          - required:
+            - "sparseValues"
     FetchByMetadataRequest:
       description: "The request for the `fetch_by_metadata` operation."
       type: "object"
@@ -2692,6 +2802,7 @@ components:
         pagination:
           next: "Tm90aGluZyB0byBzZWUgaGVyZQo="
         usage:
+          egressBytes: 1024
           readUnits: 5
         vectors:
           id-1:
@@ -2720,7 +2831,7 @@ components:
             $ref: "#/components/schemas/Vector"
         namespace:
           example: "example-namespace"
-          description: "The namespace of the vectors."
+          description: "The namespace that served the fetch: the request's namespace, or the alias's target namespace when the request named a namespace alias."
           default: ""
           type: "string"
         usage:
@@ -2761,7 +2872,7 @@ components:
         - "animal"
         - "CHARACTER"
         - "donald Duck"
-      description: "Specifies which terms must be present in the text of each search hit based on the specified strategy. The match is performed\nagainst the text field specified in the integrated index `field_map` configuration.\n\nTerms are normalized and tokenized into single tokens before matching, and order does not matter.\n\nExample:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` will tokenize\n  to `[\"animal\", \"character\", \"donald\", \"duck\"]`, and would match\n  `\"Donald F. Duck is a funny animal character\"` but would not match `\"A duck is a funny animal\"`.\n\nMatch terms filtering is supported only for sparse indexes with [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding)\nconfigured to use the [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) model."
+      description: "Specifies which terms must be present in the text of each search hit based on the specified strategy. The match is performed against the text field specified in the legacy integrated index's `field_map` configuration.\n\nTerms are normalized and tokenized into single tokens before matching, and order does not matter.\n\nExample:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` will tokenize to `[\"animal\", \"character\", \"donald\", \"duck\"]`, and would match `\"Donald F. Duck is a funny animal character\"` but would not match `\"A duck is a funny animal\"`.\n\nMatch terms filtering is supported only for sparse [legacy integrated indexes](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) configured to use the [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) model."
       type: "object"
       properties:
         strategy:
@@ -2800,7 +2911,7 @@ components:
           properties:
             code:
               example: "INVALID_ARGUMENT"
-              description: "The error code.\nPossible values: `OK`, `UNKNOWN`, `INVALID_ARGUMENT`, `DEADLINE_EXCEEDED`, `NOT_FOUND`, `ALREADY_EXISTS`, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `ABORTED`, `OUT_OF_RANGE`, `INTERNAL`, `FORBIDDEN`, `PAYMENT_REQUIRED`, `SERVICE_UNAVAILABLE`, or `PAYLOAD_TOO_LARGE`."
+              description: "The error code.\n\nPossible values: `OK`, `UNKNOWN`, `INVALID_ARGUMENT`, `DEADLINE_EXCEEDED`, `NOT_FOUND`, `ALREADY_EXISTS`, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `RESOURCE_EXHAUSTED`, `FAILED_PRECONDITION`, `ABORTED`, `OUT_OF_RANGE`, `INTERNAL`, `FORBIDDEN`, `PAYMENT_REQUIRED`, `SERVICE_UNAVAILABLE`, or `PAYLOAD_TOO_LARGE`."
               x-enum:
               - "OK"
               - "UNKNOWN"
@@ -2856,7 +2967,7 @@ components:
         _id: "doc-1"
         content: "Machine learning is a subset of artificial intelligence."
         title: "Introduction to Machine Learning"
-      description: "A document with a unique identifier and field values. Fields named in the index schema are validated against it; any other field is stored as filterable metadata. Every document must carry at least one schema field and every schema field the index marks required; a document with only `_id` and metadata is rejected. Limits: 2 MB per document and per request, 100 KB and 10,000 tokens per full-text-search field value."
+      description: "A document: an `_id` plus field values. Fields in the index schema are validated against it, and other fields are stored as metadata and indexed for filtering. Each document, and each request, is at most 2 MB."
       type: "object"
       properties:
         _id:
@@ -2882,7 +2993,7 @@ components:
       type: "object"
       properties:
         documents:
-          description: "The list of documents to upsert into the namespace."
+          description: "The list of documents to upsert into the namespace. At most 1000 documents, or 96 on an index whose schema declares `embed` or `sparse_embed`.\n\n`maxItems` states the general limit. A client that batches documents must size batches at 96 when any field of the index schema declares `embed` or `sparse_embed`."
           type: "array"
           items:
             $ref: "#/components/schemas/DocumentRecord"
@@ -2901,113 +3012,278 @@ components:
           description: "The number of documents successfully upserted."
           type: "integer"
           format: "int32"
+        usage:
+          $ref: "#/components/schemas/DocumentWriteUsage"
       required:
       - "upserted_count"
-    DocumentScoringMethod:
+    DocumentWriteUsage:
       example:
-        fields:
-        - "content"
-        query: "What is machine learning?"
-        type: "text"
-      description: "A scoring method that defines how documents are scored against a query.\n\nThe `type` field determines which other fields are used:\n- `dense_vector`: Score by dense vector similarity. Requires either `field` or `fields` naming exactly one field, and a `values` array.\n- `sparse_vector`: Score by sparse vector similarity. Requires either `field` or `fields` naming exactly one field, and `sparse_values`.\n- `text`: Score by BM25 text similarity. Requires either `field` or `fields` naming one or more fields, and `query`. Naming several fields scores the query against all of them.\n- `query_string`: Score using a Lucene query string. Use field qualifiers (`field:(clause)`) to target a field, or omit field qualifiers to search against all text-searchable fields. Errors if `field` or `fields` is provided."
+        embed_total_tokens: 24
+      description: "Usage information for the `upsert_documents` and `update_documents` operations.\n\nPresent only when the request embedded text, that is, when it wrote text to a field whose schema declares `embed` or `sparse_embed`. A request that embedded nothing returns no `usage`."
+      type: "object"
+      properties:
+        embed_total_tokens:
+          example: 24
+          description: "The total number of tokens Pinecone embedded for the request, summed over every embedding call it made, dense and sparse, across all fields and models. Documents aren't deduplicated by `_id` within an upsert, so every entry's text is embedded and counted, including entries that repeat an `_id`."
+          type: "integer"
+          format: "int32"
+          minimum: 0
+      required:
+      - "embed_total_tokens"
+    DocumentScoringMethod:
+      description: "A scoring clause that defines how documents are scored against a query. `type` selects the scoring method and which other fields the clause takes."
+      discriminator:
+        propertyName: "type"
+        mapping:
+          dense_vector: "#/components/schemas/DenseVectorScoring"
+          sparse_vector: "#/components/schemas/SparseVectorScoring"
+          text: "#/components/schemas/TextScoring"
+          query_string: "#/components/schemas/QueryStringScoring"
+          embed: "#/components/schemas/EmbedScoring"
+          sparse_embed: "#/components/schemas/SparseEmbedScoring"
+      oneOf:
+      - $ref: "#/components/schemas/DenseVectorScoring"
+      - $ref: "#/components/schemas/SparseVectorScoring"
+      - $ref: "#/components/schemas/TextScoring"
+      - $ref: "#/components/schemas/QueryStringScoring"
+      - $ref: "#/components/schemas/EmbedScoring"
+      - $ref: "#/components/schemas/SparseEmbedScoring"
+    DenseVectorScoring:
+      title: "Dense vector"
+      description: "Score by dense vector similarity between `values` and a `dense_vector` field. Name the field with `fields` or `field`."
       type: "object"
       properties:
         type:
-          description: "The scoring method type.\nPossible values: `dense_vector`, `sparse_vector`, `text`, or `query_string`."
-          x-enum:
-          - "dense_vector"
-          - "sparse_vector"
-          - "text"
-          - "query_string"
+          description: "The scoring method. Always `dense_vector`."
           type: "string"
+          enum:
+          - "dense_vector"
+        fields:
+          example:
+          - "your_vector"
+          description: "The `dense_vector` field to score against, as a one-element array. Provide `fields` or `field` (one is required, not both)."
+          type: "array"
+          items:
+            type: "string"
+          minItems: 1
+          maxItems: 1
+        field:
+          description: "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both)."
+          type: "string"
+        values:
+          description: "The dense query vector. Its length must match the field's dimension."
+          type: "array"
+          items:
+            type: "number"
+            format: "float"
+      required:
+      - "type"
+      - "values"
+      not:
+        anyOf:
+        - required:
+          - "field"
+          - "fields"
+        - not:
+            anyOf:
+            - required:
+              - "field"
+            - required:
+              - "fields"
+    SparseVectorScoring:
+      title: "Sparse vector"
+      description: "Score by sparse vector similarity between `sparse_values` and a `sparse_vector` field. Name the field with `fields` or `field`."
+      type: "object"
+      properties:
+        type:
+          description: "The scoring method. Always `sparse_vector`."
+          type: "string"
+          enum:
+          - "sparse_vector"
+        fields:
+          example:
+          - "your_sparse_vector"
+          description: "The `sparse_vector` field to score against, as a one-element array. Provide `fields` or `field` (one is required, not both)."
+          type: "array"
+          items:
+            type: "string"
+          minItems: 1
+          maxItems: 1
+        field:
+          description: "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both)."
+          type: "string"
+        sparse_values:
+          $ref: "#/components/schemas/SparseValues"
+      required:
+      - "type"
+      - "sparse_values"
+      not:
+        anyOf:
+        - required:
+          - "field"
+          - "fields"
+        - not:
+            anyOf:
+            - required:
+              - "field"
+            - required:
+              - "fields"
+    TextScoring:
+      title: "Text"
+      description: "Score by BM25 text similarity between `query` and one or more full-text-search fields. Naming several fields scores the query against all of them. Name the fields with `fields` or `field`."
+      type: "object"
+      properties:
+        type:
+          description: "The scoring method. Always `text`."
+          type: "string"
+          enum:
+          - "text"
         fields:
           example:
           - "content"
-          description: "The fields to score against.\n\nEither `fields` or `field` must be provided for `dense_vector`, `sparse_vector`, and `text` scoring types, and neither may be provided for `query_string`. `dense_vector` and `sparse_vector` accept exactly one field; `text` accepts one or more."
+          description: "The full-text-search fields to score against. Provide `fields` or `field` (one is required, not both)."
           type: "array"
           items:
             type: "string"
           minItems: 1
         field:
-          deprecated: true
-          description: "A single field to score against. Equivalent to a one-element `fields`; prefer `fields`, which can also name more than one field. Either `field` or `fields` must be provided for `dense_vector`, `sparse_vector`, and `text` scoring types, but not both."
+          description: "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both)."
           type: "string"
         query:
-          description: "The text query to use for `text` and `query_string` scoring types. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10 KB."
+          description: "The text query. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes."
           type: "string"
           minLength: 1
-        values:
-          description: "The dense vector values to use for `dense_vector` scoring type."
-          type: "array"
-          items:
-            type: "number"
-            format: "float"
-        sparse_values:
-          $ref: "#/components/schemas/SparseValues"
       required:
       - "type"
-      anyOf:
-      - title: "Dense vector scoring"
-        properties:
-          type:
-            enum:
-            - "dense_vector"
-          fields:
-            maxItems: 1
-        required:
-        - "type"
-        - "values"
-        anyOf:
-        - required:
-          - "field"
-        - required:
-          - "fields"
-      - title: "Sparse vector scoring"
-        properties:
-          type:
-            enum:
-            - "sparse_vector"
-          fields:
-            maxItems: 1
-        required:
-        - "type"
-        - "sparse_values"
-        anyOf:
-        - required:
-          - "field"
-        - required:
-          - "fields"
-      - title: "Text scoring"
-        properties:
-          type:
-            enum:
-            - "text"
-        required:
-        - "type"
-        - "query"
-        anyOf:
-        - required:
-          - "field"
-        - required:
-          - "fields"
-      - title: "Query string scoring"
-        properties:
-          type:
-            enum:
-            - "query_string"
-        required:
-        - "type"
-        - "query"
-        not:
-          anyOf:
-          - required:
-            - "field"
-          - required:
-            - "fields"
+      - "query"
       not:
-        required:
-        - "field"
-        - "fields"
+        anyOf:
+        - required:
+          - "field"
+          - "fields"
+        - not:
+            anyOf:
+            - required:
+              - "field"
+            - required:
+              - "fields"
+    QueryStringScoring:
+      title: "Query string"
+      description: "Score using a Lucene query string. Target a field with a field qualifier in the query (`field:(clause)`), or omit qualifiers to search all full-text-search fields. `field` and `fields` are rejected."
+      type: "object"
+      properties:
+        type:
+          description: "The scoring method. Always `query_string`."
+          type: "string"
+          enum:
+          - "query_string"
+        query:
+          description: "The Lucene query string. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes."
+          type: "string"
+          minLength: 1
+      required:
+      - "type"
+      - "query"
+      not:
+        anyOf:
+        - required:
+          - "field"
+        - required:
+          - "fields"
+    EmbedScoring:
+      title: "Embed"
+      description: "Score by dense vector similarity to `query`, which Pinecone embeds with the model and read parameters of the named field's `embed` configuration. Set `parameters` to override the field's read parameters for this search. Name exactly one `string` field that declares `embed`, with `fields` or `field`. `values` and `sparse_values` are rejected."
+      type: "object"
+      properties:
+        type:
+          description: "The scoring method. Always `embed`."
+          type: "string"
+          enum:
+          - "embed"
+        fields:
+          example:
+          - "content"
+          description: "The `string` field that declares `embed`, as a one-element array. Provide `fields` or `field` (one is required, not both)."
+          type: "array"
+          items:
+            type: "string"
+          minItems: 1
+          maxItems: 1
+        field:
+          description: "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both)."
+          type: "string"
+        query:
+          description: "The text to embed and score against. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes."
+          type: "string"
+          minLength: 1
+        parameters:
+          example:
+            task_type: "fact_verification"
+          description: "Model parameters for embedding the query in this search. They override the field's `read_parameters`. Only `task_type` can be set, and `GET /models` lists the models that accept it."
+          type: "object"
+          additionalProperties: true
+      required:
+      - "type"
+      - "query"
+      not:
+        anyOf:
+        - required:
+          - "values"
+        - required:
+          - "sparse_values"
+        - required:
+          - "field"
+          - "fields"
+        - not:
+            anyOf:
+            - required:
+              - "field"
+            - required:
+              - "fields"
+    SparseEmbedScoring:
+      title: "Sparse embed"
+      description: "Score by sparse vector similarity to `query`, which Pinecone embeds with the model and read parameters of the named field's `sparse_embed` configuration. Name exactly one `string` field that declares `sparse_embed`, with `fields` or `field`. `values` and `sparse_values` are rejected. Only documents that share a term with the query are returned, so a search can return fewer than `top_k` results."
+      type: "object"
+      properties:
+        type:
+          description: "The scoring method. Always `sparse_embed`."
+          type: "string"
+          enum:
+          - "sparse_embed"
+        fields:
+          example:
+          - "content"
+          description: "The `string` field that declares `sparse_embed`, as a one-element array. Provide `fields` or `field` (one is required, not both)."
+          type: "array"
+          items:
+            type: "string"
+          minItems: 1
+          maxItems: 1
+        field:
+          description: "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both)."
+          type: "string"
+        query:
+          description: "The text to embed and score against. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes."
+          type: "string"
+          minLength: 1
+      required:
+      - "type"
+      - "query"
+      not:
+        anyOf:
+        - required:
+          - "values"
+        - required:
+          - "sparse_values"
+        - required:
+          - "field"
+          - "fields"
+        - not:
+            anyOf:
+            - required:
+              - "field"
+            - required:
+              - "fields"
     SearchDocumentsRequest:
       example:
         include_fields:
@@ -3023,26 +3299,21 @@ components:
       type: "object"
       properties:
         score_by:
-          description: "The list of scoring methods to use for ranking documents.\n\nA single clause of any type is always valid. Several clauses may be combined only when every one of them is `text` or `query_string`; a `dense_vector` or `sparse_vector` clause must appear on its own."
+          description: "The scoring clauses used to rank documents.\n\nOne clause of any type is always valid. Several clauses can be combined only when every clause is `text` or `query_string`, and the server combines them into one ranking. A `dense_vector`, `sparse_vector`, `embed`, or `sparse_embed` clause must be the only clause."
           type: "array"
           items:
             $ref: "#/components/schemas/DocumentScoringMethod"
           minItems: 1
           maxItems: 100
-          oneOf:
-          - title: "Single scoring clause"
-            maxItems: 1
-          - title: "Multiple text scoring clauses"
-            items:
-              type: "object"
-              properties:
-                type:
-                  description: "Multiple scoring clauses must use `text` or `query_string`."
-                  type: "string"
-                  enum:
-                  - "text"
-                  - "query_string"
+          not:
             minItems: 2
+            not:
+              items:
+                properties:
+                  type:
+                    enum:
+                    - "text"
+                    - "query_string"
         top_k:
           example: 10
           description: "The number of top-ranked documents to return."
@@ -3054,7 +3325,7 @@ components:
           example:
           - "title"
           - "content"
-          description: "The document fields to return on each match alongside `_id` and `_score`. When omitted or empty, no fields are returned. Pass `[\"*\"]` to return every field."
+          description: "The document fields to return on each match alongside `_id` and `_score`. When omitted or empty, no fields are returned. Pass `[\"*\"]` to return every field. A name the schema doesn't declare is read as a metadata key, and returns nothing for documents without that key.\n\nNaming a field whose schema sets `store_text: false` is rejected with `400`, since its text is not stored; `[\"*\"]` leaves such fields out."
           type: "array"
           items:
             type: "string"
@@ -3066,6 +3337,7 @@ components:
       - "top_k"
     DocumentSearchUsage:
       example:
+        egress_bytes: 1024
         read_units: 5
       description: "Usage information for the `search_documents` operation."
       type: "object"
@@ -3075,6 +3347,18 @@ components:
           description: "The number of read units consumed by this operation."
           type: "integer"
           format: "int32"
+        egress_bytes:
+          example: 1024
+          description: "The billed egress for this response, in bytes. Measured on the encoded response payload."
+          type: "integer"
+          format: "int64"
+          minimum: 0
+        embed_total_tokens:
+          example: 12
+          description: "The number of tokens Pinecone embedded for the query text of an `embed` or `sparse_embed` scoring method. Present only when the search embedded query text."
+          type: "integer"
+          format: "int32"
+          minimum: 0
       required:
       - "read_units"
     DocumentSearchMatch:
@@ -3107,6 +3391,7 @@ components:
           title: "Introduction to Machine Learning"
         namespace: "my-namespace"
         usage:
+          egress_bytes: 1024
           read_units: 5
       description: "The response for the `search_documents` operation."
       type: "object"
@@ -3118,7 +3403,7 @@ components:
             $ref: "#/components/schemas/DocumentSearchMatch"
         namespace:
           example: "my-namespace"
-          description: "The namespace that was searched."
+          description: "The namespace that served the search: the request's namespace, or the alias's target namespace when the request named a namespace alias."
           type: "string"
         usage:
           $ref: "#/components/schemas/DocumentSearchUsage"
@@ -3148,7 +3433,7 @@ components:
           type: "object"
           minProperties: 1
         include_fields:
-          description: "The document fields to return on each document. When omitted or empty, all fields are returned; `[\"*\"]` also returns every field."
+          description: "The document fields to return on each document. When omitted or empty, all fields are returned; `[\"*\"]` also returns every field. A name the schema doesn't declare is read as a metadata key, and returns nothing for documents without that key.\n\nNaming a field whose schema sets `store_text: false` is rejected with `400`, since its text is not stored; omitting `include_fields` or passing `[\"*\"]` leaves such fields out."
           type: "array"
           items:
             type: "string"
@@ -3163,18 +3448,20 @@ components:
           format: "int32"
           minimum: 1
           maximum: 10000
-      anyOf:
-      - required:
-        - "ids"
-        not:
-          required:
-          - "pagination_token"
-      - required:
-        - "filter"
       not:
-        required:
-        - "ids"
-        - "filter"
+        anyOf:
+        - required:
+          - "ids"
+          - "filter"
+        - not:
+            anyOf:
+            - required:
+              - "ids"
+              not:
+                required:
+                - "pagination_token"
+            - required:
+              - "filter"
     FetchedDocumentRecord:
       example:
         _id: "doc-1"
@@ -3192,6 +3479,7 @@ components:
       additionalProperties: true
     DocumentFetchUsage:
       example:
+        egress_bytes: 1024
         read_units: 5
       description: "Usage information for the `fetch_documents` operation."
       type: "object"
@@ -3201,6 +3489,12 @@ components:
           description: "The number of read units consumed by this operation."
           type: "integer"
           format: "int32"
+        egress_bytes:
+          example: 1024
+          description: "The billed egress for this response, in bytes. Measured on the encoded response payload."
+          type: "integer"
+          format: "int64"
+          minimum: 0
       required:
       - "read_units"
     FetchDocumentsResponse:
@@ -3216,7 +3510,7 @@ components:
           $ref: "#/components/schemas/Pagination"
         namespace:
           example: "my-namespace"
-          description: "The namespace the documents were fetched from."
+          description: "The namespace the documents were fetched from: the request's namespace, or the alias's target namespace when the request named a namespace alias."
           type: "string"
         usage:
           $ref: "#/components/schemas/DocumentFetchUsage"
@@ -3316,11 +3610,11 @@ components:
       additionalProperties:
         $ref: "#/components/schemas/DocumentFieldValue"
     UpdateDocumentsRequest:
-      description: "The request for the `update_documents` operation. Either `documents` or `filter` must be specified, and they are mutually exclusive. A `filter` must be accompanied by a non-empty `set_fields` and/or `remove_fields`.\n\nAn empty `set_fields` or `remove_fields` asks for no change, so it does not make a request by-filter: it is ignored, and a request that also has `documents` is still a valid per-ID update.\n\nA by-filter patch is checked against the index schema the same way a per-ID patch is: a value must match the type its field declares, a field cannot be both set and removed, and a required field cannot be removed."
+      description: "Set either `documents` or `filter`. A `filter` needs a non-empty `set_fields` or `remove_fields`."
       type: "object"
       properties:
         documents:
-          description: "The list of partial document updates to apply. Mutually exclusive with `filter`, and with a non-empty `set_fields` or `remove_fields`."
+          description: "The list of partial document updates to apply. At most 1000 updates, or 96 on an index whose schema declares `embed` or `sparse_embed`. Mutually exclusive with `filter`, and with a non-empty `set_fields` or `remove_fields`.\n\n`maxItems` states the general limit. A client that batches updates must size batches at 96 when any field of the index schema declares `embed` or `sparse_embed`."
           type: "array"
           items:
             $ref: "#/components/schemas/UpdateDocumentRecord"
@@ -3336,14 +3630,14 @@ components:
         set_fields:
           example:
             category: "archive"
-          description: "The fields to set on every document matching `filter`, and the values to set them to. When non-empty, only valid together with `filter`; an empty object asks for no change and is ignored."
+          description: "The fields to set on every document matching `filter`, and the values to set them to. Only metadata fields can be set here; every data field is refused, that is, vector fields, full-text-searchable text and embedded text, not only fields that declare `embed` or `sparse_embed`. Update those per ID with `documents`. When non-empty, only valid together with `filter`; an empty object asks for no change and is ignored."
           type: "object"
           additionalProperties:
             $ref: "#/components/schemas/DocumentFieldValue"
         remove_fields:
           example:
-          - "content"
-          description: "The names of the fields to remove from every document matching `filter`. When non-empty, only valid together with `filter`; an empty list asks for no change and is ignored."
+          - "reviewer"
+          description: "The names of the fields to remove from every document matching `filter`. Only metadata fields can be removed here; data fields are refused, as in `set_fields`. When non-empty, only valid together with `filter`; an empty list asks for no change and is ignored."
           type: "array"
           items:
             type: "string"
@@ -3368,20 +3662,22 @@ components:
       - title: "By filter"
         required:
         - "filter"
-        anyOf:
-        - properties:
-            set_fields:
-              minProperties: 1
-          required:
-          - "set_fields"
-        - properties:
-            remove_fields:
-              minItems: 1
-          required:
-          - "remove_fields"
         not:
-          required:
-          - "documents"
+          anyOf:
+          - required:
+            - "documents"
+          - not:
+              anyOf:
+              - properties:
+                  set_fields:
+                    minProperties: 1
+                required:
+                - "set_fields"
+              - properties:
+                  remove_fields:
+                    minItems: 1
+                required:
+                - "remove_fields"
     UpdateDocumentsResponse:
       description: "The response for the `update_documents` operation."
       type: "object"
@@ -3391,6 +3687,8 @@ components:
           description: "The number of documents that matched `filter` when the update was accepted. Only returned for a filtered update; a per-ID update reports no count. The patch is applied asynchronously, so this is a point-in-time count rather than a guarantee of the number of documents ultimately patched."
           type: "integer"
           format: "int32"
+        usage:
+          $ref: "#/components/schemas/DocumentWriteUsage"
     ListDocumentsRequest:
       example:
         limit: 20
@@ -3427,6 +3725,7 @@ components:
       - "_id"
     DocumentListUsage:
       example:
+        egress_bytes: 1024
         read_units: 1
       description: "Usage information for the `list_documents` operation."
       type: "object"
@@ -3436,6 +3735,12 @@ components:
           description: "The number of read units consumed by this operation."
           type: "integer"
           format: "int32"
+        egress_bytes:
+          example: 1024
+          description: "The billed egress for this response, in bytes. Measured on the encoded response payload."
+          type: "integer"
+          format: "int64"
+          minimum: 0
       required:
       - "read_units"
     ListDocumentsResponse:
@@ -3451,7 +3756,7 @@ components:
           $ref: "#/components/schemas/Pagination"
         namespace:
           example: "my-namespace"
-          description: "The namespace the documents were listed from."
+          description: "The namespace the documents were listed from: the request's namespace, or the alias's target namespace when the request named a namespace alias."
           type: "string"
         usage:
           $ref: "#/components/schemas/DocumentListUsage"
@@ -3459,6 +3764,32 @@ components:
       - "documents"
       - "namespace"
       - "usage"
+    MetadataSchema:
+      example:
+        fields:
+          description:
+            filterable: true
+          genre:
+            filterable: true
+          year:
+            filterable: true
+      description: "Schema for the behavior of Pinecone's internal metadata index. By default, all metadata is indexed; when `schema` is present, only fields which are present in the `fields` object with a `filterable: true` are indexed. Note that `filterable: false` is not currently supported."
+      type: "object"
+      properties:
+        fields:
+          description: "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\n\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use)."
+          type: "object"
+          additionalProperties:
+            type: "object"
+            properties:
+              filterable:
+                description: "Whether the field is indexed and can be used in filters. Must be present and must be `true`: omitting it, or sending `false` or `null`, is rejected with `Field '<name>' is set to filterable: false. Only filterable: true is supported.` To leave a field unindexed, omit it from `fields` entirely."
+                type: "boolean"
+                enum:
+                - true
+            required:
+            - "filterable"
+          maxProperties: 50
   securitySchemes:
     ApiKeyAuth:
       type: "apiKey"
@@ -3471,8 +3802,9 @@ tags:
 - name: "Vector Operations"
 - name: "Bulk Operations"
 - name: "Namespace Operations"
+- name: "Namespace Alias Operations"
 - name: "Document Operations"
-  description: "Operations on documents in an index created with a document schema — one that declares at least one full-text-searchable string field or a `dense_vector` / `sparse_vector` field under a name other than the reserved `_values` / `_sparse_values`. Metadata fields alone do not make a document schema. Indexes served by the vectors API — created from `dimension`/`metric` on an earlier API version, or from a schema holding only the reserved vector fields and metadata — and indexes served by the records API — created with an integrated embedding model, whose schema holds a single `semantic_text` field — reject every document operation with `400` and name the API to use instead. A document index accepts only the document operations; the vector data operations (upsert, query, fetch, update, delete, list) reject it, while index stats and the namespace operations remain available."
+  description: "Operations on documents in a document index — an index created with a document schema, one that declares at least one `string` field with `full_text_search`, `embed`, or `sparse_embed`, or a `dense_vector` / `sparse_vector` field under a name other than the reserved `_values` / `_sparse_values`. Metadata fields alone do not make a document schema. Indexes served by the vectors API — created from `dimension`/`metric` on an earlier API version, or from a schema holding only the reserved vector fields and metadata — and legacy integrated indexes — created via create-for-model, whose schema holds a single `semantic_text` field, and which require the legacy Records API — reject every document operation with `400` and name the API to use instead. A document index accepts only the document operations; the vector data operations (upsert, query, fetch, update, delete, list) reject it, while index stats and the namespace operations remain available."
 externalDocs:
   description: "More Pinecone.io API docs"
   url: "https://docs.pinecone.io/introduction"

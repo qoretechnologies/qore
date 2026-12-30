@@ -2719,8 +2719,8 @@
           "message": "Wie viele Kandidaten vor der Einstufung berücksichtigt werden"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.bWF4Q2FuZGlkYXRlcw.desc": {
-          "source": "An optimization parameter that controls the maximum number of candidate dense vectors to rerank. Reranking computes exact distances to improve recall but increases query latency. Range: top_k – 100000.\nKeep the default for a balance of recall and latency. Increase this value if recall is too low, or decrease it to reduce latency at the cost of accuracy. This parameter is only supported for dedicated (DRN) dense indexes.",
-          "message": "Ein Optimierungsparameter, der die maximale Anzahl der neu zu sortierenden dichten Kandidatenvektoren steuert. Die Neusortierung berechnet exakte Distanzen und verbessert so die Trefferquote, erhöht aber die Abfragelatenz. Bereich: top_k – 100000.\nBelassen Sie den Standard für ein ausgewogenes Verhältnis von Trefferquote und Latenz. Erhöhen Sie den Wert, wenn die Trefferquote zu niedrig ist, oder senken Sie ihn, um die Latenz auf Kosten der Genauigkeit zu reduzieren. Dieser Parameter wird nur für dedizierte (DRN) dichte Indizes unterstützt."
+          "source": "An optimization parameter that controls the maximum number of candidate dense vectors to rerank. Reranking computes exact distances to improve recall but increases query latency. Range: top_k – 100000.\n\nKeep the default for a balance of recall and latency. Increase this value if recall is too low, or decrease it to reduce latency at the cost of accuracy. This parameter is only supported for dedicated (DRN) dense indexes.",
+          "message": "Ein Optimierungsparameter, der die maximale Anzahl der neu zu sortierenden dichten Kandidatenvektoren steuert. Die Neusortierung berechnet exakte Distanzen und verbessert so die Trefferquote, erhöht aber die Abfragelatenz. Bereich: top_k – 100000.\n\nBelassen Sie den Standard für ein ausgewogenes Verhältnis von Trefferquote und Latenz. Erhöhen Sie den Wert, wenn die Trefferquote zu niedrig ist, oder senken Sie ihn, um die Latenz auf Kosten der Genauigkeit zu reduzieren. Dieser Parameter wird nur für dedizierte (DRN) dichte Indizes unterstützt."
         },
         "app.UGluZWNvbmU.action.dXBzZXJ0LXZlY3RvcnM.display_name": {
           "source": "Upsert vectors",
@@ -3355,8 +3355,8 @@
           "message": "Eine Zuordnung von Metadaten‑Feldnamen zu ihrer Konfiguration"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.c2NoZW1h.field.ZmllbGRz.desc": {
-          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
-          "message": "Eine Zuordnung von Metadaten‑Feldnamen zu ihrer Konfiguration. Der Feldname muss ein gültiger Metadaten‑Feldname sein. Der Feldname muss eindeutig sein. Es dürfen höchstens 50 Felder deklariert werden.\nFeldnamen dürfen nicht mit `$` beginnen, das einen Filteroperator einführt. Bei der Indexerstellung werden Namen, die mit `_` beginnen, ebenfalls abgelehnt (reserviert für interne Nutzung)."
+          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\n\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
+          "message": "Eine Zuordnung von Metadaten‑Feldnamen zu ihrer Konfiguration. Der Feldname muss ein gültiger Metadaten‑Feldname sein. Der Feldname muss eindeutig sein. Es dürfen höchstens 50 Felder deklariert werden.\n\nFeldnamen dürfen nicht mit `$` beginnen, das einen Filteroperator einführt. Bei der Indexerstellung werden Namen, die mit `_` beginnen, ebenfalls abgelehnt (reserviert für interne Nutzung)."
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtbmFtZXNwYWNl.display_name": {
           "source": "Describe namespace",
@@ -3631,7 +3631,7 @@
           "message": "Die Felder, die für das Reranking berücksichtigt werden sollen"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.cmFua19maWVsZHM.desc": {
-          "source": "The field(s) to consider for reranking. Every returned record must contain each\nlisted field; otherwise the request is rejected with `400`.\n\nThe number of fields supported is [model-specific](https://docs.pinecone.io/guides/search/rerank-results#reranking-models).\n",
+          "source": "The field(s) to consider for reranking. Every returned record must contain each listed field; otherwise the request is rejected with `400`.\n\nThe number of fields supported is [model-specific](https://docs.pinecone.io/guides/search/rerank-results#reranking-models).",
           "message": "Die Felder, die für das Reranking berücksichtigt werden sollen. Jedes zurückgegebene Dokument muss jedes aufgeführte Feld enthalten; andernfalls wird die Anfrage mit dem Fehlercode `400` abgelehnt.\n\nDie Anzahl unterstützter Felder ist [modellabhängig](https://docs.pinecone.io/guides/search/rerank-results#reranking-models)."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.dG9wX24.display_name": {
@@ -3715,8 +3715,8 @@
           "message": "Begriffe, die jedes Ergebnis enthalten muss"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.desc": {
-          "source": "Specifies which terms must be present in the text of each search hit based on the specified strategy. The match is performed\nagainst the text field specified in the integrated index `field_map` configuration.\n\nTerms are normalized and tokenized into single tokens before matching, and order does not matter.\n\nExample:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` will tokenize\n  to `[\"animal\", \"character\", \"donald\", \"duck\"]`, and would match\n  `\"Donald F. Duck is a funny animal character\"` but would not match `\"A duck is a funny animal\"`.\n\nMatch terms filtering is supported only for sparse indexes with [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding)\nconfigured to use the [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) model.",
-          "message": "Gibt an, welche Begriffe im Text jedes Suchtreffers gemäß der angegebenen Strategie vorhanden sein müssen. Der Abgleich erfolgt\ngegen das Textfeld, das in der `field_map`-Konfiguration des integrierten Index angegeben ist.\n\nBegriffe werden vor dem Abgleich normalisiert und in einzelne Token zerlegt; die Reihenfolge spielt keine Rolle.\n\nBeispiel:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` wird zu\n  `[\"animal\", \"character\", \"donald\", \"duck\"]` tokenisiert und würde auf\n  `\"Donald F. Duck is a funny animal character\"` zutreffen, nicht jedoch auf `\"A duck is a funny animal\"`.\n\nDie Filterung nach Begriffsübereinstimmung wird nur für dünn besetzte Indizes mit [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) unterstützt,\ndie für das Modell [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) konfiguriert sind."
+          "source": "Specifies which terms must be present in the text of each search hit based on the specified strategy. The match is performed against the text field specified in the legacy integrated index's `field_map` configuration.\n\nTerms are normalized and tokenized into single tokens before matching, and order does not matter.\n\nExample:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` will tokenize to `[\"animal\", \"character\", \"donald\", \"duck\"]`, and would match `\"Donald F. Duck is a funny animal character\"` but would not match `\"A duck is a funny animal\"`.\n\nMatch terms filtering is supported only for sparse [legacy integrated indexes](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) configured to use the [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) model.",
+          "message": "Gibt an, welche Begriffe im Text jedes Suchtreffers gemäß der angegebenen Strategie vorhanden sein müssen. Der Abgleich erfolgt gegen das Textfeld, das in der `field_map`-Konfiguration des älteren integrierten Index angegeben ist.\n\nBegriffe werden vor dem Abgleich normalisiert und in einzelne Token zerlegt; die Reihenfolge spielt keine Rolle.\n\nBeispiel:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` wird zu   `[\"animal\", \"character\", \"donald\", \"duck\"]` tokenisiert und würde auf   `\"Donald F. Duck is a funny animal character\"` zutreffen, nicht jedoch auf `\"A duck is a funny animal\"`.\n\nDer Filter für übereinstimmende Begriffe wird nur für dünn besetzte [integrierte Indizes älterer Bauart](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) unterstützt, die das Modell [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) verwenden."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.field.c3RyYXRlZ3k.display_name": {
           "source": "Match strategy",
@@ -3795,8 +3795,8 @@
           "message": "Die zu schreibenden Dokumente"
         },
         "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.desc": {
-          "source": "The list of documents to upsert into the namespace.",
-          "message": "Die Liste der Dokumente, die in den Namespace geschrieben werden."
+          "source": "The list of documents to upsert into the namespace. At most 1000 documents, or 96 on an index whose schema declares `embed` or `sparse_embed`.\n\n`maxItems` states the general limit. A client that batches documents must size batches at 96 when any field of the index schema declares `embed` or `sparse_embed`.",
+          "message": "Die Liste der Dokumente, die in den Namespace geschrieben werden.\n\nDie allgemeine Grenze `maxItems` beträgt 1000. Deklariert ein Feld im Indexschema `embed` oder `sparse_embed`, muss der Client jede Anfrage auf 96 Einträge begrenzen."
         },
         "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.field.X2lk.display_name": {
           "source": "ID",
@@ -3819,8 +3819,8 @@
           "message": "Dokumente nach Vektor, Text oder Query-String suchen"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.desc": {
-          "source": "Searches documents in a namespace and returns the best matches with their scores.\n\n**Score By** chooses how they are scored, and is the whole point of this action:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` — BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` — Lucene syntax; naming a field as well is rejected\n\nPassing a **list** of these scores by several methods at once, which is how hybrid search is expressed here.",
-          "message": "Durchsucht Dokumente in einem Namespace und gibt die besten Treffer mit ihren Bewertungen zurück.\n\n**Bewerten nach** legt fest, wie bewertet wird, und ist der eigentliche Zweck dieser Aktion:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` – BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` – Lucene-Syntax; zusätzlich ein Feld zu nennen wird abgelehnt\n\nDie Übergabe einer **Liste** dieser Methoden bewertet mit mehreren zugleich – so wird hier die hybride Suche ausgedrückt."
+          "source": "Searches documents in a namespace and returns the best matches with their scores.\n\n**Score By** chooses how they are scored, and is the whole point of this action:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` — BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` — Lucene syntax; naming a field as well is rejected\n\nUse `embed` or `sparse_embed` to score a query with an embedding model. Only `text` and `query_string` clauses can be combined.",
+          "message": "Durchsucht Dokumente in einem Namespace und gibt die besten Treffer mit ihren Bewertungen zurück.\n\n**Bewerten nach** legt fest, wie bewertet wird, und ist der eigentliche Zweck dieser Aktion:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` – BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` – Lucene-Syntax; zusätzlich ein Feld zu nennen wird abgelehnt\n\nMit `embed` oder `sparse_embed` bewertet ein Einbettungsmodell die Abfrage. Nur Klauseln vom Typ `text` oder `query_string` lassen sich kombinieren."
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.aW5kZXg.display_name": {
           "source": "Index",
@@ -3855,136 +3855,332 @@
           "message": "Wie Dokumente gegenüber der Abfrage bewertet werden"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.desc": {
-          "source": "How documents are scored: one scoring method, or a list of them for hybrid search.  The `type` is one of `dense_vector`, `sparse_vector`, `text` or `query_string`, and decides which other members are needed — see this action's description.",
-          "message": "Wie Dokumente bewertet werden: eine Bewertungsmethode oder eine Liste davon für die hybride Suche.  Der `type` ist einer von `dense_vector`, `sparse_vector`, `text` oder `query_string` und bestimmt, welche weiteren Member erforderlich sind – siehe die Beschreibung dieser Aktion."
+          "source": "Use a single `dense_vector`, `sparse_vector`, `embed` or `sparse_embed` clause, or one or more `text` and `query_string` clauses.",
+          "message": "Verwenden Sie eine einzelne Klausel vom Typ `dense_vector`, `sparse_vector`, `embed` oder `sparse_embed` oder eine oder mehrere Klauseln vom Typ `text` oder `query_string`."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGQ.display_name": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGQ.display_name": {
           "source": "Field",
           "message": "Feld"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGQ.short_desc": {
-          "source": "A single field to score against",
-          "message": "Ein einzelnes Feld für die Bewertung"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "Variante von 'fields' für ein einzelnes Feld"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGQ.desc": {
-          "source": "A single field to score against. Equivalent to a one-element `fields`; prefer `fields`, which can also name more than one field. Either `field` or `fields` must be provided for `dense_vector`, `sparse_vector`, and `text` scoring types, but not both.",
-          "message": "Ein einzelnes Feld für die Bewertung. Entspricht einem ein‑Element‑`fields`; bevorzugen Sie `fields`, das auch mehrere Felder benennen kann. Entweder `field` oder `fields` muss für die Scoring‑Typen `dense_vector`, `sparse_vector` und `text` angegeben werden, jedoch nicht beides."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "Variante von `fields` für ein einzelnes Feld. Genau eine der Angaben `fields` und `field` ist erforderlich."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGRz.display_name": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGRz.display_name": {
           "source": "Fields",
           "message": "Felder"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGRz.short_desc": {
-          "source": "The fields to score against",
-          "message": "Die Felder, anhand derer bewertet wird"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGRz.short_desc": {
+          "source": "The 'dense_vector' field to score against, as a one-element array",
+          "message": "Das Feld 'dense_vector' für die Bewertung als Array mit einem Element"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGRz.desc": {
-          "source": "The fields to score against.\n\nEither `fields` or `field` must be provided for `dense_vector`, `sparse_vector`, and `text` scoring types, and neither may be provided for `query_string`. `dense_vector` and `sparse_vector` accept exactly one field; `text` accepts one or more.",
-          "message": "Die Felder, anhand derer bewertet wird.\n\nEntweder `fields` oder `field` muss für die Bewertungstypen `dense_vector`, `sparse_vector` und `text` bereitgestellt werden, und keines darf für `query_string` bereitgestellt werden. `dense_vector` und `sparse_vector` akzeptieren genau ein Feld; `text` akzeptiert ein oder mehrere."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGRz.desc": {
+          "source": "The `dense_vector` field to score against, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "Das Feld `dense_vector` für die Bewertung als Array mit einem Element. Genau eine der Angaben `fields` und `field` ist erforderlich."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.cXVlcnk.display_name": {
-          "source": "Query",
-          "message": "Abfrage"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.cXVlcnk.short_desc": {
-          "source": "The text query to use for 'text' and 'query_string' scoring types",
-          "message": "Die Textabfrage für die Bewertungstypen 'text' und 'query_string'"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "Bewertungsmethode"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.cXVlcnk.desc": {
-          "source": "The text query to use for `text` and `query_string` scoring types. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10 KB.",
-          "message": "Die Textabfrage für die Bewertungstypen `text` und `query_string`. Führende und abschließende Leerzeichen werden entfernt; eine Abfrage, die nach dem Entfernen leer ist, wird abgelehnt. Maximal 10 KB."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `dense_vector`.",
+          "message": "Bewertungsmethode. Immer `dense_vector`."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.c3BhcnNlX3ZhbHVlcw.display_name": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
+          "source": "dense_vector",
+          "message": "dense_vector"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dmFsdWVz.display_name": {
+          "source": "Values",
+          "message": "Werte"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dmFsdWVz.short_desc": {
+          "source": "The dense query vector",
+          "message": "Dichter Abfragevektor"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dmFsdWVz.desc": {
+          "source": "The dense query vector. Its length must match the field's dimension.",
+          "message": "Dichter Abfragevektor. Seine Länge muss der Dimension des Feldes entsprechen."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "Feld"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "Variante von 'fields' für ein einzelnes Feld"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "Variante von `fields` für ein einzelnes Feld. Genau eine der Angaben `fields` und `field` ist erforderlich."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "Felder"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGRz.short_desc": {
+          "source": "The 'sparse_vector' field to score against, as a one-element array",
+          "message": "Das Feld 'sparse_vector' für die Bewertung als Array mit einem Element"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGRz.desc": {
+          "source": "The `sparse_vector` field to score against, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "Das Feld `sparse_vector` für die Bewertung als Array mit einem Element. Genau eine der Angaben `fields` und `field` ist erforderlich."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.c3BhcnNlX3ZhbHVlcw.display_name": {
           "source": "Sparse values",
           "message": "Spärliche Werte"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.c3BhcnNlX3ZhbHVlcw.short_desc": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.c3BhcnNlX3ZhbHVlcw.short_desc": {
           "source": "Vector sparse data",
           "message": "Vektor-sparse Daten"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.c3BhcnNlX3ZhbHVlcw.desc": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.c3BhcnNlX3ZhbHVlcw.desc": {
           "source": "Vector sparse data. Represented as a list of indices and a list of  corresponded values, which must be with the same length.",
           "message": "Vektor-sparse Daten. Dargestellt als Liste von Indizes und entsprechenden Werten, die die gleiche Länge haben müssen."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.aW5kaWNlcw.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.display_name": {
           "source": "Indices",
           "message": "Indizes"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.aW5kaWNlcw.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.short_desc": {
           "source": "The indices of the sparse data",
           "message": "Die Indizes der sparsen Daten"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.aW5kaWNlcw.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.desc": {
           "source": "The indices of the sparse data.",
           "message": "Die Indizes der sparsen Daten."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.dmFsdWVz.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.display_name": {
           "source": "Values",
           "message": "Werte"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.dmFsdWVz.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.short_desc": {
           "source": "The corresponding values of the sparse data, which must be with the same…",
           "message": "Die entsprechenden Werte der spärlichen Daten, die die gleiche Länge wie die… haben müssen."
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.dmFsdWVz.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.desc": {
           "source": "The corresponding values of the sparse data, which must be with the same length as the indices.",
           "message": "Die entsprechenden Werte der spärlichen Daten, die die gleiche Länge wie die Indizes haben müssen."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.display_name": {
-          "source": "Scoring method",
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
           "message": "Bewertungsmethode"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.short_desc": {
-          "source": "How this clause scores documents",
-          "message": "Wie dieser Abschnitt Dokumente bewertet"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `sparse_vector`.",
+          "message": "Bewertungsmethode. Immer `sparse_vector`."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.desc": {
-          "source": "The scoring method type.\nPossible values: `dense_vector`, `sparse_vector`, `text`, or `query_string`.",
-          "message": "Der Bewertungsmethodentyp.\nMögliche Werte: `dense_vector`, `sparse_vector`, `text` oder `query_string`."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
+          "source": "sparse_vector",
+          "message": "sparse_vector"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
-          "source": "Dense vector",
-          "message": "Dichter Vektor"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "Feld"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.desc": {
-          "source": "Score by similarity to a dense vector.  Needs `values` and one field.",
-          "message": "Bewertung basierend auf Ähnlichkeit zu einem dichten Vektor. Erfordert `values` und ein Feld."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "Variante von 'fields' für ein einzelnes Feld"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
-          "source": "Sparse vector",
-          "message": "Spärlicher Vektor"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "Variante von `fields` für ein einzelnes Feld. Genau eine der Angaben `fields` und `field` ist erforderlich."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.desc": {
-          "source": "Score by similarity to a sparse vector.  Needs `sparse_values` and one field.",
-          "message": "Bewertung basierend auf Ähnlichkeit zu einem sparsen Vektor. Erfordert `sparse_values` und ein Feld."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "Felder"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Text (BM25)",
-          "message": "Text (BM25)"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGRz.short_desc": {
+          "source": "The full-text-search fields to score against",
+          "message": "Volltextsuchfelder für die Bewertung"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHQ.desc": {
-          "source": "Score by BM25 text similarity against one or more fields.  Needs `query`.",
-          "message": "Bewertung basierend auf BM25-Textähnlichkeit mit einem oder mehreren Feldern. Erfordert `query`."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGRz.desc": {
+          "source": "The full-text-search fields to score against. Provide `fields` or `field` (one is required, not both).",
+          "message": "Volltextsuchfelder für die Bewertung. Genau eine der Angaben `fields` und `field` ist erforderlich."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.display_name": {
-          "source": "Query string",
-          "message": "Query String"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "Abfrage"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.desc": {
-          "source": "Score with a Lucene query string, which carries its own field qualifiers.  Naming a field as well is rejected.",
-          "message": "Bewertung mit einer Lucene-Abfragezeichenfolge, die ihre eigenen Feldqualifizierer enthält. Die Angabe eines Feldnamens wird abgelehnt."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.cXVlcnk.short_desc": {
+          "source": "The text query",
+          "message": "Textabfrage"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dmFsdWVz.display_name": {
-          "source": "Values",
-          "message": "Werte"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.cXVlcnk.desc": {
+          "source": "The text query. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "Textabfrage. Leerraum am Anfang und Ende wird entfernt. Danach darf die Anfrage nicht leer sein. Höchstens 10.000 Byte."
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dmFsdWVz.short_desc": {
-          "source": "The dense vector values to use for 'dense_vector' scoring type",
-          "message": "Die dichten Vektorwerte, die für den 'dense_vector'-Bewertungstyp verwendet werden"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dmFsdWVz.desc": {
-          "source": "The dense vector values to use for `dense_vector` scoring type.",
-          "message": "Die dichten Vektorwerte, die für den `dense_vector`-Bewertungstyp verwendet werden."
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "Bewertungsmethode"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `text`.",
+          "message": "Bewertungsmethode. Immer `text`."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHQ.display_name": {
+          "source": "text",
+          "message": "text"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "Abfrage"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.cXVlcnk.short_desc": {
+          "source": "The Lucene query string",
+          "message": "Lucene-Abfragezeichenfolge"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.cXVlcnk.desc": {
+          "source": "The Lucene query string. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "Lucene-Abfragezeichenfolge. Leerraum am Anfang und Ende wird entfernt. Danach darf die Anfrage nicht leer sein. Höchstens 10.000 Byte."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "Bewertungsmethode"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `query_string`.",
+          "message": "Bewertungsmethode. Immer `query_string`."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.display_name": {
+          "source": "query_string",
+          "message": "query_string"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "Feld"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "Variante von 'fields' für ein einzelnes Feld"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "Variante von `fields` für ein einzelnes Feld. Genau eine der Angaben `fields` und `field` ist erforderlich."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "Felder"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGRz.short_desc": {
+          "source": "The 'string' field that declares 'embed', as a one-element array",
+          "message": "Das Feld vom Typ 'string' mit der Deklaration 'embed' als Array mit einem Element"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGRz.desc": {
+          "source": "The `string` field that declares `embed`, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "Das Feld vom Typ `string` mit der Deklaration `embed` als Array mit einem Element. Genau eine der Angaben `fields` und `field` ist erforderlich."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cGFyYW1ldGVycw.display_name": {
+          "source": "Parameters",
+          "message": "Parameter"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cGFyYW1ldGVycw.short_desc": {
+          "source": "Model parameters for embedding the query in this search",
+          "message": "Modellparameter für die Einbettung der Suchanfrage"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cGFyYW1ldGVycw.desc": {
+          "source": "Model parameters for embedding the query in this search. They override the field's `read_parameters`. Only `task_type` can be set, and `GET /models` lists the models that accept it.",
+          "message": "Modellparameter für die Einbettung der Suchanfrage. Sie überschreiben `read_parameters` des Feldes. Nur `task_type` ist einstellbar. `GET /models` listet die unterstützten Modelle auf."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "Abfrage"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cXVlcnk.short_desc": {
+          "source": "The text to embed and score against",
+          "message": "Text für die Einbettung und Bewertung"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cXVlcnk.desc": {
+          "source": "The text to embed and score against. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "Text für die Einbettung und Bewertung. Leerraum am Anfang und Ende wird entfernt. Danach darf die Anfrage nicht leer sein. Höchstens 10.000 Byte."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "Bewertungsmethode"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `embed`.",
+          "message": "Bewertungsmethode. Immer `embed`."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVk.display_name": {
+          "source": "embed",
+          "message": "embed"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "Feld"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "Variante von 'fields' für ein einzelnes Feld"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "Variante von `fields` für ein einzelnes Feld. Genau eine der Angaben `fields` und `field` ist erforderlich."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "Felder"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGRz.short_desc": {
+          "source": "The 'string' field that declares 'sparse_embed', as a one-element array",
+          "message": "Das Feld vom Typ 'string' mit der Deklaration 'sparse_embed' als Array mit einem Element"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGRz.desc": {
+          "source": "The `string` field that declares `sparse_embed`, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "Das Feld vom Typ `string` mit der Deklaration `sparse_embed` als Array mit einem Element. Genau eine der Angaben `fields` und `field` ist erforderlich."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "Abfrage"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.cXVlcnk.short_desc": {
+          "source": "The text to embed and score against",
+          "message": "Text für die Einbettung und Bewertung"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.cXVlcnk.desc": {
+          "source": "The text to embed and score against. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "Text für die Einbettung und Bewertung. Leerraum am Anfang und Ende wird entfernt. Danach darf die Anfrage nicht leer sein. Höchstens 10.000 Byte."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "Bewertungsmethode"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `sparse_embed`.",
+          "message": "Bewertungsmethode. Immer `sparse_embed`."
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV9lbWJlZA.display_name": {
+          "source": "sparse_embed",
+          "message": "sparse_embed"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.dG9wX2s.display_name": {
           "source": "Result count",
@@ -4163,8 +4359,8 @@
           "message": "Ein Patch pro Dokument, jeweils durch seine _id identifiziert"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.desc": {
-          "source": "The list of partial document updates to apply. Mutually exclusive with `filter`, and with a non-empty `set_fields` or `remove_fields`.",
-          "message": "Die Liste der anzuwendenden partiellen Dokumentaktualisierungen. Schließt sich mit `filter` sowie mit einem nicht leeren `set_fields` oder `remove_fields` gegenseitig aus."
+          "source": "The list of partial document updates to apply. At most 1000 updates, or 96 on an index whose schema declares `embed` or `sparse_embed`. Mutually exclusive with `filter`, and with a non-empty `set_fields` or `remove_fields`.\n\n`maxItems` states the general limit. A client that batches updates must size batches at 96 when any field of the index schema declares `embed` or `sparse_embed`.",
+          "message": "Die Liste der anzuwendenden partiellen Dokumentaktualisierungen. Schließt sich mit `filter` sowie mit einem nicht leeren `set_fields` oder `remove_fields` gegenseitig aus.\n\nDie allgemeine Grenze `maxItems` beträgt 1000. Deklariert ein Feld im Indexschema `embed` oder `sparse_embed`, muss der Client jede Anfrage auf 96 Einträge begrenzen."
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.field.X2lk.display_name": {
           "source": "ID",
@@ -4487,8 +4683,8 @@
           "message": "Ob ein fehlerhafter Datensatz den Import abbricht"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.desc": {
-          "source": "Indicates how to respond to errors during the import process.\nPossible values: `abort` or `continue`.",
-          "message": "Gibt an, wie auf Fehler während des Importvorgangs reagiert werden soll.\nMögliche Werte: `abort` oder `continue`."
+          "source": "Indicates how to respond to errors during the import process.\n\nPossible values: `abort` or `continue`.",
+          "message": "Gibt an, wie auf Fehler während des Importvorgangs reagiert werden soll.\n\nMögliche Werte: `abort` oder `continue`."
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.allowed-value.c3RyaW5nOmNvbnRpbnVl.display_name": {
           "source": "Continue",

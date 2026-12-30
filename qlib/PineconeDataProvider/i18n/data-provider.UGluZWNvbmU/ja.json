@@ -2719,8 +2719,8 @@
           "message": "ランク付け前に検討する候補の数"
         },
         "app.UGluZWNvbmU.action.cXVlcnktdmVjdG9ycw.option.bWF4Q2FuZGlkYXRlcw.desc": {
-          "source": "An optimization parameter that controls the maximum number of candidate dense vectors to rerank. Reranking computes exact distances to improve recall but increases query latency. Range: top_k – 100000.\nKeep the default for a balance of recall and latency. Increase this value if recall is too low, or decrease it to reduce latency at the cost of accuracy. This parameter is only supported for dedicated (DRN) dense indexes.",
-          "message": "再ランク付けの対象となる候補の密ベクトル数の上限を制御する最適化パラメータ。再ランク付けは正確な距離を計算して再現率を高めますが、クエリのレイテンシは増加します。範囲: top_k ～ 100000。\n再現率とレイテンシのバランスを取るには既定値のままにしてください。再現率が低すぎる場合は値を上げ、精度と引き換えにレイテンシを下げたい場合は値を下げます。このパラメータは専用（DRN）の密インデックスでのみサポートされます。"
+          "source": "An optimization parameter that controls the maximum number of candidate dense vectors to rerank. Reranking computes exact distances to improve recall but increases query latency. Range: top_k – 100000.\n\nKeep the default for a balance of recall and latency. Increase this value if recall is too low, or decrease it to reduce latency at the cost of accuracy. This parameter is only supported for dedicated (DRN) dense indexes.",
+          "message": "再ランク付けの対象となる候補の密ベクトル数の上限を制御する最適化パラメータ。再ランク付けは正確な距離を計算して再現率を高めますが、クエリのレイテンシは増加します。範囲: top_k ～ 100000。\n\n再現率とレイテンシのバランスを取るには既定値のままにしてください。再現率が低すぎる場合は値を上げ、精度と引き換えにレイテンシを下げたい場合は値を下げます。このパラメータは専用（DRN）の密インデックスでのみサポートされます。"
         },
         "app.UGluZWNvbmU.action.dXBzZXJ0LXZlY3RvcnM.display_name": {
           "source": "Upsert vectors",
@@ -3355,7 +3355,7 @@
           "message": "メタデータフィールド名とその構成のマップ"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLW5hbWVzcGFjZQ.option.c2NoZW1h.field.ZmllbGRz.desc": {
-          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
+          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\n\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
           "message": "メタデータフィールド名とその構成のマップ。フィールド名は有効なメタデータフィールド名でなければなりません。フィールド名は一意でなければなりません。最大50個のフィールドを宣言できます。フィールド名は`$`で始まってはいけません（フィルターオペレータを導入するため）。インデックス作成時に宣言された場合、`_`で始まる名前も拒否されます（内部使用用に予約）。"
         },
         "app.UGluZWNvbmU.action.ZGVzY3JpYmUtbmFtZXNwYWNl.display_name": {
@@ -3631,7 +3631,7 @@
           "message": "再ランク付けに考慮するフィールド"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.cmFua19maWVsZHM.desc": {
-          "source": "The field(s) to consider for reranking. Every returned record must contain each\nlisted field; otherwise the request is rejected with `400`.\n\nThe number of fields supported is [model-specific](https://docs.pinecone.io/guides/search/rerank-results#reranking-models).\n",
+          "source": "The field(s) to consider for reranking. Every returned record must contain each listed field; otherwise the request is rejected with `400`.\n\nThe number of fields supported is [model-specific](https://docs.pinecone.io/guides/search/rerank-results#reranking-models).",
           "message": "再ランク付けに考慮するフィールド。返されるすべてのレコードには、リストされた各フィールドが含まれている必要があります。それ以外の場合、リクエストは `400` で拒否されます。\n\nサポートされるフィールド数は [モデル固有](https://docs.pinecone.io/guides/search/rerank-results#reranking-models) です。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.cmVyYW5r.field.dG9wX24.display_name": {
@@ -3715,8 +3715,8 @@
           "message": "すべての結果に含まれている必要がある語句"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.desc": {
-          "source": "Specifies which terms must be present in the text of each search hit based on the specified strategy. The match is performed\nagainst the text field specified in the integrated index `field_map` configuration.\n\nTerms are normalized and tokenized into single tokens before matching, and order does not matter.\n\nExample:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` will tokenize\n  to `[\"animal\", \"character\", \"donald\", \"duck\"]`, and would match\n  `\"Donald F. Duck is a funny animal character\"` but would not match `\"A duck is a funny animal\"`.\n\nMatch terms filtering is supported only for sparse indexes with [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding)\nconfigured to use the [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) model.",
-          "message": "指定した戦略に基づいて、各検索ヒットのテキストに含まれている必要がある語句を指定します。照合は、\n統合インデックスの `field_map` 構成で指定されたテキストフィールドに対して行われます。\n\n語句は照合前に正規化され、単一のトークンにトークン化されます。順序は問いません。\n\n例:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` は\n  `[\"animal\", \"character\", \"donald\", \"duck\"]` にトークン化され、\n  `\"Donald F. Duck is a funny animal character\"` には一致しますが、`\"A duck is a funny animal\"` には一致しません。\n\n語句一致によるフィルタリングは、[pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) モデルを使用するよう構成された [integrated embedding](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) を持つ\n疎インデックスでのみサポートされます。"
+          "source": "Specifies which terms must be present in the text of each search hit based on the specified strategy. The match is performed against the text field specified in the legacy integrated index's `field_map` configuration.\n\nTerms are normalized and tokenized into single tokens before matching, and order does not matter.\n\nExample:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` will tokenize to `[\"animal\", \"character\", \"donald\", \"duck\"]`, and would match `\"Donald F. Duck is a funny animal character\"` but would not match `\"A duck is a funny animal\"`.\n\nMatch terms filtering is supported only for sparse [legacy integrated indexes](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding) configured to use the [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) model.",
+          "message": "指定した戦略に基づいて、各検索ヒットのテキストに含まれている必要がある語句を指定します。照合は、従来の統合インデックスの `field_map` 構成で指定されたテキストフィールドに対して行われます。\n\n語句は照合前に正規化され、単一のトークンにトークン化されます。順序は問いません。\n\n例:\n\n  `\"match_terms\": {\"terms\": [\"animal\", \"CHARACTER\", \"donald Duck\"], \"strategy\": \"all\"}` は  `[\"animal\", \"character\", \"donald\", \"duck\"]` にトークン化され、  `\"Donald F. Duck is a funny animal character\"` には一致しますが、`\"A duck is a funny animal\"` には一致しません。\n\n語句一致によるフィルタリングは、モデル [pinecone-sparse-english-v0](https://docs.pinecone.io/models/pinecone-sparse-english-v0) を使用するように設定された[従来の統合インデックス](https://docs.pinecone.io/guides/index-data/indexing-overview#vector-embedding)のうち、疎ベクトルを使うものに限り利用できます。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLXJlY29yZHM.option.bWF0Y2hfdGVybXM.field.c3RyYXRlZ3k.display_name": {
           "source": "Match strategy",
@@ -3795,8 +3795,8 @@
           "message": "書き込むドキュメント"
         },
         "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.desc": {
-          "source": "The list of documents to upsert into the namespace.",
-          "message": "名前空間にアップサートするドキュメントのリスト。"
+          "source": "The list of documents to upsert into the namespace. At most 1000 documents, or 96 on an index whose schema declares `embed` or `sparse_embed`.\n\n`maxItems` states the general limit. A client that batches documents must size batches at 96 when any field of the index schema declares `embed` or `sparse_embed`.",
+          "message": "名前空間にアップサートするドキュメントのリスト。\n\n通常の上限（`maxItems`）は 1000 件です。インデックスのスキーマでいずれかのフィールドに `embed` または `sparse_embed` が宣言されている場合、クライアントは各バッチを 96 件以内に制限する必要があります。"
         },
         "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.field.X2lk.display_name": {
           "source": "ID",
@@ -3819,8 +3819,8 @@
           "message": "ベクトル、テキスト、またはクエリ文字列でドキュメントを検索します"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.desc": {
-          "source": "Searches documents in a namespace and returns the best matches with their scores.\n\n**Score By** chooses how they are scored, and is the whole point of this action:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` — BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` — Lucene syntax; naming a field as well is rejected\n\nPassing a **list** of these scores by several methods at once, which is how hybrid search is expressed here.",
-          "message": "名前空間内のドキュメントを検索し、最も一致するものをスコアとともに返します。\n\n**スコアリング方法** はスコアの付け方を選ぶもので、このアクションの要です:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` — BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` — Lucene 構文。あわせてフィールドを指定すると拒否されます\n\nこれらの **リスト** を渡すと複数の方法で同時にスコアリングされます。ここではこれがハイブリッド検索の表現方法です。"
+          "source": "Searches documents in a namespace and returns the best matches with their scores.\n\n**Score By** chooses how they are scored, and is the whole point of this action:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` — BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` — Lucene syntax; naming a field as well is rejected\n\nUse `embed` or `sparse_embed` to score a query with an embedding model. Only `text` and `query_string` clauses can be combined.",
+          "message": "名前空間内のドキュメントを検索し、最も一致するものをスコアとともに返します。\n\n**スコアリング方法** はスコアの付け方を選ぶもので、このアクションの要です:\n- `{\"type\": \"dense_vector\", \"fields\": [\"embedding\"], \"values\": [...]}`\n- `{\"type\": \"sparse_vector\", \"fields\": [\"sparse\"], \"sparse_values\": {...}}`\n- `{\"type\": \"text\", \"fields\": [\"body\"], \"query\": \"...\"}` — BM25\n- `{\"type\": \"query_string\", \"query\": \"title:(cat OR dog)\"}` — Lucene 構文。あわせてフィールドを指定すると拒否されます\n\n`embed` または `sparse_embed` を使うと埋め込みモデルでクエリを評価できます。組み合わせられるのは `text` または `query_string` の句だけです。"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.aW5kZXg.display_name": {
           "source": "Index",
@@ -3855,136 +3855,332 @@
           "message": "クエリに対してドキュメントをスコアリングする方法"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.desc": {
-          "source": "How documents are scored: one scoring method, or a list of them for hybrid search.  The `type` is one of `dense_vector`, `sparse_vector`, `text` or `query_string`, and decides which other members are needed — see this action's description.",
-          "message": "ドキュメントのスコアリング方法: 単一のスコアリング方法、またはハイブリッド検索のためにそのリストを指定します。  `type` は `dense_vector`、`sparse_vector`、`text`、`query_string` のいずれかで、他にどのメンバーが必要かを決定します — このアクションの説明を参照してください。"
+          "source": "Use a single `dense_vector`, `sparse_vector`, `embed` or `sparse_embed` clause, or one or more `text` and `query_string` clauses.",
+          "message": "`dense_vector`, `sparse_vector`, `embed` または `sparse_embed` の句を 1 つだけ指定するか、`text` または `query_string` の句を 1 つ以上指定します。"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGQ.display_name": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGQ.display_name": {
           "source": "Field",
           "message": "フィールド"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGQ.short_desc": {
-          "source": "A single field to score against",
-          "message": "スコアリング対象の単一のフィールド"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "'fields' の単一フィールド形式"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGQ.desc": {
-          "source": "A single field to score against. Equivalent to a one-element `fields`; prefer `fields`, which can also name more than one field. Either `field` or `fields` must be provided for `dense_vector`, `sparse_vector`, and `text` scoring types, but not both.",
-          "message": "スコアリング対象の単一のフィールド。`fields`の1要素版と同等です。複数のフィールド名を指定できる`fields`を推奨します。`dense_vector`、`sparse_vector`、`text`のスコアリングタイプでは、`field`または`fields`のいずれか一方を提供する必要がありますが、両方を提供してはいけません。"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "`fields` の単一フィールド形式。`fields` と `field` のいずれか一方だけを指定してください。"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGRz.display_name": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGRz.display_name": {
           "source": "Fields",
           "message": "フィールド"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGRz.short_desc": {
-          "source": "The fields to score against",
-          "message": "スコアリング対象のフィールド"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGRz.short_desc": {
+          "source": "The 'dense_vector' field to score against, as a one-element array",
+          "message": "評価対象の 'dense_vector' フィールドを要素が 1 つの配列で指定"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.ZmllbGRz.desc": {
-          "source": "The fields to score against.\n\nEither `fields` or `field` must be provided for `dense_vector`, `sparse_vector`, and `text` scoring types, and neither may be provided for `query_string`. `dense_vector` and `sparse_vector` accept exactly one field; `text` accepts one or more.",
-          "message": "スコアリング対象のフィールド。\n\n`fields` または `field` のいずれかを `dense_vector`、`sparse_vector`、`text` のスコアリングタイプで提供する必要があります。`query_string` では両方を提供してはいけません。`dense_vector` および `sparse_vector` は正確に1つのフィールドを受け入れます。`text` は1つ以上のフィールドを受け入れます。"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.ZmllbGRz.desc": {
+          "source": "The `dense_vector` field to score against, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "評価対象の `dense_vector` フィールドを要素が 1 つの配列で指定。`fields` と `field` のいずれか一方だけを指定してください。"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.cXVlcnk.display_name": {
-          "source": "Query",
-          "message": "クエリ"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "型"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.cXVlcnk.short_desc": {
-          "source": "The text query to use for 'text' and 'query_string' scoring types",
-          "message": "「text」と「query_string」スコアリングタイプに使用するテキストクエリ。"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "スコアリング方法"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.cXVlcnk.desc": {
-          "source": "The text query to use for `text` and `query_string` scoring types. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10 KB.",
-          "message": "`text`および`query_string`スコアリングタイプに使用するテキストクエリ。先頭および末尾の空白はトリムされ、トリム後のクエリが空の場合、拒否される。最大10KB。"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `dense_vector`.",
+          "message": "スコアリング方法。常に `dense_vector`。"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.c3BhcnNlX3ZhbHVlcw.display_name": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
+          "source": "dense_vector",
+          "message": "dense_vector"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dmFsdWVz.display_name": {
+          "source": "Values",
+          "message": "値"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dmFsdWVz.short_desc": {
+          "source": "The dense query vector",
+          "message": "クエリの密ベクトル"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RGVuc2VWZWN0b3JTY29yaW5nI2E2NjAxMDc1ZTA1NzBjNDc3MThkMDVhNTcwYjBlZDFhZTc1ZmI3MjdiNjQ5N2UzODM4YzFlZjdlZTNlOTFmODY.field.dmFsdWVz.desc": {
+          "source": "The dense query vector. Its length must match the field's dimension.",
+          "message": "クエリの密ベクトル。長さはフィールドの次元数と一致する必要があります。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "フィールド"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "'fields' の単一フィールド形式"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "`fields` の単一フィールド形式。`fields` と `field` のいずれか一方だけを指定してください。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "フィールド"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGRz.short_desc": {
+          "source": "The 'sparse_vector' field to score against, as a one-element array",
+          "message": "評価対象の 'sparse_vector' フィールドを要素が 1 つの配列で指定"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.ZmllbGRz.desc": {
+          "source": "The `sparse_vector` field to score against, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "評価対象の `sparse_vector` フィールドを要素が 1 つの配列で指定。`fields` と `field` のいずれか一方だけを指定してください。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.c3BhcnNlX3ZhbHVlcw.display_name": {
           "source": "Sparse values",
           "message": "スパース値"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.c3BhcnNlX3ZhbHVlcw.short_desc": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.c3BhcnNlX3ZhbHVlcw.short_desc": {
           "source": "Vector sparse data",
           "message": "ベクトルスパースデータ"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.c3BhcnNlX3ZhbHVlcw.desc": {
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.c3BhcnNlX3ZhbHVlcw.desc": {
           "source": "Vector sparse data. Represented as a list of indices and a list of  corresponded values, which must be with the same length.",
           "message": "ベクトルスパースデータ。インデックスのリストと対応する値のリストで表され、長さは同じでなければなりません。"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.aW5kaWNlcw.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.display_name": {
           "source": "Indices",
           "message": "インデックス"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.aW5kaWNlcw.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.short_desc": {
           "source": "The indices of the sparse data",
           "message": "スパースデータのインデックス"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.aW5kaWNlcw.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.desc": {
           "source": "The indices of the sparse data.",
           "message": "スパースデータのインデックス。"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.dmFsdWVz.display_name": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.display_name": {
           "source": "Values",
           "message": "値"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.dmFsdWVz.short_desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.short_desc": {
           "source": "The corresponding values of the sparse data, which must be with the same…",
           "message": "スパースデータに対応する値。インデックスと同一の長さである必要があります。…"
         },
-        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6KlNwYXJzZVZhbHVlcyNmZGQzN2E3YjgzMjk2NjNiY2U3OTY2ZjE1ODc0MzU5MTNjYTYwMGY1MDNhNWUwYjBmNDBlY2QwYjQzZGRiZGRm.field.dmFsdWVz.desc": {
+        "app.UGluZWNvbmU.type.YWN0aW9uOmMyVmhjbU5vTFdSdlkzVnRaVzUwY3c6U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.desc": {
           "source": "The corresponding values of the sparse data, which must be with the same length as the indices.",
           "message": "スパースデータに対応する値。インデックスと同一の長さである必要があります。"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.display_name": {
-          "source": "Scoring method",
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "型"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
           "message": "スコアリング方法"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.short_desc": {
-          "source": "How this clause scores documents",
-          "message": "この条件がドキュメントに与えるスコア"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `sparse_vector`.",
+          "message": "スコアリング方法。常に `sparse_vector`。"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.desc": {
-          "source": "The scoring method type.\nPossible values: `dense_vector`, `sparse_vector`, `text`, or `query_string`.",
-          "message": "スコアリング方法の種類。\n可能な値：`dense_vector`、`sparse_vector`、`text`、または `query_string`。"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlVmVjdG9yU2NvcmluZyNhZTNmMDdkZDkzMjQ5YWFkODJjOGQ2NWFkN2FjMDRjYTBkYTQ0MWEyN2I4OWZmMWU0YTYwOTJjMDljNjZjOWI3.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
+          "source": "sparse_vector",
+          "message": "sparse_vector"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
-          "source": "Dense vector",
-          "message": "密なベクトル"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "フィールド"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.desc": {
-          "source": "Score by similarity to a dense vector.  Needs `values` and one field.",
-          "message": "密なベクトルとの類似度によるスコア。`values`と1つのフィールドが必要。"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "'fields' の単一フィールド形式"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
-          "source": "Sparse vector",
-          "message": "スパースベクトル"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "`fields` の単一フィールド形式。`fields` と `field` のいずれか一方だけを指定してください。"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.desc": {
-          "source": "Score by similarity to a sparse vector.  Needs `sparse_values` and one field.",
-          "message": "疎なベクトルとの類似度によるスコア。`sparse_values`と1つのフィールドが必要。"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "フィールド"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Text (BM25)",
-          "message": "テキスト（BM25）"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGRz.short_desc": {
+          "source": "The full-text-search fields to score against",
+          "message": "評価対象の全文検索フィールド"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHQ.desc": {
-          "source": "Score by BM25 text similarity against one or more fields.  Needs `query`.",
-          "message": "1つ以上のフィールドに対するBM25テキスト類似度によるスコア。`query`が必要。"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.ZmllbGRz.desc": {
+          "source": "The full-text-search fields to score against. Provide `fields` or `field` (one is required, not both).",
+          "message": "評価対象の全文検索フィールド。`fields` と `field` のいずれか一方だけを指定してください。"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.display_name": {
-          "source": "Query string",
-          "message": "クエリ文字列"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "クエリ"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.desc": {
-          "source": "Score with a Lucene query string, which carries its own field qualifiers.  Naming a field as well is rejected.",
-          "message": "Luceneクエリ文字列によるスコア。独自のフィールド修飾子を備える。フィールド名の指定は拒否される。"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.cXVlcnk.short_desc": {
+          "source": "The text query",
+          "message": "テキストクエリ"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dmFsdWVz.display_name": {
-          "source": "Values",
-          "message": "値"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.cXVlcnk.desc": {
+          "source": "The text query. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "テキストクエリ。前後の空白を削除した後、空になるクエリは拒否されます。上限は 10,000 バイトです。"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dmFsdWVz.short_desc": {
-          "source": "The dense vector values to use for 'dense_vector' scoring type",
-          "message": "'dense_vector'スコアリングタイプに使用する密行列値"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "型"
         },
-        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.field.dmFsdWVz.desc": {
-          "source": "The dense vector values to use for `dense_vector` scoring type.",
-          "message": "`dense_vector` スコアリングタイプに使用する密行列値"
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "スコアリング方法"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `text`.",
+          "message": "スコアリング方法。常に `text`。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.VGV4dFNjb3JpbmcjNDRkMDdiYjA4NTcyZWVhMjlhNDU2ZDY3YjA3YTc0MWZiOWFmMjg3Zjg2MDAxODVjMTM4ZjU3NjViY2I2MGU4Mg.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHQ.display_name": {
+          "source": "text",
+          "message": "text"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "クエリ"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.cXVlcnk.short_desc": {
+          "source": "The Lucene query string",
+          "message": "Lucene クエリ文字列"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.cXVlcnk.desc": {
+          "source": "The Lucene query string. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "Lucene クエリ文字列。前後の空白を削除した後、空になるクエリは拒否されます。上限は 10,000 バイトです。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "型"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "スコアリング方法"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `query_string`.",
+          "message": "スコアリング方法。常に `query_string`。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.UXVlcnlTdHJpbmdTY29yaW5nIzk5ODQwZWM0Mjg1ZTgzM2EyYjNiMjRiYzRkY2RjMzYwZjAwMDA5NzMyN2ZhNzM3NmUzNjNlNjhlOTYwMmE5Yzk.field.dHlwZQ.allowed-value.c3RyaW5nOnF1ZXJ5X3N0cmluZw.display_name": {
+          "source": "query_string",
+          "message": "query_string"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "フィールド"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "'fields' の単一フィールド形式"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "`fields` の単一フィールド形式。`fields` と `field` のいずれか一方だけを指定してください。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "フィールド"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGRz.short_desc": {
+          "source": "The 'string' field that declares 'embed', as a one-element array",
+          "message": "'embed' を宣言する 'string' フィールドを要素が 1 つの配列で指定"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.ZmllbGRz.desc": {
+          "source": "The `string` field that declares `embed`, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "`embed` を宣言する `string` フィールドを要素が 1 つの配列で指定。`fields` と `field` のいずれか一方だけを指定してください。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cGFyYW1ldGVycw.display_name": {
+          "source": "Parameters",
+          "message": "パラメータ"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cGFyYW1ldGVycw.short_desc": {
+          "source": "Model parameters for embedding the query in this search",
+          "message": "この検索でクエリを埋め込むためのモデルパラメーター"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cGFyYW1ldGVycw.desc": {
+          "source": "Model parameters for embedding the query in this search. They override the field's `read_parameters`. Only `task_type` can be set, and `GET /models` lists the models that accept it.",
+          "message": "この検索でクエリを埋め込むためのモデルパラメーター。フィールドの `read_parameters` を上書きします。設定できるのは `task_type` のみです。対応モデルは `GET /models` で確認できます。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "クエリ"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cXVlcnk.short_desc": {
+          "source": "The text to embed and score against",
+          "message": "埋め込みと評価に使用するテキスト"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.cXVlcnk.desc": {
+          "source": "The text to embed and score against. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "埋め込みと評価に使用するテキスト。前後の空白を削除した後、空になるクエリは拒否されます。上限は 10,000 バイトです。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "型"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "スコアリング方法"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `embed`.",
+          "message": "スコアリング方法。常に `embed`。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.RW1iZWRTY29yaW5nI2VjOWUwYWM3YTU4Njk1N2EzYmFlYmU1YmNjYmYwMDBhYjc0Y2ViODA0MWEyYjQ3N2NmZmZiMmQzYzBiYTQ5Y2U.field.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVk.display_name": {
+          "source": "embed",
+          "message": "embed"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGQ.display_name": {
+          "source": "Field",
+          "message": "フィールド"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGQ.short_desc": {
+          "source": "The one-field form of 'fields'",
+          "message": "'fields' の単一フィールド形式"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGQ.desc": {
+          "source": "The one-field form of `fields`. Provide `field` or `fields` (one is required, not both).",
+          "message": "`fields` の単一フィールド形式。`fields` と `field` のいずれか一方だけを指定してください。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGRz.display_name": {
+          "source": "Fields",
+          "message": "フィールド"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGRz.short_desc": {
+          "source": "The 'string' field that declares 'sparse_embed', as a one-element array",
+          "message": "'sparse_embed' を宣言する 'string' フィールドを要素が 1 つの配列で指定"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.ZmllbGRz.desc": {
+          "source": "The `string` field that declares `sparse_embed`, as a one-element array. Provide `fields` or `field` (one is required, not both).",
+          "message": "`sparse_embed` を宣言する `string` フィールドを要素が 1 つの配列で指定。`fields` と `field` のいずれか一方だけを指定してください。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "クエリ"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.cXVlcnk.short_desc": {
+          "source": "The text to embed and score against",
+          "message": "埋め込みと評価に使用するテキスト"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.cXVlcnk.desc": {
+          "source": "The text to embed and score against. Leading and trailing whitespace is trimmed; a query that is empty after trimming is rejected. At most 10,000 bytes.",
+          "message": "埋め込みと評価に使用するテキスト。前後の空白を削除した後、空になるクエリは拒否されます。上限は 10,000 バイトです。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "型"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.short_desc": {
+          "source": "The scoring method",
+          "message": "スコアリング方法"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.desc": {
+          "source": "The scoring method. Always `sparse_embed`.",
+          "message": "スコアリング方法。常に `sparse_embed`。"
+        },
+        "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.c2NvcmVfYnk.union.U3BhcnNlRW1iZWRTY29yaW5nIzRhMTA4ZmM3NjQzZTgzYjBiYmUyNmRlZDA3NzJkNThlMDllMGU1NjcyN2Q0NjUyYWI0YjAyY2E1MTAxODQyZWM.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV9lbWJlZA.display_name": {
+          "source": "sparse_embed",
+          "message": "sparse_embed"
         },
         "app.UGluZWNvbmU.action.c2VhcmNoLWRvY3VtZW50cw.option.dG9wX2s.display_name": {
           "source": "Result count",
@@ -4163,8 +4359,8 @@
           "message": "ドキュメントごとに 1 つのパッチ。それぞれ _id で識別されます"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.desc": {
-          "source": "The list of partial document updates to apply. Mutually exclusive with `filter`, and with a non-empty `set_fields` or `remove_fields`.",
-          "message": "適用するドキュメントの部分更新のリスト。`filter`、および空でない `set_fields` や `remove_fields` とは排他的です。"
+          "source": "The list of partial document updates to apply. At most 1000 updates, or 96 on an index whose schema declares `embed` or `sparse_embed`. Mutually exclusive with `filter`, and with a non-empty `set_fields` or `remove_fields`.\n\n`maxItems` states the general limit. A client that batches updates must size batches at 96 when any field of the index schema declares `embed` or `sparse_embed`.",
+          "message": "適用するドキュメントの部分更新のリスト。`filter`、および空でない `set_fields` や `remove_fields` とは排他的です。\n\n通常の上限（`maxItems`）は 1000 件です。インデックスのスキーマでいずれかのフィールドに `embed` または `sparse_embed` が宣言されている場合、クライアントは各バッチを 96 件以内に制限する必要があります。"
         },
         "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.field.X2lk.display_name": {
           "source": "ID",
@@ -4487,8 +4683,8 @@
           "message": "不正なレコードでインポートを中止するかどうか"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.desc": {
-          "source": "Indicates how to respond to errors during the import process.\nPossible values: `abort` or `continue`.",
-          "message": "インポートプロセス中のエラーに対する対応方法を示す。\n可能な値: `abort` または `continue`。"
+          "source": "Indicates how to respond to errors during the import process.\n\nPossible values: `abort` or `continue`.",
+          "message": "インポートプロセス中のエラーに対する対応方法を示す。\n\n可能な値: `abort` または `continue`。"
         },
         "app.UGluZWNvbmU.action.c3RhcnQtaW1wb3J0.option.ZXJyb3JNb2Rl.field.b25FcnJvcg.allowed-value.c3RyaW5nOmNvbnRpbnVl.display_name": {
           "source": "Continue",
