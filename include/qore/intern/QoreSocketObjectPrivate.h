@@ -549,6 +549,24 @@ public:
     //! verification settings when disabling accept-all (qore#8538)
     DLLLOCAL void acceptAllCertificates(bool accept_all, ExceptionSink* xsink);
 
+    //! Returns the SSL verification mode in effect (\c SSL_VERIFY_NONE if none is set)
+    DLLLOCAL int getSslVerifyMode(ExceptionSink* xsink) const;
+
+    //! Returns true if all peer certificates are accepted
+    DLLLOCAL bool getAcceptAllCertificates(ExceptionSink* xsink) const;
+
+    //! Sets the verification settings of a socket that is not in use yet: a new connection's before its first operation
+    /** The settings are made directly under the socket's lock, so no thread is waited for
+
+        @param mode the verification mode, or QORE_SSL_VERIFY_MODE_UNSET to follow the process-wide mode; if nullptr,
+        the socket keeps the one that it has
+        @param accept_all if true, all peer certificates are accepted
+        @param xsink if the settings cannot be made, the exception is added here: the connection must not go on then
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int setSslVerificationForAsyncPoll(const int* mode, bool accept_all, ExceptionSink* xsink);
+
     DLLLOCAL QoreObject* getRemoteCertificate(ExceptionSink* xsink) const;
 
     //! Returns the certificate of the peer of the TLS connection in DER format (qore#9702)

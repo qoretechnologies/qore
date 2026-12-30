@@ -7160,6 +7160,8 @@ int QoreSocketObject::waitForHttp2StreamDrain(int32_t stream_id, int timeout_ms,
 
 long QoreSocketObject::verifyPeerCertificate() {
     ExceptionSink xsink;
+    // see getSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     long rv = qore_socket_object_private(this).verifyPeerCertificate(&xsink);
     if (xsink) {
         xsink.clear();
@@ -7622,14 +7624,35 @@ void qore_socket_object_private::setSslVerifyMode(int mode, ExceptionSink* xsink
 
 int QoreSocketObject::getSslVerifyMode() const {
     ExceptionSink xsink;
-    int rc = qore_socket_object_exec_setup(const_cast<QoreSocketObject*>(this),
-        new SocketSetupPollOperation(&xsink, const_cast<QoreSocketObject*>(this),
-            SocketSetupPollOperation::ConfigAction::GetSslVerifyMode), "getSslVerifyMode", "done", &xsink);
+    // the caller cannot see that the setting was not read (see QoreSocket::setSslVerifyMode())
+    QoreCancelDeferralHelper cdh;
+    int rc = qore_socket_object_private(this).getSslVerifyMode(&xsink);
     if (xsink) {
         xsink.clear();
         return -1;
     }
     return rc;
+}
+
+int qore_socket_object_private::getSslVerifyMode(ExceptionSink* xsink) const {
+    QoreSocketObject* s = const_cast<QoreSocketObject*>(so);
+    return qore_socket_object_exec_setup(s, new SocketSetupPollOperation(xsink, s,
+        SocketSetupPollOperation::ConfigAction::GetSslVerifyMode), "getSslVerifyMode", "done", xsink);
+}
+
+int qore_socket_object_private::setSslVerificationForAsyncPoll(const int* mode, bool accept_all,
+        ExceptionSink* xsink) {
+    AutoLocker al(priv->m);
+    if (priv->checkValid(xsink)) {
+        return -1;
+    }
+    qore_socket_private* sp = qore_socket_private::get(*priv->socket);
+    // each has an error only with a TLS session, which is reported in the exception
+    if ((mode && sp->setSslVerifyMode(*mode, xsink)) || sp->acceptAllCertificates(accept_all, xsink)) {
+        assert(*xsink);
+        return -1;
+    }
+    return 0;
 }
 
 int qore_socket_object_private::getSslVerifyModeSetting(ExceptionSink* xsink) {
@@ -7667,15 +7690,21 @@ void qore_socket_object_private::acceptAllCertificates(bool accept_all, Exceptio
 
 bool QoreSocketObject::getAcceptAllCertificates() const {
     ExceptionSink xsink;
-    int rc = qore_socket_object_exec_setup(const_cast<QoreSocketObject*>(this),
-        new SocketSetupPollOperation(&xsink, const_cast<QoreSocketObject*>(this),
-            SocketSetupPollOperation::ConfigAction::GetAcceptAllCertificates), "getAcceptAllCertificates", "done",
-        &xsink);
+    // see getSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
+    bool rv = qore_socket_object_private(this).getAcceptAllCertificates(&xsink);
     if (xsink) {
         xsink.clear();
         return false;
     }
-    return rc > 0;
+    return rv;
+}
+
+bool qore_socket_object_private::getAcceptAllCertificates(ExceptionSink* xsink) const {
+    QoreSocketObject* s = const_cast<QoreSocketObject*>(so);
+    int rc = qore_socket_object_exec_setup(s, new SocketSetupPollOperation(xsink, s,
+        SocketSetupPollOperation::ConfigAction::GetAcceptAllCertificates), "getAcceptAllCertificates", "done", xsink);
+    return !*xsink && rc > 0;
 }
 
 bool QoreSocketObject::captureRemoteCertificates(bool set) {

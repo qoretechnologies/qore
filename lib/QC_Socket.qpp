@@ -7713,8 +7713,10 @@ bool Socket::isHttp2() [flags=CONSTANT] {
     @endcode
 
     @return A string code giving the result of verifying the peer's certificate. No value is returned if a secure connection has not been established.  The set of possible return values is made up of the keys of the @ref X509_VerificationReasons hash. This hash can also be used to generate a textual description of the verification result.
+
+    @throw THREAD-CANCELLED the thread was cancelled before the result was available; nothing is changed
 */
-*string Socket::verifyPeerCertificate() [flags=CONSTANT] {
+*string Socket::verifyPeerCertificate() [flags=RET_VALUE_ONLY] {
     const char *c = getSSLCVCode(qore_socket_object_private(s).verifyPeerCertificate(xsink));
     if (*xsink) {
         return QoreValue();
@@ -8602,9 +8604,11 @@ bool b = sock.isSslVerifyModeSet();
     - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
     - @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()"
 
+    @throw THREAD-CANCELLED the thread was cancelled before the result was available; nothing is changed
+
     @since %Qore 3.0
 */
-bool Socket::isSslVerifyModeSet() [flags=CONSTANT] {
+bool Socket::isSslVerifyModeSet() [flags=RET_VALUE_ONLY] {
     int rc = qore_socket_object_private(s).getSslVerifyModeSetting(xsink);
     if (*xsink) {
         return QoreValue();
@@ -8625,10 +8629,16 @@ int mode = sock.getSslVerifyMode();
     - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
     - @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()"
 
+    @throw THREAD-CANCELLED the thread was cancelled before the result was available; nothing is changed
+
     @since %Qore 0.8.13
 */
-int Socket::getSslVerifyMode() [guard=none; flags=CONSTANT] {
-    return s->getSslVerifyMode();
+int Socket::getSslVerifyMode() [guard=none; flags=RET_VALUE_ONLY] {
+    int rc = qore_socket_object_private(s).getSslVerifyMode(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return rc;
 }
 
 //! with peer verification enabled, all certificates are accepted regardless of the validity of the Certificate Authority
@@ -8681,10 +8691,16 @@ bool b = sock.getAcceptAllCertificates();
     - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
     - @ref Qore::Socket::getSslVerifyMode() "Socket::getSslVerifyMode()"
 
+    @throw THREAD-CANCELLED the thread was cancelled before the result was available; nothing is changed
+
     @since %Qore 0.8.13
 */
-bool Socket::getAcceptAllCertificates() [guard=none; flags=CONSTANT] {
-    return s->getAcceptAllCertificates();
+bool Socket::getAcceptAllCertificates() [guard=none; flags=RET_VALUE_ONLY] {
+    bool rc = qore_socket_object_private(s).getAcceptAllCertificates(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return rc;
 }
 
 //! Sets the CA certificates that the certificate of the peer is verified against

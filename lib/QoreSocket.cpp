@@ -15640,13 +15640,25 @@ long QoreSocket::verifyPeerCertificate() const {
     }
 
     ExceptionSink xsink;
-    int64 rv = qore_socket_exec_tls_state_int(const_cast<QoreSocket*>(this),
-        QoreSocketControllerTlsStatePollOperation::Action::VerifyPeerCertificate, "verifyPeerCertificate", &xsink);
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
+    long rv = qore_socket_ops(this).verifyPeerCertificate(&xsink);
     if (xsink) {
         xsink.clear();
         return -1;
     }
-    return static_cast<long>(rv);
+    return rv;
+}
+
+long qore_socket_ops::verifyPeerCertificateImpl(QoreSocket* b, ExceptionSink* xsink) {
+    if (qore_on_async_io_thread()) {
+        qore_socket_private::SslRef ssl = b->priv->getSsl();
+        return ssl ? ssl->verifyPeerCertificate() : -1;
+    }
+
+    int64 rv = qore_socket_exec_tls_state_int(b,
+        QoreSocketControllerTlsStatePollOperation::Action::VerifyPeerCertificate, "verifyPeerCertificate", xsink);
+    return *xsink ? -1 : static_cast<long>(rv);
 }
 
 // hardcoded to SOCK_STREAM (tcp only)
@@ -18951,6 +18963,8 @@ void QoreSocket::setSslVerifyMode(int mode) {
 }
 
 int QoreSocket::getSslVerifyMode() const {
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     return qore_socket_exec_setup_no_exception(const_cast<QoreSocket*>(this),
         new QoreSocketControllerSetupPollOperation(const_cast<QoreSocket*>(this),
             QoreSocketControllerSetupPollOperation::ConfigAction::GetSslVerifyMode),
@@ -18972,6 +18986,8 @@ void QoreSocket::acceptAllCertificates(bool accept_all) {
 }
 
 bool QoreSocket::getAcceptAllCertificates() const {
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     return qore_socket_exec_setup_no_exception(const_cast<QoreSocket*>(this),
         new QoreSocketControllerSetupPollOperation(const_cast<QoreSocket*>(this),
             QoreSocketControllerSetupPollOperation::ConfigAction::GetAcceptAllCertificates),
