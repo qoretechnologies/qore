@@ -9,7 +9,7 @@
 public namespace KatanaDataProvider {
 
 #! Container data provider grouping all Katana event/watch providers.
-/** Children include both native-webhook-style events (polled and filtered by status)
+/** Children include both the events that Katana also has as webhook events (polled and filtered by status)
     and generic polling watch providers (new/updated record streams).
 */
 public class KatanaEventsDataProvider inherits KatanaDataProviderBase {
@@ -17,8 +17,8 @@ public class KatanaEventsDataProvider inherits KatanaDataProviderBase {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "name": "events",
-            "desc": "Container for Katana event/watch providers. Native Katana webhook event "
-                "types and generic new/updated record streams are exposed as children.",
+            "desc": "Container for Katana event/watch providers. Events of sales and purchase orders "
+                "and generic new/updated record streams are exposed as children; all of them poll Katana.",
             "type": "KatanaEventsDataProvider",
             "supports_children": True,
             "children_can_support_observers": True,
@@ -30,7 +30,7 @@ public class KatanaEventsDataProvider inherits KatanaDataProviderBase {
 
         #! Child event-name → watch class map (30 entries)
         const ChildMap = {
-            # Native webhook-style events (14)
+            # Events of sales and purchase orders (14)
             EVENT_SO_CREATED:
                 Class::forName("KatanaDataProvider::KatanaWatchSalesOrderCreatedDataProvider"),
             EVENT_SO_UPDATED:

@@ -464,9 +464,13 @@ static size_t get_initial_decompression_size(size_t compressed_size, size_t fact
     return compressed_size * factor + DECOMPRESSION_MIN_INITIAL_SIZE;
 }
 
-// Returns a length clamped to the range of the 32-bit length fields of the zlib and bzip2 APIs
+// the bytes that one call of a compression library reads or writes at most: the limits are checked between the calls
+static constexpr size_t QORE_COMPRESSION_STEP = 1024 * 1024;
+
+// Returns the length for one call of a compression library; it is in the range of the 32-bit length fields of the zlib
+// and bzip2 APIs
 static unsigned api_len(size_t len) {
-    return len > UINT_MAX ? UINT_MAX : static_cast<unsigned>(len);
+    return static_cast<unsigned>(std::min(len, QORE_COMPRESSION_STEP));
 }
 
 extern QoreClass* QC_TRANSFORM;
@@ -505,7 +509,8 @@ public:
 	 bs = 1;
 
       next_in = p;
-      avail_in = len;
+      avail_in = api_len(len);
+      size_t remaining = len - avail_in;
 
       SimpleRefHolder<BinaryNode> b(new BinaryNode);
 
@@ -513,22 +518,30 @@ public:
 	 return 0;
       }
 
-      int iter = 0;
+      bool first = true;
       while (true) {
-         if (++iter % 10 == 0 && qore_check_cancel(xsink, "compressing bzip2 data")) {
+         if (!first && qore_check_cancel(xsink, "compressing bzip2 data")) {
             return nullptr;
+         }
+         first = false;
+         if (!avail_in && remaining) {
+            avail_in = api_len(remaining);
+            remaining -= avail_in;
          }
 	 int64 done = (int64)total_out_lo32 + (((int64)total_out_hi32) << 32);
 	 next_out = ((char*)b->getPtr()) + done;
 	 avail_out = (unsigned)(bs - done);
 
-	 int rc = BZ2_bzCompress(this, BZ_FINISH);
+	 int rc = BZ2_bzCompress(this, remaining ? BZ_RUN : BZ_FINISH);
 	 //printd(5, "bs: %lld, done: %lld, avail_out: %d, rc: %d, total_out_lo32: %d, total_out_hi32 = %d\n", bs, done, avail_out, rc, total_out_lo32, total_out_hi32);
 	 if (rc == BZ_STREAM_END)
 	    break;
-	 if (rc != BZ_FINISH_OK) {
+	 if (rc != BZ_FINISH_OK && rc != BZ_RUN_OK) {
 	    xsink->raiseException("BZIP2-COMPRESS-ERROR", "error code %d returned from BZ2_bzCompress()", rc);
 	    return 0;
+	 }
+	 if (avail_out) {
+	    continue;
 	 }
 	 bs *= 2;
          // if we get over size of an int, then we have to abort, since avail_out is an unsigned_int
@@ -728,13 +741,36 @@ static void do_inflate_end(z_stream* d_stream, ExceptionSink* xsink) {
       do_zlib_exception(rc, "inflateEnd", xsink);
 }
 
+// Makes the output buffer of deflate() larger
+/* The free space of a z_stream is a 32-bit number, so a large space is given in several steps.
+
+    @return 0 for OK, -1 if an exception was raised; the buffer is freed then
+*/
+static int grow_deflate_buffer(z_stream& c_stream, void*& buf, unsigned long& bsize, size_t space,
+        ExceptionSink* xsink) {
+    space = std::min<size_t>(space, UINT_MAX - c_stream.avail_out);
+    void* n = realloc(buf, bsize + space);
+    if (!n) {
+        free(buf);
+        buf = nullptr;
+        qore_raise_allocation_failure(xsink, "the compressed data");
+        return -1;
+    }
+    buf = n;
+    bsize += space;
+    c_stream.avail_out += static_cast<uInt>(space);
+    c_stream.next_out = static_cast<Bytef*>(buf) + c_stream.total_out;
+    return 0;
+}
+
 static BinaryNode* qore_deflate_intern(const void* ptr, unsigned long len, int level, bool gzipFormat, ExceptionSink* xsink) {
    z_stream c_stream; // compression stream
    c_stream.zalloc = Z_NULL;
    c_stream.zfree = Z_NULL;
    c_stream.opaque = Z_NULL;
    c_stream.next_in = (Bytef*)(len ? ptr : "");
-   c_stream.avail_in = len;
+   c_stream.avail_in = api_len(len);
+   size_t remaining = len - c_stream.avail_in;
 
    int rc = deflateInit2(&c_stream, level, Z_DEFLATED, 15 + (gzipFormat ? 16 : 0), 8, Z_DEFAULT_STRATEGY);
    if (rc != Z_OK) {
@@ -745,17 +781,28 @@ static BinaryNode* qore_deflate_intern(const void* ptr, unsigned long len, int l
    ON_BLOCK_EXIT(do_deflate_end, &c_stream, xsink);
 
    // allocate new buffer
-   unsigned long bsize = len / 5 + 100;
+   unsigned long bsize = std::min<unsigned long>(len / 5 + 100, 1ul << 30);
    void* buf = malloc(bsize);
+   if (!buf) {
+       qore_raise_allocation_failure(xsink, "the compressed data");
+       return nullptr;
+   }
 
    c_stream.next_out = (Bytef*)buf;
    c_stream.avail_out = bsize;
 
    int iter = 0;
-   while (c_stream.avail_in) {
-      if (++iter % 10 == 0 && qore_check_cancel(xsink, "compressing zlib data")) {
+   // not before the first step: the cleanup of host code can compress a little after a limit was reached
+   bool first = true;
+   while (c_stream.avail_in || remaining) {
+      if (!first && qore_check_cancel(xsink, "compressing zlib data")) {
          free(buf);
          return nullptr;
+      }
+      first = false;
+      if (!c_stream.avail_in) {
+         c_stream.avail_in = api_len(remaining);
+         remaining -= c_stream.avail_in;
       }
       rc = deflate(&c_stream, Z_NO_FLUSH);
       if (rc != Z_OK && rc != Z_BUF_ERROR) {
@@ -765,13 +812,9 @@ static BinaryNode* qore_deflate_intern(const void* ptr, unsigned long len, int l
       }
 
       if (!c_stream.avail_out) {
-         int new_space = ((len / 3) + 100);
-         //printd(5, "deflate() Z_BUF_ERROR:1 bsize: %d->%d, new_space: %d avail_out: %d -> %d next_out: %p\n", bsize, bsize + new_space, new_space, c_stream.avail_out, c_stream.avail_out + new_space, c_stream.next_out);
-
-         bsize += new_space;
-         c_stream.avail_out += new_space;
-         buf = realloc(buf, bsize);
-         c_stream.next_out = ((Bytef*)buf) + c_stream.total_out;
+         if (grow_deflate_buffer(c_stream, buf, bsize, len / 3 + 100, xsink)) {
+             return nullptr;
+         }
       }
       //printd(5, "deflate() Z_BUF_ERROR:1 bsize: %d, avail_out: %d, next_out: %p\n", bsize, c_stream.avail_out, c_stream.next_out);
    }
@@ -789,14 +832,10 @@ static BinaryNode* qore_deflate_intern(const void* ptr, unsigned long len, int l
          do_zlib_exception(rc, "deflate", xsink);
          return 0;
       }
-      // resize buffer
-      int new_space = 2; //((len / 3) + 100);
-      //printd(5, "deflate() Z_BUF_ERROR:2 bsize: %d->%d, new_space: %d avail_out: %d -> %d, next_out: %p\n", bsize, bsize + new_space, new_space, c_stream.avail_out, c_stream.avail_out + new_space, c_stream.next_out);
-
-      bsize += new_space;
-      c_stream.avail_out += new_space;
-      buf = realloc(buf, bsize);
-      c_stream.next_out = ((Bytef*)buf) + c_stream.total_out;
+      // the rest, which the library holds back until the end
+      if (grow_deflate_buffer(c_stream, buf, bsize, 2, xsink)) {
+          return nullptr;
+      }
    }
 
    //printd(5, "deflate() buf: %p, bsize: %d, avail_out: %d, size: %d, next_out: %p\n", buf, bsize, c_stream.avail_out, bsize - c_stream.avail_out, c_stream.next_out);
@@ -964,7 +1003,8 @@ static BinaryNode* qore_deflate_raw_intern(const void* ptr, unsigned long len, i
     c_stream.zfree = Z_NULL;
     c_stream.opaque = Z_NULL;
     c_stream.next_in = (Bytef*)(len ? ptr : "");
-    c_stream.avail_in = len;
+    c_stream.avail_in = api_len(len);
+    size_t remaining = len - c_stream.avail_in;
 
     // windowBits = -15 produces raw deflate output (no zlib/gzip header or trailer)
     int rc = deflateInit2(&c_stream, level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY);
@@ -976,17 +1016,28 @@ static BinaryNode* qore_deflate_raw_intern(const void* ptr, unsigned long len, i
     ON_BLOCK_EXIT(do_deflate_end, &c_stream, xsink);
 
     // allocate new buffer
-    unsigned long bsize = len / 5 + 100;
+    unsigned long bsize = std::min<unsigned long>(len / 5 + 100, 1ul << 30);
     void* buf = malloc(bsize);
+    if (!buf) {
+        qore_raise_allocation_failure(xsink, "the compressed data");
+        return nullptr;
+    }
 
     c_stream.next_out = (Bytef*)buf;
     c_stream.avail_out = bsize;
 
     int iter = 0;
-    while (c_stream.avail_in) {
-        if (++iter % 10 == 0 && qore_check_cancel(xsink, "compressing raw deflate data")) {
+    // not before the first step: the cleanup of host code can compress a little after a limit was reached
+    bool first = true;
+    while (c_stream.avail_in || remaining) {
+        if (!first && qore_check_cancel(xsink, "compressing raw deflate data")) {
             free(buf);
             return nullptr;
+        }
+        first = false;
+        if (!c_stream.avail_in) {
+            c_stream.avail_in = api_len(remaining);
+            remaining -= c_stream.avail_in;
         }
         rc = deflate(&c_stream, Z_NO_FLUSH);
         if (rc != Z_OK && rc != Z_BUF_ERROR) {
@@ -996,11 +1047,9 @@ static BinaryNode* qore_deflate_raw_intern(const void* ptr, unsigned long len, i
         }
 
         if (!c_stream.avail_out) {
-            int new_space = ((len / 3) + 100);
-            bsize += new_space;
-            c_stream.avail_out += new_space;
-            buf = realloc(buf, bsize);
-            c_stream.next_out = ((Bytef*)buf) + c_stream.total_out;
+            if (grow_deflate_buffer(c_stream, buf, bsize, len / 3 + 100, xsink)) {
+                return nullptr;
+            }
         }
     }
 
@@ -1017,12 +1066,10 @@ static BinaryNode* qore_deflate_raw_intern(const void* ptr, unsigned long len, i
             do_zlib_exception(rc, "deflate", xsink);
             return nullptr;
         }
-        // resize buffer
-        int new_space = 2;
-        bsize += new_space;
-        c_stream.avail_out += new_space;
-        buf = realloc(buf, bsize);
-        c_stream.next_out = ((Bytef*)buf) + c_stream.total_out;
+        // the rest, which the library holds back until the end
+        if (grow_deflate_buffer(c_stream, buf, bsize, 2, xsink)) {
+            return nullptr;
+        }
     }
 
     return new BinaryNode(buf, bsize - c_stream.avail_out);
@@ -1054,20 +1101,49 @@ BinaryNode* qore_brotli(const void* ptr, unsigned long len, int quality, Excepti
         return nullptr;
     }
 
-    size_t encoded_size = max_compressed_size;
-    BROTLI_BOOL result = BrotliEncoderCompress(
-        quality,
-        BROTLI_DEFAULT_WINDOW,
-        BROTLI_DEFAULT_MODE,
-        len,
-        static_cast<const uint8_t*>(len ? ptr : static_cast<const void*>("")),
-        &encoded_size,
-        static_cast<uint8_t*>(const_cast<void*>(b->getPtr()))
-    );
-
-    if (!result) {
-        xsink->raiseException("BROTLI-ERROR", "Brotli compression failed");
+    BrotliEncoderState* state = BrotliEncoderCreateInstance(nullptr, nullptr, nullptr);
+    if (!state) {
+        xsink->raiseException("BROTLI-ERROR", "failed to create Brotli encoder instance");
         return nullptr;
+    }
+    ON_BLOCK_EXIT(BrotliEncoderDestroyInstance, state);
+    BrotliEncoderSetParameter(state, BROTLI_PARAM_QUALITY, static_cast<uint32_t>(quality));
+    BrotliEncoderSetParameter(state, BROTLI_PARAM_LGWIN, BROTLI_DEFAULT_WINDOW);
+    BrotliEncoderSetParameter(state, BROTLI_PARAM_MODE, BROTLI_DEFAULT_MODE);
+    BrotliEncoderSetParameter(state, BROTLI_PARAM_SIZE_HINT, static_cast<uint32_t>(std::min(len, 1ul << 30)));
+
+    // smaller steps, as the highest quality is slow
+    static constexpr size_t step = QORE_COMPRESSION_STEP / 16;
+    const uint8_t* next_in = static_cast<const uint8_t*>(len ? ptr : static_cast<const void*>(""));
+    size_t remaining = len;
+    size_t avail_in = 0;
+    size_t encoded_size = 0;
+    bool first = true;
+    while (!BrotliEncoderIsFinished(state)) {
+        if (!first && qore_check_cancel(xsink, "compressing Brotli data")) {
+            return nullptr;
+        }
+        first = false;
+        if (!avail_in) {
+            avail_in = std::min(remaining, step);
+            remaining -= avail_in;
+        }
+        // the maximum size is that of data that is given at once
+        if (encoded_size == max_compressed_size) {
+            max_compressed_size += QORE_COMPRESSION_STEP;
+            if (b->preallocate(max_compressed_size)) {
+                qore_raise_allocation_failure(xsink, "the compressed data");
+                return nullptr;
+            }
+        }
+        size_t avail_out = max_compressed_size - encoded_size;
+        uint8_t* next_out = static_cast<uint8_t*>(const_cast<void*>(b->getPtr())) + encoded_size;
+        if (!BrotliEncoderCompressStream(state, remaining ? BROTLI_OPERATION_PROCESS : BROTLI_OPERATION_FINISH,
+                &avail_in, &next_in, &avail_out, &next_out, nullptr)) {
+            xsink->raiseException("BROTLI-ERROR", "Brotli compression failed");
+            return nullptr;
+        }
+        encoded_size = max_compressed_size - avail_out;
     }
 
     b->setSize(encoded_size);
@@ -1100,7 +1176,7 @@ static int qore_unbrotli_pass(DecompressionOutput& out, const BinaryNode* b, Exc
         if (out.reserve(xsink)) {
             return -1;
         }
-        size_t avail = out.avail();
+        size_t avail = std::min(out.avail(), QORE_COMPRESSION_STEP);
         uint8_t* next_out = reinterpret_cast<uint8_t*>(out.next());
         size_t avail_out = avail;
 
@@ -1161,21 +1237,54 @@ BinaryNode* qore_zstd(const void* ptr, unsigned long len, int level, ExceptionSi
         return nullptr;
     }
 
-    size_t compressed_size = ZSTD_compress(
-        const_cast<void*>(b->getPtr()),
-        max_compressed_size,
-        len ? ptr : static_cast<const void*>(""),
-        len,
-        level
-    );
+    ZSTD_CCtx* cctx = ZSTD_createCCtx();
+    if (!cctx) {
+        xsink->raiseException("ZSTD-ERROR", "failed to create Zstd compression context");
+        return nullptr;
+    }
+    ON_BLOCK_EXIT(ZSTD_freeCCtx, cctx);
+    size_t rc = ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, level);
+    if (!ZSTD_isError(rc)) {
+        rc = ZSTD_CCtx_setPledgedSrcSize(cctx, len);
+    }
 
-    if (ZSTD_isError(compressed_size)) {
-        xsink->raiseException("ZSTD-ERROR", "Zstd compression failed: %s",
-            ZSTD_getErrorName(compressed_size));
+    size_t remaining = len;
+    ZSTD_inBuffer input = { len ? ptr : static_cast<const void*>(""), 0, 0 };
+    ZSTD_outBuffer output = { const_cast<void*>(b->getPtr()), max_compressed_size, 0 };
+    bool first = true;
+    while (!ZSTD_isError(rc)) {
+        if (!first && qore_check_cancel(xsink, "compressing Zstd data")) {
+            return nullptr;
+        }
+        first = false;
+        if (input.pos == input.size) {
+            size_t step = std::min(remaining, QORE_COMPRESSION_STEP);
+            input.size += step;
+            remaining -= step;
+        }
+        const bool last = !remaining;
+        rc = ZSTD_compressStream2(cctx, &output, &input, last ? ZSTD_e_end : ZSTD_e_continue);
+        if (last && !rc) {
+            break;
+        }
+        // the maximum size is that of data that is given at once
+        if (output.pos == output.size) {
+            max_compressed_size += QORE_COMPRESSION_STEP;
+            if (b->preallocate(max_compressed_size)) {
+                qore_raise_allocation_failure(xsink, "the compressed data");
+                return nullptr;
+            }
+            output.dst = const_cast<void*>(b->getPtr());
+            output.size = max_compressed_size;
+        }
+    }
+
+    if (ZSTD_isError(rc)) {
+        xsink->raiseException("ZSTD-ERROR", "Zstd compression failed: %s", ZSTD_getErrorName(rc));
         return nullptr;
     }
 
-    b->setSize(compressed_size);
+    b->setSize(output.pos);
     return b.release();
 }
 

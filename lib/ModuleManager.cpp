@@ -3670,12 +3670,15 @@ namespace {
 struct QoreModuleEnforcementRegistry {
     std::mutex m;
     std::map<std::string, int64> map;
+    //! a child of fork() never waits for a thread of its parent that held the lock (qore#9941)
+    QoreForkStdMutex fork_handler{m, QFLR_LEAF, "module_enforcement"};
 };
 
+// never destroyed: a module can be loaded or its enforcement looked up by code that runs at exit (qore#8450)
+QoreNeverDestroyed<QoreModuleEnforcementRegistry> module_enforcement_registry;
+
 QoreModuleEnforcementRegistry& qore_module_enforcement_registry() {
-    // never destroyed: a module can be loaded or its enforcement looked up by code that runs at exit (qore#8450)
-    static QoreNeverDestroyed<QoreModuleEnforcementRegistry> reg;
-    return reg.value;
+    return module_enforcement_registry.value;
 }
 }
 

@@ -258,6 +258,13 @@ public:
     */
     DLLLOCAL QoreSocketObject* getReferencedSocket() const;
 
+#ifdef DEBUG
+    //! Returns the poll operation object pointer (compared only, never dereferenced) for dbg_http_hold_at()
+    DLLLOCAL const void* dbgPollOpKey() const {
+        return poll_op_obj;
+    }
+#endif
+
 protected:
     DLLLOCAL QoreHashNode* getReferencedErrorInfo() override;
 

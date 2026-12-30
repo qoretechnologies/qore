@@ -118,6 +118,13 @@ public class Cin7CoreAddSalePaymentRequestDataType inherits HashDataType {
                 "required": True,
                 "ref_data": "sales",
             },
+            "InvoiceNumber": {
+                "type": SoftStringOrNothingType,
+                "display_name": "Invoice number",
+                "short_desc": "Number of the paid invoice",
+                "desc": "The number of the invoice that is paid. If it is empty, the only authorised invoice of the "
+                    "sale is used; if there is none or several, the step ends with an error and adds no payment",
+            },
             "Reference": {
                 "type": SoftStringOrNothingType,
                 "display_name": "Reference",
@@ -141,13 +148,14 @@ public class Cin7CoreAddSalePaymentRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
                 "display_name": "Payment method",
                 "short_desc": "Payment method",
-                "desc": "The method of payment",
+                "desc": "The method of payment. Cin7 Core does not take it, so it is not sent; use the reference",
             },
             "Account": {
-                "type": SoftStringOrNothingType,
+                "type": SoftStringType,
                 "display_name": "Account",
                 "short_desc": "Payment account",
-                "desc": "The account to record the payment to",
+                "desc": "The account to record the payment to (required)",
+                "required": True,
             },
         };
     }

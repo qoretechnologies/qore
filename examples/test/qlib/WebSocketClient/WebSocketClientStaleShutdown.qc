@@ -2865,9 +2865,11 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         ctx.wsc.fail_reestablish_once = True;
         ctx.wsc.send("bye");
         assertEq("attempt-failed", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
-        # the waiting reconnect makes no further attempt: it is woken when the new reconnect connects
+        # the waiting reconnect makes no further attempt: it is woken when the new reconnect takes its place
         assertTrue(ctx.wsc.reconnect(), "a reconnect is started");
-        getEvents(ctx.wsc, ("reconnect-done", "reconnect-done"));
+        # both end; getEvents() takes each name only once
+        assertEq("reconnect-done", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
+        assertEq("reconnect-done", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
         assertTrue(ctx.wsc.isOpen(), "the new reconnect connected");
         assertEq(2, ctx.wsc.reestablish_attempts, "one failed attempt, then the new reconnect's attempt");
         checkCurrentConnection(ctx, 1);

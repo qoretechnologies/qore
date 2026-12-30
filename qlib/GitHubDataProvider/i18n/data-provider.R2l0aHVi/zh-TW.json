@@ -1719,6 +1719,26 @@
           "source": "Whether this repository acts as a template that can be used to generate new repositories.",
           "message": "此存放庫是否作為可用於產生新存放庫的範本。"
         },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "雜湊演算法"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "此儲存庫使用的雜湊演算法"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "此儲存庫使用的雜湊演算法。建立儲存庫後無法變更。\n\n- `sha1`：使用 SHA-1。\n- `sha256`：使用 SHA-256，需要 Git 2.30 或更新版本。\n\n> [!NOTE]\n> 使用 SHA-256 的儲存庫仍在預覽階段，日後可能變更。"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.display_name": {
           "source": "Create repository in organization",
           "message": "在組織中建立存放庫"
@@ -2079,6 +2099,26 @@
           "source": "BLANK",
           "message": "BLANK"
         },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "雜湊演算法"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "此儲存庫使用的雜湊演算法"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "此儲存庫使用的雜湊演算法。建立儲存庫後無法變更。\n\n- `sha1`：使用 SHA-1。\n- `sha256`：使用 SHA-256，需要 Git 2.30 或更新版本。\n\n> [!NOTE]\n> 使用 SHA-256 的儲存庫仍在預覽階段，日後可能變更。"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.Y3VzdG9tX3Byb3BlcnRpZXM.display_name": {
           "source": "Custom properties",
           "message": "自訂屬性"
@@ -2374,6 +2414,10 @@
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOnRyaWFnZQ.display_name": {
           "source": "triage",
           "message": "triage"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
+          "source": "moderate",
+          "message": "moderate"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOnB1c2g.display_name": {
           "source": "push",
@@ -3359,6 +3403,18 @@
           "source": "Milestone",
           "message": "里程碑"
         },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "狀態"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The initial status of the issue",
+          "message": "議題的初始狀態"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "議題的初始狀態。可選 `Draft`、`Backlog`、`Todo`、`In progress` 或 `In review`。省略時使用 `Backlog`。無權設定時會忽略指定值並採用 `Backlog`。不可為 `null` 或空字串。儲存庫不支援議題狀態時會忽略此值。此功能仍在公開預覽階段，日後可能變更。"
+        },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.YXNzaWduZWU.display_name": {
           "source": "Assignee",
           "message": "負責人"
@@ -3418,6 +3474,18 @@
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.dHlwZQ.desc": {
           "source": "The name of the issue type to associate with this issue. _NOTE: Only users with push access can set the type for new issues. The type is silently dropped otherwise._",
           "message": "要與此議題建立關聯的議題類型名稱。_備註：僅具備推送權限的使用者可以為新議題設定類型。否則該類型會被自動捨棄。_"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
+          "source": "Parent issue ID",
+          "message": "父議題 ID"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue",
+          "message": "要將此議題新增為子議題的父議題 ID"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
+          "message": "要將此議題新增為子議題的父議題 ID。_注意：只有對兩個儲存庫都有分類權限的使用者才能設定父議題。_"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.display_name": {
           "source": "Update issue",
@@ -3694,6 +3762,18 @@
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.YXNzaWduZWU.desc": {
           "source": "GitHub only accepts an assignee with **push access** to the repository and silently ignores anyone else, so this dropdown lists the repository's collaborators.",
           "message": "GitHub 僅接受對存放庫具有**推送權限**的指派對象，並會自動忽略其他任何人，因此此下拉式選單會列出存放庫的協作者。"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "狀態"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The status to give the issue",
+          "message": "要指定給議題的狀態"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "要指定給議題的狀態。可選 `Draft`、`Backlog`、`Todo`、`In progress`、`In review`、`Done`、`Not planned` 或 `Duplicate`。省略時保留目前狀態，除非 `state` 或 `state_reason` 改變。設定狀態也會視需要更新 `state` 和 `state_reason`。若有提供 `state` 和 `state_reason`，必須與要求的狀態一致。`Duplicate` 需要 `duplicate_issue_id`。不可為 `null` 或空字串。狀態與其他欄位變更會一併儲存。若狀態儲存失敗，其他變更也會復原。儲存庫不支援議題狀態時會忽略此值。此功能仍在公開預覽階段，日後可能變更。"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.display_name": {
           "source": "Duplicate issue ID",
@@ -5923,6 +6003,342 @@
           "source": "The name of the secret.",
           "message": "密碼的名稱。"
         },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.display_name": {
+          "source": "New issue",
+          "message": "新議題"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.short_desc": {
+          "source": "Fires when an issue is opened in a repository",
+          "message": "在存放庫中開啟議題時觸發"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.desc": {
+          "source": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart.",
+          "message": "在開啟議題時觸發。\n\n傳送內容包含 `issue` 本身、`repository` 以及開啟它的 `sender`。\n\nGitHub 的 `issues` 事件也涵蓋編輯、關閉、加上標籤與指派；除非設定了 **All Actions**，否則不會引發這些動作，若已設定則可讀取有效負載中的 `action` 予以區分。"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "擁有者"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "擁有該儲存庫的使用者或組織"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "儲存庫所屬的帳戶——使用者或組織。"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "存放庫"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "要監看的存放庫名稱"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "儲存庫本身名稱，**非** `owner/name`。"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "所有動作"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "傳送 GitHub 事件涵蓋的所有變更"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "每個 GitHub 事件涵蓋多種變更。例如，`opened`、`edited`、`closed` 等動作都會觸發 `issues`。通常只會回報與名稱相符的變更。\n\n啟用此選項可接收所有變更。您可以透過承載資料的 `action` 欄位區分這些變更。先前的應用程式也採用此方式。"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
+          "source": "New pull request",
+          "message": "新 Pull Request"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.short_desc": {
+          "source": "Fires when a pull request is opened",
+          "message": "當 pull request 開啟時觸發"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
+          "source": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set.",
+          "message": "當 pull request 開啟時觸發。\n\n傳送內容包含 `pull_request`、其 `number`、`repository` 和 `sender`。\n\nGitHub 的 `pull_request` 事件也涵蓋關閉、合併、重新開啟、審查請求以及對分支的每次推送 (`synchronize`)；除非設定了 **All Actions**，否則不會引發這些事件。"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "擁有者"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "擁有該儲存庫的使用者或組織"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "儲存庫所屬的帳戶——使用者或組織。"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "存放庫"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "要監看的存放庫名稱"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "儲存庫本身名稱，**非** `owner/name`。"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "所有動作"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "傳送 GitHub 事件涵蓋的所有變更"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "每個 GitHub 事件涵蓋多種變更。例如，`opened`、`edited`、`closed` 等動作都會觸發 `issues`。通常只會回報與名稱相符的變更。\n\n啟用此選項可接收所有變更。您可以透過承載資料的 `action` 欄位區分這些變更。先前的應用程式也採用此方式。"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.display_name": {
+          "source": "New pull request review",
+          "message": "新 Pull Request 審查"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.short_desc": {
+          "source": "Fires when a review is submitted on a pull request",
+          "message": "在 Pull Request 提交審查時觸發"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.desc": {
+          "source": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`.",
+          "message": "在有人提交 Pull Request 審查時觸發。\n\n傳送內容包含 `review`（其狀態為 `approved`、`changes_requested` 或 `commented`），以及其所屬的 `pull_request`、`repository` 與 `sender`。\n\n儘管該事件 ID 如此命名，**這是提交審查，而非請求審查**：此模組所取代的應用程式在訂閱審查時將其命名為 `new_review_request`。保留此 ID 是因為現有工作流程仍在使用。若要處理*請求*審查，請使用已設定 **All Actions** 的 **New Pull Request**，並將 `action` 與 `review_requested` 進行比對。"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "擁有者"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "擁有該儲存庫的使用者或組織"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "儲存庫所屬的帳戶——使用者或組織。"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "存放庫"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "要監看的存放庫名稱"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "儲存庫本身名稱，**非** `owner/name`。"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "所有動作"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "傳送 GitHub 事件涵蓋的所有變更"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "每個 GitHub 事件涵蓋多種變更。例如，`opened`、`edited`、`closed` 等動作都會觸發 `issues`。通常只會回報與名稱相符的變更。\n\n啟用此選項可接收所有變更。您可以透過承載資料的 `action` 欄位區分這些變更。先前的應用程式也採用此方式。"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.display_name": {
+          "source": "New commit",
+          "message": "新提交"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.short_desc": {
+          "source": "Fires when commits are pushed to a repository",
+          "message": "當 commit 被推送到儲存庫時觸發"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.desc": {
+          "source": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes.",
+          "message": "在每次推送到儲存庫時觸發。\n\n**一次傳送可包含多個 commit**：`commits` 包含該推送中的 commit（最多為 GitHub 的上限 20 個），而 `head_commit` 是其中的最後一個。`ref` 表示推送到哪個分支或標籤，而 `before` 和 `after` 限制範圍。\n\n刪除分支的推送也會在此處到達，其中設定了 `deleted` 且 `after` 全為零。"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "擁有者"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "擁有該儲存庫的使用者或組織"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "儲存庫所屬的帳戶——使用者或組織。"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "存放庫"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "要監看的存放庫名稱"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "儲存庫本身名稱，**非** `owner/name`。"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "所有動作"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "傳送 GitHub 事件涵蓋的所有變更"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "每個 GitHub 事件涵蓋多種變更。例如，`opened`、`edited`、`closed` 等動作都會觸發 `issues`。通常只會回報與名稱相符的變更。\n\n啟用此選項可接收所有變更。您可以透過承載資料的 `action` 欄位區分這些變更。先前的應用程式也採用此方式。"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.display_name": {
+          "source": "New branch",
+          "message": "新分支"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.short_desc": {
+          "source": "Fires when a branch is created in a repository",
+          "message": "在存放庫中建立分支時觸發"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.desc": {
+          "source": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch.",
+          "message": "在建立分支時觸發。\n\nGitHub 的 `create` 事件涵蓋**分支與標籤**，並透過 `ref_type` 說明為何者；此事件僅針對分支引發，因其名稱如此。設定 **All Actions** 亦可接收標籤建立事件，並讀取 `ref_type` 加以區分。\n\n此模組所取代的應用程式曾將新標籤回報為新分支。"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "擁有者"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "擁有該儲存庫的使用者或組織"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "儲存庫所屬的帳戶——使用者或組織。"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "存放庫"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "要監看的存放庫名稱"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "儲存庫本身名稱，**非** `owner/name`。"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "所有動作"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "傳送 GitHub 事件涵蓋的所有變更"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "每個 GitHub 事件涵蓋多種變更。例如，`opened`、`edited`、`closed` 等動作都會觸發 `issues`。通常只會回報與名稱相符的變更。\n\n啟用此選項可接收所有變更。您可以透過承載資料的 `action` 欄位區分這些變更。先前的應用程式也採用此方式。"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.display_name": {
+          "source": "New release",
+          "message": "新發布版本"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.short_desc": {
+          "source": "Fires when a release is published",
+          "message": "在發布版本發布時觸發"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.desc": {
+          "source": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well.",
+          "message": "在發布版本發布時觸發。\n\n**草稿**發布版本建立時不會引發此事件；而是在發布時引發，這使得 `published` 成為採取動作的適當時機，而非 `created`。\n\n設定 **All Actions** 亦可接收編輯、刪除及預發布轉換事件。"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "擁有者"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "擁有該儲存庫的使用者或組織"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "儲存庫所屬的帳戶——使用者或組織。"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "存放庫"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "要監看的存放庫名稱"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "儲存庫本身名稱，**非** `owner/name`。"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "所有動作"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "傳送 GitHub 事件涵蓋的所有變更"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "每個 GitHub 事件涵蓋多種變更。例如，`opened`、`edited`、`closed` 等動作都會觸發 `issues`。通常只會回報與名稱相符的變更。\n\n啟用此選項可接收所有變更。您可以透過承載資料的 `action` 欄位區分這些變更。先前的應用程式也採用此方式。"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
+          "source": "New commit comment",
+          "message": "新 Commit 評論"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.short_desc": {
+          "source": "Fires when a comment is made on a commit",
+          "message": "當在 commit 上發表評論時觸發"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
+          "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
+          "message": "當直接在 commit 上發表評論時觸發。\n\n這是在 **commit** 上的評論，而不是在 issue 或 pull request 審查中的評論 - 那些是此應用程式未訂閱的單獨 GitHub 事件。傳送內容帶有 `comment`，以及它所附加的 `commit_id`；對於 diff 行上的評論，還包含 `path` 和 `position`。"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "擁有者"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "擁有該儲存庫的使用者或組織"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "儲存庫所屬的帳戶——使用者或組織。"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "存放庫"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "要監看的存放庫名稱"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "儲存庫本身名稱，**非** `owner/name`。"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "所有動作"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "傳送 GitHub 事件涵蓋的所有變更"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "每個 GitHub 事件涵蓋多種變更。例如，`opened`、`edited`、`closed` 等動作都會觸發 `issues`。通常只會回報與名稱相符的變更。\n\n啟用此選項可接收所有變更。您可以透過承載資料的 `action` 欄位區分這些變更。先前的應用程式也採用此方式。"
+        },
         "app.R2l0aHVi.action.c2VhcmNo.display_name": {
           "source": "Search records",
           "message": "搜尋記錄"
@@ -6042,170 +6458,6 @@
         "app.R2l0aHVi.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `issues`, `pulls`, `releases`, `repositories`, `labels`, `collaborators` or `contributors`",
           "message": "要操作的資料表：`issues`、`pulls`、`releases`、`repositories`、`labels`、`collaborators` 或 `contributors`"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.display_name": {
-          "source": "New issue",
-          "message": "新議題"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.short_desc": {
-          "source": "Fires when an issue is opened in a repository",
-          "message": "在存放庫中開啟議題時觸發"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.desc": {
-          "source": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart.",
-          "message": "在開啟議題時觸發。\n\n傳送內容包含 `issue` 本身、`repository` 以及開啟它的 `sender`。\n\nGitHub 的 `issues` 事件也涵蓋編輯、關閉、加上標籤與指派；除非設定了 **All Actions**，否則不會引發這些動作，若已設定則可讀取有效負載中的 `action` 予以區分。"
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
-          "source": "New pull request",
-          "message": "新 Pull Request"
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.short_desc": {
-          "source": "Fires when a pull request is opened",
-          "message": "當 pull request 開啟時觸發"
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
-          "source": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set.",
-          "message": "當 pull request 開啟時觸發。\n\n傳送內容包含 `pull_request`、其 `number`、`repository` 和 `sender`。\n\nGitHub 的 `pull_request` 事件也涵蓋關閉、合併、重新開啟、審查請求以及對分支的每次推送 (`synchronize`)；除非設定了 **All Actions**，否則不會引發這些事件。"
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.display_name": {
-          "source": "New pull request review",
-          "message": "新 Pull Request 審查"
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.short_desc": {
-          "source": "Fires when a review is submitted on a pull request",
-          "message": "在 Pull Request 提交審查時觸發"
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.desc": {
-          "source": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`.",
-          "message": "在有人提交 Pull Request 審查時觸發。\n\n傳送內容包含 `review`（其狀態為 `approved`、`changes_requested` 或 `commented`），以及其所屬的 `pull_request`、`repository` 與 `sender`。\n\n儘管該事件 ID 如此命名，**這是提交審查，而非請求審查**：此模組所取代的應用程式在訂閱審查時將其命名為 `new_review_request`。保留此 ID 是因為現有工作流程仍在使用。若要處理*請求*審查，請使用已設定 **All Actions** 的 **New Pull Request**，並將 `action` 與 `review_requested` 進行比對。"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.display_name": {
-          "source": "New commit",
-          "message": "新提交"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.short_desc": {
-          "source": "Fires when commits are pushed to a repository",
-          "message": "當 commit 被推送到儲存庫時觸發"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.desc": {
-          "source": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes.",
-          "message": "在每次推送到儲存庫時觸發。\n\n**一次傳送可包含多個 commit**：`commits` 包含該推送中的 commit（最多為 GitHub 的上限 20 個），而 `head_commit` 是其中的最後一個。`ref` 表示推送到哪個分支或標籤，而 `before` 和 `after` 限制範圍。\n\n刪除分支的推送也會在此處到達，其中設定了 `deleted` 且 `after` 全為零。"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.display_name": {
-          "source": "New branch",
-          "message": "新分支"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.short_desc": {
-          "source": "Fires when a branch is created in a repository",
-          "message": "在存放庫中建立分支時觸發"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.desc": {
-          "source": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch.",
-          "message": "在建立分支時觸發。\n\nGitHub 的 `create` 事件涵蓋**分支與標籤**，並透過 `ref_type` 說明為何者；此事件僅針對分支引發，因其名稱如此。設定 **All Actions** 亦可接收標籤建立事件，並讀取 `ref_type` 加以區分。\n\n此模組所取代的應用程式曾將新標籤回報為新分支。"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.display_name": {
-          "source": "New release",
-          "message": "新發布版本"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.short_desc": {
-          "source": "Fires when a release is published",
-          "message": "在發布版本發布時觸發"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.desc": {
-          "source": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well.",
-          "message": "在發布版本發布時觸發。\n\n**草稿**發布版本建立時不會引發此事件；而是在發布時引發，這使得 `published` 成為採取動作的適當時機，而非 `created`。\n\n設定 **All Actions** 亦可接收編輯、刪除及預發布轉換事件。"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
-          "source": "New commit comment",
-          "message": "新 Commit 評論"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.short_desc": {
-          "source": "Fires when a comment is made on a commit",
-          "message": "當在 commit 上發表評論時觸發"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
-          "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
-          "message": "當直接在 commit 上發表評論時觸發。\n\n這是在 **commit** 上的評論，而不是在 issue 或 pull request 審查中的評論 - 那些是此應用程式未訂閱的單獨 GitHub 事件。傳送內容帶有 `comment`，以及它所附加的 `commit_id`；對於 diff 行上的評論，還包含 `path` 和 `position`。"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
-          "source": "Hash algorithm",
-          "message": "雜湊演算法"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
-          "source": "The hash algorithm to be used for this repository",
-          "message": "此儲存庫使用的雜湊演算法"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
-          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
-          "message": "此儲存庫使用的雜湊演算法。建立儲存庫後無法變更。\n\n- `sha1`：使用 SHA-1。\n- `sha256`：使用 SHA-256，需要 Git 2.30 或更新版本。\n\n> [!NOTE]\n> 使用 SHA-256 的儲存庫仍在預覽階段，日後可能變更。"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
-          "source": "sha1",
-          "message": "sha1"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
-          "source": "sha256",
-          "message": "sha256"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
-          "source": "Hash algorithm",
-          "message": "雜湊演算法"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
-          "source": "The hash algorithm to be used for this repository",
-          "message": "此儲存庫使用的雜湊演算法"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
-          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
-          "message": "此儲存庫使用的雜湊演算法。建立儲存庫後無法變更。\n\n- `sha1`：使用 SHA-1。\n- `sha256`：使用 SHA-256，需要 Git 2.30 或更新版本。\n\n> [!NOTE]\n> 使用 SHA-256 的儲存庫仍在預覽階段，日後可能變更。"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
-          "source": "sha1",
-          "message": "sha1"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
-          "source": "sha256",
-          "message": "sha256"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
-          "source": "moderate",
-          "message": "moderate"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
-          "source": "Status",
-          "message": "狀態"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
-          "source": "The initial status of the issue",
-          "message": "議題的初始狀態"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
-          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
-          "message": "議題的初始狀態。可選 `Draft`、`Backlog`、`Todo`、`In progress` 或 `In review`。省略時使用 `Backlog`。無權設定時會忽略指定值並採用 `Backlog`。不可為 `null` 或空字串。儲存庫不支援議題狀態時會忽略此值。此功能仍在公開預覽階段，日後可能變更。"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
-          "source": "Parent issue ID",
-          "message": "父議題 ID"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
-          "source": "The id of the parent issue to add this issue to as a sub-issue",
-          "message": "要將此議題新增為子議題的父議題 ID"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
-          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
-          "message": "要將此議題新增為子議題的父議題 ID。_注意：只有對兩個儲存庫都有分類權限的使用者才能設定父議題。_"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
-          "source": "Status",
-          "message": "狀態"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
-          "source": "The status to give the issue",
-          "message": "要指定給議題的狀態"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
-          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
-          "message": "要指定給議題的狀態。可選 `Draft`、`Backlog`、`Todo`、`In progress`、`In review`、`Done`、`Not planned` 或 `Duplicate`。省略時保留目前狀態，除非 `state` 或 `state_reason` 改變。設定狀態也會視需要更新 `state` 和 `state_reason`。若有提供 `state` 和 `state_reason`，必須與要求的狀態一致。`Duplicate` 需要 `duplicate_issue_id`。不可為 `null` 或空字串。狀態與其他欄位變更會一併儲存。若狀態儲存失敗，其他變更也會復原。儲存庫不支援議題狀態時會忽略此值。此功能仍在公開預覽階段，日後可能變更。"
         }
       }
     }

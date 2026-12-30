@@ -1356,12 +1356,24 @@
           "message": "輪詢間隔"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "僅偵測在此日期或之後建立的記錄"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "僅偵測在此日期/時間或之後建立的記錄"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.display_name": {
           "source": "New project",
@@ -1380,12 +1392,24 @@
           "message": "輪詢間隔"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "輪詢間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "檢查新記錄的頻率（至少 30 秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created at or after this date",
+          "message": "僅偵測在此日期或之後建立的記錄"
+        },
+        "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created at or after this date/time",
+          "message": "僅偵測在此日期/時間或之後建立的記錄"
         }
       }
     }

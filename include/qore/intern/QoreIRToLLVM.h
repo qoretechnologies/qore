@@ -920,6 +920,9 @@ private:
     std::unordered_set<uint32_t> reserve_typed_list_outputs;
     std::unordered_map<uint32_t, BatchCalleeReturnKind> native_call_result_kinds;
     std::unordered_set<uint32_t> direct_typed_list_read_sources;
+    //! the lists of typed foreach statements that a local variable keeps for the whole loop: the statement takes no
+    //! reference of its own, and a copy that it takes of a list that weak references designate stays in its cleanup
+    //! slot
     std::unordered_set<uint32_t> elided_typed_foreach_refself_values;
     //! the boxed values that a store need not check if their facts say so; see qore_ir_find_checked_values()
     std::unordered_set<uint32_t> store_checked_values;
@@ -1988,13 +1991,13 @@ private:
     //! read and the call, so only an exception edge or an exit releases them, not the end of the statement
     std::unordered_set<llvm::Value*> call_return_cleanup_allocas;
     //! The slots of the reads through references, and of the lists and hashes of weak references, of the variables of
-    //! foreach loops (see loadLocalCacheValue()) and of borrowed list elements (ListGetValueNoRef), which hold a value
-    //! only if element_read_held_flag is set: the end of a statement releases them behind one test of the flag
-    //! (emitDiscardTemps())
+    //! foreach loops (see loadLocalCacheValue()), of borrowed list elements (ListGetValueNoRef) and of the copies of
+    //! the lists of loops (see captureHeldLoopList()), which hold a value only if element_read_held_flag is set: the
+    //! end of a statement releases them behind one test of the flag (emitDiscardTemps())
     std::unordered_set<llvm::Value*> rarely_held_cleanup_allocas;
-    //! The flag of the frame that qore_rt_read_element_local_held() and qore_rt_list_get_value_noref_held() set when
-    //! they give one of rarely_held_cleanup_allocas a value; it is never cleared, or nullptr if the function has no
-    //! such read
+    //! The flag of the frame that qore_rt_read_element_local_held() and qore_rt_list_get_value_noref_held(), and
+    //! the copy of the list of a loop, set when they give one of rarely_held_cleanup_allocas a value; it is never
+    //! cleared, or nullptr if the function has no such read
     llvm::AllocaInst* element_read_held_flag = nullptr;
     //! Creates a slot of rarely_held_cleanup_allocas in the function's entry block, and element_read_held_flag if there
     //! is none yet
@@ -3469,12 +3472,29 @@ private:
     //! returns \a owned, or a copy of its own if it is a weakly shared list or hash (qore#7342): the tag, the node type
     //! and the flags of the container are tested inline, and the copy is made out of line; \a current is the storage
     //! of the local that a store gives \a owned, if any: the container that it holds already gets no new holder (a +=
-    //! changed it in place, qore#7421)
+    //! changed it in place, qore#7421); with \a view, a container that was ever pinned is copied, too (see
+    //! emitWeakSharedTest(), qore#9670)
     llvm::Value* emitWeakShareCheck(llvm::Module& module, llvm::Function* func, llvm::Value* owned,
-            llvm::Value* xsink, llvm::Value* current = nullptr);
+            llvm::Value* xsink, llvm::Value* current = nullptr, bool view = false);
+    //! returns true if something holds the list \a id, the source of an indexed loop, until the loop has ended, so that
+    //! the loop needs no reference of its own to it (see QoreIROpcode::CopyCallArg, qore#9670)
+    bool loopSourceStaysHeld(uint32_t id) const;
+    //! gives the value \a result_id the list that an indexed loop over \a source walks: \a source itself, which
+    //! something holds until the loop has ended (loopSourceStaysHeld()), or a copy in a cleanup slot of its own if weak
+    //! references designate it
+    void captureHeldLoopList(llvm::Value* source, uint32_t result_id, llvm::Module& module, llvm::Function* func,
+            llvm::Value* xsink);
+    //! returns the list whose storage a loop made of one instruction reads inline: \a source itself, which something
+    //! holds until the instruction has ended, or a copy if weak references designate it (qore#9670)
+    /** @param slot set to the cleanup slot of the copy, which releases it when the statement or the frame ends
+    */
+    llvm::Value* captureListForRead(llvm::Value* source, llvm::Module& module, llvm::Function* func,
+            llvm::Value* xsink, llvm::AllocaInst*& slot);
     //! returns an i1 that is true if \a value is a weakly shared list or hash (the test of emitWeakShareCheck(), without
-    //! the reference count), which a store may have copied (qore#7342)
-    llvm::Value* emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value);
+    //! the reference count), which a store may have copied (qore#7342); with \a view, if it is a list or hash that weak
+    //! references designate or that was ever pinned, which a reader that needs a container that does not change copies
+    //! (qore_stable_view_needs_copy(), qore#9670)
+    llvm::Value* emitWeakSharedTest(llvm::Module& module, llvm::Function* func, llvm::Value* value, bool view = false);
     //! returns an i1 that is false if \a value is a deleted object or a list or hash freed under a weak reference (the
     //! test of qore_rt_value_is_live(), qore#7760), made inline with the layout of the libqore that runs the code
     //! (qore#7850; see emitWithValueLayout())

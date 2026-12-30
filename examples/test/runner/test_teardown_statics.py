@@ -618,6 +618,11 @@ class ScannerTest(unittest.TestCase):
             (16, "const T table[] = {{1, 2}, {3, [] () { return 4; }()}}"),
             (19, "static QoreForkStdMutex h(m, QFLR_LEAF, \" \")")], namespace_scope_objects(code))
 
+    def test_never_destroyed_registers_no_exit_handler(self):
+        """clang registers the destructor with __cxa_atexit() in debug builds if it is not constexpr (qore#9941)"""
+        code = (ROOT / "include/qore/intern/QoreNeverDestroyed.h").read_text(encoding="utf-8")
+        self.assertRegex(code, r"\bconstexpr\s+~QoreNeverDestroyed\(\)\s*\{\s*\}")
+
     def test_never_destroyed(self):
         self.assertFalse(needs_review("static QoreNeverDestroyed<std::mutex> m"))
         self.assertFalse(needs_review("static const QoreNeverDestroyed<std::unordered_set<std::string>> headers("

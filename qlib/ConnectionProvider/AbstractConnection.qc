@@ -401,6 +401,9 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! The options in which environment variables were replaced, as they were written
         *hash<string, string> given_opts;
 
+        #! the trust stores that were made from paths of CA certificates; see getReadCaPaths()
+        transient *hash<string, string> read_ca_paths;
+
         #! The values with which the clients use these options: \c opts is public, and other code can change it
         *hash<string, string> used_opts;
 
@@ -1770,7 +1773,8 @@ conn.checkSandboxAccess(True);
         @ref Qore::get_masked_url() "get_masked_url()" gives it: \c "http://user:<masked>@host" for a URL, as the URL
         of the connection is shown, and \c "<masked>" for a value that it cannot read as one; the strings and hash keys
         of the lists and hashes of an option value are masked in the same way, and a list or hash nested more than 15
-        levels inside an option value is replaced by \c "<masked>", as is a string that cannot be searched because it
+        levels inside an option value is replaced by \c "<masked>", as is an option value of more than 65,536 parts (see
+        @ref Qore::value_exceeds() "value_exceeds()"), a string that cannot be searched because it
         is not valid in its encoding, and a binary value that holds a \c ":" before an \c "@"; other values, objects
         among them, are returned as they are; two keys of a hash that are masked to the same text are both kept (see
         maskUrlHash())
@@ -1817,6 +1821,10 @@ conn.checkSandboxAccess(True);
         @since ConnectionProvider 3.2
     */
     private:internal static auto maskUrlUserInfo(auto v, int depth) {
+        # fail closed: the work has a limit, also for a value with one list or hash in many places
+        if (!depth && value_exceeds(v, SensitiveOptionEntries::MaximumParts)) {
+            return "<masked>";
+        }
         switch (v.typeCode()) {
             case NT_STRING:
                 return AbstractConnection::maskUrlString(v);
@@ -1856,15 +1864,18 @@ conn.checkSandboxAccess(True);
     */
     private:internal static hash<auto> maskUrlHash(hash<auto> h, int depth) {
         hash<auto> rv = {};
+        # the next number to try for each masked key, as all numbers before it are taken: many keys can become the same
+        hash<string, int> next = {};
         foreach hash<auto> i in (h.pairIterator()) {
             string key = AbstractConnection::maskUrlString(i.key);
             # a masked key gives way to a key that the hash has as it is, and to one that the result has already
             if (key != i.key && h.hasKey(key) || rv.hasKey(key)) {
                 string base = key;
-                int n = 2;
+                int n = next{base} ?? 2;
                 do {
                     key = sprintf("%s (%d)", base, n++);
                 } while (h.hasKey(key) || rv.hasKey(key));
+                next{base} = n;
             }
             rv{key} = AbstractConnection::maskUrlUserInfo(i.value, depth);
         }
@@ -3156,7 +3167,11 @@ conn.checkSandboxAccess(True);
                 # the certificates that cannot be read
                 changed = c.readCaPaths((sync && syncClientNeedsFileAccess()) || rtopts{TrustRuntimeOptions});
             });
-            return changed ? c : self;
+            if (!changed) {
+                return self;
+            }
+            noteReadCaPaths(c.read_ca_paths);
+            return c;
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;
@@ -3203,6 +3218,7 @@ conn.checkSandboxAccess(True);
             }
             if (store) {
                 stores{key} = store;
+                read_ca_paths{store.getId()} = AbstractConnection::getCaPathsId(o.ssl_ca_file, o.ssl_ca_path);
                 self{m} = AbstractConnection::withTrustStore(o, store, unreadable{key});
                 rv = True;
             }
@@ -3221,9 +3237,56 @@ conn.checkSandboxAccess(True);
     }
 
     private:internal {
+        # the greatest number of trust stores that are noted
+        const MaxReadCaPaths = 64;
+
         # runtime options that change what a client trusts
         const TrustRuntimeOptions = ("ssl_pinned_cert", "ssl_verify_cert", "ssl_verify_mode", "accept_all_certs",
             "ssl_trust_store");
+    }
+
+    #! Returns an identity for the paths of CA certificates in the options of a client
+    /** A connection class can compare the options of two of its clients with it, one of which has a trust store that
+        the connection read from the paths (see getReadCaPaths())
+
+        @param ca_file the \c ssl_ca_file option
+        @param ca_path the \c ssl_ca_path option
+
+        @return a digest of the two values
+
+        @since %ConnectionProvider 3.39
+    */
+    static string getCaPathsId(*string ca_file, *string ca_path) {
+        return sprintf("%y", (ca_file, ca_path)).toSHA256();
+    }
+
+    #! Notes the trust stores that a private copy of the connection made; see getReadCaPaths()
+    private:internal noteReadCaPaths(*hash<string, string> paths) {
+        AutoLock al(state_lock);
+        # the certificates can be replaced any number of times
+        read_ca_paths = (read_ca_paths.size() < MaxReadCaPaths ? read_ca_paths : NOTHING) + paths;
+    }
+
+    #! Returns the trust stores that the connection made from paths of CA certificates for clients of restricted code
+    /** @return the identity of each store (see @ref Qore::SSLTrustStore::getId() "SSLTrustStore::getId()") and that of
+        the paths (see getCaPathsId()); the paths themselves are not returned, as the client can be for code that may
+        not know them
+
+        @since %ConnectionProvider 3.39
+    */
+    final private *hash<string, string> getReadCaPaths() {
+        AutoLock al(state_lock);
+        return read_ca_paths;
+    }
+
+    #! Returns the ID of the %Program that created the connection, if known
+    /** The \c update_options callback in the clients of the connection is that of this code; see
+        callerMayUpdateStoredOptions()
+
+        @since %ConnectionProvider 3.39
+    */
+    final private *int getCreatorProgramId() {
+        return creator_program_id;
     }
 
     #! Returns the options with a trust store in place of the paths of CA certificates

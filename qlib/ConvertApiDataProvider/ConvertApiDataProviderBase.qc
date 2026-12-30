@@ -880,7 +880,7 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Checks if a request should be retried
     /** Requests are retried after the transport errors of @ref isRetriableTransportError() and after a throttling
-        response, HTTP 503 (with which ConvertAPI throttles) or HTTP 429, after the delay that the server asks for (see
+        response, ConvertAPI throttle code 503 or HTTP 429, after the delay that the server asks for (see
         @ref getRetryAfterWait()).  Both waits are made with
         \c DataProviderRetryUtil::waitTransportRetry(), whose unit is one second unless a process shortens it with
         \c DataProviderRetryUtil::setTransportRetryDelayUnit(), for example to test a retry without waiting
@@ -894,11 +894,15 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
             DataProviderRetryUtil::waitTransportRetry(pow(2, retries));
             return True;
         }
-        # Retry on throttling responses: ConvertAPI throttles with HTTP 503 and a Retry-After header (see
-        # https://www.convertapi.com/docs/throttle-and-fallback), other services with HTTP 429.  The server refused the
-        # request, so it can be sent again, also a conversion (a POST request), which is not sent again after a
-        # transport error, as that does not show whether it was performed
+        # https://www.convertapi.com/docs/throttle-and-fallback explicitly tells callers to repeat
+        # a conversion on its throttle response. A generic 503 from a proxy gives no such assurance.
         if (ex.err == "REST-RESPONSE-ERROR" && (ex.arg.status_code == 503 || ex.arg.status_code == 429)) {
+            hash<auto> arg = get_exception_arg_hash(ex.arg);
+            bool throttle = arg.status_code == 503 && arg.body.typeCode() == NT_HASH && arg.body.Code === 503
+                && !arg.redirects && arg.request_sent !== True;
+            if (!RestClientIo::RestClientIo::canRepeatRequest(method, ex, throttle)) {
+                return False;
+            }
             *int wait_secs = ConvertApiDataProviderBase::getRetryAfterWait(ex.arg.headers."retry-after");
             if (!exists wait_secs) {
                 return False;
@@ -911,11 +915,8 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     #! Returns @ref True if a request that failed with the given transport error is to be sent again
-    /** A conversion (a \c POST request) is not sent again after a transport error: the connection can fail after
-        ConvertAPI performed the conversion, which would then be charged again.  The HTTP client already sends a
-        request again when that is safe, for example when it was not submitted (see
-        \c HttpClientIo::HttpClientConnectionManager::resendRequest()).  Other requests are retried after the
-        transport errors of @ref RetrySet (see \c DataProviderRetryUtil::isRetriableTransportError()).
+    /** A conversion can incur a second charge. Repeat it after a transport failure only when the
+        request was never sent or was explicitly refused without processing.
 
         @param ex the exception raised by the request
         @param method the HTTP method of the request
@@ -923,7 +924,8 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         @return @ref True if the request is to be sent again
     */
     static bool isRetriableTransportError(hash<auto> ex, string method) {
-        return method != "POST" && DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet);
+        return DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+            && RestClientIo::RestClientIo::canRepeatRequest(method, <ExceptionInfo>{"err":ex.err, "arg":ex.arg});
     }
 
     #! Returns how long to wait before a throttled request is sent again, in seconds

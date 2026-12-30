@@ -76,7 +76,10 @@ public class Cin7CoreDeleteSalePaymentDataProvider inherits Cin7CoreDataProvider
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleting payment %y from sale %y",
             req.PaymentID, req.SaleID));
-        doDelete("/SalePayment", {"SaleID": req.SaleID, "PaymentID": req.PaymentID});
+        hash<auto> response = doDelete("/sale/payment", {"ID": req.PaymentID});
+        if (response.Success === False) {
+            throw "CIN7CORE-API-ERROR", sprintf("Cin7 Core did not delete the payment %y", req.PaymentID);
+        }
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleted payment"));
         return {"success": True, "SaleID": req.SaleID, "PaymentID": req.PaymentID};
     }

@@ -2076,12 +2076,24 @@
           "message": "Abfrageintervall"
         },
         "app.U3F1YXJl.action.Y3VzdG9tZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Abfrageintervall in Sekunden"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
         },
         "app.U3F1YXJl.action.Y3VzdG9tZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.U3F1YXJl.action.Y3VzdG9tZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U3F1YXJl.action.Y3VzdG9tZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.U3F1YXJl.action.Y3VzdG9tZXItY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
         },
         "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.display_name": {
           "source": "Order created/updated",
@@ -2100,12 +2112,24 @@
           "message": "Abfrageintervall"
         },
         "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Abfrageintervall in Sekunden"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
         },
         "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.U3F1YXJl.action.b3JkZXItY3JlYXRlZC1vci11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
         },
         "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.display_name": {
           "source": "Payment created/updated",
@@ -2124,12 +2148,24 @@
           "message": "Abfrageintervall"
         },
         "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Abfrageintervall in Sekunden"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
         },
         "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.U3F1YXJl.action.cGF5bWVudC1jcmVhdGVkLW9yLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
         },
         "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment",
@@ -2148,12 +2184,24 @@
           "message": "Abfrageintervall"
         },
         "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Abfrageintervall in Sekunden"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
         },
         "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.U3F1YXJl.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
         },
         "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.display_name": {
           "source": "New catalog item",
@@ -2172,12 +2220,24 @@
           "message": "Abfrageintervall"
         },
         "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Abfrageintervall in Sekunden"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
         },
         "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.U3F1YXJl.action.bmV3LWNhdGFsb2ctaXRlbQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
         },
         "app.U3F1YXJl.action.bmV3LWludm9pY2U.display_name": {
           "source": "New invoice",
@@ -2196,12 +2256,24 @@
           "message": "Abfrageintervall"
         },
         "app.U3F1YXJl.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Abfrageintervall in Sekunden"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
         },
         "app.U3F1YXJl.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.U3F1YXJl.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U3F1YXJl.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.U3F1YXJl.action.bmV3LWludm9pY2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.display_name": {
           "source": "New events",
@@ -2215,29 +2287,41 @@
           "source": "Fires when new events are detected via the Square Events API. Supports filtering by event type. Uses polling with 28-day event retention.",
           "message": "Wird ausgelöst, wenn neue Ereignisse über die Square-Events-API erkannt werden. Unterstützt das Filtern nach Ereignistyp. Verwendet Polling mit einer 28-tägigen Ereignisaufbewahrung."
         },
-        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event types",
-          "message": "Ereignistypen"
-        },
-        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.short_desc": {
-          "source": "Event types to watch",
-          "message": "Zu überwachende Ereignistypen"
-        },
-        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.desc": {
-          "source": "List of Square event types to watch (e.g. 'payment.created'). Defaults to all supported event types.",
-          "message": "Liste der zu überwachenden Square-Ereignistypen (z. B. 'payment.created'). Standardmäßig alle unterstützten Ereignistypen."
-        },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Abfrageintervall in Sekunden"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Wie oft nach neuen Datensätzen gefragt wird (Sekunden)"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Wie oft nach neuen Ereignissen gesucht werden soll (mindestens 30 Sekunden)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Abfrageintervall in Sekunden (mindestens 30)"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Startdatum"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Nur Datensätze erkennen, die nach diesem Datum angelegt wurden"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Nur Datensätze erkennen, die nach diesem Zeitpunkt angelegt wurden"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.display_name": {
+          "source": "Event types",
+          "message": "Ereignistypen"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.short_desc": {
+          "source": "Square event types to watch",
+          "message": "Zu überwachende Square-Ereignistypen"
+        },
+        "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.desc": {
+          "source": "List of Square event types to watch (e.g. 'payment.created', 'order.updated'). Defaults to all supported event types. Supported types: inventory.count.updated, invoice.created, invoice.updated, payment.created, payment.updated, dispute.created, dispute.state.changed, order.created, order.updated, labor.shift.created, labor.shift.updated, booking.created, catalog.version.updated, customer.created, customer.updated, refund.created, refund.updated",
+          "message": "Liste der zu überwachenden Square-Ereignistypen (z. B. 'payment.created', 'order.updated'). Standardmäßig werden alle unterstützten Typen überwacht. Unterstützte Typen: inventory.count.updated, invoice.created, invoice.updated, payment.created, payment.updated, dispute.created, dispute.state.changed, order.created, order.updated, labor.shift.created, labor.shift.updated, booking.created, catalog.version.updated, customer.created, customer.updated, refund.created, refund.updated"
         }
       }
     }

@@ -38,9 +38,11 @@ public class Hl7v2EncodingErrorsTest inherits QUnit::Test {
             f.write(Data);
         }
         # the file is read in the default encoding (UTF-8)
-        assertThrows("INVALID-ENCODING", "not valid UTF-8", sub () { new Hl7v2ReadDataProvider({"path": path}); });
+        assertThrows("INVALID-ENCODING", "not valid UTF-8", sub () {
+            new Hl7v2ReadDataProvider({"path": path}).searchRecords();
+        });
         assertThrows("INVALID-ENCODING", sub () {
-            new Hl7v2ReadDataProvider({"path": path, "encoding_errors": "raise"});
+            new Hl7v2ReadDataProvider({"path": path, "encoding_errors": "raise"}).searchRecords();
         });
         # an unknown value is rejected by the reader of the file, which shows that the option is passed to it
         assertThrows("ENCODING-ERRORS-ERROR", sub () {
@@ -56,7 +58,7 @@ public class Hl7v2EncodingErrorsTest inherits QUnit::Test {
         # the text kept without a check cannot be parsed: the invalid bytes are found when its characters are
         # processed
         assertThrows("INVALID-ENCODING", "invalid UTF-8 encoding encountered", sub () {
-            new Hl7v2ReadDataProvider({"path": path, "encoding_errors": "keep"});
+            new Hl7v2ReadDataProvider({"path": path, "encoding_errors": "keep"}).searchRecords();
         });
     }
 }

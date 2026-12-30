@@ -35,6 +35,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <typeinfo>
@@ -46,6 +47,7 @@ struct QoreTypeParamInstantiation;
 class LocalFunctionCallReferenceNode;
 class FunctionCallReferenceNode;
 class FunctionEntry;
+class QoreHashCallRefHelper;
 
 //! marks a call reference that a Program object gives (Program::getCallReference()) so that its calls record the
 //! call into the Program as the Program object's methods that run its code do (QoreLentProgramInfoHelper,
@@ -1375,8 +1377,11 @@ public:
     //! returns the code member of a hash value with the name of the method, which a direct call calls, or nullptr
     /** @param hash_holder holds the hash of a weak reference, read with a reference of its own (qore#7198), while the
         member returned is used; also used to find the code that a call of the reference runs (qore#9492)
+        @param member holds the member returned (see QoreHashCallRefHelper); destroyed before \a hash_holder
+        @param xsink for the release of the member
     */
-    DLLLOCAL const ResolvedCallReferenceNode* getHashMember(ReferenceHolder<QoreHashNode>& hash_holder) const;
+    DLLLOCAL const ResolvedCallReferenceNode* getHashMember(ReferenceHolder<QoreHashNode>& hash_holder,
+            std::optional<QoreHashCallRefHelper>& member, ExceptionSink* xsink) const;
 };
 
 //! makes a call reference to the method \a method of \a val, which is not an object (issue #995)

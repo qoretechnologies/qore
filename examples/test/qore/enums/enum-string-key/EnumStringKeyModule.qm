@@ -21,6 +21,12 @@ public enum KeyName {
     Long = "a string of many characters",
 }
 
+#! strings with a NUL character, which a hash key cannot contain
+public enum KeyNul {
+    Short = "a\000b",
+    Long = "a\000b and more",
+}
+
 #! a number as the base value
 public enum KeyNumber {
     One = 1,

@@ -33,6 +33,7 @@
 
 #define _QORE_QORELISTHASHITERATOR_H
 
+#include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreListIterator.h"
 
 #include <cassert>
@@ -137,13 +138,13 @@ protected:
 
     DLLLOCAL QoreValue getReferencedKeyValueIntern(const QoreHashNode* h, const char* key, ExceptionSink* xsink) const {
         bool exists = false;
-        QoreValue n = h->getKeyValueExistence(key, exists);
+        ValueHolder n(qore_hash_private::get(*h)->getReferencedKeyValueIntern(key, exists), xsink);
         if (!exists) {
             xsink->raiseException("LISTHASHITERATOR-ERROR", "key '%s' does not exist in the hash at element " QLLD
                 " (starting with 0)", key, (int64)index());
             return 0;
         }
-        return n.refSelf();
+        return n.release();
     }
 };
 

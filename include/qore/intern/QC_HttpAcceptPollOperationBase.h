@@ -42,6 +42,7 @@
 #include "qore/intern/QorePollOperationValues.h"
 
 #include <atomic>
+#include <optional>
 
 //! C++ private data for HttpAcceptPollOperationBase
 /** Composite poll operation for TCP accept + optional SSL handshake.
@@ -54,8 +55,9 @@
        handshake on the accepted client socket. When complete: checks ALPN protocol negotiation,
        validates HTTP/2 requirement, then transitions to COMPLETE.
 
-    The SSL certificate, private key, and ALPN configuration are applied to the client socket
-    when transitioning from ACCEPTING to SSL_HANDSHAKE.
+    The SSL certificate, private key, verification settings and ALPN configuration given to the operation are applied
+    to the client socket once it is accepted, whether this operation or its caller runs the handshake.  What is not
+    given stays as the client socket has it from the listener.
 
     The Qore wrapper class (HttpAcceptPollOperation) adds completion context and onComplete()
     callback dispatch.
@@ -80,9 +82,12 @@ public:
         @param ssl true if SSL is required for this listener
         @param cert SSL certificate object (nullable; QoreSSLCertificate*, ref'd, ownership transferred)
         @param key SSL private key object (nullable; QoreSSLPrivateKey*, ref'd, ownership transferred)
-        @param ssl_verify_flags SSL verification flags (e.g. SSL_VERIFY_PEER)
-        @param ssl_accept_all_certs if true, accept all client certificates including self-signed
-        @param http_version HTTP version mode: "auto", "1.0", "1.1", "2.0", "2", or "h2c"
+        @param ssl_verify_flags SSL verification flags (e.g. SSL_VERIFY_PEER); SSL_VERIFY_NONE keeps the mode of the
+                         listener
+        @param ssl_accept_all_certs if true, accept all client certificates including self-signed; without a value,
+                         the setting of the listener is kept
+        @param http_version HTTP version mode: "auto", "1.0", "1.1", "2.0", "2", or "h2c"; nullptr for "auto" with the
+                         ALPN protocols of the listener, if it has any
         @param do_ssl_handshake if false, defer SSL handshake to the caller
     */
     DLLLOCAL HttpAcceptPollOperationPriv(QoreObject* self,
@@ -93,7 +98,7 @@ public:
         QoreSSLCertificate* cert,
         QoreSSLPrivateKey* key,
         int ssl_verify_flags,
-        bool ssl_accept_all_certs,
+        std::optional<bool> ssl_accept_all_certs,
         const char* http_version,
         bool do_ssl_handshake);
 
@@ -231,7 +236,9 @@ private:
     bool secure;                            //!< SSL is active on the accepted socket
     bool is_http2;                          //!< HTTP/2 was negotiated
     int ssl_verify_flags;                   //!< SSL verification flags
-    bool ssl_accept_all_certs;              //!< Accept all client certificates
+    //! Accept all client certificates; no value: as the listener does
+    std::optional<bool> ssl_accept_all_certs;
+    bool keep_alpn;                         //!< No HTTP version given: ALPN protocols of the listener are kept
     std::string http_version;               //!< HTTP version mode string
     std::string negotiated_protocol;        //!< Negotiated ALPN protocol
     QoreHashNode* peer_info = nullptr;      //!< Numeric peer address info captured on accept
@@ -249,7 +256,15 @@ private:
     //! Handles the SSL handshake completion: checks ALPN, validates H2 requirement
     DLLLOCAL QoreHashNode* handleSslComplete(ExceptionSink* xsink);
 
-    //! Configures SSL on the client socket and starts the SSL handshake operation
+    //! Sets the TLS settings that the operation was given on the accepted socket, before its handshake
+    /** What the operation was not given, the socket keeps as it has it from the listener.  If a setting cannot be
+        made, the connection is closed and the operation is complete
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int setTlsSettings(ExceptionSink* xsink);
+
+    //! Starts the SSL handshake operation on the client socket, whose settings are made
     /** @return 0 on success, -1 on error (exception raised)
     */
     DLLLOCAL int startSslHandshake(ExceptionSink* xsink);

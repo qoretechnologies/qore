@@ -1,0 +1,95 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class WeakReferenceConversionCodeTest
+
+#! no code runs while a store through a weak reference to a list or a hash holds the lock of these changes (qore#9670)
+/** The readers of every list and hash that a weak reference designates wait for this lock.  The programs in
+    \c weak-reference-conversion-code/ make stores whose code waits for another thread that reads such a list:
+
+    \c weak-reference-conversion-code.q covers the code that the conversion of the stored value runs: the
+    initializers of the members of a hashdecl and the methods of an iterator; it also checks how often they run, that
+    the code can read and change the target and the operand, and the errors.
+
+    \c weak-reference-conversion-programs.q covers the initializers of another Program than the one that makes the
+    store.
+
+    \c weak-reference-conversion-types.q compares a store that runs no code with one that does: the lists and hashes of
+    the value are shared, copied or kept in the same way for every kind of store and of target type.
+
+    \c weak-reference-released-values.q covers the destructors of the values that a store replaces or refuses.
+
+    \c inherited-reference-members.q covers the reference elements that a hashdecl inherits, which are bound with no
+    lock of the target held.
+
+    \c weak-reference-watched-value.q covers the copies of a watched value that a data breakpoint of a debugger makes.
+
+    \c constant-member-defaults.q covers constant default values that are converted when a hash is made.
+
+    Every mode must print the same output.
+*/
+class WeakReferenceConversionCodeTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/weak-reference-conversion-code";
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+        const Programs = ("weak-reference-conversion-code", "weak-reference-conversion-programs",
+            "weak-reference-conversion-types", "weak-reference-released-values", "inherited-reference-members");
+        # not compiled: the first one needs a debugger; qcc writes the constant default value of a hashdecl member into
+        # the executable without the members that an initializer of a nested hashdecl gives
+        const InterpretedPrograms = ("weak-reference-watched-value", "constant-member-defaults");
+    }
+
+    constructor() : QUnit::Test("WeakReferenceConversionCodeTest", "1.0", \ARGV) {
+        addTestCase("every execution mode prints the expected output", \testModes());
+        addTestCase("qcc executables print the expected output", \testCompiled());
+        set_return_value(main());
+    }
+
+    private string expected(string name) {
+        return ReadOnlyFile::readTextFile(dir + "/" + name + ".expected");
+    }
+
+    testModes() {
+        foreach string name in (Programs + InterpretedPrograms) {
+            foreach string mode in (Modes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --enable-debug "
+                    "--exec-mode=%s %s/%s.q", qore_bin, mode, dir, name));
+                assertEq(0, r.rc, sprintf("%s %s: exit status (output: %y)", name, mode, r.out));
+                assertEq(expected(name), r.stdout, name + " " + mode);
+            }
+        }
+    }
+
+    testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-weak-reference-conversion-code-");
+        foreach string name in (Programs) {
+            foreach string opt in (("0", "3")) {
+                string exe = sprintf("%s/%s-O%s", tmp.path, name, opt);
+                int rc;
+                string out = backquote(sprintf("%s -O%s -o %s %s/%s.q 2>&1", qcc_bin, opt, exe, dir, name), \rc);
+                assertEq(0, rc, sprintf("%s -O%s: compiler output: %y", name, opt, out));
+                # -b must be the first argument of a compiled program
+                hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s -b", exe));
+                assertEq(0, res.rc, sprintf("%s -O%s: exit status (output: %y)", name, opt, res.out));
+                assertEq(expected(name), res.stdout, sprintf("%s -O%s", name, opt));
+                # the native compilation trace and the module loader's warnings are not output of the program
+                assertEq("", res.stderr, sprintf("%s -O%s: stderr", name, opt));
+            }
+        }
+    }
+}

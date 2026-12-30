@@ -123,7 +123,8 @@ public class SegmentDataProviderBase inherits DataProvider::AbstractDataProvider
             try {
                 return rest.restDoRequest(method, path, body, hdr);
             } catch (hash<ExceptionInfo> ex) {
-                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
+                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                        && RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
                     if (++retries == MaxIoRetries) {
                         rethrow;
                     }

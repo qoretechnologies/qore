@@ -845,10 +845,10 @@ same address (qore#5631). A raw pointer is therefore never a cache key on its ow
   `dynamic-method-inline-cache-checks.qtest` checks the deletion cases of a method of the
   test's own Program, also while the teardown waits for a thread (with the debug
   teardown hold).
-- Its entries are read without a lock. A writer (under the cache's `write_mutex`) that
+- Its entries are read without a lock. A writer (with the cache's `qore_cache_stripe_lock()`) that
   fills an empty slot adds the entry to `owned_entries`; one that replaces a stale entry
   puts the new entry in the replaced one's place in `owned_entries`, so `owned_entries`
-  holds exactly the entries in the slots, and after releasing `write_mutex` retires the
+  holds exactly the entries in the slots, and after releasing the lock retires the
   replaced entry to an epoch-based reclamation domain (`QoreEpochReclaimer`,
   `include/qore/intern/QoreEpochReclaimer.h`), which frees it once no reader can hold it.
   A lookup announces its read section in its thread's record, and only the method and
@@ -877,9 +877,8 @@ same address (qore#5631). A raw pointer is therefore never a cache key on its ow
   lock is held across `fork()`; the child clears every other thread's announcement,
   releases the records found through the thread-local pointer (threads that are not
   Qore threads) and leaves those of thread data in use, as a thread data deleted in the
-  child releases its own. A writer retires after releasing `write_mutex`, which has no
-  fork handler, so that no thread holds it while waiting for the domain's lock that a
-  `fork()` holds.
+  child releases its own. A writer retires after releasing the stripe lock, as the
+  domain's lock has a lower rank (see `design/fork-handlers.md`).
 
 `examples/test/ir/InlineMethodCacheClassLifetime.qtest` runs persistent call sites over
 destroyed Programs and, with a debug build, the C++ unit tests

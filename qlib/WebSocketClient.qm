@@ -39,7 +39,7 @@
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
 %requires ProducerClose >= 1.3
-%requires HttpClientIo >= 1.46
+%requires HttpClientIo >= 1.50
 %requires HttpUtil
 %requires AsyncApi >= 1.9
 
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.27";
+    version = "2.29";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -534,6 +534,36 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_29 v2.29
+    - a client that trusted code gives to a data provider of sandboxed code, or of trusted code that sandboxed code
+      called, with
+      @ref WebSocketClient::WebSocketClientDataProviderBase::updateConnectionObjects() "updateConnectionObjects()"
+      stays connected for the trusted code when the provider is deleted, unless the same trusted code created the
+      provider
+    - fixed @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()": it could return @ref True without a
+      reconnect while another reconnect, stopped or failed, was still ending
+    - @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()" called by the owner of the client takes the place
+      of an automatic reconnect that waits for its next attempt, and any other call is served by the automatic
+      reconnect; both made attempts beside each other
+    - @ref WebSocketClient::WebSocketClient::isReconnecting() "isReconnecting()" returns @ref False after
+      @ref WebSocketClient::WebSocketClient::disconnect() "disconnect()" and for a client that does not reconnect
+      automatically, unless it serves a call of @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()"; it
+      returned @ref True for each client that was not connected any more
+    - @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()" called by sandboxed code that does not own the
+      client connects it again, but does not enable automatic reconnects for later connections
+    - @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()" connects the client also after a call of
+      @ref WebSocketClient::WebSocketClient::disconnect() "disconnect()" that found no connection, such as a second
+      call, or one after the connection was lost; it returned @ref False and did nothing until the client was connected
+      with @ref WebSocketClient::WebSocketClient::connect() "connect()"
+    - a copy of a data provider belongs to the code that makes the copy; added
+      @ref WebSocketClient::WebSocketClient::isCreatedBy() "WebSocketClient::isCreatedBy()"
+
+    @section wsc_v2_28 v2.28
+    - the server sees the end of a WebSocket stream over HTTP/2 or HTTP/3 also if the time limit of the sandboxed code
+      that connected is over while the I/O thread is busy
+    - a connection that is given up is closed also if the calling thread is canceled or the time limit of the
+      sandboxed code that connected is over
 
     @section wsc_v2_27 v2.27
     - the end of a copy of a provider for the \c wait-for-message action, also of a copy that failed, leaves the
@@ -2463,6 +2493,27 @@ public class WscCurrentRun {
     }
 }
 
+#! A reconnect of a client; internal to WebSocketClient
+/** Not for use outside of @ref WebSocketClient::WebSocketClient "WebSocketClient"; it may change without notice.
+
+    Each reconnect has an object of its own, as it is also ended without the client's lock, when the time of its code is
+    over: a late end cannot change the state of a reconnect that was started meanwhile then.
+
+    @since WebSocketClient 2.28
+*/
+public class WscReconnect {
+    public {
+        #! @ref True if the reconnect does not run any more
+        bool ended = False;
+
+        #! @ref True if the time of the code that made it was over, or if this code was stopped
+        bool limit_over = False;
+
+        #! @ref True if code that does not own the client made it, whose end or time limit ends the reconnect
+        bool borrowed = False;
+    }
+}
+
 /** @defgroup WSClientRawCallbackReturnCodes WebSocketClient Raw Callback Return Codes
 */
 #! Application name
@@ -2759,6 +2810,11 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         #! Reconnect flag
         bool reconnect = False;
 
+        #! True if code that does not own the client called reconnect() while automatic reconnects were not enabled
+        /** The reconnect that it started is made all the same, and does not enable them; an explicit disconnect ends it
+        */
+        bool reconnect_once = False;
+
         #! True when an explicit disconnect must stop a pending reconnect worker
         bool reconnect_stopping = False;
 
@@ -2811,6 +2867,43 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
             @since WebSocketClient 2.5
         */
         hash<string, int> reconnect_tokens();
+
+        #! The reconnect that was started last, if any
+        /** See takeReconnectUnlocked() and isReconnectRunning()
+
+            @since WebSocketClient 2.28
+        */
+        *WscReconnect last_reconnect;
+
+        #! The reconnect of each running reconnect thread that has not ended its reconnect, by TID; protected by \c m
+        /** @since WebSocketClient 2.28
+        */
+        hash<string, WscReconnect> reconnect_threads();
+
+        #! The TID of the call of @ref reconnect() that has yet to start the thread of its reconnect, or 0
+        /** @since WebSocketClient 2.28
+        */
+        int reconnect_starter = 0;
+
+        #! @ref True if the reconnect that was started last was not asked for with @ref reconnect()
+        /** @since WebSocketClient 2.28
+        */
+        bool reconnect_automatic = False;
+
+        #! The automatic reconnect that a thread is about to start after it has reported a lost connection closed
+        /** It has ended when this thread started the reconnect or makes none, or when an explicit disconnect ended the
+            automatic reconnects; see handleAsyncShutdown()
+
+            @since WebSocketClient 2.28
+        */
+        *WscReconnect reconnect_due;
+
+        #! @ref True if the running reconnect also serves a later call of @ref reconnect()
+        /** Set by the call and cleared when an attempt to connect begins; the reconnect does not end while it is set
+
+            @since WebSocketClient 2.28
+        */
+        bool reconnect_asked = False;
 
         #! The poll operation of a connection taken by this client while its close handshake is waited for
         /** A data message sent meanwhile raises \c WEBSOCKET-CLOSING-ERROR; see closeAndWaitUnlocked().
@@ -2900,9 +2993,6 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
 
         #! URL string
         string url;
-
-        #! Flag for a user-initiated reconnect
-        bool do_reconnect;
 
         #! HTTP constructor options
         hash<auto> http_opts;
@@ -3991,11 +4081,14 @@ ws.connect();
             # here (the HCIO manager handles its lifecycle)
             # The `else` ensures we only close when hcio_stream is already gone
             # (i.e., after stopAsyncIo() cleaned up — H1 extraction case).
-            try {
-                async_wake_socket.shutdown();
-                async_wake_socket.close();
-            } catch () {
-            }
+            # also if the thread is cancelled meanwhile
+            defer_thread_cancel(sub () {
+                try {
+                    async_wake_socket.shutdown();
+                    async_wake_socket.close();
+                } catch () {
+                }
+            });
             remove async_wake_socket;
         }
         remove async_wake_conn;
@@ -4055,7 +4148,14 @@ ws.connect();
     }
 
     #! Initiate a server reconnect immediately
-    /** @return True if the reconnect was started
+    /** @return @ref True "True" if a reconnect was started, or if a reconnect that another call started is running: it
+        then serves this call as well, unless its thread cannot be started, is canceled, or ends with the sandboxed code
+        that started it (it is stopped, or its time limit is reached); after that, another call of this method starts a
+        new reconnect.  A call of trusted code that owns the client does not rely on a reconnect that sandboxed code
+        started, also through code of the owner: it starts its own in its place.  Any other call is served by an
+        automatic reconnect that runs or is about to start and does not end with the code that called this method; if it
+        waits for its next attempt, this one is made at once if that code owns the client, and otherwise after the usual
+        delay
 
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the I/O timeout; see
         @ref websocketclient_lifecycle
@@ -4063,8 +4163,12 @@ ws.connect();
         manager, also if it made the connection; the client is not changed then (since WebSocketClient 2.23)
         @throw SANDBOX-ISOLATION-ERROR as for @ref connect() (since WebSocketClient 2.24)
 
-        @note in sandboxed code with a time limit, the connection of a client that sandboxed code created ends up to one
-        second before the limit of the call; see @ref websocketclient_call_limits
+        @note
+        - in sandboxed code with a time limit, the connection of a client that sandboxed code created ends up to one
+          second before the limit of the call; see @ref websocketclient_call_limits
+        - automatic reconnects are enabled for the new connection as well, except if sandboxed code that does not own
+          the client makes this call (since WebSocketClient 2.28): the client then tries until it is connected again,
+          or until disconnect() is called, and does not reconnect if it loses this connection
     */
     bool reconnect() {
         # the destructor waits until this call returned if it waits for the action (issue #5983)
@@ -4093,22 +4197,11 @@ ws.connect();
         *hash<WscAsyncIoResources> res;
         # a hold of the client's run of the close contract until the reconnect thread was started in it (qore#8815)
         *ProducerClose::ProducerCloseRun reconnect_hold;
-        # set while the in-flight latch is this call's: no thread makes the reconnect if this call fails before it has
-        # started it, and the next call can start one
-        bool latched = False;
-        # the value of reconnect_token of this call's reconnect
-        int token;
-        on_error if (latched && self) {
-            if (WebSocketClient::isTimeOver()) {
-                # no lock can be taken when the time of the call is over: as in doReconnect() (qore#10065)
-                reconnectTimeOver(token);
-            } else {
-                # also in a cancelled thread, which gets no lock
-                defer_thread_cancel(sub () {
-                    AutoLock al(m);
-                    do_reconnect = False;
-                });
-            }
+        # this call's reconnect: no thread makes it if this call fails before it has started it, and the next call can
+        # start one
+        *WscReconnect own;
+        on_error if (own && self) {
+            releaseReconnect(own);
         }
         on_exit if (reconnect_hold) {
             reconnect_hold.releaseHold();
@@ -4138,7 +4231,9 @@ ws.connect();
 
             self.reconnect_stopping = False;
 
-            if (!self.reconnect) {
+            # whether the client reconnects by itself is for its owner to decide
+            reconnect_once = !self.reconnect && explicit && !isCallerOwner();
+            if (!self.reconnect && !reconnect_once) {
                 self.reconnect = True;
             }
 
@@ -4149,39 +4244,60 @@ ws.connect();
                 # Without this branch, isOpen() stays False, isReconnecting() stays True, and reconnect() returns
                 # False forever; nothing else recovers.
                 #
-                # Use do_reconnect as an in-flight latch so concurrent reconnect() callers don't double-spawn
-                # doReconnect threads.  doReconnect's entry path will run reconnectPreamble() (a no-op disconnect
-                # since nothing is open) and then drive a fresh connect.
-                if (do_reconnect) {
+                # The reconnect that runs is an in-flight latch: concurrent callers do not start several threads.
+                # doReconnect()'s entry path will run reconnectPreamble() (a no-op disconnect since nothing is open)
+                # and then drive a fresh connect.
+                #
+                # The running reconnect serves this call, too, also if it is about to end, but not if its thread is
+                # not started, is canceled or stopped, or has no time left.  One that has no usable run of the close
+                # contract, which connects no more, ends when the reconnect of this call takes the latch.  So does, if
+                # this is a call of the owner that no sandboxed code made, an automatic one, which can wait for its next
+                # attempt, and one of other code.
+                #
+                # Any other call never takes the place of an automatic reconnect, which also serves it if it is only
+                # about to start: the reconnect of the call would end with its code, and the client would stay without
+                # a connection.  It is not woken by a borrower: its attempts are made at the pace of the client's owner.
+                bool owners_call = isOwnersOwnCall();
+                bool usable = WebSocketClient::isRunUsable(current_run.getRun());
+                if (usable && isReconnectRunning()
+                    && (reconnect_automatic
+                        ? !owners_call
+                        : !last_reconnect.borrowed || !owners_call)) {
+                    reconnect_asked = True;
+                    if (reconnect_automatic && isCallerOwner()) {
+                        # sandboxed code that owns the client: the next attempt is made at once
+                        reconnect_wake.wake();
+                    }
+                    return True;
+                }
+                if (usable && !owners_call && reconnect_due && !reconnect_due.ended) {
                     return True;
                 }
                 # the reconnect belongs to the client's run, opened if the client has none (qore#8815)
                 reconnect_hold = takeConnectRunUnlocked().run;
-                # before the latch, which on_error releases with it; the reconnect is made unless a connection is
-                # published before it runs
-                reconnect_token = token = conn_seq;
-                latched = True;
-                do_reconnect = True;
+                # the reconnect is made unless a connection is published before it runs
+                reconnect_token = conn_seq;
+                own = takeReconnectUnlocked(gettid());
+                # a reconnect that waits for its next attempt ends
+                reconnect_wake.wake();
                 # also after a connection that ended with a time limit
                 limit_ended = False;
                 need_start = True;
             } else {
                 # the reconnect belongs to the client's run, opened if the client has none (qore#8815)
                 reconnect_hold = takeConnectRunUnlocked().run;
-                # before the latch, which on_error releases with it; the value that clearTid() sets when the connection
-                # is taken: none is published in this action
-                reconnect_token = token = conn_seq;
-                latched = True;
-                do_reconnect = True;
+                # the value that clearTid() sets when the connection is taken: none is published in this action
+                reconnect_token = conn_seq;
+                own = takeReconnectUnlocked(gettid());
                 # Close and take the connection and run its close handshake (RFC 6455 section 5.5.1); the lock is
                 # released while waiting.
                 res = closeAndWaitUnlocked(WSCC_NormalClosure);
                 if (!res) {
                     return True;
                 }
-                # clearTid() releases do_reconnect; keep the reconnect latch set
+                # clearTid() releases the reconnect latch; keep it set
                 # until startReconnect() has been scheduled.
-                do_reconnect = True;
+                own = takeReconnectUnlocked(gettid());
                 limit_ended = False;
                 need_start = True;
             }
@@ -4196,7 +4312,7 @@ ws.connect();
             }
             releaseClaimedConnection(res);
             if (!reportClosed(res, \handed)) {
-                latched = False;
+                remove own;
                 return True;
             }
         }
@@ -4254,14 +4370,18 @@ ws.connect();
     }
 
     #! Returns @ref True if the client is reconnecting
+    /** @ref False if the client has never been connected, after an explicit @ref disconnect(), and if automatic
+        reconnects are not enabled and no call of @ref reconnect() is being served
+    */
     bool isReconnecting() {
-        if (!num_connects || isOpen()) {
+        if (!num_connects || isOpen() || reconnect_stopping || !(reconnect || isReconnectRunning())) {
             return False;
         }
         # a connection that ended with the time limit of the code that made it is not made again; the client's
         # connection is read first, as the flag is set before it is taken
         *WscConnection c = conn;
-        return c ? !c.isLimitOver() : !limit_ended;
+        *WscReconnect last = last_reconnect;
+        return c ? !c.isLimitOver() : !(limit_ended || (last && last.limit_over));
     }
 
     #! Returns information about the current connection
@@ -4430,12 +4550,12 @@ ws.connect();
             # an automatic reconnect never replaces a connection published after the teardown it was started for;
             # checked in the action, so no other connect can publish one before this one ends
             if (reconnecting && reconnectSupersededUnlocked()) {
-                throw "WEBSOCKET-RECONNECT-SUPERSEDED", "a connection was started after the teardown that the "
-                    "reconnect was started for";
+                throw "WEBSOCKET-RECONNECT-SUPERSEDED", "a connection or another reconnect was started after the "
+                    "teardown that the reconnect was started for";
             }
             # an explicit disconnect() or the destructor stopped automatic reconnects meanwhile; checked in the
             # action, so no connection is published after them
-            if (reconnecting && (!self.reconnect || self.reconnect_stopping || self.stop)) {
+            if (reconnecting && isReconnectStopped()) {
                 throw "WEBSOCKET-RECONNECT-SUPERSEDED", "the automatic reconnect was stopped";
             }
 
@@ -4458,9 +4578,11 @@ ws.connect();
             # override of publishConnectionUnlocked() after the base method published it, takes it again
             int seq0 = conn_seq;
             on_error if (!unstarted && conn && conn.seq > seq0) {
+                noteReconnectConnectionUnlocked(conn, reconnecting);
                 unstarted = takeUnstartedConnectionUnlocked(conn);
             }
             c = publishConnectionUnlocked();
+            noteReconnectConnectionUnlocked(c, reconnecting);
             # the connection holds the run until it has been reported closed
             c.setRun(run, cr.state);
             remove connect_hold;
@@ -4472,13 +4594,6 @@ ws.connect();
                 WscRunState::closeConnection(c);
             }
             updateTid(-1);
-            if (reconnecting) {
-                # the connection belongs to the reconnect, which may still disconnect it
-                string t = gettid().toString();
-                if (exists reconnect_tokens{t}) {
-                    reconnect_tokens{t} = c.seq;
-                }
-            }
             logDebug("WS async I/O started (no delivery thread)");
         }
 
@@ -4787,6 +4902,11 @@ ws.connect();
         WscActionCall action_call(action_wait_count, action_call_key);
         on_exit remove action_call;
         list<hash<WscAsyncIoResources>> taken = ();
+        # the run of the close contract that this call ends, after its connection was reported closed (qore#8815)
+        *ProducerClose::ProducerCloseRun ended_run;
+        on_exit if (ended_run) {
+            defer_thread_cancel(sub () { ended_run.finish(); });
+        }
         {
             m.lock();
             # the lock is not held when the thread was cancelled while it waited for the action or for the lock again
@@ -4843,12 +4963,22 @@ ws.connect();
                 # the time limit ends this one
                 if (!limited) {
                     reconnect = False;
+                    # nor is the one made that a thread is about to start: a later call of reconnect() makes its own
+                    if (reconnect_due) {
+                        reconnect_due.ended = True;
+                    }
                 }
                 reconnect_stopping = True;
+                # connect() ends the stop above; the reconnect must not go on then if the new connection fails
+                reconnect_once = False;
                 stop = cmd;
                 # also if the connection is lost in the steps of the subclass
                 if (limited) {
                     limited.limit_ending = True;
+                }
+                # a call of reconnect() made after this one starts another reconnect
+                if (last_reconnect) {
+                    releaseReconnectUnlocked(last_reconnect);
                 }
                 sleep_cond.broadcast();
                 reconnect_wake.wake();
@@ -4876,16 +5006,33 @@ ws.connect();
                     }
                     push taken, res;
                 }
+                # clearTid() resets the flag when a connection is taken; without one, reconnect() would find it set and
+                # do nothing.  A pending reconnect ends with reconnect_stopping
+                if (!conn) {
+                    stop = 0;
+                }
+            }
+            # an explicit disconnect and the destructor end the client's run of the close contract (qore#8815); it is
+            # taken in the action, so that a connect or reconnect made after it opens another run
+            if (explicit || destroy) {
+                ended_run = current_run.take();
             }
         }
         # Release the connection and report it closed outside the action and without the lock; the connection is no
         # longer the client's, so re-entrant disconnect() calls are no-ops, and a connect() made meanwhile starts a
         # new connection
         releaseAndNotifyClosed(taken);
-        # an explicit disconnect and the destructor end the client's run of the close contract (qore#8815)
-        if (explicit || destroy) {
-            finishRun();
-        }
+    }
+
+    #! Returns @ref True if the given code created the client; @ref False if the code is not known
+    /** @param code_id the identity of the code
+
+        @since WebSocketClient 2.28
+    */
+    bool isCreatedBy(HttpClientIo::HttpClientOwnerIdentity code_id) {
+        *int id = code_id.getProgramId();
+        return exists id && id != HttpClientIo::HttpClientOwnerIdentity::TrustedOwnerId
+            && creator_id.isSameCode(code_id);
     }
 
     #! Returns @ref True if the calling code may disconnect the client (qore#10065)
@@ -4899,6 +5046,16 @@ ws.connect();
         }
         HttpClientIo::HttpClientOwnerIdentity caller();
         return exists caller.getProgramId() && caller.isSameCode(creator_id);
+    }
+
+    #! Returns @ref True if the owner of the client makes the running call and no sandbox can end it
+    /** @ref False also if sandboxed code called the code of the owner that makes the call: a thread that is started
+        then ends with the sandboxed code
+
+        @since WebSocketClient 2.28
+    */
+    private:internal bool isOwnersOwnCall() {
+        return !SandboxManager::isSandboxed() && isCallerOwner();
     }
 
     #! Raises an exception if the calling code may not disconnect the client; see isCallerOwner()
@@ -5814,6 +5971,9 @@ ws.setEventQueue();
         c.http3 = http3_websocket;
         noteCallLimit(c);
         limit_ended = False;
+        if (last_reconnect && last_reconnect.limit_over) {
+            remove last_reconnect;
+        }
         conn = c;
         # a reconnect waiting between attempts checks at once that it is superseded
         sleep_cond.broadcast();
@@ -5989,15 +6149,36 @@ ws.setEventQueue();
         }
     }
 
-    #! Returns @ref True if the calling thread runs an automatic reconnect that a newer connection supersedes; must be called with \c m held
-    /** A reconnect started for a teardown must neither close nor replace a connection published after that teardown,
-        e.g. by an explicit @ref connect(); each reconnect thread checks its own token (see doReconnect()).
+    #! Returns @ref True if a newer connection or reconnect supersedes the reconnect of the calling thread
+    /** Must be called with \c m held.  A reconnect started for a teardown must neither close nor replace a connection
+        published after that teardown, e.g. by an explicit @ref connect(); each reconnect thread checks its own token
+        (see doReconnect()).  It is also superseded when another reconnect was started in its place, or when it was
+        ended by an explicit disconnect.
 
         @since WebSocketClient 2.5
     */
     private bool reconnectSupersededUnlocked() {
-        *int token = reconnect_tokens{gettid().toString()};
-        return exists token && token != conn_seq;
+        string t = gettid().toString();
+        *int token = reconnect_tokens{t};
+        if (!exists token) {
+            return False;
+        }
+        # a reconnect is also superseded by a newer one, and by an explicit disconnect
+        *WscReconnect current = reconnect_threads{t};
+        return token != conn_seq || (current && (current.ended || current != last_reconnect));
+    }
+
+    #! Notes that the reconnect of the calling thread made the given connection; must be called with \c m held
+    /** Also if the connection cannot be used after all: the reconnect, which may still disconnect it, then goes on
+        with its next attempt.
+
+        @since WebSocketClient 2.28
+    */
+    private:internal noteReconnectConnectionUnlocked(WscConnection c, *bool reconnecting) {
+        string t = gettid().toString();
+        if (reconnecting && exists reconnect_tokens{t}) {
+            reconnect_tokens{t} = c.seq;
+        }
     }
 
     #! Sends the client's close frame on the current connection, unless a close was started already; must be called with \c m held
@@ -6218,7 +6399,10 @@ ws.setEventQueue();
     private clearTid() {
         remove tid;
         stop = 0;
-        do_reconnect = False;
+        # a reconnect whose attempt fails after it published its connection goes on
+        if (last_reconnect && last_reconnect != reconnect_threads{gettid().toString()}) {
+            releaseReconnectUnlocked(last_reconnect);
+        }
         # advance the teardown generation so a waiter observes this
         # teardown even if the tid sentinel is immediately reused by a reconnect
         ++tid_generation;
@@ -6608,12 +6792,15 @@ ws.setEventQueue();
                 Qore::AsyncIoController::cancelByOwner(owner: owner);
             }
             if (sock) {
-                try {
-                    sock.shutdown();
-                    sock.close();
-                } catch () {
-                    # closed already
-                }
+                # the time of the code can be over in this thread
+                defer_thread_cancel(sub () {
+                    try {
+                        sock.shutdown();
+                        sock.close();
+                    } catch () {
+                        # closed already
+                    }
+                });
             }
             WebSocketClient::endRunAtLimit(delivery, tasks, runs, c);
         };
@@ -7506,6 +7693,9 @@ ws.setEventQueue();
         *hash<WscAsyncIoResources> res;
         bool should_reconnect;
         bool stopped;
+        # set in the step that takes the connection: a reconnect() called by a borrower from then on is served by it
+        *WscReconnect due;
+        *ProducerClose::ProducerCloseRun ended_run;
         # also in a cancelled thread, which gets no lock: no other task gets the message of the end; calls no code of
         # the application, such as its logger: the connection taken must reach the release below
         defer_thread_cancel(sub () {
@@ -7522,9 +7712,25 @@ ws.setEventQueue();
             should_reconnect = reconnect && !stop && !c.isClosing();
             stopped = stop.toBool();
             res = claimConnectionUnlocked(c);
+            if (res && should_reconnect) {
+                due = new WscReconnect();
+                reconnect_due = due;
+            }
+            # a connection that is not reconnected ends the run (qore#8815): in one step with its end, so that a
+            # reconnect() called after it opens another run
+            if (res && !should_reconnect) {
+                *ProducerClose::ProducerCloseRun crun = c.getRun();
+                if (crun) {
+                    ended_run = current_run.take(crun);
+                }
+            }
         });
         if (!res) {
             return;
+        }
+        # without the lock, which cannot be taken when the time is over: the reconnect runs, or none is made
+        on_exit if (due) {
+            due.ended = True;
         }
 
         # the time ended in the closing callback or before the reconnect was started: there is none (qore#10065)
@@ -7532,14 +7738,13 @@ ws.setEventQueue();
             limit_ended = True;
         }
         # the connection holds its run of the close contract until it has been reported closed and its reconnect,
-        # if any, was started; a connection that is not reconnected ends the run (qore#8815)
-        *ProducerClose::ProducerCloseRun crun = c.getRun();
+        # if any, was started (qore#8815)
         bool handed = False;
         on_exit if (!handed) {
             c.releaseRun();
         }
-        if (!should_reconnect && crun) {
-            defer_thread_cancel(sub () { finishRun(crun); });
+        if (ended_run) {
+            defer_thread_cancel(sub () { ended_run.finish(); });
         }
         # release the connection and report it closed without the lock
         releaseClaimedConnection(res);
@@ -7573,6 +7778,8 @@ ws.setEventQueue();
                 # also if the thread was cancelled in the closing callback
                 defer_thread_cancel(sub () { startReconnect(); });
             } catch (hash<ExceptionInfo> ex) {
+                # before the logger is called: no reconnect that serves a call of reconnect() is about to start
+                due.ended = True;
                 if (WebSocketClient::isTimeOver()) {
                     rethrow;
                 }
@@ -7582,7 +7789,7 @@ ws.setEventQueue();
                 }
                 # startReconnect() threw (e.g. start_thread() refused the new
                 # thread).  clearTid() has already run, so tid==0 and
-                # do_reconnect==False; the next external reconnect() call will see
+                # no reconnect runs; the next external reconnect() call will see
                 # the wedged state and recover via its no-connection branch.  Log so the
                 # silent disconnect is at least diagnosable post-mortem.
                 try {
@@ -7707,11 +7914,8 @@ ws.setEventQueue();
     private:internal hash<auto> takeConnectRunUnlocked(*bool reconnecting) {
         *ProducerClose::ProducerCloseRun run = current_run.getRun();
         *WscRunState state = current_run.getState();
-        if (run && state) {
-            hash<ProducerClose::ProducerCloseInfo> info = run.getInfo();
-            if (!info.closing && !info.closed && !info.finished && run.addHold()) {
-                return {"run": run, "state": state};
-            }
+        if (run && state && WebSocketClient::isRunUsable(run) && run.addHold()) {
+            return {"run": run, "state": state};
         }
         if (reconnecting) {
             throw "WEBSOCKET-RECONNECT-SUPERSEDED", "the run of the client that the reconnect was started for has "
@@ -7837,16 +8041,15 @@ ws.setEventQueue();
         };
     }
 
-    #! Ends the current run of the close contract after an explicit disconnect, the destructor, or the end of a
-    #! connection that is not reconnected (qore#8815)
-    /** @param run the run to finish; if given, it is finished only if it is the client's current run (an older one
-        is finished already); if not given, the client's current run, if any
+    #! Returns @ref True if a connect can be made in the given run of the close contract
+    /** @since WebSocketClient 2.28
     */
-    private:internal finishRun(*ProducerClose::ProducerCloseRun run) {
-        *ProducerClose::ProducerCloseRun r = current_run.take(run);
-        if (r) {
-            r.finish();
+    private:internal static bool isRunUsable(*ProducerClose::ProducerCloseRun run) {
+        if (!run) {
+            return False;
         }
+        hash<ProducerClose::ProducerCloseInfo> info = run.getInfo();
+        return !info.closing && !info.closed && !info.finished;
     }
 
     #! Starts a thread of the client, which the destructor waits for (see waitLibraryThreads())
@@ -8118,19 +8321,122 @@ ws.setEventQueue();
         lib_threads.waitOthers();
     }
 
+    #! Returns @ref True if no reconnect is to be made or continued; must be called with the client's lock held
+    private:internal bool isReconnectStopped() {
+        return !(self.reconnect || self.reconnect_once) || self.reconnect_stopping || self.stop.toBool();
+    }
+
+    #! Notes a new reconnect as the one that runs, and returns it; must be called with the client's lock held
+    /** A reconnect that ran before does not change the state of the client any more and ends; see
+        reconnectSupersededUnlocked().
+
+        @param starter the TID of the call of @ref reconnect() that will start the thread, 0 for an automatic reconnect
+
+        @since WebSocketClient 2.28
+    */
+    private:internal WscReconnect takeReconnectUnlocked(int starter) {
+        WscReconnect rv();
+        rv.borrowed = starter && !isOwnersOwnCall();
+        last_reconnect = rv;
+        reconnect_starter = starter;
+        reconnect_automatic = !starter;
+        reconnect_asked = False;
+        return rv;
+    }
+
+    #! Returns @ref True if a reconnect was started and has not ended
+    /** @since WebSocketClient 2.28
+    */
+    private bool isReconnectRunning() {
+        *WscReconnect last = last_reconnect;
+        return last && !last.ended;
+    }
+
+    #! Notes that the given reconnect does not run any more
+    /** Must be called with the client's lock held, except when the time of the calling code is over
+
+        @since WebSocketClient 2.28
+    */
+    private:internal releaseReconnectUnlocked(WscReconnect r) {
+        # one step: another reconnect can begin from here on
+        r.ended = True;
+    }
+
+    #! Notes that the given reconnect does not run any more; called without the lock
+    /** @since WebSocketClient 2.28
+    */
+    private:internal releaseReconnect(WscReconnect r) {
+        if (WebSocketClient::isTimeOver()) {
+            # no lock can be taken when the time of the call is over, except in defer_thread_cancel() (qore#10065)
+            reconnectTimeOver(r);
+            return;
+        }
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            releaseReconnectUnlocked(r);
+        });
+    }
+
+    #! Ends the reconnect of the calling thread, unless a call of @ref reconnect() relies on it
+    /** The end and the decision are one step: a call of @ref reconnect() made later starts another reconnect.  Must be
+        called with the client's lock held.
+
+        @return @ref True if the reconnect must go on, as @ref reconnect() was called after its last attempt began
+
+        @since WebSocketClient 2.28
+    */
+    private:internal bool endReconnectUnlocked() {
+        string t = gettid().toString();
+        *WscReconnect own = reconnect_threads{t};
+        if (!own) {
+            return False;
+        }
+        if (reconnect_asked && !isReconnectStopped() && !reconnectSupersededUnlocked()) {
+            return True;
+        }
+        remove reconnect_threads{t};
+        releaseReconnectUnlocked(own);
+        return False;
+    }
+
     private startReconnect() {
         int token;
+        *WscReconnect r;
         {
             AutoLock al(m);
-            if (!self.reconnect || self.reconnect_stopping || self.stop) {
-                do_reconnect = False;
+            bool own = isReconnectRunning() && reconnect_starter == gettid();
+            if (isReconnectStopped()) {
+                if (own) {
+                    releaseReconnectUnlocked(last_reconnect);
+                }
                 return;
+            }
+            if (own) {
+                r = last_reconnect;
+                reconnect_starter = 0;
+            } else if (isReconnectRunning()) {
+                # a call of reconnect() made after the connection was lost makes the reconnect
+                reconnect_asked = True;
+                return;
+            } else {
+                # disconnect() was called while the lost connection was reported closed
+                if (!self.reconnect) {
+                    return;
+                }
+                r = takeReconnectUnlocked(0);
             }
             # the reconnect is made only if no connection is published after the teardown it is started for
             token = reconnect_token;
         }
-
-        int tid = startLibraryThread(sub () { doReconnect(token); }, True);
+        int tid;
+        {
+            # not for an error after it, as of the logger: the reconnect runs then
+            on_error if (self) {
+                releaseReconnect(r);
+            }
+            tid = startLibraryThread(sub () { runReconnect(token, r); }, True);
+        }
         try {
             logInfo("Disconnected websocket connection; starting reconnect in TID %d", tid);
         } catch (hash<ExceptionInfo> ex) {
@@ -8139,6 +8445,38 @@ ws.setEventQueue();
             if (WebSocketClient::isTimeOver()) {
                 rethrow;
             }
+        }
+    }
+
+    #! Runs the given reconnect in the calling thread
+    /** @param token see doReconnect()
+        @param r the reconnect
+
+        @since WebSocketClient 2.28
+    */
+    private:internal runReconnect(int token, WscReconnect r) {
+        string t = gettid().toString();
+        on_exit if (self) {
+            # also in a cancelled thread, which gets no lock
+            defer_thread_cancel(sub () {
+                AutoLock al(m);
+                remove reconnect_threads{t};
+                releaseReconnectUnlocked(r);
+            });
+        }
+        # the time of the code that made the connection is over: no further attempt is made, and another call can
+        # reconnect (qore#10065); no lock can be taken then
+        on_error if (self && ($1.err == "PROGRAM-INTERRUPTED" || WebSocketClient::isTimeOver())) {
+            reconnectTimeOver(r);
+        }
+        # after the code above, as no lock can be taken if the time was over when the thread started
+        {
+            AutoLock al(m);
+            reconnect_threads{t} = r;
+        }
+        doReconnect(token);
+        if (self && WebSocketClient::isTimeOver()) {
+            reconnectTimeOver(r);
         }
     }
 
@@ -8154,11 +8492,6 @@ ws.setEventQueue();
         @since WebSocketClient 2.5 takes the token
     */
     private doReconnect(int token) {
-        # the time of the code that made the connection is over: no further attempt is made, and another call can
-        # reconnect (qore#10065); no lock can be taken then
-        on_error if (self && WebSocketClient::isTimeOver()) {
-            reconnectTimeOver(token);
-        }
         string t = gettid().toString();
         {
             AutoLock al(m);
@@ -8173,161 +8506,197 @@ ws.setEventQueue();
                 });
             }
         }
-        try {
-            {
-                AutoLock al(m);
-                if (reconnectSupersededUnlocked()) {
-                    logInfo("Reconnect: a connection was started meanwhile; no reconnect is made");
-                    do_reconnect = False;
+        while (True) {
+            try {
+                makeReconnect();
+                break;
+            } catch (hash<ExceptionInfo> ex) {
+                if (WebSocketClient::isTimeOver()) {
+                    # nothing can be logged any more either; see runReconnect()
                     return;
                 }
-            }
-            try {
-                reconnectPreamble();
-            } catch (hash<ExceptionInfo> ex) {
-                # the preamble's disconnect could not start: the connect attempts below close any connection anyway
-                if (ex.err != "WEBSOCKET-ACTION-TIMEOUT") {
-                    rethrow;
-                }
-                logInfo("Reconnect: %s; continuing with the connect attempts", log_get_masked_exception_summary(ex));
-            }
-
-            # connect to the new gateway
-            int retries = 0;
-            bool connected = False;
-            while (True) {
-                {
-                    AutoLock al(m);
-                    if (!self.reconnect || self.reconnect_stopping || self.stop) {
-                        break;
-                    }
-                    if (reconnectSupersededUnlocked()) {
-                        logInfo("Reconnect %d: a connection was started meanwhile; no further attempt is made",
-                            retries);
-                        break;
-                    }
-                }
-
-                hash<auto> info;
+                # before the error is logged: a call of reconnect() made meanwhile is served by another attempt, a
+                # later one starts another reconnect
+                bool again;
                 try {
-                    reestablishConnection(\info);
-                    int stop_cmd = 0;
-                    {
+                    # also in a cancelled thread, which gets no lock
+                    defer_thread_cancel(sub () {
                         AutoLock al(m);
-                        if (!self.reconnect || self.reconnect_stopping || self.stop) {
-                            stop_cmd = self.stop ? self.stop : WSCC_GoingAway;
-                        }
-                    }
-                    if (stop_cmd) {
-                        disconnectIntern(stop_cmd);
-                        break;
-                    }
-                    connected = True;
-                    break;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "WEBSOCKET-RECONNECT-SUPERSEDED") {
-                        logInfo("Reconnect %d: a connection was started meanwhile; no further attempt is made",
-                            retries);
-                        break;
-                    }
-                    ++retries;
-                    if (MaxReconnectRetries > 0 && (retries == MaxReconnectRetries)) {
-                        logError("Reconnect %d: failed (%s); max retries exhausted", retries,
-                            log_get_masked_exception_summary(ex));
+                        again = endReconnectUnlocked();
+                    });
+                } catch (hash<ExceptionInfo> ex0) {
+                    if (ex0.err != "OBJECT-ALREADY-DELETED") {
                         rethrow;
                     }
-                    timeout delay = getReconnectDelay();
-                    logInfo("Reconnect %d: failed to connect to WebSocket server: %s; sleeping for %y and "
-                        "retrying", retries, log_get_masked_exception_summary(ex), milliseconds(delay));
-
-                    # a wake-up object delays the next attempt, because sleep() is protected with
-                    # PO_NO_PROCESS_CONTROL; its generation is read before the checks below, so a wake-up made after
-                    # them, also by the close request of the client's host, which does not take the client's lock,
-                    # ends the wait (qore#8815)
-                    int gen = reconnect_wake.getGeneration();
-                    {
-                        AutoLock al(m);
-                        if (!self.reconnect || self.reconnect_stopping || self.stop) {
-                            break;
-                        }
-                        # checked under the lock before waiting, so a connection published before the wait is not
-                        # missed
-                        if (reconnectSupersededUnlocked()) {
-                            logInfo("Reconnect %d: a connection was started meanwhile; no further attempt is made",
-                                retries);
-                            break;
-                        }
-                        # the client's host closes the run of the reconnect
-                        *ProducerClose::ProducerCloseRun crun = current_run.getRun();
-                        if (crun && crun.isClosing()) {
-                            logInfo("Reconnect %d: the client was closed by its host; no further attempt is made",
-                                retries);
-                            break;
-                        }
+                }
+                try {
+                    logError("Failed to reconnect: %s", http_get_masked_exception_string(ex));
+                } catch (hash<ExceptionInfo> ex0) {
+                    if (ex0.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
                     }
-                    # also woken when a connection is published, which ends this reconnect
-                    reconnect_wake.wait(gen, delay);
                 }
-            }
-            if (self.stop || self.reconnect_stopping) {
-                logInfo("Reconnect %d: interrupted by disconnect request", retries);
-            } else if (!self.reconnect) {
-                logInfo("Reconnect %d: interrupted by reconnect disable request", retries);
-            }
-
-            if (connected) {
-                reconnectPostamble();
-            } else {
-                AutoLock al(m);
-                do_reconnect = False;
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            if (WebSocketClient::isTimeOver()) {
-                # nothing can be logged any more either
-                if (self) {
-                    reconnectTimeOver(token);
-                }
-                return;
-            }
-            try {
-                logError("Failed to reconnect: %s", http_get_masked_exception_string(ex));
-            } catch (hash<ExceptionInfo> ex0) {
-                if (ex0.err != "OBJECT-ALREADY-DELETED") {
-                    rethrow;
-                }
-            }
-            # Release the in-flight latch so external reconnect() can retry.
-            # clearTid() (which also clears do_reconnect) normally runs on the
-            # next clean shutdown, but if we got here via the recovery path in
-            # reconnect() and the new connect attempt failed terminally, tid is
-            # still 0 and do_reconnect would stay True forever — wedging
-            # reconnect() in its "another caller already kicked off recovery"
-            # short-circuit.
-            try {
-                # also in a cancelled thread, which gets no lock
-                defer_thread_cancel(sub () {
-                    AutoLock al(m);
-                    do_reconnect = False;
-                });
-            } catch (hash<ExceptionInfo> ex0) {
-                if (ex0.err != "OBJECT-ALREADY-DELETED") {
-                    rethrow;
+                # a cancelled thread makes no further attempt; see runReconnect()
+                if (!again || ex.err == "THREAD-CANCELLED") {
+                    break;
                 }
             }
         }
     }
 
+    #! Tries to connect until the client is connected or the reconnect of the calling thread ends
+    /** Each end but an exception releases the reconnect in the step in which it is decided; see
+        endReconnectUnlocked().
+
+        @since WebSocketClient 2.28
+    */
+    private:internal makeReconnect() {
+        bool superseded;
+        {
+            AutoLock al(m);
+            superseded = reconnectSupersededUnlocked();
+            if (superseded) {
+                endReconnectUnlocked();
+            } else {
+                # served by the attempts below
+                reconnect_asked = False;
+            }
+        }
+        # the logger is called without the lock
+        if (superseded) {
+            logInfo("Reconnect: a connection or another reconnect was started meanwhile; no reconnect is made");
+            return;
+        }
+        try {
+            reconnectPreamble();
+        } catch (hash<ExceptionInfo> ex) {
+            # the preamble's disconnect could not start: the connect attempts below close any connection anyway
+            if (ex.err != "WEBSOCKET-ACTION-TIMEOUT") {
+                rethrow;
+            }
+            logInfo("Reconnect: %s; continuing with the connect attempts", log_get_masked_exception_summary(ex));
+        }
+
+        # connect to the new gateway
+        int retries = 0;
+        bool connected = False;
+        while (!connected) {
+            if (isReconnectEnded(retries, False)) {
+                break;
+            }
+
+            hash<auto> info;
+            try {
+                reestablishConnection(\info);
+                int stop_cmd = 0;
+                {
+                    AutoLock al(m);
+                    if (isReconnectStopped()) {
+                        stop_cmd = self.stop ? self.stop : WSCC_GoingAway;
+                    }
+                    # the connection serves each call made until now
+                    reconnect_asked = False;
+                    endReconnectUnlocked();
+                }
+                if (stop_cmd) {
+                    disconnectIntern(stop_cmd);
+                    break;
+                }
+                connected = True;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "WEBSOCKET-RECONNECT-SUPERSEDED") {
+                    {
+                        AutoLock al(m);
+                        if (endReconnectUnlocked()) {
+                            continue;
+                        }
+                    }
+                    logInfo("Reconnect %d: %s; no further attempt is made", retries,
+                        log_get_masked_exception_summary(ex));
+                    break;
+                }
+                ++retries;
+                if (MaxReconnectRetries > 0 && (retries == MaxReconnectRetries)) {
+                    logError("Reconnect %d: failed (%s); max retries exhausted", retries,
+                        log_get_masked_exception_summary(ex));
+                    rethrow;
+                }
+                # a wake-up object delays the next attempt, because sleep() is protected with
+                # PO_NO_PROCESS_CONTROL; its generation is read before the checks below, so a wake-up made after
+                # them, also by the close request of the client's host, which does not take the client's lock,
+                # ends the wait (qore#8815)
+                int gen = reconnect_wake.getGeneration();
+                timeout delay = getReconnectDelay();
+                logInfo("Reconnect %d: failed to connect to WebSocket server: %s; sleeping for %y and "
+                    "retrying", retries, log_get_masked_exception_summary(ex), milliseconds(delay));
+
+                # checked before waiting, so a connection published before the wait is not missed
+                if (isReconnectEnded(retries, True)) {
+                    break;
+                }
+                # also woken when a connection is published or another reconnect is started, which end this one
+                reconnect_wake.wait(gen, delay);
+            }
+        }
+        if (self.stop || self.reconnect_stopping) {
+            logInfo("Reconnect %d: interrupted by disconnect request", retries);
+        } else if (!self.reconnect && !self.reconnect_once) {
+            logInfo("Reconnect %d: interrupted by reconnect disable request", retries);
+        }
+
+        if (connected) {
+            reconnectPostamble();
+        }
+    }
+
+    #! Ends the reconnect of the calling thread if it is stopped or superseded
+    /** @param retries the number of failed attempts, for the log
+        @param waiting @ref True before the wait for the next attempt, which is not made if the client's host closes the
+        run of the reconnect either; @ref False before an attempt, which serves each call of @ref reconnect() made
+        until now
+
+        @return @ref True if the reconnect ended
+
+        @since WebSocketClient 2.28
+    */
+    private:internal bool isReconnectEnded(int retries, bool waiting) {
+        string why;
+        {
+            AutoLock al(m);
+            if (isReconnectStopped()) {
+                endReconnectUnlocked();
+                return True;
+            }
+            if (reconnectSupersededUnlocked()) {
+                endReconnectUnlocked();
+                why = "a connection or another reconnect was started meanwhile";
+            } else if (!waiting) {
+                reconnect_asked = False;
+                return False;
+            } else {
+                *ProducerClose::ProducerCloseRun crun = current_run.getRun();
+                if (!crun || !crun.isClosing()) {
+                    return False;
+                }
+                reconnect_asked = False;
+                endReconnectUnlocked();
+                why = "the client was closed by its host";
+            }
+        }
+        # the logger is called without the lock
+        logInfo("Reconnect %d: %s; no further attempt is made", retries, why);
+        return True;
+    }
+
     #! Notes that the client is not reconnecting any more, as the time of the code that made the connection is over
     /** Called without the lock, which cannot be taken then
 
-        @param token see doReconnect(); nothing is done if another reconnect was started meanwhile
+        @param r the reconnect
     */
-    private:internal reconnectTimeOver(int token) {
-        if (reconnect_token == token) {
-            limit_ended = True;
-            # last: another reconnect, which resets the flag before it starts, can begin from here on
-            do_reconnect = False;
-        }
+    private:internal reconnectTimeOver(WscReconnect r) {
+        r.limit_over = True;
+        # last: another reconnect can begin from here on
+        releaseReconnectUnlocked(r);
     }
 
     #! Returns the delay between the attempts of an automatic reconnect
@@ -10916,6 +11285,9 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         #! Disconnects the client; not set if the code that created this object does not own the client
         *code<nothing()> stop_call;
+
+        #! The identity of the code that created this object, or that made it as a copy
+        HttpClientIo::HttpClientOwnerIdentity creator_id();
     }
 
     #! Creates the object from constructor options
@@ -10938,10 +11310,26 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         takeStopCall();
     }
 
+    #! Creates a copy of the object, which uses the client of the original
+    /** The copy belongs to the code that makes it: if @ref updateConnectionObjects() gives the copy a client of its
+        own, the end of the copy disconnects this client only if that code owns it
+
+        @since WebSocketClient 2.28
+    */
+    copy() {
+        creator_id = new HttpClientIo::HttpClientOwnerIdentity();
+    }
+
     #! Deletes the object
     /** The client is disconnected if the code that created this object owns the client.  It makes no difference which
         code or thread drops the last reference to this object.  The end of a copy does not disconnect the client,
-        unless the copy got a client of its own with @ref updateConnectionObjects().
+        unless the copy got a client of its own with @ref updateConnectionObjects(); the end of the original disconnects
+        the client that its copies still use.
+
+        The client is disconnected also if other code still needs its messages (see
+        @ref WebSocketClient::WebSocketClientWithSerialization::isNeeded() "isNeeded()"): this object connected the
+        client and stands for its connection, while a class such as DiscordGatewayDataProvider in the
+        DiscordDataProvider module only observes a client that others can use as well.
     */
     destructor() {
         if (get_object_unique_hash(self) != holder_id) {
@@ -10962,9 +11350,21 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         }
     }
 
-    #! Takes the call that disconnects the client, if the calling code owns the client
+    #! Takes the call that disconnects the client, if the code that created this object owns the client
+    /** Trusted code that gives an object of sandboxed code one of its clients owns the client, but this object does not
+        get the call then: the client stays connected for the trusted code when the sandboxed code drops the object.
+        This is so also for a copy that sandboxed code made of an object of trusted code, whose methods run as those of
+        the original
+    */
     private:internal takeStopCall() {
         remove stop_call;
+        if (!client.isCreatedBy(creator_id)
+            && (SandboxManager::isGovernedObject(self) || !SandboxManager::isObjectOwnedByCaller(client))) {
+            HttpClientIo::HttpClientOwnerIdentity caller();
+            if (!caller.isSameCode(creator_id)) {
+                return;
+            }
+        }
         try {
             stop_call = client.getStopCall();
         } catch (hash<ExceptionInfo> ex) {
@@ -11060,6 +11460,10 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
         A copy of a provider shares its client and the observers with the original, which keeps them: the new client of
         the copy has no observers.
+
+        A client that trusted code gives to a provider that sandboxed code created stays connected when the provider is
+        deleted; the trusted code disconnects it.  The same applies to a provider that other trusted code created when
+        sandboxed code called it.
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
@@ -13100,15 +13504,17 @@ public class WebSocketClientHcioPollOp {
         }
     }
 
-    #! Resets the stream, for code whose time limit is over: no lock and nothing else that would raise the exception
-    #! of the limit (qore#10065)
+    #! Resets the stream, for code whose time limit is over (qore#10065)
+    /** The limit does not stop the reset, which waits for the I/O thread; see
+        @ref HttpClientIo::HttpClientConnectionView::cancelRequest()
+    */
     abandonStream() {
         # a logger of the code can raise the exception of the limit in stopListening()
         on_exit {
             try {
                 conn.cancelRequest(stream_id);
             } catch () {
-                # the stream has ended
+                # the stream has ended, or a logger of the code raised the exception of the limit after the reset
             }
         }
         stopListening();

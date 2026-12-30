@@ -70,7 +70,7 @@ public class EdifactEncodingErrorsTest inherits QUnit::Test {
         assertEq(("raise", "latin1", "keep"), map $1.value, info.allowed_values);
 
         assertThrows("INVALID-ENCODING", sub () {
-            new EdifactReadDataProvider({"stream": new BinaryInputStream(Data), "encoding": "UTF-8"});
+            new EdifactReadDataProvider({"stream": new BinaryInputStream(Data), "encoding": "UTF-8"}).searchRecords();
         });
         EdifactReadDataProvider prov({"stream": new BinaryInputStream(Data), "encoding": "UTF-8",
             "encoding_errors": "latin1"});
@@ -80,7 +80,7 @@ public class EdifactEncodingErrorsTest inherits QUnit::Test {
 
         assertThrows("INVALID-ENCODING", "invalid UTF-8 encoding encountered", sub () {
             new EdifactReadDataProvider({"stream": new BinaryInputStream(Data), "encoding": "UTF-8",
-                "encoding_errors": "keep"});
+                "encoding_errors": "keep"}).searchRecords();
         });
     }
 }

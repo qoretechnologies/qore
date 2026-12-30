@@ -141,6 +141,7 @@ class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
         addTestCase("header redaction cache and fault paths", \headerPathsTest());
         addTestCase("values that are not URLs with a password", \lookAlikeTest());
         addTestCase("nested values", \depthTest());
+        addTestCase("values with many parts", \partsTest());
         addTestCase("keys that are masked to the same text", \collisionTest());
         addTestCase("credential-carrying options are declared sensitive", \sensitiveOptionGuardTest());
         addTestCase("strings that are not valid in their encoding", \invalidEncodingTest());
@@ -315,6 +316,19 @@ class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
         hash<PingInfo> ping = c.ping();
         assertTrue(ping.ok);
         assertEq("<masked>", ping.opts.endpoint);
+    }
+
+    #! an option value with too many parts is replaced as a whole; a list counts in each place where it is used
+    partsTest() {
+        string url = "http://d-user:" + pw + "@d.example.invalid/";
+        list<auto> l = (map $1, xrange(30000)) + (url,);
+        UrlOptionConnection c("t", "test", "urloptiontest://h", {"monitor": False}, {"deep": (l, l)});
+        auto out = c.getInfo().opts.deep;
+        assertEq((2, 30001), (out.size(), out[1].size()));
+        assertEq("http://d-user:<masked>@d.example.invalid/", out[1][30000]);
+        c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {"deep": (l, l, l)});
+        assertEq("<masked>", c.getInfo().opts.deep);
+        assertNoPassword(c.getInfo(), "many parts");
     }
 
     depthTest() {

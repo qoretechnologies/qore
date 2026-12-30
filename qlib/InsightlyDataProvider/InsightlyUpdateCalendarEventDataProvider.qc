@@ -21,7 +21,7 @@ public class InsightlyUpdateCalendarEventDataProvider inherits InsightlyDataProv
         return new InsightlyCalendarEventDataType();
     }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPut("Events", req);
+        return doPut("Events", serializeUtcDates(req));
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }

@@ -29,6 +29,7 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
         addTestCase("values that are no numbers", \notNumericTest());
         addTestCase("infinite and undefined numbers", \infiniteTest());
         addTestCase("other values", \otherTest());
+        addTestCase("decimal amounts after arithmetic", \amountTest());
         set_return_value(main());
     }
 
@@ -119,6 +120,38 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
         # the value is rounded with a number format, and the text is cut if this is allowed
         assertEq("      0.33", write("float", 1.0 / 3, 10, {"format": "?.2"}));
         assertEq("0.33333333", write("float", 1.0 / 3, 10, {"truncate": True}));
+    }
+
+    private amountTest() {
+        number total = 0n;
+        for (int i = 0; i < 100000; ++i) {
+            total += 1.01n;
+        }
+        foreach hash<auto> item in ({
+            "0.1": 1000.1n - 1000n,
+            "-0.1": 1000n - 1000.1n,
+            "98.28": 79094.15n - 78995.87n,
+            "0.000001": 10000000000000.000001n - 10000000000000n,
+            "101000": total,
+            # The long text reads back at the precision of the sum even when parsing it adds precision.
+            "1.100000000000000000001": 1.1n + number("1e-21"),
+            "1.000000000000000000001": 1n + number("1e-21"),
+            "2.00000000000000000000000000000000001": 2n + number("1e-35"),
+            "-1.00000000000000000000000000000000001": -1n - number("1e-35"),
+            "0.9999999999999999999999999": 1n - number("1e-25"),
+            "1.00000000000001": 1.00000000000001n,
+            "1.00000000000000000000000000000000001": 1.00000000000000000000000000000000001n,
+            "2.000000000000000000000000000001": 1.000000000000000000000000000001n + 1n,
+            "2.000000000000000000000000000002": 1.000000000000000000000000000001n * 2n,
+            "0": 0n,
+            "5.00000000000000001": 5.00000000000000001n,
+            "1.000000000000000000000000000001": 1.000000000000000000000000000001n,
+            "-0.9999999999999999999999999999999999999999": -0.9999999999999999999999999999999999999999n,
+        }.pairIterator()) {
+            string line = write("number", item.value, item.key.size());
+            assertEq(item.key, line);
+            assertEq(number(item.key), read("number", line));
+        }
     }
 
     private numberTest() {

@@ -370,6 +370,12 @@ with the library.  A reflection module built with earlier 2.4 headers must be re
 added private member is in the padding at the end of the class, whose size (56 bytes on 64-bit platforms) is unchanged.
 `QoreSandboxCapture` has a new friend class, which changes no layout.
 
+`QoreFormatBounds` (`qore/QoreLib.h`) has the added member `expand_shared` at its end under API 2.4, which makes the
+struct larger.  The header record is updated without an API increment, because no release has the struct and no binary
+module of the qoretechnologies repositories uses it or the functions that take it (`q_format_bounded()`,
+`q_get_format_bounds()` and the bounded `sprintf()` functions).  A module that uses them and was built with earlier 2.4
+headers must be rebuilt together with the library.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

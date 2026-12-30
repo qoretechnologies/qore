@@ -1,0 +1,306 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires dataframe
+%exec-class ProcessorKeepLimitRandomTest
+
+#! Counts the values, and refuses more than "max"
+class CountingLimit inherits AbstractDataKeepLimit {
+    public {
+        int max;
+        int count = 0;
+        int size = 0;
+        #! the lowest count seen
+        int lowest = 0;
+    }
+
+    constructor(int max) {
+        self.max = max;
+    }
+
+    int keep(string what, auto value) {
+        if (count >= max) {
+            throw "TEST-LIMIT", sprintf("no more than %d values", max);
+        }
+        ++count;
+        size += 10;
+        return 10;
+    }
+
+    int keepSize(string what, int bytes) {
+        return keep(what, bytes);
+    }
+
+    release(string what, int count, int size) {
+        self.count -= count;
+        self.size -= size;
+        lowest = min(lowest, self.count);
+    }
+}
+
+#! A simple model of the group-by processor: its groups, the block that it keeps and the form of its output
+class Model {
+    public {
+        int max;
+        hash<string, hash<auto>> groups;
+        *list<auto> block;
+        #! the block was accepted by the limit
+        bool counted = False;
+        *string form;
+
+        # what the sequences covered
+        int refusals = 0;
+        int partial = 0;
+        int conversions = 0;
+    }
+
+    constructor(int max) {
+        self.max = max;
+    }
+
+    #! returns the number of values that the limit must have
+    int count() {
+        return exists block ? (counted ? 1 : 0) : groups.size();
+    }
+
+    #! gives records to the model; returns False if the limit refuses one
+    bool give(string form, bool frame, list<auto> records, bool limited) {
+        if (frame && !groups && !exists block) {
+            if (limited && max < 1) {
+                ++refusals;
+                return False;
+            }
+            block = records;
+            counted = limited;
+            setForm(form);
+            return True;
+        }
+        if (exists block) {
+            # the groups of the block are counted before the block is given back
+            hash<string, bool> names = map {$1.k.toString(): True}, block;
+            if (limited && names.size() + count() > max) {
+                ++refusals;
+                return False;
+            }
+            ++conversions;
+            convertBlock();
+        }
+        # a block is added group by group, other data record by record
+        list<list<auto>> parts = ();
+        if (frame) {
+            hash<string, list<auto>> by_key;
+            foreach hash<auto> rec in (records) {
+                string key = rec.k.toString();
+                by_key{key} = (by_key{key} ?? ()) + (rec,);
+            }
+            foreach string key in (keys by_key) {
+                push parts, by_key{key};
+            }
+        } else {
+            foreach hash<auto> rec in (records) {
+                push parts, (rec,);
+            }
+        }
+        int accepted = 0;
+        foreach list<auto> part in (parts) {
+            if (limited && !groups{part[0].k.toString()} && groups.size() >= max) {
+                break;
+            }
+            map add($1), part;
+            ++accepted;
+        }
+        if (accepted) {
+            setForm(form);
+        }
+        if (accepted == parts.size()) {
+            return True;
+        }
+        ++refusals;
+        if (accepted) {
+            ++partial;
+        }
+        return False;
+    }
+
+    #! returns the groups and removes them
+    list<auto> flush() {
+        convertBlock();
+        list<auto> rv = map $1, groups.iterator();
+        groups = {};
+        remove form;
+        counted = False;
+        return rv;
+    }
+
+    private convertBlock() {
+        if (exists block) {
+            list<auto> records = remove block;
+            map add($1), records;
+        }
+    }
+
+    private add(hash<auto> rec) {
+        string key = rec.k.toString();
+        *hash<auto> old = groups{key};
+        groups{key} = {
+            "k": rec.k,
+            "n": (old.n ?? 0) + 1,
+            "s": (old.s ?? 0) + rec.v,
+            "hi": old && old.hi > rec.v ? old.hi : rec.v,
+        };
+    }
+
+    private setForm(string new_form) {
+        form = !exists form || form == new_form ? new_form : "RowRecords";
+    }
+}
+
+#! Compares the group-by processor with the model after each step of random sequences; the seeds are fixed
+public class ProcessorKeepLimitRandomTest inherits QUnit::Test {
+    private {
+        const Runs = 60;
+        const Steps = 12;
+        #! the ways to give data
+        const Forms = ("RowRecords", "Bulk", "HashOfLists", "DataFrameBlock", "BufferColumns");
+    }
+
+    constructor() : Test("ProcessorKeepLimitRandom", "1.0") {
+        addTestCase("with a limit", \sequencesTest(), (True, False));
+        addTestCase("with a limit set after the first block", \sequencesTest(), (True, True));
+        addTestCase("without a limit", \sequencesTest(), (False, False));
+        set_return_value(main());
+    }
+
+    sequencesTest(bool limited, bool late) {
+        hash<auto> covered = {"refusals": 0, "partial": 0, "conversions": 0};
+        for (int run = 0; run < Runs; ++run) {
+            srand(run + 1);
+            Model model(rand() % 8);
+            CountingLimit limit(model.max);
+            QoreGroupByProcessor proc({"group_by": "k", "aggregates": "n=count(),s=sum(v),hi=max(v)"});
+            string trace = sprintf("run %d, limit %d:", run, model.max);
+            bool active = limited && !late;
+            if (active) {
+                proc.setKeepLimit(limit);
+            }
+            for (int step = 0; step < Steps; ++step) {
+                int what = late && !step ? 3 : rand() % (Forms.size() + 2);
+                if (what == Forms.size()) {
+                    trace += " flush";
+                    checkFlush(proc, model, trace);
+                } else if (what > Forms.size()) {
+                    trace += " discard";
+                    proc.discardPending();
+                    model.flush();
+                } else {
+                    string form = Forms[what];
+                    int count = form == "RowRecords" ? 1 : 1 + rand() % 4;
+                    list<auto> records = map ("k": rand() % 7, "v": rand() % 50), xrange(0, count);
+                    trace += sprintf(" %s(%s)", form, (foldl $1 + "," + $2, (map $1.k.toString(), records)));
+                    bool frame = form == "DataFrameBlock" || form == "BufferColumns";
+                    assertEq(model.give(form == "Bulk" ? "HashOfLists" : form, frame, records, active),
+                        submit(proc, form, records), trace);
+                    if (late && !step) {
+                        proc.setKeepLimit(limit);
+                        active = True;
+                    }
+                }
+                if (limited) {
+                    assertEq((model.count(), model.count() * 10), (limit.count, limit.size), trace);
+                }
+            }
+            proc.discardPending();
+            assertEq((0, 0, 0), (limit.count, limit.size, limit.lowest), trace + " end");
+            map covered{$1} += model{$1}, keys covered;
+        }
+        # the sequences reach the cases that they are made for
+        assertGt(10, covered.conversions, "conversions");
+        if (limited) {
+            assertGt(10, covered.refusals, "refusals");
+            assertGt(3, covered.partial, "partly accepted");
+        }
+    }
+
+    #! returns False if the limit refuses a record
+    private static bool submit(QoreGroupByProcessor proc, string form, list<auto> records) {
+        try {
+            switch (form) {
+                case "RowRecords":
+                    proc.processRecord(records[0]);
+                    break;
+                case "Bulk":
+                    proc.processRecordsBulk(AbstractDataProcessor::recordsToHashList(records));
+                    break;
+                case "HashOfLists":
+                    proc.processRecordsShape(AbstractDataProcessor::recordsToHashList(records),
+                        DataProviderShape::HashOfLists);
+                    break;
+                case "DataFrameBlock":
+                    proc.processRecordsShape(new DataFrame(records), DataProviderShape::DataFrameBlock);
+                    break;
+                case "BufferColumns":
+                    proc.processRecordsShape(new DataFrame(records).toColumnarResult(),
+                        DataProviderShape::BufferColumns);
+                    break;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "TEST-LIMIT") {
+                rethrow;
+            }
+            return False;
+        }
+        return True;
+    }
+
+    private checkFlush(QoreGroupByProcessor proc, Model model, string trace) {
+        *string form = model.form;
+        list<auto> expected = model.flush();
+        *list<auto> output = proc.flushAndCollect();
+        assertEq(expected.size() > 0, exists output, trace);
+        if (!output) {
+            return;
+        }
+        DataProviderShape shape = AbstractDataProcessor::detectShape(output[0]);
+        assertEq(form, {
+            "1": "RowRecords",
+            "2": "HashOfLists",
+            "3": "BufferColumns",
+            "4": "DataFrameBlock",
+        }{shape.toString()}, trace + " form");
+        list<auto> rows = shape == DataProviderShape::RowRecords
+            ? output
+            : AbstractDataProcessor::convertShape(output[0], shape, DataProviderShape::RowRecords);
+        assertEq(asText(expected), asText(rows), trace);
+    }
+
+    private static list<auto> asText(list<auto> rows) {
+        return map sprintf("%d: %d records, sum %d, highest %d", $1.k, $1.n, $1.s, $1.hi), rows;
+    }
+}

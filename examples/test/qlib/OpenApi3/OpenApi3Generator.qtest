@@ -1192,6 +1192,15 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx) {}';
 
     # with and without the prefix P, a parameter whose name is in the path is a path parameter with its declared type
     testPathParamMethod(string method) {
+        string bad = "/** @REST " + method + " /orders/{id}\n"
+            "    @SCHEMA\n    @summary Orders\n    @params\n    - P other (int): an absent name\n"
+            "    @return (string): the result\n    @ENDSCHEMA\n*/\n";
+        auto bad_info = OpenApi3::OpenApi3SchemaTokenizer::parseSourceContent(bad)[0];
+        assertThrows("OPENAPI3-SCHEMA-ERROR", method + ".*orders.*other", sub () {
+            OpenApi3::OpenApi3SchemaGenerator gen({"title": "Orders", "version": "1.0"});
+            gen.addMethod(bad_info.path, bad_info);
+            gen.generate();
+        });
         bool body_method = inlist(method, ("POST", "PUT", "PATCH"));
         foreach string prefix in ("", "P ") {
             string label = sprintf("%s, prefix %y", method, prefix);

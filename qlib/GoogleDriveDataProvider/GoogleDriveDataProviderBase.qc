@@ -274,7 +274,8 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 }
                 throw "GOOGLE-DRIVE-ERROR", sprintf("unsupported HTTP method %y", method);
             } catch (hash<ExceptionInfo> ex) {
-                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && retries < MaxIoRetries) {
+                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                        && RestClientIo::RestClientIo::canRepeatRequest(method, ex) && retries < MaxIoRetries) {
                     ++retries;
                     debug("Google Drive I/O error %s; retrying (%d/%d)", log_get_masked_exception_code(ex), retries,
                         MaxIoRetries);
@@ -579,7 +580,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 }
                 return resp;
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "THREAD-CANCELLED") {
+                if (DataProvider::WebhookDelivery::isStop(ex)) {
                     rethrow;
                 }
                 *hash<auto> arg = GoogleDriveDataProviderBase::getErrorArg(ex.arg);

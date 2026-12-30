@@ -1124,6 +1124,55 @@ DLLLOCAL bool qore_check_cancel_no_limits(const char* operation);
 */
 DLLLOCAL bool qore_check_element_limits(ExceptionSink* xsink, const char* operation);
 
+//! Checks the sandbox limits and the interrupt of the Program in a long operation on one value
+/** As qore_check_element_limits(), but host code and the code of trusted modules stop here as well, after they have
+    done a number of parts past the limit: their cleanup can still look at its values.  q_check_stack() makes the same
+    check for one container in 16.
+
+    @param xsink the exception that qore_check_cancel() raises for the same request is raised here
+    @param operation the label of the operation in the exception
+    @param parts the work done since the last check, in containers, characters or steps
+
+    @return true if an exception was raised
+*/
+DLLLOCAL bool qore_check_walk_limits(ExceptionSink* xsink, const char* operation, size_t parts);
+
+//! Called when the thread has left its last sandbox call: host code that a later call runs has all its parts again
+DLLLOCAL void qore_reset_walk_past_limit();
+
+//! Counts the work of a loop with many small steps, and makes the check of qore_check_walk_limits() for much of it
+/** A check at each step costs more than a small step, such as the replacement of one character.
+*/
+class QoreWalkWork {
+public:
+    //! Counts a step and makes the check if it is due
+    /** @param bytes the bytes that the step has read and written; a step without any counts as well
+        @param xsink an exception is raised here if a limit is reached
+        @param operation the name of the operation for the exception
+
+        @return true if an exception was raised
+    */
+    DLLLOCAL bool add(size_t bytes, ExceptionSink* xsink, const char* operation) {
+        work += bytes + StepBytes;
+        if (work < CheckBytes) {
+            return false;
+        }
+        work = 0;
+        return qore_check_walk_limits(xsink, operation, CheckBytes / StepBytes);
+    }
+
+private:
+    //! what a step costs in addition to its bytes
+    static constexpr size_t StepBytes = 16;
+    //! the work between two checks
+    static constexpr size_t CheckBytes = 65536;
+
+    size_t work = 0;
+};
+
+//! Returns true if a sandbox governs the call that the thread runs, so that a limit or an interrupt can end it
+DLLLOCAL bool qore_sandbox_governs_call();
+
 //! Requests the cancellation of the current thread, scoped to a Program, as a cancellation of another thread
 /** Program::cancelThread() refuses the current thread; a debugger callback that ends the thread while it raises
     another exception (the one that the callback was made for) makes the end of the thread stick with it: the next
@@ -1851,6 +1900,20 @@ DLLLOCAL int qore_check_module_owned_code(const QoreValue code, int64 domain, co
 //! checks code that a builtin variant flagged with @ref QCF_MODULE_OWNED runs for module code; see above
 DLLLOCAL int qore_check_module_owned_code(const ResolvedCallReferenceNode* code, int64 domain, const char* name,
         const char* action, ExceptionSink* xsink);
+
+//! refuses the start of a thread for code that the sandboxes of more than one isolation domain govern together
+/** Such code belongs to no tenant, and the thread would keep their composite for good (qore#7009).  A thread that is
+    started with @ref QTF_NO_SANDBOX_INHERIT serves every caller and keeps nothing that governs code of the code that
+    starts it, so q_start_thread() does not ask this for it (a worker of a pool counts against the thread limits of the
+    code that submitted the task that it was started for until it ends, which gives no right to any code); what keeps
+    the sandbox of its creator in another way asks it itself (the constructor of
+    @ref Qore::Thread::ThreadPool "ThreadPool", whose threads count against that sandbox).
+
+    @param xsink raises \c SANDBOX-ISOLATION-ERROR if the thread may not be started
+
+    @return 0 if the thread may be started, -1 if an exception was raised
+*/
+DLLLOCAL int qore_check_thread_start_isolation(ExceptionSink* xsink);
 
 //! refuses a callable or object that code restricted from a thread domain authored, to be run in another thread
 /** A closure, call reference or object of code that may not control threads (\c PO_NO_THREAD_CONTROL), or that may
@@ -5520,7 +5583,8 @@ private:
     - a trusted class (defined by a Program without a sandbox manager, or a builtin class): cancellation and program
       interrupts are deferred while its destructor runs, so the destructor completes on a cancelled or interrupted
       thread; the pending request is left untouched and is raised at the first cancellation point after the
-      destructor returns.  A sandbox limit (an expired call budget, a memory limit) is never deferred, and code of a
+      destructor returns.  A sandbox limit (an expired call budget, a memory limit) is deferred only for the time and
+      the memory that all cleanups of the call share (qore_thread_in_cleanup()), and code of a
       Program with a sandbox manager that the destructor calls does not get the deferral
       (ProgramThreadCountContextHelper suspends it)
     - a sandboxed class (defined by a Program with a sandbox manager): its destructor never runs under any
@@ -5559,13 +5623,15 @@ private:
     ThreadData* td = nullptr;
     //! the deferral depths of the thread, saved while a sandboxed destructor runs
     unsigned saved_defer = 0;
-    unsigned saved_dtor_defer = 0;
+    uint64_t saved_dtor_defer = 0;
     //! true if the destructor deferral of a trusted class was pushed
     bool pushed = false;
     //! true if the deferral of the thread was suspended for a sandboxed class
     bool suspended = false;
     //! true if the destructor must not run
     bool skip_dtor = false;
+    //! true if the destructor was recorded as a cleanup in a call of a sandbox (see qore_cleanup_is_governed())
+    bool marked = false;
 };
 
 //! Defers thread cancellations, cancellation scopes, and program interrupts on the current thread while
@@ -9107,8 +9173,12 @@ protected:
     int save_frameCount;
     int old_frameCount;
     //! the cancellation-deferral depths of the thread, saved while code of a sandboxed Program runs
-    unsigned saved_defer;
-    unsigned saved_dtor_defer;
+    // the depths of the thread's deferrals and cleanups (ThreadData::cancel_defer_count, dtor_cancel_defer_count), in
+    // one word: each level of them needs several hundred bytes of stack at least, so more than these bits hold cannot
+    // nest
+    uint64_t saved_defer : 20;
+    uint64_t saved_dtor_defer : 22;
+    uint64_t saved_exit_blocks : 22;
     bool restore = false;
     //! true if set() created the thread's local data of the Program, or if the context runs the top-level code of the
     //! Program in the thread's first entry into it (setTopLevel()): the context's bottom frame has no frame boundary
@@ -9132,6 +9202,8 @@ protected:
     //! exit_work: the context pushed the record of a lent Program call (ThreadData::lent_program_info) when it entered
     //! a Program that module code created (see qore_program_private_base::module_created; qore#8703)
     static constexpr uint8_t EXIT_LENT_RECORD = 8;
+    //! exit_work: the context set the Program of the thread's innermost cleanup (see qore_cleanup_is_governed())
+    static constexpr uint8_t EXIT_CLEANUP_MARK = 16;
 
     //! set() raised an exception; see enterFailed()
     bool failed = false;
@@ -10362,6 +10434,51 @@ DLLLOCAL int qore_exit_block_check_stack(ExceptionSink* xsink);
 */
 DLLLOCAL const QoreStackLocation* qore_exit_block_call_stack_end();
 
+//! Returns true if the cleanup of trusted code runs on the current thread
+/** The destructor of a trusted class, or an exit block of trusted code in a call of a sandbox: it goes on for
+    QORE_SANDBOX_CLEANUP_TIME_US after a time limit of the call has run out, and with QORE_SANDBOX_CLEANUP_BYTES more
+    after a memory limit (see "Cleanup after a limit" in design/sandbox-resource-limits.md)
+*/
+DLLLOCAL bool qore_thread_in_cleanup();
+
+//! Returns true if the cleanup that runs on the current thread is that of code that the sandbox governs
+/** Only while qore_thread_in_cleanup() is true.  The code of a sandbox that trusts it (see
+    SandboxManager::setUncontrolledApiPolicy()) is trusted code as well, but after a time limit of its own sandbox it has
+    one second budget (qore#9788), and not the time for the cleanups of the code that called or serves the sandbox.
+    What it calls in its cleanup belongs to that cleanup, also a function of the host, unless a destructor or an exit
+    block of the host runs there
+
+    @param sm the sandbox of a budget
+*/
+DLLLOCAL bool qore_cleanup_is_governed(const QoreSandboxManager* sm);
+
+//! Returns true if an exit block of trusted code runs on the current thread in a call of a sandbox
+/** It goes on for the same time after an interrupt of the sandbox; a trusted destructor is not ended by one at all
+*/
+DLLLOCAL bool qore_thread_in_exit_block_cleanup();
+
+//! Marks an exit block that starts on the current thread as the cleanup of trusted code
+/** @return true if marked: the thread is in a call of a sandbox, and the code of the block is not restricted; the
+    caller then calls qore_exit_block_cleanup_end() when the block has ended, in whatever way
+*/
+DLLLOCAL bool qore_exit_block_cleanup_begin_intern();
+
+//! documented in QoreClassIntern.h
+DLLLOCAL extern std::atomic<bool> qore_sandbox_seen_flag;
+
+//! As qore_exit_block_cleanup_begin_intern(), with one load for a process that has never seen a sandbox
+/** There is no limit then that a mark could postpone, and the thread is in no call of a sandbox (see
+    qore_sandbox_seen()).  A sandbox that code enters while the block runs changes nothing for the block, which began
+    outside of its calls: it is not marked either if the process has seen a sandbox before
+*/
+static inline bool qore_exit_block_cleanup_begin() {
+    return __builtin_expect(qore_sandbox_seen_flag.load(std::memory_order_acquire), 0)
+        && qore_exit_block_cleanup_begin_intern();
+}
+
+//! Ends the marks of \a count exit blocks (see qore_exit_block_cleanup_begin())
+DLLLOCAL void qore_exit_block_cleanup_end(unsigned count = 1);
+
 //! The number of exit blocks running on the thread that a @ref QoreExitBlockRunning counts
 /** Those that native code runs as part of its function are counted by its list of exit blocks instead (see
     qore_native_exit_blocks_running())
@@ -10373,8 +10490,9 @@ class QoreExitBlockRunning {
 public:
     DLLLOCAL QoreExitBlockRunning() = default;
 
-    DLLLOCAL QoreExitBlockRunning(QoreExitBlockRunning&& old) noexcept : counted(old.counted) {
+    DLLLOCAL QoreExitBlockRunning(QoreExitBlockRunning&& old) noexcept : counted(old.counted), cleanup(old.cleanup) {
         old.counted = false;
+        old.cleanup = false;
     }
 
     DLLLOCAL ~QoreExitBlockRunning() {
@@ -10389,6 +10507,7 @@ public:
         if (!counted) {
             counted = true;
             ++q_exit_blocks_running;
+            cleanup = qore_exit_block_cleanup_begin();
         }
     }
 
@@ -10398,11 +10517,17 @@ public:
             counted = false;
             assert(q_exit_blocks_running);
             --q_exit_blocks_running;
+            if (cleanup) {
+                cleanup = false;
+                qore_exit_block_cleanup_end();
+            }
         }
     }
 
 private:
     bool counted = false;
+    //! true if the block is marked as the cleanup of trusted code (see qore_exit_block_cleanup_begin())
+    bool cleanup = false;
 };
 
 //! Counts an exit block as running, and sets the stack limit for its run while an exception is pending

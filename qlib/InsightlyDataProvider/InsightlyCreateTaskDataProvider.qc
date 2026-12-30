@@ -21,7 +21,7 @@ public class InsightlyCreateTaskDataProvider inherits InsightlyDataProviderBase 
         return new InsightlyTaskDataType();
     }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("Tasks", req);
+        return doPost("Tasks", serializeUtcDates(req));
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }

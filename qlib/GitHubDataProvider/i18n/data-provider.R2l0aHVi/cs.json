@@ -1719,6 +1719,26 @@
           "source": "Whether this repository acts as a template that can be used to generate new repositories.",
           "message": "Zda tento repozitář slouží jako šablona, kterou lze použít ke generování nových repozitářů."
         },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Hašovací algoritmus"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Hašovací algoritmus pro tento repozitář"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Hašovací algoritmus pro tento repozitář. Po vytvoření repozitáře jej nelze změnit.\n\n- `sha1` – Použít SHA-1.\n- `sha256` – Použít SHA-256, který vyžaduje Git 2.30 nebo novější.\n\n> [!NOTE]\n> Repozitáře se SHA-256 jsou v režimu náhledu a mohou se změnit."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.display_name": {
           "source": "Create repository in organization",
           "message": "Vytvořit repozitář v organizaci"
@@ -2079,6 +2099,26 @@
           "source": "BLANK",
           "message": "BLANK"
         },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Hašovací algoritmus"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Hašovací algoritmus pro tento repozitář"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Hašovací algoritmus pro tento repozitář. Po vytvoření repozitáře jej nelze změnit.\n\n- `sha1` – Použít SHA-1.\n- `sha256` – Použít SHA-256, který vyžaduje Git 2.30 nebo novější.\n\n> [!NOTE]\n> Repozitáře se SHA-256 jsou v režimu náhledu a mohou se změnit."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.Y3VzdG9tX3Byb3BlcnRpZXM.display_name": {
           "source": "Custom properties",
           "message": "Vlastní vlastnosti"
@@ -2374,6 +2414,10 @@
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOnRyaWFnZQ.display_name": {
           "source": "triage",
           "message": "triage"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
+          "source": "moderate",
+          "message": "moderate"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOnB1c2g.display_name": {
           "source": "push",
@@ -3359,6 +3403,18 @@
           "source": "Milestone",
           "message": "Milník"
         },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Stav"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The initial status of the issue",
+          "message": "Počáteční stav úkolu"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Počáteční stav úkolu. Možnosti jsou `Draft`, `Backlog`, `Todo`, `In progress` nebo `In review`. Při vynechání se použije `Backlog`. Bez oprávnění se hodnota ignoruje a použije se `Backlog`. Nelze zadat `null` ani prázdný řetězec. Pokud repozitář stavy úkolů nenabízí, hodnota se ignoruje. Funkce je ve veřejném náhledu a může se změnit."
+        },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.YXNzaWduZWU.display_name": {
           "source": "Assignee",
           "message": "Přiřazený uživatel"
@@ -3418,6 +3474,18 @@
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.dHlwZQ.desc": {
           "source": "The name of the issue type to associate with this issue. _NOTE: Only users with push access can set the type for new issues. The type is silently dropped otherwise._",
           "message": "Název typu issue, který se má k této issue přiřadit. _POZNÁMKA: Typ pro nové issue mohou nastavit pouze uživatelé s přístupem pro zápis. V opačném případě je typ bez upozornění zahozen._"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
+          "source": "Parent issue ID",
+          "message": "ID nadřazeného úkolu"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue",
+          "message": "ID úkolu, ke kterému se tento úkol přidá jako podúkol"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
+          "message": "ID úkolu, ke kterému se tento úkol přidá jako podúkol. _Poznámka: Nadřazený úkol mohou nastavit jen uživatelé s oprávněním k třídění v obou repozitářích._"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.display_name": {
           "source": "Update issue",
@@ -3694,6 +3762,18 @@
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.YXNzaWduZWU.desc": {
           "source": "GitHub only accepts an assignee with **push access** to the repository and silently ignores anyone else, so this dropdown lists the repository's collaborators.",
           "message": "GitHub přijímá pouze řešitele s **přístupem pro zápis** k repozitáři a kohokoli jiného bez upozornění ignoruje, proto tento rozevírací seznam obsahuje spolupracovníky repozitáře."
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Stav"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The status to give the issue",
+          "message": "Stav, který se má úkolu přiřadit"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Stav, který se má úkolu přiřadit. Možnosti jsou `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned` nebo `Duplicate`. Při vynechání zůstane stav zachován, pokud se nezmění `state` nebo `state_reason`. Nastavení stavu podle potřeby upraví také `state` a `state_reason`. Zadané hodnoty `state` a `state_reason` musí odpovídat požadovanému stavu. `Duplicate` vyžaduje `duplicate_issue_id`. Nelze zadat `null` ani prázdný řetězec. Stav se ukládá společně s ostatními změnami polí. Pokud jej nelze uložit, změny se vrátí zpět. Pokud repozitář stavy úkolů nenabízí, hodnota se ignoruje. Funkce je ve veřejném náhledu a může se změnit."
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.display_name": {
           "source": "Duplicate issue ID",
@@ -5923,6 +6003,342 @@
           "source": "The name of the secret.",
           "message": "Název tajného klíče."
         },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.display_name": {
+          "source": "New issue",
+          "message": "Nový požadavek"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.short_desc": {
+          "source": "Fires when an issue is opened in a repository",
+          "message": "Spustí se při otevření issue v repozitáři"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.desc": {
+          "source": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart.",
+          "message": "Spustí se při otevření issue.\n\nDoručená zpráva obsahuje samotný `issue`, `repository` a `sender`, který jej otevřel.\n\nUdálost `issues` na GitHubu pokrývá také úpravy, uzavření, označení štítkem a přiřazení; tyto akce nejsou vyvolány, pokud není nastaveno **All Actions** – v takovém případě čtěte `action` v payloadu pro jejich rozlišení."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Vlastník"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Uživatel nebo organizace, která vlastní repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Účet, kterému repozitář patří – uživatel nebo organizace."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Název sledovaného repozitáře"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Samostatný název repozitáře, **nikoli** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Všechny akce"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Doručovat všechny změny zahrnuté v události GitHubu"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Událost GitHubu zahrnuje více změn. Například `issues` se spustí při `opened`, `edited`, `closed` a dalších akcích. Obvykle se hlásí jen změna odpovídající názvu.\n\nZapnutím této volby získáte všechny změny. Rozlišíte je podle pole `action` v datech. Tak pracovala i předchozí aplikace."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
+          "source": "New pull request",
+          "message": "Nový pull request"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.short_desc": {
+          "source": "Fires when a pull request is opened",
+          "message": "Spustí se při otevření pull requestu"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
+          "source": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set.",
+          "message": "Spustí se při otevření pull requestu.\n\nDoručení obsahuje `pull_request`, jeho `number`, `repository` a `sender`.\n\nUdálost `pull_request` na GitHubu pokrývá také zavření, sloučení, znovuotevření, žádosti o review a každý push do větve (`synchronize`); tyto události se nevyvolávají, pokud není nastaveno **All Actions**."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Vlastník"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Uživatel nebo organizace, která vlastní repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Účet, kterému repozitář patří – uživatel nebo organizace."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Název sledovaného repozitáře"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Samostatný název repozitáře, **nikoli** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Všechny akce"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Doručovat všechny změny zahrnuté v události GitHubu"
+        },
+        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Událost GitHubu zahrnuje více změn. Například `issues` se spustí při `opened`, `edited`, `closed` a dalších akcích. Obvykle se hlásí jen změna odpovídající názvu.\n\nZapnutím této volby získáte všechny změny. Rozlišíte je podle pole `action` v datech. Tak pracovala i předchozí aplikace."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.display_name": {
+          "source": "New pull request review",
+          "message": "Nová recenze pull requestu"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.short_desc": {
+          "source": "Fires when a review is submitted on a pull request",
+          "message": "Spustí se při odeslání recenze na pull request"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.desc": {
+          "source": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`.",
+          "message": "Spustí se, když někdo odešle recenzi na pull request.\n\nDoručená zpráva obsahuje `review` – jeho stav je `approved`, `changes_requested` nebo `commented` – spolu s `pull_request`, kterého se týká, `repository` a `sender`.\n\n**Jedná se o odeslání recenze, nikoli o žádost o ni**, navzdory ID této události: aplikace, kterou tento modul nahrazuje, ji pojmenovala `new_review_request`, zatímco odebírala recenze. ID je zachováno kvůli stávajícím workflow. Pro *žádost* o recenzi použijte **New Pull Request** s nastaveným **All Actions** a porovnejte `action` vůči `review_requested`."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Vlastník"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Uživatel nebo organizace, která vlastní repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Účet, kterému repozitář patří – uživatel nebo organizace."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Název sledovaného repozitáře"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Samostatný název repozitáře, **nikoli** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Všechny akce"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Doručovat všechny změny zahrnuté v události GitHubu"
+        },
+        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Událost GitHubu zahrnuje více změn. Například `issues` se spustí při `opened`, `edited`, `closed` a dalších akcích. Obvykle se hlásí jen změna odpovídající názvu.\n\nZapnutím této volby získáte všechny změny. Rozlišíte je podle pole `action` v datech. Tak pracovala i předchozí aplikace."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.display_name": {
+          "source": "New commit",
+          "message": "Nový commit"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.short_desc": {
+          "source": "Fires when commits are pushed to a repository",
+          "message": "Spustí se při odeslání (push) commitů do repozitáře"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.desc": {
+          "source": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes.",
+          "message": "Spustí se při každém pushi do repozitáře.\n\n**Jedno doručení může obsahovat mnoho commitů**: `commits` obsahuje ty v rámci pushe (až do limitu 20 od GitHubu) a `head_commit` je poslední z nich. `ref` určuje, do které větve nebo tagu byl push proveden, a `before` a `after` vymezují rozsah.\n\nPush, který větev smaže, dorazí také sem, přičemž je nastaveno `deleted` a `after` jsou samé nuly."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Vlastník"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Uživatel nebo organizace, která vlastní repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Účet, kterému repozitář patří – uživatel nebo organizace."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Název sledovaného repozitáře"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Samostatný název repozitáře, **nikoli** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Všechny akce"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Doručovat všechny změny zahrnuté v události GitHubu"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Událost GitHubu zahrnuje více změn. Například `issues` se spustí při `opened`, `edited`, `closed` a dalších akcích. Obvykle se hlásí jen změna odpovídající názvu.\n\nZapnutím této volby získáte všechny změny. Rozlišíte je podle pole `action` v datech. Tak pracovala i předchozí aplikace."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.display_name": {
+          "source": "New branch",
+          "message": "Nová větev"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.short_desc": {
+          "source": "Fires when a branch is created in a repository",
+          "message": "Spustí se při vytvoření větve v repozitáři"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.desc": {
+          "source": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch.",
+          "message": "Spustí se při vytvoření větve.\n\nUdálost `create` na GitHubu pokrývá **větve i tagy** a rozlišuje je pomocí `ref_type`; tato událost vyvolává pouze větve, jak napovídá její název. Nastavte **All Actions**, abyste přijímali i vytváření tagů, a čtěte `ref_type` pro jejich rozlišení.\n\nAplikace, kterou tento modul nahrazuje, hlásila nový tag jako novou větev."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Vlastník"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Uživatel nebo organizace, která vlastní repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Účet, kterému repozitář patří – uživatel nebo organizace."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Název sledovaného repozitáře"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Samostatný název repozitáře, **nikoli** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Všechny akce"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Doručovat všechny změny zahrnuté v události GitHubu"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Událost GitHubu zahrnuje více změn. Například `issues` se spustí při `opened`, `edited`, `closed` a dalších akcích. Obvykle se hlásí jen změna odpovídající názvu.\n\nZapnutím této volby získáte všechny změny. Rozlišíte je podle pole `action` v datech. Tak pracovala i předchozí aplikace."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.display_name": {
+          "source": "New release",
+          "message": "Nové vydání"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.short_desc": {
+          "source": "Fires when a release is published",
+          "message": "Spustí se při publikování vydání"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.desc": {
+          "source": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well.",
+          "message": "Spustí se při publikování vydání (release).\n\nVydání typu **draft** (koncept) tuto událost při svém vytvoření nevyvolá; vyvolá ji až při publikování, což činí z `published` ten správný okamžik pro reakci, nikoli z `created`.\n\nNastavte **All Actions**, chcete-li přijímat také úpravy, mazání a přechody předběžných verzí (pre-release)."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Vlastník"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Uživatel nebo organizace, která vlastní repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Účet, kterému repozitář patří – uživatel nebo organizace."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Název sledovaného repozitáře"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Samostatný název repozitáře, **nikoli** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Všechny akce"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Doručovat všechny změny zahrnuté v události GitHubu"
+        },
+        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Událost GitHubu zahrnuje více změn. Například `issues` se spustí při `opened`, `edited`, `closed` a dalších akcích. Obvykle se hlásí jen změna odpovídající názvu.\n\nZapnutím této volby získáte všechny změny. Rozlišíte je podle pole `action` v datech. Tak pracovala i předchozí aplikace."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
+          "source": "New commit comment",
+          "message": "Nový komentář ke commitu"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.short_desc": {
+          "source": "Fires when a comment is made on a commit",
+          "message": "Spustí se při vytvoření komentáře ke commitu"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
+          "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
+          "message": "Spustí se při přidání komentáře přímo ke commitu.\n\nToto je komentář ke **commitu**, nikoli k issue nebo v rámci kontroly pull requestu – to jsou samostatné události GitHubu, které tato aplikace neodebírá. Doručení obsahuje `comment` spolu s `commit_id`, ke kterému je připojen, a v případě komentáře k řádku diffu také `path` a `position`."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Vlastník"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.short_desc": {
+          "source": "The user or organization that owns the repository",
+          "message": "Uživatel nebo organizace, která vlastní repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.b3duZXI.desc": {
+          "source": "The account the repository belongs to - a user or an organization",
+          "message": "Účet, kterému repozitář patří – uživatel nebo organizace."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.display_name": {
+          "source": "Repository",
+          "message": "Repozitář"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.short_desc": {
+          "source": "The name of the repository to watch",
+          "message": "Název sledovaného repozitáře"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.desc": {
+          "source": "The repository name on its own, **not** `owner/name`",
+          "message": "Samostatný název repozitáře, **nikoli** `owner/name`."
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.display_name": {
+          "source": "All actions",
+          "message": "Všechny akce"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.short_desc": {
+          "source": "Deliver every change the underlying GitHub event covers",
+          "message": "Doručovat všechny změny zahrnuté v události GitHubu"
+        },
+        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.YWxsX2FjdGlvbnM.desc": {
+          "source": "One GitHub event covers a family of changes - the `issues` event fires for `opened`, `edited`, `closed` and more - and this event normally raises only the one that matches its name.\n\nSet this to deliver every one of them instead, and read the payload's `action` property to tell them apart. This is what the application this module replaces did.",
+          "message": "Událost GitHubu zahrnuje více změn. Například `issues` se spustí při `opened`, `edited`, `closed` a dalších akcích. Obvykle se hlásí jen změna odpovídající názvu.\n\nZapnutím této volby získáte všechny změny. Rozlišíte je podle pole `action` v datech. Tak pracovala i předchozí aplikace."
+        },
         "app.R2l0aHVi.action.c2VhcmNo.display_name": {
           "source": "Search records",
           "message": "Vyhledat záznamy"
@@ -6042,170 +6458,6 @@
         "app.R2l0aHVi.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `issues`, `pulls`, `releases`, `repositories`, `labels`, `collaborators` or `contributors`",
           "message": "Tabulka, se kterou se má pracovat: `issues`, `pulls`, `releases`, `repositories`, `labels`, `collaborators` nebo `contributors`"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.display_name": {
-          "source": "New issue",
-          "message": "Nový požadavek"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.short_desc": {
-          "source": "Fires when an issue is opened in a repository",
-          "message": "Spustí se při otevření issue v repozitáři"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.desc": {
-          "source": "Fires when an issue is opened.\n\nThe delivery carries the `issue` itself, the `repository` and the `sender` who opened it.\n\nGitHub's `issues` event also covers editing, closing, labelling and assigning; those are not raised unless **All Actions** is set, in which case read the payload's `action` to tell them apart.",
-          "message": "Spustí se při otevření issue.\n\nDoručená zpráva obsahuje samotný `issue`, `repository` a `sender`, který jej otevřel.\n\nUdálost `issues` na GitHubu pokrývá také úpravy, uzavření, označení štítkem a přiřazení; tyto akce nejsou vyvolány, pokud není nastaveno **All Actions** – v takovém případě čtěte `action` v payloadu pro jejich rozlišení."
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
-          "source": "New pull request",
-          "message": "Nový pull request"
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.short_desc": {
-          "source": "Fires when a pull request is opened",
-          "message": "Spustí se při otevření pull requestu"
-        },
-        "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
-          "source": "Fires when a pull request is opened.\n\nThe delivery carries the `pull_request`, its `number`, the `repository` and the `sender`.\n\nGitHub's `pull_request` event also covers closing, merging, reopening, review requests and every push to the branch (`synchronize`); those are not raised unless **All Actions** is set.",
-          "message": "Spustí se při otevření pull requestu.\n\nDoručení obsahuje `pull_request`, jeho `number`, `repository` a `sender`.\n\nUdálost `pull_request` na GitHubu pokrývá také zavření, sloučení, znovuotevření, žádosti o review a každý push do větve (`synchronize`); tyto události se nevyvolávají, pokud není nastaveno **All Actions**."
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.display_name": {
-          "source": "New pull request review",
-          "message": "Nová recenze pull requestu"
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.short_desc": {
-          "source": "Fires when a review is submitted on a pull request",
-          "message": "Spustí se při odeslání recenze na pull request"
-        },
-        "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.desc": {
-          "source": "Fires when someone submits a review on a pull request.\n\nThe delivery carries the `review` - its state is `approved`, `changes_requested` or `commented` - together with the `pull_request` it is on, the `repository` and the `sender`.\n\n**This is a review being given, not one being asked for**, despite the event's ID: the application this module replaces named it `new_review_request` while subscribing to reviews. The ID is kept because existing workflows use it. For a review being *requested*, use **New Pull Request** with **All Actions** set and match `action` against `review_requested`.",
-          "message": "Spustí se, když někdo odešle recenzi na pull request.\n\nDoručená zpráva obsahuje `review` – jeho stav je `approved`, `changes_requested` nebo `commented` – spolu s `pull_request`, kterého se týká, `repository` a `sender`.\n\n**Jedná se o odeslání recenze, nikoli o žádost o ni**, navzdory ID této události: aplikace, kterou tento modul nahrazuje, ji pojmenovala `new_review_request`, zatímco odebírala recenze. ID je zachováno kvůli stávajícím workflow. Pro *žádost* o recenzi použijte **New Pull Request** s nastaveným **All Actions** a porovnejte `action` vůči `review_requested`."
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.display_name": {
-          "source": "New commit",
-          "message": "Nový commit"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.short_desc": {
-          "source": "Fires when commits are pushed to a repository",
-          "message": "Spustí se při odeslání (push) commitů do repozitáře"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdA.desc": {
-          "source": "Fires on every push to the repository.\n\n**One delivery can carry many commits**: `commits` holds those in the push, up to GitHub's limit of 20, and `head_commit` is the last of them. `ref` says which branch or tag was pushed to, and `before` and `after` bound the range.\n\nA push that deletes a branch also arrives here, with `deleted` set and `after` all zeroes.",
-          "message": "Spustí se při každém pushi do repozitáře.\n\n**Jedno doručení může obsahovat mnoho commitů**: `commits` obsahuje ty v rámci pushe (až do limitu 20 od GitHubu) a `head_commit` je poslední z nich. `ref` určuje, do které větve nebo tagu byl push proveden, a `before` a `after` vymezují rozsah.\n\nPush, který větev smaže, dorazí také sem, přičemž je nastaveno `deleted` a `after` jsou samé nuly."
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.display_name": {
-          "source": "New branch",
-          "message": "Nová větev"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.short_desc": {
-          "source": "Fires when a branch is created in a repository",
-          "message": "Spustí se při vytvoření větve v repozitáři"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.desc": {
-          "source": "Fires when a branch is created.\n\nGitHub's `create` event covers **branches and tags alike** and says which through `ref_type`; this event raises only branches, because that is what it is called. Set **All Actions** to receive tag creations as well, and read `ref_type` to tell them apart.\n\nThe application this module replaces reported a new tag as a new branch.",
-          "message": "Spustí se při vytvoření větve.\n\nUdálost `create` na GitHubu pokrývá **větve i tagy** a rozlišuje je pomocí `ref_type`; tato událost vyvolává pouze větve, jak napovídá její název. Nastavte **All Actions**, abyste přijímali i vytváření tagů, a čtěte `ref_type` pro jejich rozlišení.\n\nAplikace, kterou tento modul nahrazuje, hlásila nový tag jako novou větev."
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.display_name": {
-          "source": "New release",
-          "message": "Nové vydání"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.short_desc": {
-          "source": "Fires when a release is published",
-          "message": "Spustí se při publikování vydání"
-        },
-        "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.desc": {
-          "source": "Fires when a release is published.\n\nA **draft** release does not raise this event when it is created; it raises it when it is published, which is what makes `published` the right moment to act on rather than `created`.\n\nSet **All Actions** to receive editing, deleting and pre-release transitions as well.",
-          "message": "Spustí se při publikování vydání (release).\n\nVydání typu **draft** (koncept) tuto událost při svém vytvoření nevyvolá; vyvolá ji až při publikování, což činí z `published` ten správný okamžik pro reakci, nikoli z `created`.\n\nNastavte **All Actions**, chcete-li přijímat také úpravy, mazání a přechody předběžných verzí (pre-release)."
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
-          "source": "New commit comment",
-          "message": "Nový komentář ke commitu"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.short_desc": {
-          "source": "Fires when a comment is made on a commit",
-          "message": "Spustí se při vytvoření komentáře ke commitu"
-        },
-        "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
-          "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
-          "message": "Spustí se při přidání komentáře přímo ke commitu.\n\nToto je komentář ke **commitu**, nikoli k issue nebo v rámci kontroly pull requestu – to jsou samostatné události GitHubu, které tato aplikace neodebírá. Doručení obsahuje `comment` spolu s `commit_id`, ke kterému je připojen, a v případě komentáře k řádku diffu také `path` a `position`."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
-          "source": "Hash algorithm",
-          "message": "Hašovací algoritmus"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
-          "source": "The hash algorithm to be used for this repository",
-          "message": "Hašovací algoritmus pro tento repozitář"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
-          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
-          "message": "Hašovací algoritmus pro tento repozitář. Po vytvoření repozitáře jej nelze změnit.\n\n- `sha1` – Použít SHA-1.\n- `sha256` – Použít SHA-256, který vyžaduje Git 2.30 nebo novější.\n\n> [!NOTE]\n> Repozitáře se SHA-256 jsou v režimu náhledu a mohou se změnit."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
-          "source": "sha1",
-          "message": "sha1"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
-          "source": "sha256",
-          "message": "sha256"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
-          "source": "Hash algorithm",
-          "message": "Hašovací algoritmus"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
-          "source": "The hash algorithm to be used for this repository",
-          "message": "Hašovací algoritmus pro tento repozitář"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
-          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
-          "message": "Hašovací algoritmus pro tento repozitář. Po vytvoření repozitáře jej nelze změnit.\n\n- `sha1` – Použít SHA-1.\n- `sha256` – Použít SHA-256, který vyžaduje Git 2.30 nebo novější.\n\n> [!NOTE]\n> Repozitáře se SHA-256 jsou v režimu náhledu a mohou se změnit."
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
-          "source": "sha1",
-          "message": "sha1"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
-          "source": "sha256",
-          "message": "sha256"
-        },
-        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
-          "source": "moderate",
-          "message": "moderate"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
-          "source": "Status",
-          "message": "Stav"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
-          "source": "The initial status of the issue",
-          "message": "Počáteční stav úkolu"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
-          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
-          "message": "Počáteční stav úkolu. Možnosti jsou `Draft`, `Backlog`, `Todo`, `In progress` nebo `In review`. Při vynechání se použije `Backlog`. Bez oprávnění se hodnota ignoruje a použije se `Backlog`. Nelze zadat `null` ani prázdný řetězec. Pokud repozitář stavy úkolů nenabízí, hodnota se ignoruje. Funkce je ve veřejném náhledu a může se změnit."
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
-          "source": "Parent issue ID",
-          "message": "ID nadřazeného úkolu"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
-          "source": "The id of the parent issue to add this issue to as a sub-issue",
-          "message": "ID úkolu, ke kterému se tento úkol přidá jako podúkol"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
-          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
-          "message": "ID úkolu, ke kterému se tento úkol přidá jako podúkol. _Poznámka: Nadřazený úkol mohou nastavit jen uživatelé s oprávněním k třídění v obou repozitářích._"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
-          "source": "Status",
-          "message": "Stav"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
-          "source": "The status to give the issue",
-          "message": "Stav, který se má úkolu přiřadit"
-        },
-        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
-          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
-          "message": "Stav, který se má úkolu přiřadit. Možnosti jsou `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned` nebo `Duplicate`. Při vynechání zůstane stav zachován, pokud se nezmění `state` nebo `state_reason`. Nastavení stavu podle potřeby upraví také `state` a `state_reason`. Zadané hodnoty `state` a `state_reason` musí odpovídat požadovanému stavu. `Duplicate` vyžaduje `duplicate_issue_id`. Nelze zadat `null` ani prázdný řetězec. Stav se ukládá společně s ostatními změnami polí. Pokud jej nelze uložit, změny se vrátí zpět. Pokud repozitář stavy úkolů nenabízí, hodnota se ignoruje. Funkce je ve veřejném náhledu a může se změnit."
         }
       }
     }

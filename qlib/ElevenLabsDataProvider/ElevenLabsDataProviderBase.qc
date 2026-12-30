@@ -334,7 +334,7 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
                     <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
                 return processRawResponse(raw);
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(ex, \retries, "POST")) {
                     continue;
                 }
                 rethrow;
@@ -389,7 +389,7 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
                     <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
                 return processRawResponse(raw);
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(ex, \retries, "POST")) {
                     continue;
                 }
                 rethrow;
@@ -414,7 +414,7 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
                     default: return rest.restDoRequest(method, path, body, hdr);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(ex, \retries, method)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -498,9 +498,10 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     #! Returns True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retry(hash<ExceptionInfo> ex, reference<int> retries, string method) {
         # nothing is retried while retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
-        if (DataProviderRetryUtil::retriesSuppressed()) {
+        if (DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {

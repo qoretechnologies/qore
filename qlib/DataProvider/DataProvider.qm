@@ -58,10 +58,10 @@ module DataProvider {
     # records a failure or the end of a call: the end of a catalog change listener call, a retained options failure,
     # an initialization failure, the failures of a round of output-type callbacks, the start and end of a job of a
     # catalog worker and the end of a worker, a delivery of catalog changes that a stop ended, the restore and the end
-    # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
-    # removal of a thread's frame of a lazy value or an app
+    # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
+    # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.73";
+    version = "3.75";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2610,6 +2610,85 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_75 DataProvider v3.75
+    - fixed @ref DataProvider::DataProviderPipeline "DataProviderPipeline": its destructor releases the processors, the
+      data that was not processed and the callbacks before it returns; a queue thread could release them later, when the
+      %Program of a processor's class had been deleted
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - fixed the watch data providers (@ref DataProvider::AbstractWatchDataProviderBase "AbstractWatchDataProviderBase"):
+      the polling thread gives up the provider before it reports its end, so that a provider that is released after its
+      events have been stopped does not end in that thread; an observer can also stop the events in the polling thread
+      now, which waited for its own end before; stopping the events also waits for a polling thread that could not start
+      to poll and still logs the error
+    - fixed the asynchronous methods of @ref DataProvider::AbstractDataProvider "AbstractDataProvider", such as
+      @ref DataProvider::AbstractDataProvider::createRecordAsync() "createRecordAsync()": the thread gives up the data
+      provider before the result is available
+    - added @ref DataProvider::BackgroundCall "BackgroundCall", which runs a call of an object in a background thread
+      and reports its end when the thread does not hold the object any more
+    - added @ref DataProvider::AbstractRequestStreamObservable "AbstractRequestStreamObservable", the base class of the
+      data providers whose response is a stream of events
+    - @ref DataProvider::WebhookDelivery::logDeletionError() "WebhookDelivery::logDeletionError()" logs a warning with
+      the status if the service does not have the webhook any more or does not show it to the login
+    - the error of @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()" at the end
+      of a trigger has the number of the webhooks that are left in the infrastructure
+    - a publisher that
+      @ref DataProvider::DataProviderActionCatalog::publishQualifiedDiscovery()
+      "DataProviderActionCatalog::publishQualifiedDiscovery()" runs with the lock of the catalog (trusted code) does
+      not wait for the static initializers of modules while another thread runs them, nor for code of a sandboxed
+      %Program that needs them: a data provider created there then is made without them
+    - static initializers of modules that have not begun when
+      @ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()" ends early, also because its
+      thread is cancelled, run at the next check, in their order and before those registered in the meantime
+    - @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()" describes a type that
+      several alternatives of a union refer to once for all of them, not again for each alternative; behaviour change:
+      equal types of a hashdecl in several alternatives have the same \c unique_key now, so they are restored as one
+      type
+    - fixed a type graph that is made while a type is described: it could refer to a type that its table does not
+      describe
+
+    @section dataprovider_v3_74 DataProvider v3.74
+    - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than
+      @ref DataProvider::SensitiveOptionEntries::MaximumParts "MaximumParts" parts for sensitive as a whole; a list or
+      hash counts in each place where it is used
+    - added @ref DataProvider::WebhookDelivery::logDeletionError() "WebhookDelivery::logDeletionError()", which logs
+      that a service did not delete a webhook; one that the service does not have any more is no error
+    - the errors and log lines of @ref DataProvider::WebhookTriggerState "WebhookTriggerState" show an ID or an address
+      only if it is a plain ID or the plain address of a server;
+      @ref DataProvider::WebhookTriggerState::getShownRegistration() "WebhookTriggerState::getShownRegistration()"
+      gives this text for others
+    - @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction()
+      "DataProviderActionCatalog::registerPendingAppAction()" does not wait for, or fail because of, a registration of
+      the app or of one of its actions in another thread when it defers the initialization; if a module that is loading
+      reads a list then, actions whose initialization has to wait are missing in it and are there after the load,
+      while a read of one application or action raises \c SANDBOX-REGISTRATION-BUSY
+    - actions that a module registered for later are removed when the load of the module fails, also if their app is not
+      registered, is dynamic, or was registered in another thread during the load; they stayed until the next read of
+      the app
+    - added @ref DataProvider::DataProviderActionCatalog::hasOpenRegistrations()
+      "DataProviderActionCatalog::hasOpenRegistrations()", which tells whether a deferred registration of an
+      application is pending or running, without running it
+    - the list of applications and actions that could not be initialized is kept by the code of the host and of
+      modules: the code of a sandboxed %Program that calls
+      @ref DataProvider::DataProviderActionCatalog::reportInitializationFailure() "reportInitializationFailure()" gets
+      \c PERMISSION-DENIED
+    - code that a sandbox governs gets general errors, without the original texts, arguments and module paths, from
+      @ref DataProvider::DataProviderActionCatalog::getInitializationFailures() "getInitializationFailures()" for the
+      applications that it may use, in an \c ACTION-OUTPUT-TYPE-ERROR exception, and in the report of a discovery that
+      it seals, which names every failure in its scope
+    - code that a sandbox governs gets the error of a failed call for an action's options only for its own call (see
+      @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
+    - only the code of the host and of modules changes the catalog's revision:
+      @ref DataProvider::DataProviderActionCatalog::commitDiscoveryCatalogMutation() "commitDiscoveryCatalogMutation()"
+      raises \c PERMISSION-DENIED for the code of a sandboxed %Program
+    - the catalog's lock is not held while code of a restricted or sandboxed caller publishes or changes state; no
+      qualified discovery is published while such a change is made, and
+      @ref DataProvider::DataProviderActionCatalog::publishQualifiedDiscovery() "publishQualifiedDiscovery()" can run
+      such a publisher and then raise \c DATA-PROVIDER-DISCOVERY-STALE, so it must be safe to run again
+    - a thread that is stopped while it registers a REST application gets its error, and the <tt>make-api-call</tt>
+      action of the application is registered when the application is registered again
+    - the limit of @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" also counts the data that the data
+      providers for JSON, YAML, CSV, EDIFACT and fixed-length files keep in memory
 
     @section dataprovider_v3_73 DataProvider v3.73
     - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and

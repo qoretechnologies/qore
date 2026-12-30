@@ -108,6 +108,320 @@ class FakeCin7CoreHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A local Cin7 Core API server that only knows what the documentation of the service has
+/** see https://dearinventory.docs.apiary.io; another path is answered with status 404, and another method or parameter
+    with status 400
+*/
+class DocumentedCin7CoreHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the lists: the key in the answer, the parameters, and the field of the time of the last change
+        const Lists = {
+            "Customer": {
+                "key": "CustomerList",
+                "params": ("ID", "Page", "Limit", "Name", "ModifiedSince", "IncludeDeprecated"),
+                "since": "ModifiedSince",
+                "changed": "LastModifiedOn",
+            },
+            "Supplier": {
+                "key": "SupplierList",
+                "params": ("ID", "Page", "Limit", "Name", "ModifiedSince", "IncludeDeprecated"),
+                "since": "ModifiedSince",
+                "changed": "LastModifiedOn",
+            },
+            "saleList": {
+                "key": "SaleList",
+                "params": ("Page", "Limit", "Search", "CreatedSince", "UpdatedSince", "ShipBy", "QuoteStatus",
+                    "OrderStatus", "CombinedPickStatus", "CombinedPackStatus", "CombinedShippingStatus",
+                    "CombinedInvoiceStatus", "CreditNoteStatus", "ExternalID", "Status", "ReadyForShipping",
+                    "OrderLocationID"),
+                "since": "UpdatedSince",
+                "changed": "Updated",
+                "filters": ("Status", "OrderStatus", "ExternalID"),
+                "search": ("OrderNumber", "Status", "Customer", "InvoiceNumber", "CustomerReference",
+                    "CreditNoteNumber"),
+            },
+            "stockadjustmentList": {
+                "key": "StockAdjustmentList",
+                "params": ("Page", "Limit", "Status"),
+                "filters": ("Status",),
+            },
+            "finishedGoodsList": {
+                "key": "FinishedGoods",
+                "params": ("Page", "Limit", "Status", "Search", "SaleID"),
+                "filters": ("Status",),
+                "search": ("AssemblyNumber", "Location", "Status", "ProductName", "ProductCode", "BatchSN", "Notes"),
+            },
+            "ref/location": {
+                "key": "LocationList",
+                "params": ("Page", "Limit", "ID", "Deprecated", "Name"),
+            },
+            "ref/productavailability": {
+                "key": "ProductAvailabilityList",
+                "params": ("Page", "Limit", "ID", "Name", "Sku", "Location", "Batch", "Category"),
+                "filters": ("ID", "Location", "Batch"),
+            },
+        };
+
+        #! the fields of a sale that can be written
+        const SaleFields = ("Customer", "CustomerID", "Contact", "Phone", "Email", "DefaultAccount", "SkipQuote",
+            "BillingAddress", "ShippingAddress", "ShippingNotes", "TaxRule", "TaxInclusive", "Terms", "PriceTier",
+            "ShipBy", "SaleOrderDate", "Note", "CustomerReference", "CurrencyRate", "SalesRepresentative", "Carrier",
+            "ExternalID", "AdditionalAttributes");
+
+        #! the fields of a stock adjustment that can be written
+        const StockAdjustment = {
+            "required": ("EffectiveDate", "Status", "Lines"),
+            "optional": ("Account", "Reference", "Comment", "UpdateOnHand"),
+            "statuses": ("DRAFT", "COMPLETED"),
+            "Lines": {
+                "required": ("Quantity", "UnitCost"),
+                "optional": ("ProductID", "SKU", "ProductName", "LocationID", "Location", "BatchSN", "ExpiryDate",
+                    "ReceivedDate", "Comments"),
+            },
+        };
+
+        #! the requests that write: the fields of the body and of its lines
+        const Writes = {
+            "POST sale": {"required": ("Location",), "optional": SaleFields + ("SaleType",)},
+            "PUT sale": {"required": ("ID", "Location"), "optional": SaleFields},
+            "POST sale/order": {
+                "required": ("SaleID", "CombineAdditionalCharges", "Memo", "Status", "Lines"),
+                "optional": ("AutoPickPackShipMode", "AdditionalCharges"),
+                "statuses": ("DRAFT", "AUTHORISED"),
+                "Lines": {
+                    "required": ("ProductID", "SKU", "Name", "Quantity", "Price", "Tax", "TaxRule"),
+                    "optional": ("Discount", "AverageCost", "Comment", "DropShip", "Total"),
+                },
+                "AdditionalCharges": {
+                    "required": ("Description", "Price", "Quantity", "Tax", "TaxRule"),
+                    "optional": ("Discount", "Total", "Comment"),
+                },
+            },
+            "POST sale/payment": {
+                "required": ("TaskID", "Type", "Amount", "DatePaid", "Account", "CurrencyRate"),
+                "optional": ("Reference", "CreditID"),
+            },
+            "PUT sale/payment": {
+                "required": ("ID", "Amount", "DatePaid", "Account", "CurrencyRate"),
+                "optional": ("Reference",),
+            },
+            "POST sale/attachment": {"required": ("SaleID", "FileName", "Content"), "optional": ()},
+            "POST sale/fulfilment/pack": {
+                "required": ("TaskID", "Status"),
+                "optional": ("Lines",),
+                "statuses": ("DRAFT", "AUTHORISED"),
+                "Lines": {
+                    "required": ("SKU", "Quantity"),
+                    "optional": ("ProductID", "Name", "Location", "LocationID", "BatchSN", "ExpiryDate", "Box",
+                        "NonInventory", "WarrantyRegistrationNumber"),
+                },
+            },
+            "POST sale/fulfilment/ship": {
+                "required": ("TaskID", "Status"),
+                "optional": ("RequireBy", "ShippingAddress", "ShippingNotes", "Lines"),
+                "statuses": ("DRAFT", "PARTIALLY AUTHORISED", "AUTHORISED"),
+                "Lines": {
+                    "required": ("ShipmentDate", "Box"),
+                    "optional": ("ID", "Carrier", "TrackingNumber", "IsShipped"),
+                },
+            },
+            "POST stockadjustment": StockAdjustment,
+            "PUT stockadjustment": StockAdjustment + {
+                "required": StockAdjustment.required + ("TaskID",),
+            },
+        };
+
+        #! the requests that delete: the parameters; the first one is required
+        const Deletes = {
+            "sale": ("ID", "Void"),
+            "stockadjustment": ("ID", "Void"),
+            "sale/payment": ("ID",),
+            "sale/attachment": ("ID",),
+        };
+
+        #! single records and the parts of a sale: the parameters; the first one is required
+        const Parts = {
+            "sale": ("ID", "CombineAdditionalCharges", "HideInventoryMovements", "IncludeTransactions"),
+            "sale/order": ("SaleID", "CombineAdditionalCharges", "IncludeProductInfo"),
+            "sale/attachment": ("SaleID",),
+            "stockadjustment": ("TaskID",),
+            "finishedGoods": ("TaskID",),
+            "sale/invoice": ("SaleID", "CombineAdditionalCharges", "IncludeProductInfo"),
+            "sale/creditnote": ("SaleID", "CombineAdditionalCharges", "IncludeProductInfo", "IncludePaymentInfo"),
+            "sale/payment": ("SaleID",),
+            "sale/fulfilment": ("SaleID", "IncludeProductInfo"),
+        };
+
+        #! the records of each list
+        hash<string, list<hash<auto>>> records = {};
+
+        #! the answers for the parts of the sales, by path and ID of the sale
+        hash<string, hash<auto>> parts = {};
+
+        #! the answers to the requests that write or delete, by method and path: a hash, or a status code and a hash;
+        #! without one, the body is answered
+        hash<auto!> answers = {};
+
+        #! the requests received: the method, the path, the parameters, and the body if there is one
+        list<hash<auto>> requests = ();
+
+        #! the requests that are not documented
+        list<string> refused = ();
+
+        #! called after an answer was made, with the number of the request
+        *code answered;
+
+        #! the number of the request that is one too many for the service
+        int limit = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> url = parse_url("http://127.0.0.1/" + hdr.path);
+        string path = replace(url.path, "/ExternalApi/v2/", "");
+        (string file, *string query) = path.split("?");
+        hash<auto> params = {};
+        map params{$1.split("=")[0]} = decode_url($1.split("=")[1]), (query ?? "").split("&"), $1.val();
+        *hash<auto> sent = body.val() ? parse_json(string(body)) : NOTHING;
+        requests += {"method": hdr.method, "path": file, "params": params} + (sent ? {"body": sent} : {});
+        if (requests.size() == limit) {
+            return reply({"ErrorMessage": "You reached 60 calls per minute API limit"}, 429);
+        }
+        (int code, auto answer) = getAnswer(hdr.method, file, params, sent);
+        if (code != 200) {
+            refused += hdr.method + " " + path;
+        }
+        if (answered) {
+            answered(requests.size());
+        }
+        return reply(answer, code);
+    }
+
+    private hash<HttpResponseInfo> reply(auto answer, int code) {
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(answer),
+        };
+    }
+
+    #! Returns the status code and the answer
+    private list<auto> getAnswer(string method, string path, hash<auto> params, *hash<auto> body) {
+        if (method != "GET") {
+            string request = method + " " + path;
+            *string error;
+            if (method == "DELETE") {
+                error = getUnknown(params, Deletes{path}, "parameter") ?? (params{Deletes{path}[0] ?? "ID"}
+                    ? NOTHING
+                    : "the ID is missing");
+            } else {
+                error = Writes{request} ? getError(body, Writes{request}) : "unknown request";
+            }
+            if (error) {
+                return (400, {"ErrorMessage": sprintf("not documented: %s: %s", request, error)});
+            }
+            auto answer = answers{request} ?? body ?? {};
+            return answer.typeCode() == NT_LIST ? answer : (200, answer);
+        }
+        if (*list<string> allowed = Parts{path}) {
+            string id = params{allowed[0]} ?? "";
+            if (!id || getUnknown(params, allowed, "parameter")) {
+                return (400, {"ErrorMessage": sprintf("not documented: %s %s %y", method, path, params)});
+            }
+            return parts{path}.hasKey(id)
+                ? (200, parts{path}{id})
+                : (404, {"ErrorMessage": "Sale is not found"});
+        }
+        *hash<auto> info = Lists{path};
+        if (!info) {
+            return (404, {"ErrorMessage": "not documented: " + path});
+        }
+        if (method != "GET" || (*list<string> unknown = select keys params, !inlist($1, info.params))) {
+            return (400, {"ErrorMessage": sprintf("not documented: %s %s %y", method, path, unknown)});
+        }
+        list<hash<auto>> found = records{path} ?? ();
+        # the times are in UTC and have the same format in the parameters and in the records
+        if (info.since && (*string since = params{info.since})) {
+            found = select found, $1{info.changed} >= since;
+        }
+        foreach string filter in (info.filters) {
+            if (*string value = params{filter}) {
+                # it is not documented if the service compares the whole external ID
+                found = select found, filter == "ExternalID"
+                    ? ($1.ExternalID ?? "").find(value) == 0
+                    : $1{filter} == value;
+            }
+        }
+        if (*string text = params.Search) {
+            found = select found, hasText($1{info.search}, text);
+        }
+        int size = int(params.Limit ?? 100);
+        int start = (int(params.Page ?? 1) - 1) * size;
+        return (200, {
+            "Total": found.size(),
+            "Page": int(params.Page ?? 1),
+            info.key: found[start..(start + size - 1)],
+        });
+    }
+
+    #! Returns @ref True if a value has the text
+    private static bool hasText(hash<auto> values, string text) {
+        return (select values.iterator(), $1.val() && $1.lwr().find(text.lwr()) >= 0).val();
+    }
+
+    #! Returns an error for names that are not allowed
+    private static *string getUnknown(*hash<auto> values, *list<string> allowed, string what) {
+        *list<string> unknown = select keys values, !inlist($1, allowed);
+        return unknown ? sprintf("%s %y", what, unknown) : NOTHING;
+    }
+
+    #! Returns an error for a body or a line of it that is not as documented
+    private static *string getError(*hash<auto> values, hash<auto> info) {
+        if (*string unknown = getUnknown(values, info.required + info.optional, "field")) {
+            return unknown;
+        }
+        if (*list<string> missing = select info.required, !exists values{$1}) {
+            return sprintf("missing %y", missing);
+        }
+        if (info.statuses && !inlist(values.Status, info.statuses)) {
+            return sprintf("status %y", values.Status);
+        }
+        # each date is a day
+        foreach hash<auto> i in (values.pairIterator()) {
+            if ((i.key =~ /Date$/ || inlist(i.key, ("ShipBy", "DatePaid", "RequireBy")))
+                && i.value !~ /^\d{4}-\d\d-\d\dT00:00:00Z?$/) {
+                return sprintf("date %y: %y", i.key, i.value);
+            }
+        }
+        foreach string key in (("Lines", "AdditionalCharges")) {
+            if (info{key} && (*list<string> errors = map getError($1, info{key}), values{key},
+                    getError($1, info{key}))) {
+                return errors[0];
+            }
+        }
+    }
+}
+
+#! Records the messages of a logger
+class RecordingAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! the messages, in order
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("record", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            messages += params.toString();
+        }
+    }
+}
+
 #! Records the events of a trigger
 class WatchObserver inherits Observer {
     public {
@@ -116,12 +430,15 @@ class WatchObserver inherits Observer {
         #! the ID of a record that cannot be handled
         *string refused;
 
+        #! returns the ID of a record, if it is not in the field \c ID
+        *code refused_id;
+
         #! called while a record is handled
         *code meanwhile;
     }
 
     update(string event_id, hash<auto> data_) {
-        if (refused && data_.ID == refused) {
+        if (refused && (refused_id ? refused_id(data_) : data_.ID) == refused) {
             throw "TEST-ERROR", "refused";
         }
         records += data_;
@@ -150,7 +467,8 @@ class LookCin7CoreCustomerUpdatedWatchDataProvider inherits
 
 class LookCin7CoreSupplierUpdatedWatchDataProvider inherits
         Cin7CoreDataProvider::Cin7CoreSupplierUpdatedWatchDataProvider {
-    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreSupplierUpdatedWatchDataProvider(rest) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
+            : Cin7CoreSupplierUpdatedWatchDataProvider(rest, options) {
     }
 
     look() {
@@ -159,7 +477,8 @@ class LookCin7CoreSupplierUpdatedWatchDataProvider inherits
 }
 
 class LookCin7CoreNewPaymentWatchDataProvider inherits Cin7CoreDataProvider::Cin7CoreNewPaymentWatchDataProvider {
-    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreNewPaymentWatchDataProvider(rest) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
+            : Cin7CoreNewPaymentWatchDataProvider(rest, options) {
     }
 
     look() {
@@ -169,7 +488,8 @@ class LookCin7CoreNewPaymentWatchDataProvider inherits Cin7CoreDataProvider::Cin
 
 class LookCin7CoreNewSaleCreditNoteWatchDataProvider inherits
         Cin7CoreDataProvider::Cin7CoreNewSaleCreditNoteWatchDataProvider {
-    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreNewSaleCreditNoteWatchDataProvider(rest) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
+            : Cin7CoreNewSaleCreditNoteWatchDataProvider(rest, options) {
     }
 
     look() {
@@ -179,7 +499,18 @@ class LookCin7CoreNewSaleCreditNoteWatchDataProvider inherits
 
 class LookCin7CoreNewSaleInvoiceWatchDataProvider inherits
         Cin7CoreDataProvider::Cin7CoreNewSaleInvoiceWatchDataProvider {
-    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreNewSaleInvoiceWatchDataProvider(rest) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
+            : Cin7CoreNewSaleInvoiceWatchDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class LookCin7CoreSaleTrackingWatchDataProvider inherits Cin7CoreDataProvider::Cin7CoreSaleTrackingWatchDataProvider {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
+            : Cin7CoreSaleTrackingWatchDataProvider(rest, options) {
     }
 
     look() {
@@ -188,7 +519,19 @@ class LookCin7CoreNewSaleInvoiceWatchDataProvider inherits
 }
 
 class LookCin7CoreSaleVoidedWatchDataProvider inherits Cin7CoreDataProvider::Cin7CoreSaleVoidedWatchDataProvider {
-    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreSaleVoidedWatchDataProvider(rest) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
+            : Cin7CoreSaleVoidedWatchDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class LookCin7CoreStockLevelUpdateWatchDataProvider inherits
+        Cin7CoreDataProvider::Cin7CoreStockLevelUpdateWatchDataProvider {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
+            : Cin7CoreStockLevelUpdateWatchDataProvider(rest, options) {
     }
 
     look() {
@@ -233,12 +576,25 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("action catalog tests", \actionCatalogTests());
         addTestCase("local server tests", \localServerTests());
-        addTestCase("add a pack to a sale", \addSalePackTest());
-        addTestCase("add a shipment to a sale", \addSaleShipmentTest());
-        addTestCase("update a sale payment", \updateSalePaymentTest());
-        addTestCase("update a stock adjustment", \updateStockAdjustmentTest());
+        addTestCase("create a sale", \createSaleTest());
+        addTestCase("create a sale again", \createSaleAgainTest());
+        addTestCase("update a sale", \updateSaleTest());
+        addTestCase("find and get sales", \findSalesTest());
+        addTestCase("find the parts of sales", \findSalePartsTest());
+        addTestCase("sale payments", \salePaymentStepsTest());
+        addTestCase("sale packs and shipments", \fulfilmentStepsTest());
+        addTestCase("sale attachments", \attachmentStepsTest());
+        addTestCase("stock adjustments", \stockAdjustmentStepsTest());
+        addTestCase("assemblies and availability", \assemblyAndAvailabilityTest());
+        addTestCase("choice lists and forms", \choiceListsAndFormsTest());
         addTestCase("changed records", \changedRecordsTest());
         addTestCase("the start date of the form", \startDateTest());
+        addTestCase("long lists", \longListsTest());
+        addTestCase("another clock", \anotherClockTest());
+        addTestCase("the parts of sales", \salePartsTest());
+        addTestCase("many changed sales", \manySalesTest());
+        addTestCase("voided sales", \voidedSalesTest());
+        addTestCase("stock levels", \stockLevelsTest());
 
         # Integration tests (require CIN7CORE_ACCOUNT_ID and CIN7CORE_API_KEY)
         addTestCase("integration tests", \integrationTests());
@@ -511,18 +867,13 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
         assertEq("suppliers", getSupplierAction.options.ID.ref_data,
             "ID should have ref_data = 'suppliers'");
 
-        # Test date formatting for Cin7Core API
-        # Cin7Core requires dates in ISO 8601 format without timezone: yyyy-MM-ddTHH:mm:ss
-        date testDate = 2024-06-15T14:30:45;
-        string formattedDate = Cin7CoreDataProvider::Cin7CoreDataProviderBase::formatDate(testDate);
-        assertEq("2024-06-15T14:30:45", formattedDate,
-            "Date should be formatted as ISO 8601 without timezone");
-
-        # Test with a date at midnight
-        date midnightDate = 2024-01-01T00:00:00;
-        string formattedMidnight = Cin7CoreDataProvider::Cin7CoreDataProviderBase::formatDate(midnightDate);
-        assertEq("2024-01-01T00:00:00", formattedMidnight,
-            "Midnight date should be formatted correctly");
+        # a date in the body of a request is a day: the one that is written, in its own time zone
+        map assertEq($1.key + "T00:00:00", Cin7CoreDataProvider::Cin7CoreDataProviderBase::formatDate($1.value)), {
+            "2024-01-01": 2024-01-01T00:00:00,
+            "2024-06-15": 2024-06-15T00:30:45+13:00,
+            "2024-06-16": 2024-06-16T23:59:59Z,
+            "2024-06-17": date("2024-06-17"),
+        }.pairIterator();
     }
 
     #! Negative tests - test error handling and invalid inputs
@@ -748,6 +1099,1023 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
         });
     }
 
+    #! A trigger reports all records of a list, however many pages it has
+    longListsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        DocumentedCin7CoreHandler handler();
+        server.setHandler("cin7core", "", NOTHING, handler);
+        server.setDefaultHandler("cin7core", handler);
+        Cin7CoreRestClient::Cin7CoreRestClientIo rest({
+            "url": "http://127.0.0.1:" + port + "/ExternalApi/v2",
+            "account_id": "test-account",
+            "apikey": "test-key",
+        });
+        # a time in the past, so that the records of the test are changed after it
+        hash<auto> options = {"since": 2026-04-01T14:00:00Z};
+        code record = hash<auto> sub (int n, string time) {
+            return {"ID": "g" + n, "Name": "Acme " + n, "LastModifiedOn": time};
+        };
+        # the records are in the order of their last change
+        code changed = list<hash<auto>> sub (int first, int last, string time) {
+            return map record($1, time), xrange(first, last + 1);
+        };
+        code ids = list<string> sub (list<auto> events) { return map $1.ID, events; };
+        *hash<auto> saved;
+        code saver = sub (hash<auto> checkpoint) { saved = checkpoint; };
+        hash<string, code> watches = {
+            "Customer": object sub (*hash<auto> o) {
+                return new LookCin7CoreCustomerUpdatedWatchDataProvider(rest, options + o);
+            },
+            "Supplier": object sub (*hash<auto> o) {
+                return new LookCin7CoreSupplierUpdatedWatchDataProvider(rest, options + o);
+            },
+        };
+        foreach hash<auto> i in (watches.pairIterator()) {
+            WatchObserver obs();
+            code start = object sub (*hash<auto> o) {
+                object watch = i.value(o);
+                watch.registerObserver(obs);
+                watch.setCheckpointPersistence(saved, saver);
+                handler.requests = ();
+                return watch;
+            };
+            saved = NOTHING;
+
+            # what was changed earlier on the day of the start is not asked for
+            handler.records{i.key} = changed(1, 1, "2026-04-01T13:59:59") + changed(2, 2, "2026-04-01T14:00:01");
+            object watch = start();
+            watch.look();
+            assertEq(("g2",), ids(obs.take()), i.key);
+            assertEq({"ModifiedSince": "2026-04-01T14:00:00", "Page": "1", "Limit": "1000"},
+                handler.requests[0].params, i.key);
+
+            # 1001 records: two pages, and each record is reported once
+            saved = NOTHING;
+            handler.records{i.key} = changed(1, 1001, "2026-04-01T15:00:00");
+            watch = start();
+            watch.look();
+            assertEq(1001, obs.records.size(), i.key);
+            assertEq("g1001", obs.take().last().ID, i.key);
+            assertEq(("1", "2"), (map $1.params.Page, handler.requests), i.key);
+            watch.look();
+            assertEq((), obs.take(), i.key);
+            # exactly one full page: the number of all records tells that there is no other
+            saved = NOTHING;
+            handler.records{i.key} = changed(1, 1000, "2026-04-01T15:00:00");
+            watch = start();
+            watch.look();
+            assertEq(1000, obs.take().size(), i.key);
+            assertEq(1, handler.requests.size(), i.key);
+
+            # a record of the first page is changed before the second one is read: another record moves to the first
+            # page and is in neither answer; the next poll reports it
+            saved = NOTHING;
+            handler.records{i.key} = changed(1, 1500, "2026-04-01T15:00:00");
+            watch = start();
+            handler.answered = sub (int n) {
+                if (n == 1) {
+                    handler.records{i.key} = handler.records{i.key}[1..] + changed(1, 1, "2026-04-01T16:00:00");
+                }
+            };
+            watch.look();
+            handler.answered = NOTHING;
+            list<string> reported = ids(obs.take());
+            assertFalse(inlist("g1001", reported), i.key);
+            assertEq(1500, reported.size(), i.key);
+            watch.look();
+            assertEq(("g1001",), ids(obs.take()), i.key);
+            watch.look();
+            assertEq((), obs.take(), i.key);
+
+            # too many requests: the poll ends, and the next one goes on with the same page; also after a restart
+            # nothing is lost or repeated
+            foreach bool restart in (False, True) {
+                saved = NOTHING;
+                handler.records{i.key} = changed(1, 2500, "2026-04-01T15:00:00");
+                watch = start();
+                handler.limit = 2;
+                assertThrows("REST-RESPONSE-ERROR", \watch.look(), NOTHING, i.key);
+                handler.limit = 0;
+                assertEq(1000, obs.take().size(), i.key);
+                assertEq(options.since, saved.since, i.key);
+                if (restart) {
+                    watch = start();
+                }
+                handler.requests = ();
+                watch.look();
+                reported = ids(obs.take());
+                assertEq(1500, reported.size(), i.key);
+                assertEq("g1001", reported[0], i.key);
+                assertEq(restart ? "1" : "2", handler.requests[0].params.Page, i.key);
+            }
+
+            # a poll makes no more requests than half of what the service allows in its time; the next one goes on
+            saved = NOTHING;
+            handler.records{i.key} = changed(1, 16000, "2026-04-01T15:00:00");
+            watch = start({"poll_interval": 30});
+            watch.look();
+            assertEq(15, handler.requests.size(), i.key);
+            assertEq(15000, obs.take().size(), i.key);
+            assertEq(options.since, saved.since, i.key);
+            watch.look();
+            assertEq("16", handler.requests.last().params.Page, i.key);
+            assertEq(1000, obs.take().size(), i.key);
+            # all of them are remembered, although they are more than are kept otherwise
+            assertEq(16000, saved.seen_ids.size(), i.key);
+            watch = start();
+            watch.look();
+            assertEq((), obs.take(), i.key);
+
+            # an earlier start date takes the trigger back, and the list has two pages: the change of a record that an
+            # earlier version reported is learned in the first look and not in the second one, which reads the same time
+            {
+                DataProviderDataContextHelper dch(options);
+                saved = {
+                    "version": 1, "since": 2026-04-10T00:00:00Z, "start_date": 2026-04-09T00:00:00Z,
+                    "seen_ids": ("g1", "g2"), "seen_changes": ("", ""),
+                };
+                handler.records{i.key} = changed(2, 2, "2026-03-01T00:00:00") + changed(1, 1, "2026-04-01T15:00:00")
+                    + changed(3, 1500, "2026-04-01T15:00:00");
+                watch = start();
+                watch.look();
+                reported = ids(obs.take());
+                assertEq((1498, "g3"), (reported.size(), reported[0]), i.key);
+                handler.records{i.key} = handler.records{i.key}[1..] + changed(2, 2, "2026-04-01T16:00:00");
+                watch.look();
+                assertEq(("g2",), ids(obs.take()), i.key);
+                assertEq(options.since, date(handler.requests.last().params.ModifiedSince + "Z"), i.key);
+                watch.look();
+                assertEq((), obs.take(), i.key);
+                assertLt(saved.since, options.since, i.key);
+            }
+            # a start date that is still to come is not left behind, whatever the list has
+            saved = NOTHING;
+            handler.records{i.key} = changed(1, 1500, "2099-04-01T15:00:00");
+            date next = now_us() + 7D;
+            watch = start({"since": next});
+            watch.look();
+            watch.look();
+            assertEq((1500, next), (obs.take().size(), saved.since), i.key);
+        }
+        assertEq((), handler.refused);
+    }
+
+    #! The start of the triggers in the following tests; it is in the past, so that the records are changed after it
+    const TriggerStart = {"since": 2026-04-01T14:00:00Z};
+
+    #! Starts a server that only knows the documented requests, and returns a client for it
+    private Cin7CoreRestClient::Cin7CoreRestClientIo startDocumentedServer(HttpServer server,
+            DocumentedCin7CoreHandler handler) {
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("cin7core", "", NOTHING, handler);
+        server.setDefaultHandler("cin7core", handler);
+        return new Cin7CoreRestClient::Cin7CoreRestClientIo({
+            "url": "http://127.0.0.1:" + port + "/ExternalApi/v2",
+            "account_id": "test-account",
+            "apikey": "test-key",
+        });
+    }
+
+    #! Returns a sale as it is in the list of sales
+    /** The time of its change is in the future: after a poll, the next one asks for what has changed since then
+    */
+    private static hash<auto> getListedSale(string id, *hash<auto> values) {
+        return {
+            "SaleID": id,
+            "OrderNumber": "SO-" + id,
+            "Status": "ORDERED",
+            "OrderDate": "2026-03-30T00:00:00",
+            "InvoiceDate": NOTHING,
+            "Customer": "Acme",
+            "CustomerID": "c1",
+            "InvoiceNumber": NOTHING,
+            "CustomerReference": "PO 7",
+            "InvoiceAmount": 0,
+            "PaidAmount": 0,
+            "SaleInvoicesTotalAmount": 0,
+            "ShipBy": "2026-04-10T00:00:00",
+            "BaseCurrency": "USD",
+            "CustomerCurrency": "EUR",
+            "CreditNoteNumber": NOTHING,
+            "Updated": "2099-01-01T15:00:00",
+            "CombinedPickingStatus": "NOT PICKED",
+            "CombinedPackingStatus": "NOT PACKED",
+            "CombinedShippingStatus": "NOT SHIPPED",
+            "FulFilmentStatus": "NOT AVAILABLE",
+            "CombinedInvoiceStatus": "NOT AVAILABLE",
+            "CreditNoteStatus": "NOT AVAILABLE",
+            "CombinedPaymentStatus": "UNPAID",
+            "CombinedPaymentTotal": 0,
+            "CombinedTrackingNumbers": "",
+            "Type": "Simple Sale",
+            "ExternalID": NOTHING,
+        } + values;
+    }
+
+    #! Returns the values of a hash that are set
+    private static hash<auto> getSetValues(hash<auto> h) {
+        return map {$1.key: $1.value}, h.pairIterator(), exists $1.value;
+    }
+
+    #! A look asks for the minute before the last one, too, as the clock of the server can be ahead of the service's
+    anotherClockTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        Cin7CoreRestClient::Cin7CoreRestClientIo rest = startDocumentedServer(server, handler);
+        code contact = hash<auto> sub (string id, string time) { return {"ID": id, "LastModifiedOn": time}; };
+        code sale = hash<auto> sub (string id, string time) {
+            return getListedSale(id, {
+                "Status": "VOIDED", "PaidAmount": 5, "CombinedPaymentStatus": "PAID", "Updated": time,
+            });
+        };
+        handler.parts."sale/payment" = map {$1: ({
+            "ID": $1, "SaleID": $1, "Type": "Payment", "Amount": 5, "DateCreated": "2099-01-01T00:00:00Z",
+        },)}, ("g1", "g2");
+        hash<string, hash<auto>> watches = {
+            "customer": {
+                "make": object sub (*hash<auto> o) {
+                    return new LookCin7CoreCustomerUpdatedWatchDataProvider(rest, o);
+                },
+                "path": "Customer", "param": "ModifiedSince", "record": contact,
+            },
+            "supplier": {
+                "make": object sub (*hash<auto> o) {
+                    return new LookCin7CoreSupplierUpdatedWatchDataProvider(rest, o);
+                },
+                "path": "Supplier", "param": "ModifiedSince", "record": contact,
+            },
+            "voided sale": {
+                "make": object sub (*hash<auto> o) { return new LookCin7CoreSaleVoidedWatchDataProvider(rest, o); },
+                "path": "saleList", "param": "UpdatedSince", "record": sale,
+            },
+            "payment": {
+                "make": object sub (*hash<auto> o) { return new LookCin7CoreNewPaymentWatchDataProvider(rest, o); },
+                "path": "saleList", "param": "UpdatedSince", "record": sale,
+            },
+        };
+        *hash<auto> saved;
+        code saver = sub (hash<auto> checkpoint) { saved = checkpoint; };
+        foreach hash<auto> i in (watches.pairIterator()) {
+            hash<auto> c = i.value;
+            code record = hash<auto> sub (string id, date time) {
+                return c.record(id, gmtime(time).format("YYYY-MM-DDTHH:mm:SS"));
+            };
+            WatchObserver obs();
+            object watch;
+            code start = sub (*hash<auto> options) {
+                watch = c.make(options);
+                watch.registerObserver(obs);
+                watch.setCheckpointPersistence(saved, saver);
+            };
+            code look = list<string> sub () {
+                watch.look();
+                return map $1.ID, obs.take();
+            };
+
+            # a record that was changed after the last look has a time from before it: it is reported once
+            saved = NOTHING;
+            start(TriggerStart);
+            handler.records{c.path} = (record("g1", TriggerStart.since + 1h),);
+            date before = now_us();
+            assertEq(("g1",), look(), i.key);
+            handler.records{c.path} += record("g2", before - 30s);
+            assertEq(("g2",), look(), i.key);
+            assertEq((), look(), i.key);
+            start(TriggerStart);
+            assertEq((), look(), i.key + ": after a restart");
+            # not more than this minute is asked for; the time is sent in seconds
+            date asked = date(handler.requests.last().params{c.param} + "Z");
+            assertEq(True, asked >= before - 61s && asked <= now_us() - 1m, sprintf("%s: %y", i.key, asked));
+
+            # what was changed in the minute before a new trigger was started is not reported, also after a restart
+            saved = NOTHING;
+            start();
+            handler.records{c.path} = (record("g1", now_us() - 30s),);
+            assertEq((), look() + look(), i.key);
+            start();
+            assertEq((), look(), i.key + ": new, after a restart");
+            handler.records{c.path} += record("g2", now_us() + 1s);
+            assertEq(("g2",), look(), i.key);
+
+            # the clock was set back: the trigger does not wait until it has the former time again
+            saved.since = now_us() + 1h;
+            start();
+            look();
+            assertEq(True, saved.since <= now_us(), sprintf("%s: %y", i.key, saved.since));
+        }
+        assertEq((), handler.refused);
+    }
+
+    #! The triggers for invoices, credit notes, payments and shipments report each of them once
+    salePartsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        Cin7CoreRestClient::Cin7CoreRestClientIo rest = startDocumentedServer(server, handler);
+
+        hash<auto> line = {
+            "ProductID": "p1", "SKU": "Bread", "Name": "Baked Bread", "Quantity": 2, "Price": 10.5, "Discount": 0,
+            "Tax": 2.1, "Total": 21, "Comment": "",
+        };
+        hash<auto> document = {
+            "Memo": "",
+            "Lines": (line + {"AverageCost": 5, "TaxRule": "Tax on Sales", "Account": "200"},),
+            "AdditionalCharges": (
+                {"Description": "Freight", "Quantity": 1, "Price": 5, "Discount": 0, "Tax": 0.5, "Total": 5},
+            ),
+        };
+        # for each trigger: the path of the parts, the values of a sale in the list with n parts, the answer with parts
+        # that have the given numbers and the given day, the ID of an event, and the event of the only part of a sale
+        hash<string, hash<auto>> triggers = {
+            "invoice": {
+                "watch": object sub (*hash<auto> o) {
+                    return new LookCin7CoreNewSaleInvoiceWatchDataProvider(rest, TriggerStart + o);
+                },
+                "path": "sale/invoice",
+                "listed": hash<auto> sub (int n) {
+                    return {
+                        "CombinedInvoiceStatus": "AUTHORISED",
+                        "InvoiceNumber": "INV-1",
+                        "SaleInvoicesTotalAmount": n * 28.6,
+                        "InvoiceAmount": n * 28.6,
+                    };
+                },
+                "part": hash<auto> sub (int n, string day) {
+                    return document + {
+                        "TaskID": "t" + n, "InvoiceNumber": "INV-" + n, "Status": "AUTHORISED",
+                        "InvoiceDate": day + "T00:00:00", "InvoiceDueDate": "2026-05-01T00:00:00",
+                    };
+                },
+                "answer": hash<auto> sub (string id, list<hash<auto>> parts) {
+                    return {"SaleID": id, "Invoices": parts};
+                },
+                "id": string sub (hash<auto> event) { return event.ID; },
+                "event": {
+                    "ID": "t1", "SaleID": "s1", "InvoiceNumber": "INV-1", "InvoiceDate": "2026-04-01T00:00:00",
+                    "DueDate": "2026-05-01T00:00:00", "Status": "AUTHORISED", "Customer": "Acme", "Total": 28.6,
+                    "TotalTax": 2.6, "AmountPaid": 0, "Lines": (line,), "Balance": 28.6,
+                },
+                # not to report
+                "other": ({"TaskID": "x1", "Status": "VOIDED", "InvoiceDate": "2026-04-01T00:00:00"},),
+                "draft": {"TaskID": "x2", "Status": "DRAFT", "InvoiceDate": "2026-04-01T00:00:00"},
+            },
+            "credit note": {
+                "watch": object sub (*hash<auto> o) {
+                    return new LookCin7CoreNewSaleCreditNoteWatchDataProvider(rest, TriggerStart + o);
+                },
+                "path": "sale/creditnote",
+                "listed": hash<auto> sub (int n) {
+                    return {
+                        "CreditNoteStatus": "AUTHORISED",
+                        "CreditNoteNumber": "CR-1",
+                        "SaleInvoicesTotalAmount": 100,
+                        "InvoiceAmount": 100 - n * 28.6,
+                    };
+                },
+                "part": hash<auto> sub (int n, string day) {
+                    return document + {
+                        "TaskID": "t" + n, "CreditNoteNumber": "CR-" + n, "Status": "AUTHORISED",
+                        "CreditNoteDate": day + "T00:00:00", "CreditNoteConversionRate": 1, "Restock": (),
+                    };
+                },
+                "answer": hash<auto> sub (string id, list<hash<auto>> parts) {
+                    return {"SaleID": id, "CreditNotes": parts};
+                },
+                "id": string sub (hash<auto> event) { return event.ID; },
+                "event": {
+                    "ID": "t1", "SaleID": "s1", "CreditNoteNumber": "CR-1", "CreditNoteDate": "2026-04-01T00:00:00",
+                    "Status": "AUTHORISED", "Customer": "Acme", "Total": 28.6, "TotalTax": 2.6, "Lines": (line,),
+                },
+                "other": ({"TaskID": "x1", "Status": "VOIDED", "CreditNoteDate": "2026-04-01T00:00:00"},),
+                "draft": {"TaskID": "x2", "Status": "DRAFT", "CreditNoteDate": "2026-04-01T00:00:00"},
+            },
+            "payment": {
+                "watch": object sub (*hash<auto> o) {
+                    return new LookCin7CoreNewPaymentWatchDataProvider(rest, TriggerStart + o);
+                },
+                "path": "sale/payment",
+                "listed": hash<auto> sub (int n) {
+                    return {
+                        "PaidAmount": n * 10, "CombinedPaymentTotal": n * 10, "CombinedPaymentStatus": "PARTIALLY PAID",
+                    };
+                },
+                "part": hash<auto> sub (int n, string day) {
+                    return {
+                        "SaleID": "s1", "TaskID": "i1", "ID": "t" + n, "SaleOrderNumber": "SO-s1",
+                        "InvoiceNumber": "INV-1", "CreditNoteNumber": NOTHING, "Type": "Payment", "Reference": "r7",
+                        "Amount": 10, "DatePaid": "2026-03-01T00:00:00", "Account": "718", "CurrencyRate": 1,
+                        "DateCreated": day + "T14:30:00.6407568Z", "CreditID": NOTHING,
+                    };
+                },
+                "answer": list<hash<auto>> sub (string id, list<hash<auto>> parts) { return parts; },
+                "id": string sub (hash<auto> event) { return event.ID; },
+                "event": {
+                    "ID": "t1", "SaleID": "s1", "SaleOrderNumber": "SO-s1", "InvoiceNumber": "INV-1",
+                    "Reference": "r7", "Amount": 10, "DatePaid": "2026-03-01T00:00:00", "Account": "718",
+                    "CurrencyRate": 1,
+                },
+                "other": (
+                    {"ID": "x1", "Type": "Refund", "Amount": 10, "DateCreated": "2026-04-01T14:30:00Z"},
+                ),
+            },
+            "tracking number": {
+                "watch": object sub (*hash<auto> o) {
+                    return new LookCin7CoreSaleTrackingWatchDataProvider(rest, TriggerStart + o);
+                },
+                "path": "sale/fulfilment",
+                "listed": hash<auto> sub (int n) {
+                    return {"CombinedTrackingNumbers": (map "t" + $1, xrange(1, n + 1)).join(", ")};
+                },
+                "part": hash<auto> sub (int n, string day) {
+                    return {
+                        "TaskID": "f" + n, "FulfillmentNumber": n, "FulFilmentStatus": "FULFILLED",
+                        "Pick": {"Status": "AUTHORISED", "Lines": ()},
+                        "Pack": {
+                            "Status": "AUTHORISED",
+                            "Lines": ({"ProductID": "p1", "SKU": "Bread", "Name": "Baked Bread",
+                                "Location": "Main Warehouse", "Quantity": 2, "BatchSN": NOTHING},),
+                        },
+                        "Ship": {
+                            "Status": "AUTHORISED",
+                            "Lines": ({"ID": "l" + n, "ShipmentDate": day + "T00:00:00", "Carrier": "DHL",
+                                "Boxes": "Box 1", "TrackingNumber": "t" + n, "TrackingURL": "", "IsShipped": True},),
+                        },
+                    };
+                },
+                "answer": hash<auto> sub (string id, list<hash<auto>> parts) {
+                    return {"SaleID": id, "Fulfilments": parts};
+                },
+                "id": string sub (hash<auto> event) { return event.TrackingNumber; },
+                "event": {
+                    "TaskID": "f1", "SaleID": "s1", "SaleOrderNumber": "SO-s1", "Status": "FULFILLED",
+                    "Location": "Main Warehouse",
+                    "Lines": ({"ProductID": "p1", "SKU": "Bread", "Name": "Baked Bread", "Quantity": 2},),
+                    "Carrier": "DHL", "TrackingNumber": "t1", "ShippedDate": "2026-04-01T00:00:00",
+                },
+                "other": (
+                    {"TaskID": "x1", "FulFilmentStatus": "NOT FULFILLED", "Pick": {"Lines": ()}, "Pack": {"Lines": ()},
+                        "Ship": {"Status": "DRAFT", "Lines": ({"ID": "x1", "TrackingNumber": ""},)}},
+                    {"TaskID": "x2", "FulFilmentStatus": "NOT AVAILABLE", "Ship": NOTHING},
+                ),
+            },
+        };
+        *hash<auto> saved;
+        code saver = sub (hash<auto> checkpoint) { saved = checkpoint; };
+
+        foreach hash<auto> i in (triggers.pairIterator()) {
+            hash<auto> c = i.value;
+            WatchObserver obs();
+            object watch;
+            code start = sub (*hash<auto> position) {
+                watch = c.watch();
+                watch.registerObserver(obs);
+                watch.setCheckpointPersistence(position, saver);
+            };
+            int minute = 0;
+            # the list has the sale with the given ID, changed now, with n parts in its values
+            code list_sale = sub (string id, int n, *hash<auto> values) {
+                handler.records.saleList = (getListedSale(id, (n ? c.listed(n) : {}) + values
+                    + {"Updated": sprintf("2099-01-01T15:%02d:00", ++minute)}),);
+            };
+            code answer = sub (string id, list<hash<auto>> parts) {
+                handler.parts{c.path}{id} = c.answer(id, parts);
+            };
+            # makes a poll and returns the IDs of the events and the number of requests for the parts of a sale
+            code look = list<auto> sub () {
+                handler.requests = ();
+                watch.look();
+                return ((map c.id($1), obs.take()), (select handler.requests, $1.path == c.path).size());
+            };
+            start();
+
+            # a sale without such a part: no request for it, and no event
+            list_sale("s1", 0);
+            assertEq(((), 0), look(), i.key);
+            assertEq({"UpdatedSince": "2026-04-01T14:00:00", "Page": "1", "Limit": "1000"},
+                handler.requests[0].params, i.key);
+
+            # it gets one: one request, and one event with the names of the declared type
+            list_sale("s1", 1);
+            answer("s1", (c.part(1, "2026-04-01"),) + c.other);
+            handler.requests = ();
+            watch.look();
+            assertEq(("saleList", c.path), (map $1.path, handler.requests), i.key);
+            assertEq({"SaleID": "s1"}, handler.requests[1].params, i.key);
+            assertEq(1, obs.records.size(), i.key);
+            hash<auto> event = getSetValues(obs.take()[0]);
+            if (event.Lines) {
+                event.Lines = map getSetValues($1), event.Lines;
+            }
+            assertEq(c.event, event, i.key);
+            hash<string, AbstractDataField> fields = watch.getEventDataType().getFields();
+            assertEq({}, event - keys fields, i.key + ": fields that are not declared");
+            assertEq({}, watch.getFakeExampleData() - keys fields, i.key + ": fields that are not declared");
+
+            # the sale changes, but not its parts: no request for it
+            list_sale("s1", 1, {"CombinedPickingStatus": "PICKED"});
+            assertEq(((), 0), look(), i.key);
+
+            # a second one: only this one is reported, also if it has a day before the start of the trigger
+            list_sale("s1", 2);
+            answer("s1", (c.part(1, "2026-04-01"), c.part(2, "2026-01-01")) + (c.draft ? (c.draft,) : ()));
+            assertEq((("t2",), 1), look(), i.key);
+
+            # nothing is repeated after a restart
+            start(saved);
+            assertEq(((), 0), look(), i.key);
+            list_sale("s1", 3);
+            answer("s1", (c.part(1, "2026-04-01"), c.part(2, "2026-01-01"), c.part(3, "2026-04-01")));
+            assertEq((("t3",), 1), look(), i.key);
+
+            # a sale that the trigger finds for the first time: what is older than the trigger is not reported
+            list_sale("s2", 2);
+            answer("s2", (c.part(4, "2026-03-31"), c.part(5, "2026-04-01")));
+            assertEq((("t5",), 1), look(), i.key);
+            list_sale("s2", 3);
+            answer("s2", (c.part(4, "2026-03-31"), c.part(5, "2026-04-01"), c.part(6, "2026-03-31")));
+            assertEq((("t6",), 1), look(), i.key);
+
+            # an event cannot be handled: the parts before it are not repeated, also after a restart, and the old part
+            # of the sale is not taken for a new one
+            foreach bool restart in (False, True) {
+                string id = "r" + int(restart);
+                list_sale(id, 3);
+                answer(id, (c.part(4, "2026-03-31"), c.part(7, "2026-04-01"), c.part(8, "2026-04-01")));
+                obs.refused = "t8";
+                obs.refused_id = c.id;
+                assertThrows("OBSERVER-NOTIFICATION-ERROR", \watch.look(), NOTHING, i.key);
+                assertEq(("t7",), (map c.id($1), obs.take()), i.key);
+                remove obs.refused;
+                if (restart) {
+                    start(saved);
+                }
+                assertEq((("t8",), 1), look(), i.key);
+                assertEq(((), 0), look(), i.key);
+            }
+
+            # the first event of a sale cannot be handled: the trigger knows the sale from then on, so that a part which
+            # is added now is a new one, also if it has a day before the start of the trigger
+            list_sale("f1", 2);
+            answer("f1", (c.part(4, "2026-03-31"), c.part(7, "2026-04-01")));
+            obs.refused = "t7";
+            assertThrows("OBSERVER-NOTIFICATION-ERROR", \watch.look(), NOTHING, i.key);
+            assertEq((), obs.take(), i.key);
+            remove obs.refused;
+            list_sale("f1", 3);
+            answer("f1", (c.part(4, "2026-03-31"), c.part(7, "2026-04-01"), c.part(8, "2026-01-01")));
+            assertEq((("t7", "t8"), 1), look(), i.key);
+
+            # polling is stopped between two parts of a sale: the second one is left for the time after the restart
+            list_sale("f2", 2);
+            answer("f2", (c.part(7, "2026-04-01"), c.part(8, "2026-04-01")));
+            obs.meanwhile = sub () { watch.stopEvents(); };
+            assertEq((("t7",), 1), look(), i.key);
+            remove obs.meanwhile;
+            start(saved);
+            assertEq((("t8",), 1), look(), i.key);
+
+            # the service does not have a sale any more: the others are reported
+            list_sale("gone", 1);
+            handler.records.saleList += getListedSale("s4", c.listed(1));
+            answer("s4", (c.part(9, "2026-04-01"),));
+            assertEq((("t9",), 2), look(), i.key);
+            assertEq(("GET sale/%s?SaleID=gone",), (map replace($1, c.path, "sale/%s"), handler.refused), i.key);
+            handler.refused = ();
+            # it does not take a request in each poll
+            assertEq(((), 0), look(), i.key);
+            start(saved);
+            assertEq(((), 0), look(), i.key);
+            list_sale("gone", 3);
+            assertEq(((), 1), look(), i.key);
+            handler.refused = ();
+            # when the service has it again, its parts from before the start of the trigger are old ones
+            list_sale("gone", 2);
+            answer("gone", (c.part(11, "2026-03-29"), c.part(12, "2026-04-01")));
+            assertEq((("t12",), 1), look(), i.key);
+
+            # the position of an earlier version has IDs of other records
+            start({"version": 1, "since": 2026-04-01T14:10:00Z, "seen_ids": ("s5", "t9")});
+            list_sale("s5", 1);
+            answer("s5", (c.part(10, "2026-04-01"),));
+            assertEq((("t10",), 1), look(), i.key);
+            assertThrows("WATCH-CHECKPOINT-ERROR", \watch.setCheckpointPersistence(), (saved + {"start": "x"}, saver));
+
+            # the start date of the form: what is older than it is not reported
+            code start_form = sub (*date since) {
+                DataProviderDataContextHelper dch({"since": since});
+                watch = c.watch({"since": since});
+                assertEq({"since": NOTHING}, watch.getWatchStreamIdentity(), i.key);
+                watch.registerObserver(obs);
+                watch.setCheckpointPersistence(saved, saver);
+            };
+            saved = NOTHING;
+            start_form(TriggerStart.since);
+            list_sale("d1", 3);
+            answer("d1", (c.part(20, "2026-03-28"), c.part(21, "2026-03-31"), c.part(22, "2026-04-01")));
+            assertEq((("t22",), 1), look(), i.key);
+            handler.records.saleList += getListedSale("d2", c.listed(2));
+            assertEq(((), 1), look(), i.key);
+            handler.refused = ();
+            answer("d2", (c.part(23, "2026-03-31"), c.part(24, "2026-04-01")));
+            # the same time in another zone, or a later date, changes nothing
+            foreach date since in (2026-04-01T16:00:00+02:00, 2026-04-11T00:00:00Z) {
+                start_form(since);
+                assertEq(((), 0), look(), i.key);
+                assertEq((TriggerStart.since, since), (saved.start, saved.start_date), i.key);
+            }
+            # an earlier date takes the trigger back: it reports what it left out, but nothing twice.  The poll can end
+            # before it has read the sales
+            start_form(2026-03-30T12:00:00+02:00);
+            handler.requests = ();
+            handler.limit = 2;
+            assertThrows("REST-RESPONSE-ERROR", \watch.look(), NOTHING, i.key);
+            handler.limit = 0;
+            assertEq("2026-03-30T10:00:00", handler.requests[0].params.UpdatedSince, i.key);
+            start_form(2026-03-30T10:00:00Z);
+            assertEq((("t21", "t23", "t24"), 2), look(), i.key);
+            start_form(2026-03-30T10:00:00Z);
+            assertEq(((), 0), look(), i.key);
+            start_form(2026-03-01T00:00:00Z);
+            assertEq((("t20",), 1), look(), i.key);
+            # a part that is added to a sale is new, whatever day it has
+            list_sale("d1", 4);
+            answer("d1", (c.part(20, "2026-03-28"), c.part(21, "2026-03-31"), c.part(22, "2026-04-01"),
+                c.part(25, "2026-01-01")));
+            assertEq((("t25",), 1), look(), i.key);
+            # a date that is still to come is waited for; another one takes its place, also a later one
+            saved = NOTHING;
+            handler.records.saleList = ();
+            date next = now_us() + 7D;
+            foreach date since in (next, next, next + 2D, next + 1D) {
+                start_form(since);
+                assertEq(((), 0), look(), i.key);
+                assertEq((since, since, since), (saved.since, saved.start, saved.start_date), i.key);
+            }
+            start_form();
+            assertEq(((), 0), look(), i.key);
+            assertLt(next, saved.start, i.key);
+
+            # the example data are the ones of a real sale
+            start();
+            handler.requests = ();
+            list_sale("s1", 1);
+            answer("s1", (c.part(1, "2026-04-01"),));
+            assertEq("t1", c.id(watch.getExampleEventData(watch.getEventName())), i.key);
+            assertEq(2, handler.requests.size(), i.key);
+        }
+
+        # payments have a time in seconds: the one of the second before the start is old
+        {
+            hash<auto> c = triggers.payment;
+            WatchObserver obs();
+            object watch = c.watch();
+            watch.registerObserver(obs);
+            handler.records.saleList = (getListedSale("s1", c.listed(2)),);
+            handler.parts{c.path}.s1 = (c.part(1, "") + {"DateCreated": "2026-04-01T13:59:59.6407568Z"},
+                c.part(2, "") + {"DateCreated": "2026-04-01T14:00:00.6407568Z"});
+            watch.look();
+            assertEq(("t2",), (map $1.ID, obs.take()));
+        }
+
+        # some invoices are drafts: each change of the sale can be the authorisation of one
+        {
+            hash<auto> c = triggers.invoice;
+            WatchObserver obs();
+            object watch = c.watch();
+            watch.registerObserver(obs);
+            handler.records.saleList = (getListedSale("s1", {"CombinedInvoiceStatus": "DRAFT"}),);
+            handler.parts{c.path}.s1 = c.answer("s1", (c.part(1, "2026-04-01") + {"Status": "DRAFT"},
+                c.part(2, "2026-04-01") + {"Status": "DRAFT"}));
+            watch.look();
+            watch.look();
+            assertEq((), obs.take());
+            handler.records.saleList[0].Updated = "2099-01-01T15:30:00";
+            handler.parts{c.path}.s1 = c.answer("s1", (c.part(1, "2026-04-01") + {"Status": "DRAFT"},
+                c.part(2, "2026-04-01")));
+            watch.look();
+            # the amounts of the sale are not those of one invoice
+            hash<auto> event = obs.take()[0];
+            assertEq(("t2", NOTHING), (event.ID, event.Total));
+            # a payment is no reason to read them again, but the last one is
+            handler.requests = ();
+            handler.records.saleList[0] += c.listed(2);
+            handler.parts{c.path}.s1 = c.answer("s1", (c.part(1, "2026-04-01"), c.part(2, "2026-04-01")));
+            watch.look();
+            assertEq(("t1",), (map $1.ID, obs.take()));
+            handler.records.saleList[0] += {"CombinedInvoiceStatus": "PAID", "PaidAmount": 57.2};
+            handler.requests = ();
+            watch.look();
+            assertEq(("saleList",), (map $1.path, handler.requests));
+        }
+
+        # a tracking number is replaced and then comes back: these are two changes
+        {
+            hash<auto> c = triggers."tracking number";
+            WatchObserver obs();
+            object watch = c.watch();
+            watch.registerObserver(obs);
+            foreach string number in ("a", "b", "a") {
+                handler.records.saleList = (getListedSale("s1", {"CombinedTrackingNumbers": number}),);
+                hash<auto> part = c.part(1, "2026-04-01");
+                part.Ship.Lines = (part.Ship.Lines[0] + {"TrackingNumber": number},);
+                handler.parts{c.path}.s1 = c.answer("s1", (part,));
+                watch.look();
+                watch.look();
+                assertEq((number,), (map $1.TrackingNumber, obs.take()));
+            }
+            # the service does not give the sale once: its tracking number stays known
+            hash<auto> answer = remove handler.parts{c.path}.s1;
+            handler.records.saleList = (getListedSale("s1", {"CombinedTrackingNumbers": "a, b"}),);
+            watch.look();
+            assertEq(("GET sale/fulfilment?SaleID=s1",), handler.refused);
+            handler.refused = ();
+            handler.parts{c.path}.s1 = answer;
+            handler.records.saleList = (getListedSale("s1", {"CombinedTrackingNumbers": "a"}),);
+            watch.look();
+            assertEq((), obs.take());
+            # the field of the list is full, so that it looks the same with another number
+            string full = strmul("1234567, ", 28) + "1234";
+            assertEq(256, full.size());
+            hash<auto> part = c.part(1, "2026-04-01");
+            foreach string number in ("c", "d") {
+                handler.records.saleList = (getListedSale("s1", {
+                    "CombinedTrackingNumbers": full, "Updated": "2099-01-01T16:00:0" + $#,
+                }),);
+                part.Ship.Lines[$#] = part.Ship.Lines[0] + {"ID": "l" + $#, "TrackingNumber": number};
+                handler.parts{c.path}.s1 = c.answer("s1", (part,));
+                watch.look();
+                assertEq((number,), (map $1.TrackingNumber, obs.take()));
+            }
+        }
+        assertEq((), handler.refused);
+    }
+
+    #! The requests for the parts of many changed sales are divided among several polls
+    manySalesTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        Cin7CoreRestClient::Cin7CoreRestClientIo rest = startDocumentedServer(server, handler);
+        code payment = hash<auto> sub (string id, string time) {
+            return {"ID": "p-" + id, "SaleID": id, "Type": "Payment", "Amount": 5, "DateCreated": time};
+        };
+        code add = sub (string id, *hash<auto> values) {
+            handler.records.saleList += getListedSale(id, {"PaidAmount": 5, "CombinedPaymentStatus": "PAID"} + values);
+            handler.parts."sale/payment"{id} = (payment(id, "2026-04-01T14:30:00Z"),);
+        };
+        handler.records.saleList = ();
+        map add("s" + $1), xrange(1, 1002);
+
+        *hash<auto> saved;
+        code saver = sub (hash<auto> checkpoint) { saved = checkpoint; };
+        WatchObserver obs();
+        object watch;
+        code start = sub () {
+            watch = new LookCin7CoreNewPaymentWatchDataProvider(rest, TriggerStart);
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved, saver);
+        };
+        start();
+        int polls = 0;
+        int most = 0;
+        while (True) {
+            handler.requests = ();
+            # the service refuses a request in between, and Qorus is started again in between
+            handler.limit = polls == 5 ? 11 : 0;
+            if (polls == 5) {
+                assertThrows("REST-RESPONSE-ERROR", \watch.look());
+            } else {
+                watch.look();
+            }
+            most = max(most, handler.requests.size());
+            if (++polls == 10) {
+                start();
+            }
+            # the position moves on when the whole list is done
+            if (obs.records.size() == 1001 || polls > 50) {
+                break;
+            }
+            if (saved.since != TriggerStart.since) {
+                assertEq(TriggerStart.since, saved.since, "poll " + polls);
+            }
+        }
+        list<string> ids = map $1.ID, obs.take();
+        assertEq(1001, ids.size());
+        assertEq(1001, (map {$1: True}, ids).size());
+        assertEq(30, most);
+        # 29 sales in a poll: 35 polls, and one for the refused request
+        assertEq(36, polls);
+        watch.look();
+        watch.look();
+        assertEq((), obs.take());
+
+        # the position has 10,000 sales: when 9,499 others are found, the ones that were not found for the longest time
+        # are dropped, and their payments are not reported again
+        saved.since = 2026-04-02T10:00:00.5Z;
+        start();
+        handler.records.saleList = map getListedSale("n" + $1), xrange(1, 9500);
+        watch.look();
+        assertEq(9499, saved.seen_ids.size());
+        assertEq("n1", saved.seen_ids[0]);
+        start();
+        handler.records.saleList = ();
+        add("s1", {"PaidAmount": 10});
+        handler.parts."sale/payment".s1 += payment("new", "2099-01-01T14:30:00Z");
+        watch.look();
+        assertEq(("p-new",), (map $1.ID, obs.take()));
+        # a sale that was missed in that list, as it moved between the pages, was paid before the list was read, here in
+        # the second when the position begins
+        add("missed");
+        handler.parts."sale/payment".missed = (payment("missed", "2026-04-02T10:00:00Z"),);
+        watch.look();
+        assertEq(("p-missed",), (map $1.ID, obs.take()));
+        assertEq((), handler.refused);
+    }
+
+    #! The trigger for voided sales reports each one once, with the names of the declared type
+    voidedSalesTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        Cin7CoreRestClient::Cin7CoreRestClientIo rest = startDocumentedServer(server, handler);
+        WatchObserver obs();
+        object watch = new LookCin7CoreSaleVoidedWatchDataProvider(rest, TriggerStart);
+        watch.registerObserver(obs);
+        handler.records.saleList = (getListedSale("s1"), getListedSale("s2", {"Status": "VOIDED", "ExternalID": "e7"}));
+        watch.look();
+        assertEq({"UpdatedSince": "2026-04-01T14:00:00", "Status": "VOIDED", "Page": "1", "Limit": "1000"},
+            handler.requests[0].params);
+        assertEq(1, obs.records.size());
+        hash<auto> event = getSetValues(obs.take()[0]);
+        assertEq({
+            "ID": "s2", "SaleOrderNumber": "SO-s2", "ExternalID": "e7", "Status": "VOIDED",
+            "CombinedPickingStatus": "NOT PICKED", "CombinedPackingStatus": "NOT PACKED",
+            "CombinedShippingStatus": "NOT SHIPPED", "CombinedPaymentStatus": "UNPAID",
+            "CombinedInvoiceStatus": "NOT AVAILABLE", "CustomerID": "c1", "CustomerName": "Acme", "Customer": "Acme",
+            "SaleOrderDate": "2026-03-30T00:00:00", "ShipBy": "2026-04-10T00:00:00", "Currency": "EUR", "Paid": 0,
+            "LastModifiedOn": "2099-01-01T15:00:00",
+        }, event);
+        hash<string, AbstractDataField> fields = watch.getEventDataType().getFields();
+        assertEq({}, event - keys fields);
+        assertEq({}, watch.getFakeExampleData() - keys fields);
+        # the start date of the form: an earlier one takes the trigger back once, and it reports no sale twice
+        *hash<auto> saved;
+        code saver = sub (hash<auto> checkpoint) { saved = checkpoint; };
+        code look = list<string> sub (date since) {
+            DataProviderDataContextHelper dch({"since": since});
+            watch = new LookCin7CoreSaleVoidedWatchDataProvider(rest, {"since": since});
+            assertEq({"since": NOTHING}, watch.getWatchStreamIdentity());
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved, saver);
+            handler.requests = ();
+            watch.look();
+            return map $1.ID, obs.take();
+        };
+        handler.records.saleList += getListedSale("s3", {"Status": "VOIDED", "Updated": "2026-03-31T23:30:00"});
+        assertEq(("s2",), look(2026-04-01T16:00:00+02:00));
+        assertEq("2026-04-01T14:00:00", handler.requests[0].params.UpdatedSince);
+        assertEq((), look(TriggerStart.since + 1D));
+        assertEq(("s3",), look(2026-04-01T00:00:00+02:00));
+        assertEq("2026-03-31T22:00:00", handler.requests[0].params.UpdatedSince);
+        assertEq((), look(2026-04-01T00:00:00+02:00));
+        # the example data have these names, too
+        watch = new LookCin7CoreSaleVoidedWatchDataProvider(rest, TriggerStart);
+        assertEq("s2", watch.getExampleEventData(watch.getEventName()).ID);
+        assertEq((), handler.refused);
+    }
+
+    #! The trigger for stock levels compares the quantities of the whole list
+    stockLevelsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        Cin7CoreRestClient::Cin7CoreRestClientIo rest = startDocumentedServer(server, handler);
+        code stock = hash<auto> sub (string id, int on_hand, *hash<auto> values) {
+            return {
+                "ID": id, "SKU": "Bread", "Name": "Baked Bread", "Barcode": NOTHING, "Location": "Main Warehouse",
+                "Bin": NOTHING, "Batch": NOTHING, "ExpiryDate": NOTHING, "OnHand": on_hand, "Allocated": 1,
+                "Available": on_hand - 1, "OnOrder": 0, "StockOnHand": on_hand * 5, "InTransit": 0,
+            } + values;
+        };
+        *hash<auto> saved;
+        code saver = sub (hash<auto> checkpoint) { saved = checkpoint; };
+        WatchObserver obs();
+        object watch;
+        code start = sub (*hash<auto> position, *hash<auto> options) {
+            watch = new LookCin7CoreStockLevelUpdateWatchDataProvider(rest, options);
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(position, saver);
+        };
+        string path = "ref/productavailability";
+        code change = sub (int n, hash<auto> values) { handler.records{path}[n] += values; };
+
+        # lines that differ only in the expiry date are different ones
+        handler.records{path} = (stock("p1", 5, {"ExpiryDate": "2027-01-01T00:00:00"}),
+            stock("p1", 7, {"ExpiryDate": "2027-02-01T00:00:00"}));
+        start();
+        watch.look();
+        watch.look();
+        assertEq((), obs.take());
+        assertEq(2, saved.seen_ids.size());
+
+        # the first look learns the quantities
+        handler.records{path} = (stock("p1", 5), stock("p1", 5, {"Bin": "A1"}), stock("p1", 5, {"Batch": "b7"}),
+            stock("p1", 5, {"Location": "Shop"}), stock("p2", 5));
+        start();
+        watch.look();
+        assertEq((), obs.take());
+        assertEq({"Page": "1", "Limit": "1000"}, handler.requests[0].params);
+        assertEq(5, saved.seen_ids.size());
+        watch.look();
+        assertEq((), obs.take());
+
+        # each quantity of each line counts, and each change is reported once, also after a restart
+        foreach string field in ("OnHand", "Allocated", "Available", "OnOrder", "InTransit") {
+            change($#, {field: 77});
+            if ($# == 2) {
+                start(saved);
+            }
+            watch.look();
+            assertEq((handler.records{path}[$#],), obs.take(), field);
+            watch.look();
+            assertEq((), obs.take(), field);
+        }
+        # a change of something else is none
+        change(0, {"StockOnHand": 1, "Name": "Bread"});
+        watch.look();
+        assertEq((), obs.take());
+        # a quantity goes back to the one of before
+        change(0, {"OnHand": 5});
+        watch.look();
+        assertEq((5,), (map $1.OnHand, obs.take()));
+        # a new line
+        handler.records{path} += stock("p3", 5);
+        watch.look();
+        assertEq(("p3",), (map $1.ID, obs.take()));
+
+        # the position of an earlier version does not have the quantities: they are learned
+        foreach *list<string> changes in (NOTHING, ("", "")) {
+            start({"version": 1, "since": 2026-04-01T14:00:00Z, "seen_ids": ("p1-Shop", "p2-Shop")}
+                + (changes ? {"seen_changes": changes} : {}));
+            watch.look();
+            assertEq((), obs.take());
+            change(1, {"OnHand": 60 + $#});
+            watch.look();
+            assertEq((60 + $#,), (map $1.OnHand, obs.take()));
+        }
+
+        # a list with 16 pages takes two polls: nothing is reported before it was read once, also after a restart
+        foreach bool restart in (False, True) {
+            handler.records{path} = map stock("p" + $1, 5), xrange(16000);
+            start(NOTHING, {"poll_interval": 30});
+            handler.requests = ();
+            watch.look();
+            assertEq(15, handler.requests.size());
+            if (restart) {
+                start(saved, {"poll_interval": 30});
+                watch.look();
+            }
+            watch.look();
+            assertEq((), obs.take());
+            assertEq(16000, saved.seen_ids.size());
+            change(0, {"OnHand": 1});
+            change(15999, {"OnHand": 2});
+            watch.look();
+            watch.look();
+            assertEq((1, 2), (map $1.OnHand, obs.take()));
+        }
+
+        # the service does not tell when a quantity has changed: a start date in the form, also an earlier or a later
+        # one, neither repeats a change nor loses one
+        saved = NOTHING;
+        handler.records{path} = (stock("p1", 5), stock("p2", 5));
+        foreach *date since in (2026-04-01T14:00:00Z, 2026-03-01T14:00:00+02:00, now_us() + 7D, NOTHING) {
+            DataProviderDataContextHelper dch({"since": since});
+            start(saved, {"since": since});
+            assertEq({"since": NOTHING}, watch.getWatchStreamIdentity());
+            watch.look();
+            assertEq($# ? (10 + $#,) : (), (map $1.OnHand, obs.take()));
+            assertEq(since, saved.start_date);
+            change(0, {"OnHand": 11 + $#});
+        }
+        assertEq((), handler.refused);
+    }
+
     #! A trigger for changes reports each change of a record once, also when it is started again
     changedRecordsTest() {
         HttpServer server(<HttpServerOptionInfo>{
@@ -917,43 +2285,6 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
             assertEq(True, date(sent + "Z") >= before - 1s && date(sent + "Z") <= now_us(), sent);
         }
 
-        # the other triggers report a record once
-        hash<string, hash<auto>> once = {
-            "new payment": {
-                "watch": object sub () { return new LookCin7CoreNewPaymentWatchDataProvider(rest); },
-                "list": "PaymentList",
-            },
-            "new credit note": {
-                "watch": object sub () { return new LookCin7CoreNewSaleCreditNoteWatchDataProvider(rest); },
-                "list": "CreditNoteList",
-            },
-            "new invoice": {
-                "watch": object sub () { return new LookCin7CoreNewSaleInvoiceWatchDataProvider(rest); },
-                "list": "InvoiceList",
-            },
-            "sale voided": {
-                "watch": object sub () { return new LookCin7CoreSaleVoidedWatchDataProvider(rest); },
-                "list": "SaleList",
-            },
-        };
-        foreach hash<auto> i in (once.pairIterator()) {
-            object watch = i.value.watch();
-            WatchObserver obs();
-            watch.registerObserver(obs);
-            watch.setCheckpointPersistence(new_checkpoint, saver);
-            foreach int n in (1, 2, 3) {
-                handler.answer = {i.value.list: (record("g1", n),)};
-                watch.look();
-            }
-            assertEq((record("g1", 1),), obs.take(), i.key);
-            watch = i.value.watch();
-            watch.registerObserver(obs);
-            watch.setCheckpointPersistence(old_checkpoint, saver);
-            watch.look();
-            watch.look();
-            assertEq((), obs.take(), i.key + ": old checkpoint");
-        }
-
         # a record without a time of the change or without an ID is recognized by its contents
         {
             object watch = watches.firstValue().watch();
@@ -992,7 +2323,7 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
         # above 10,000 records, the ones that were not found for the longest time are dropped
         hash<auto> first = watches.firstValue();
         watch.setCheckpointPersistence(new_checkpoint, saver);
-        handler.answer = {first.list: (map record("g" + $1, 1), xrange(10000))};
+        handler.answer = {first.list: (map record("g" + $1, 1), xrange(10000)), "Total": 10000};
         watch.look();
         assertEq(10000, saved.last().seen_ids.size());
         handler.answer = {first.list: (record("g0", 1), record("new", 1))};
@@ -1003,105 +2334,1218 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
         assertEq("g5001", saved.last().seen_ids[0]);
     }
 
-    #! Makes a request with the given child provider against a local server
-    /** @param name the name of the child provider
-        @param req the request
-        @param id the name and the value of the ID field that the server returns
+    #! Returns the provider of the steps for a local server that only knows what is documented
+    private Cin7CoreDataProvider::Cin7CoreDataProvider getSteps(HttpServer server, DocumentedCin7CoreHandler handler,
+            *RecordingAppender log) {
+        Cin7CoreDataProvider::Cin7CoreDataProvider rv(startDocumentedServer(server, handler));
+        if (log) {
+            Logger logger("steps", LoggerLevel::getLevelWarn());
+            logger.addAppender(log);
+            rv.setLogger(logger);
+        }
+        return rv;
+    }
 
-        @return the request that the server received
-    */
-    private hash<auto> requestLocal(string name, hash<auto> req, hash<string, string> id) {
+    #! Returns the records of a search step
+    private static list<auto> search(Cin7CoreDataProvider::Cin7CoreDataProvider steps, string name,
+            *hash<auto> options) {
+        AbstractDataProviderRecordIterator i = steps.getChildProviderPath(name).searchRecords(NOTHING, options);
+        return (map $1, i) ?? ();
+    }
+
+    #! Returns the requests since the last call; none of them may be undocumented
+    private list<hash<auto>> takeRequests(DocumentedCin7CoreHandler handler, softlist<string> refused = ()) {
+        assertEq(refused, handler.refused, "undocumented requests");
+        on_exit {
+            handler.requests = ();
+            handler.refused = ();
+        }
+        return handler.requests;
+    }
+
+    #! Returns the method and the path of each request
+    private static list<string> getPaths(list<hash<auto>> requests) {
+        return (map $1.method + " " + $1.path, requests) ?? ();
+    }
+
+    #! A step ends with an error, and sends nothing that changes something
+    private assertRefused(DocumentedCin7CoreHandler handler, string err, string pattern, code request) {
+        try {
+            request();
+            assertTrue(False, "no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, ex.desc);
+            assertRegex(pattern, ex.desc);
+        }
+        assertEq(NOTHING, (select takeRequests(handler), $1.method != "GET")[0], "changes");
+    }
+
+    #! A sale is made first, and then its lines are added as a draft order
+    createSaleTest() {
         HttpServer server(<HttpServerOptionInfo>{
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
-        FakeCin7CoreHandler handler();
-        server.setDefaultHandler("cin7core", handler);
+        DocumentedCin7CoreHandler handler();
+        RecordingAppender log();
+        object step = getSteps(server, handler, log).getChildProviderPath("create-sale");
 
-        Cin7CoreDataProvider::Cin7CoreDataProvider provider({
-            "cin7corerestclient_options": {
-                "url": "http://127.0.0.1:" + port + "/ExternalApi/v2",
-            },
-            "account_id": "test-account",
-            "apikey": "test-key",
-        });
-        auto result = provider.getChildProviderPath(name).doRequest(req);
-        assertEq(id.firstValue(), result{id.firstKey()}, "response");
-        assertEq(1, handler.requests.size());
-        return handler.requests[0].("method", "path", "body");
-    }
-
-    #! The request body has the sale ID, a string, and the list of lines (qore#10172)
-    addSalePackTest() {
-        assertEq({
-            "method": "POST",
-            "path": "ExternalApi/v2/SalePack",
-            "body": {
-                "SaleID": "s1",
-                "Lines": ({"ProductID": "p1", "Quantity": 2.5},),
-                "Memo": "fragile",
-                "PickDate": "2026-01-02T03:04:05",
-            },
-        }, requestLocal("add-sale-pack", {
-            "SaleID": "s1",
-            "Lines": ({"ProductID": "p1", "Quantity": 2.5},),
-            "Memo": "fragile",
-            "PickDate": 2026-01-02T03:04:05,
-        }, {"TaskID": "t1"}));
-    }
-
-    #! The request body has the sale ID, a string, and the list of lines (qore#10172)
-    addSaleShipmentTest() {
-        assertEq({
-            "method": "POST",
-            "path": "ExternalApi/v2/SaleShip",
-            "body": {
-                "SaleID": "s1",
-                "Lines": ({"ProductID": "p1", "Quantity": 2.5},),
-                "Carrier": "DHL",
-            },
-        }, requestLocal("add-sale-shipment", {
-            "SaleID": "s1",
-            "Lines": ({"ProductID": "p1", "Quantity": 2.5},),
+        hash<auto> line = {
+            "ProductID": "p1", "SKU": "Bread", "Name": "Baked Bread", "Quantity": 2.5, "Price": 10.5, "Tax": 0,
+        };
+        hash<auto> address = {"Line1": "1 Main St", "Country": "Czechia"};
+        hash<auto> req = {
+            "Customer": "Acme", "Contact": "Ann", "Phone": "123", "Email": "ann@example.com",
+            "BillingAddress": address, "ShippingAddress": address, "SaleOrderDate": 2026-04-01T23:30:00-08:00,
+            "ShipBy": 2026-04-02T00:30:00+13:00, "RequiredBy": 2026-04-03, "Location": "Main Warehouse",
+            "Currency": "eur", "TaxRule": "Tax on Sales", "TaxInclusive": False, "Terms": "30 days",
             "Carrier": "DHL",
-        }, {"TaskID": "t1"}));
-    }
+        };
+        hash<auto> sale = {
+            "ID": "s1", "Customer": "Acme", "CustomerCurrency": "EUR", "TaxCalculation": "Exclusive",
+            "Order": {"SaleOrderNumber": "SO-1", "Status": "NOT AVAILABLE"},
+        };
+        handler.answers = {
+            "POST sale": sale,
+            "POST sale/order": {
+                "SaleID": "s1", "SaleOrderNumber": "SO-1", "Status": "DRAFT", "Lines": (line,), "TotalBeforeTax": 26.25,
+                "Tax": 0, "Total": 26.25,
+            },
+        };
+        hash<auto> body = req - ("RequiredBy", "Currency") + {
+            "SaleOrderDate": "2026-04-01T00:00:00",
+            "ShipBy": "2026-04-02T00:00:00",
+        };
 
-    #! The request body has the IDs, strings, and the amount, a number (qore#10172)
-    updateSalePaymentTest() {
-        assertEq({
-            "method": "PUT",
-            "path": "ExternalApi/v2/SalePayment",
-            "body": {
-                "ID": "p1",
+        # without lines, there is one request; the quote is not skipped
+        hash<auto> result = step.doRequest(req);
+        assertEq(({"method": "POST", "path": "sale", "params": {}, "body": body},), takeRequests(handler));
+        assertEq(("s1", "SO-1", "Acme", "EUR", False), (result.ID, result.SaleOrderNumber, result.CustomerName,
+            result.Currency, result.TaxInclusive));
+        assertEq(1, log.messages.size());
+        assertRegex("\"RequiredBy\"", log.messages[0]);
+        assertNRegex("2026", log.messages[0]);
+
+        # each line gets the tax rule of the sale if it has none
+        result = step.doRequest(req + {
+            "Lines": (line, line + {"TaxRule": "Tax Exempt", "Comment": "fragile"}),
+        });
+        assertEq(({
+            "method": "POST", "path": "sale", "params": {}, "body": body + {"SkipQuote": True},
+        }, {
+            "method": "POST", "path": "sale/order", "params": {}, "body": {
                 "SaleID": "s1",
-                "Amount": 12.5,
-                "Reference": "ref",
+                "CombineAdditionalCharges": False,
+                "Memo": "",
+                "Status": "DRAFT",
+                "Lines": (
+                    line + {"TaxRule": "Tax on Sales"},
+                    line + {"TaxRule": "Tax Exempt", "Comment": "fragile"},
+                ),
             },
-        }, requestLocal("update-sale-payment", {
-            "ID": "p1",
-            "SaleID": "s1",
-            "Amount": 12.5,
-            "Reference": "ref",
-        }, {"ID": "p1"}));
+        }), takeRequests(handler));
+        assertEq(("s1", 26.25, 0, 1), (result.ID, result.Total, result.TaxTotal, result.Lines.size()));
+
+        # what is missing in a line is found before the first request
+        foreach string field in (keys line) {
+            assertRefused(handler, "CIN7CORE-LINE-ERROR", "^line 2 has no value for " + field, sub () {
+                step.doRequest(req + {"Lines": (line, line - field)});
+            });
+        }
+        assertRefused(handler, "CIN7CORE-LINE-ERROR", "enter 0 if there is none", sub () {
+            step.doRequest(req + {"Lines": (line - "Tax",)});
+        });
+        assertRefused(handler, "CIN7CORE-LINE-ERROR", "TaxRule", sub () {
+            step.doRequest(req - "TaxRule" + {"Lines": (line,)});
+        });
+        assertRefused(handler, "CIN7CORE-LINE-ERROR", "quantity 0", sub () {
+            step.doRequest(req + {"Lines": (line + {"Quantity": 0},)});
+        });
+        # fields that the form does not have
+        foreach hash<auto> i in ({"SkipQuote": False, "Status": "DRAFT", "AdditionalCharges": ()}.pairIterator()) {
+            assertRefused(handler, "TYPE-VALUE-ERROR", i.key, sub () {
+                step.doRequest(req + {"Lines": (line,), i.key: i.value});
+            });
+        }
+        assertRefused(handler, "INVALID-REQUEST", "Location", sub () { step.doRequest(req - "Location"); });
+
+        # the service refuses the lines: the error names the sale, and what to do depends on the external ID
+        code get_error = hash<auto> sub (hash<auto> request) {
+            try {
+                step.doRequest(request);
+            } catch (hash<ExceptionInfo> ex) {
+                return {"err": ex.err, "desc": ex.desc};
+            }
+            return {};
+        };
+        handler.answers += {"POST sale/order": (400, {"ErrorMessage": "Product is not active"})};
+        assertEq({
+            "err": "CIN7CORE-SALE-INCOMPLETE",
+            "desc": "Sale SO-1 (ID s1) was created, but has no products yet: Product is not active; add the products "
+                "with \"Update sale\" and this ID. Starting this step again makes a second sale",
+        }, get_error(req + {"Lines": (line,)}));
+        assertEq({
+            "err": "CIN7CORE-SALE-INCOMPLETE",
+            "desc": "Sale SO-1 (ID s1) was created, but has no products yet: Product is not active; start the step "
+                "again and it goes on with this sale",
+        }, get_error(req + {"Lines": (line,), "ExternalID": "shop-7"}));
+        # nothing is repeated
+        assertEq(("POST sale", "POST sale/order", "GET saleList", "POST sale", "POST sale/order"),
+            getPaths(takeRequests(handler, ("POST sale/order", "POST sale/order"))));
+        # an error of the server does not say if the lines were added
+        handler.answers += {"POST sale/order": (500, {})};
+        assertRegex("^Sale SO-1 \\(ID s1\\) was created, but it is not known if it has its products",
+            get_error(req + {"Lines": (line,)}).desc);
+        takeRequests(handler, "POST sale/order");
+
+        # another currency is found before the lines are sent
+        assertEq({
+            "err": "CIN7CORE-SALE-INCOMPLETE",
+            "desc": "Sale SO-1 (ID s1) was created, but has no products yet: its currency is EUR and not USD, as Cin7 "
+                "Core takes it from the customer; add the products with \"Update sale\" and this ID. Starting this "
+                "step again makes a second sale",
+        }, get_error(req + {"Lines": (line,), "Currency": "USD"}));
+        assertEq(("POST sale",), getPaths(takeRequests(handler)));
+        # with an external ID, the step can go on with the sale, but not with the same currency
+        assertRegex("from the customer; enter the currency EUR and start the step again, or void the sale with "
+            "\"Delete sale\"$", get_error(req + {"Lines": (line,), "Currency": "USD", "ExternalID": "shop-7"}).desc);
+        takeRequests(handler);
+        assertEq("Sale SO-1 (ID s1) was created: its currency is EUR and not USD, as Cin7 Core takes it from the "
+            "customer", get_error(req + {"Currency": "USD"}).desc);
+        takeRequests(handler);
+
+        # the error of the first request is the one of the service
+        handler.answers += {"POST sale": (400, {"ErrorMessage": "Customer is not found"})};
+        assertEq("REST-RESPONSE-ERROR", get_error(req + {"Lines": (line,)}).err);
+        assertEq(("POST sale",), getPaths(takeRequests(handler, "POST sale")));
     }
 
-    #! The request body has the task ID, a string, and the list of lines (qore#10172)
-    updateStockAdjustmentTest() {
-        assertEq({
-            "method": "PUT",
-            "path": "ExternalApi/v2/StockAdjustment",
-            "body": {
-                "TaskID": "t1",
-                "Lines": ({"SKU": "sku1", "Quantity": 3.5},),
-                "Memo": "recount",
+    #! With an external ID, the step goes on with a sale without products, and makes no second one
+    createSaleAgainTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        object step = getSteps(server, handler).getChildProviderPath("create-sale");
+        hash<auto> req = {
+            "Customer": "Acme",
+            "Location": "Main Warehouse",
+            "ExternalID": "shop-7",
+            "TaxRule": "Tax on Sales",
+            "Lines": (
+                {"ProductID": "p1", "SKU": "Bread", "Name": "Baked Bread", "Quantity": 2, "Price": 10.5, "Tax": 2.1},
+            ),
+        };
+        hash<auto> sale = {
+            "ID": "s1", "Customer": "Acme", "CustomerCurrency": "EUR", "ExternalID": "shop-7",
+            "Order": {"SaleOrderNumber": "SO-s1", "Status": "DRAFT", "Lines": ()},
+        };
+        handler.answers = {"POST sale": sale + {"ID": "s2"}};
+
+        # no such sale: it is made with the ID
+        assertEq("s2", step.doRequest(req).ID);
+        list<hash<auto>> requests = takeRequests(handler);
+        assertEq(("GET saleList", "POST sale", "POST sale/order"), getPaths(requests));
+        assertEq("shop-7", requests[0].params.ExternalID);
+        assertEq("shop-7", requests[1].body.ExternalID);
+
+        # a voided sale does not count, nor does one with a similar ID
+        handler.records = {"saleList": (
+            getListedSale("s0", {"ExternalID": "shop-7", "Status": "VOIDED"}),
+            getListedSale("s7", {"ExternalID": "shop-77"}),
+        )};
+        assertEq("s2", step.doRequest(req).ID);
+        assertEq(("GET saleList", "POST sale", "POST sale/order"), getPaths(takeRequests(handler)));
+
+        # a sale without products gets them
+        handler.records.saleList += getListedSale("s1", {"ExternalID": "shop-7"});
+        handler.parts = {"sale": {"s1": sale}};
+        assertEq("s1", step.doRequest(req).ID);
+        requests = takeRequests(handler);
+        assertEq(("GET saleList", "GET sale", "POST sale/order"), getPaths(requests));
+        assertEq("s1", requests[2].body.SaleID);
+        # but not in another currency
+        assertRefused(handler, "CIN7CORE-SALE-INCOMPLETE", "its currency is EUR and not USD", sub () {
+            step.doRequest(req + {"Currency": "USD"});
+        });
+
+        # nor if the service does not take the products: it was made without them, so its quote was not skipped
+        handler.parts.sale.s1 += {"SkipQuote": False, "Quote": {"Status": "DRAFT"}};
+        assertRefused(handler, "CIN7CORE-ORDER-ERROR", "SO-s1 \\(ID s1\\) cannot get products yet: the quote has the "
+            "status \"DRAFT\"", sub () { step.doRequest(req); });
+        handler.parts.sale.s1.Quote.Status = "AUTHORISED";
+        assertEq("s1", step.doRequest(req).ID);
+        takeRequests(handler);
+        handler.parts.sale.s1.Order.Status = "AUTHORISED";
+        assertRefused(handler, "CIN7CORE-ORDER-ERROR", "has the status \"AUTHORISED\"", sub () {
+            step.doRequest(req);
+        });
+        handler.parts.sale.s1.Order.Status = "DRAFT";
+
+        # there is nothing to add to a complete sale, nor without lines, nor if it is not clear to which one
+        string exists_already = "^there is already a sale with the external ID \"shop-7\": SO-s1 \\(ID s1\\)";
+        assertRefused(handler, "CIN7CORE-SALE-EXISTS", exists_already, sub () { step.doRequest(req - "Lines"); });
+        handler.parts.sale.s1.Order.Lines = req.Lines;
+        assertRefused(handler, "CIN7CORE-SALE-EXISTS", exists_already, sub () { step.doRequest(req); });
+        handler.parts.sale.s1.Order.Lines = ();
+        handler.records.saleList += getListedSale("s3", {"ExternalID": "shop-7"});
+        assertRefused(handler, "CIN7CORE-SALE-EXISTS", exists_already + ", SO-s3 \\(ID s3\\)", sub () {
+            step.doRequest(req);
+        });
+    }
+
+    #! The values that are not given stay as they are; the order has its own request
+    updateSaleTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        RecordingAppender log();
+        object step = getSteps(server, handler, log).getChildProviderPath("update-sale");
+
+        hash<auto> line = {
+            "ProductID": "p1", "SKU": "Bread", "Name": "Baked Bread", "Quantity": 2, "Price": 10.5, "Discount": 0,
+            "Tax": 2.1, "Total": 21, "TaxRule": "Tax on Sales", "Comment": "",
+        };
+        hash<auto> charge = {
+            "Description": "Freight", "Quantity": 1.5, "Price": 5, "Tax": 0, "TaxRule": "Tax on Sales",
+        };
+        hash<auto> address = {"Line1": "1 Main St", "Country": "Czechia"};
+        # what the service takes in the same way, and what is only for reading
+        hash<auto> header = {
+            "Customer": "Acme", "CustomerID": "c1", "Contact": "Ann", "Phone": "123", "Email": "ann@example.com",
+            "DefaultAccount": "200", "SkipQuote": True, "BillingAddress": address, "ShippingAddress": address,
+            "TaxRule": "Tax on Sales", "Terms": "30 days", "PriceTier": "Tier 1", "ShipBy": "2026-04-10T00:00:00Z",
+            "Location": "Main Warehouse", "SaleOrderDate": "2026-04-01T00:00:00Z", "Note": "old", "CurrencyRate": 1.1,
+        };
+        hash<auto> order = {
+            "SaleID": "s1", "SaleOrderNumber": "SO-1", "Memo": "memo", "Status": "AUTHORISED",
+            "Lines": (line + {"BackorderQuantity": 1},), "AdditionalCharges": (charge,), "TotalBeforeTax": 28.5,
+            "Tax": 2.1, "Total": 30.6,
+        };
+        hash<auto> sale = header + {
+            "ID": "s1", "CustomerCurrency": "EUR", "BaseCurrency": "USD", "TaxCalculation": "Inclusive",
+            "Status": "ORDERED", "LastModifiedOn": "2026-04-01T10:00:00Z", "Type": "Simple Sale", "Order": order,
+        };
+        handler.parts = {"sale": {"s1": sale}};
+        handler.answers = {"PUT sale": sale};
+
+        # values of the sale only
+        hash<auto> result = step.doRequest({
+            "ID": "s1", "ShipBy": 2026-05-01T22:00:00-08:00, "Comments": "new", "TaxCalculation": "Exclusive",
+            "Currency": "EUR", "InternalComments": "secret", "RequiredBy": 2026-05-02,
+        });
+        assertEq(({
+            "method": "GET", "path": "sale", "params": {"ID": "s1"},
+        }, {
+            "method": "PUT", "path": "sale", "params": {}, "body": header + {
+                "ID": "s1", "TaxInclusive": False, "ShipBy": "2026-05-01T00:00:00", "Note": "new",
             },
-        }, requestLocal("update-stock-adjustment", {
-            "TaskID": "t1",
-            "Lines": ({"SKU": "sku1", "Quantity": 3.5},),
-            "Memo": "recount",
-        }, {"TaskID": "t1"}));
+        }), takeRequests(handler));
+        assertEq(("s1", "SO-1", 30.6), (result.ID, result.SaleOrderNumber, result.Total));
+        assertEq(2, log.messages.size());
+        assertRegex("\"RequiredBy\"", log.messages[0]);
+        assertRegex("\"InternalComments\"", log.messages[1]);
+        assertNRegex("secret", log.messages[1]);
+
+        # another customer does not get the contact and the addresses of the one until now
+        step.doRequest({"ID": "s1", "Customer": "Widgets", "ShippingAddress": address});
+        assertEq(header - ("CustomerID", "Contact", "Phone", "Email", "DefaultAccount", "BillingAddress") + {
+            "ID": "s1", "Customer": "Widgets", "TaxInclusive": True,
+        }, takeRequests(handler)[1].body);
+
+        # but the same customer in another spelling is no other one
+        step.doRequest({"ID": "s1", "Customer": " ACME"});
+        assertEq(header + {"ID": "s1", "Customer": " ACME", "TaxInclusive": True}, takeRequests(handler)[1].body);
+        # an empty field of the form keeps the value
+        step.doRequest({"ID": "s1", "Location": "", "TaxRule": "", "Comments": "", "Terms": "7 days"});
+        assertEq(header + {"ID": "s1", "Terms": "7 days", "TaxInclusive": True}, takeRequests(handler)[1].body);
+
+        # an order that has the status already is not sent again
+        step.doRequest({"ID": "s1", "Status": "Authorized", "Terms": "7 days"});
+        assertEq(("GET sale", "PUT sale"), getPaths(takeRequests(handler)));
+        # the service changes an order only while it is a draft: the sale is not changed, either
+        foreach hash<auto> i in ({"Lines": (line,), "AdditionalCharges": (charge,), "Status": "Draft"}.pairIterator()) {
+            assertRefused(handler, "CIN7CORE-ORDER-ERROR", "SO-1 \\(ID s1\\) has the status \"AUTHORISED\".*Nothing "
+                "was changed", sub () { step.doRequest({"ID": "s1", "Terms": "7 days", i.key: i.value}); });
+        }
+        # it is not documented if the service replaces the products of a draft or adds to them
+        foreach hash<auto> i in ({"Lines": (line,), "AdditionalCharges": (charge,)}.pairIterator()) {
+            handler.parts.sale.s1.Order = order{"SaleID", "SaleOrderNumber"} + {"Status": "DRAFT", i.key: i.value};
+            foreach hash<auto> j in ({"Lines": (line,), "AdditionalCharges": (charge,),
+                "Status": "Authorised"}.pairIterator()) {
+                assertRefused(handler, "CIN7CORE-ORDER-ERROR", "SO-1 \\(ID s1\\) has products or charges already.*"
+                    "Nothing was changed", sub () { step.doRequest({"ID": "s1", "Terms": "7 days", j.key: j.value}); });
+            }
+            step.doRequest({"ID": "s1", "Status": "Draft"});
+            assertEq(("GET sale",), getPaths(takeRequests(handler)));
+        }
+        # the service gives each order a status
+        handler.parts.sale.s1.Order = {"SaleOrderNumber": "SO-1"};
+        assertRefused(handler, "CIN7CORE-ORDER-ERROR", "has no status.*Nothing was changed", sub () {
+            step.doRequest({"ID": "s1", "Terms": "7 days", "Lines": (line,)});
+        });
+        # an order without products and charges gets them; it is a draft without a status
+        handler.answers += {
+            "POST sale/order": order,
+            "PUT sale": sale + {"Order": {"SaleOrderNumber": "SO-1", "Status": "DRAFT"}},
+        };
+        foreach string status in (("DRAFT", "NOT AVAILABLE")) {
+            handler.parts.sale.s1.Order = {"SaleOrderNumber": "SO-1", "Status": status, "Lines": ()};
+            result = step.doRequest({"ID": "s1", "Lines": (line + {"Quantity": 7, "TaxRule": ""},)});
+            list<hash<auto>> requests = takeRequests(handler);
+            assertEq(("GET sale", "POST sale/order"), getPaths(requests));
+            assertEq({
+                "SaleID": "s1", "CombineAdditionalCharges": False, "Memo": "", "Status": "DRAFT",
+                "Lines": (line - "Comment" + {"Quantity": 7},), "AdditionalCharges": (),
+            }, requests[1].body);
+            assertEq(30.6, result.Total);
+        }
+        handler.parts.sale.s1.Order.Memo = "memo";
+        step.doRequest({"ID": "s1", "TaxRule": "Tax Exempt", "AdditionalCharges": (charge - "TaxRule",),
+            "Status": "Authorised"});
+        list<hash<auto>> requests = takeRequests(handler);
+        assertEq(("GET sale", "PUT sale", "POST sale/order"), getPaths(requests));
+        assertEq({
+            "SaleID": "s1", "CombineAdditionalCharges": False, "Memo": "memo", "Status": "AUTHORISED", "Lines": (),
+            "AdditionalCharges": (charge + {"TaxRule": "Tax Exempt"},),
+        }, requests[2].body);
+        # an empty tax rule is not given
+        step.doRequest({"ID": "s1", "TaxRule": "", "AdditionalCharges": (charge - "TaxRule",)});
+        assertEq(sale.TaxRule, takeRequests(handler)[1].body.AdditionalCharges[0].TaxRule);
+        # the order can change before the sale is updated
+        hash<auto> answer = handler.answers."PUT sale";
+        handler.answers."PUT sale" = sale;
+        assertThrows("CIN7CORE-ORDER-ERROR", "\"AUTHORISED\".*The sale was changed, but its order was not",
+            \step.doRequest(), {"ID": "s1", "Terms": "7 days", "Lines": (line,)});
+        assertEq(("GET sale", "PUT sale"), getPaths(takeRequests(handler)));
+        handler.answers."PUT sale" = answer;
+        # but not a status alone
+        assertRefused(handler, "CIN7CORE-ORDER-ERROR", "has no products yet, so it cannot get the status "
+            "\"Authorised\"", sub () { step.doRequest({"ID": "s1", "Terms": "7 days", "Status": "Authorised"}); });
+        # the quote comes first, if there is one
+        handler.parts.sale.s1 += {"SkipQuote": False, "Quote": {"Status": "DRAFT"}};
+        assertRefused(handler, "CIN7CORE-ORDER-ERROR", "the quote has the status \"DRAFT\"", sub () {
+            step.doRequest({"ID": "s1", "Terms": "7 days", "Lines": (line,)});
+        });
+        handler.parts.sale.s1.SkipQuote = True;
+
+        # wrong values are found before the first change
+        assertRefused(handler, "CIN7CORE-STATUS-ERROR", "Delete sale", sub () {
+            step.doRequest({"ID": "s1", "Status": "Voided"});
+        });
+        assertRefused(handler, "CIN7CORE-TAX-ERROR", "\"none\"", sub () {
+            step.doRequest({"ID": "s1", "TaxCalculation": "none"});
+        });
+        assertRefused(handler, "CIN7CORE-LINE-ERROR", "^line 1 has no value for SKU", sub () {
+            step.doRequest({"ID": "s1", "Terms": "7 days", "Lines": (line - "SKU",)});
+        });
+        assertRefused(handler, "CIN7CORE-LINE-ERROR", "^additional charge 1 has no value for Description", sub () {
+            step.doRequest({"ID": "s1", "Terms": "7 days", "AdditionalCharges": (charge - "Description",)});
+        });
+        assertRefused(handler, "CIN7CORE-LINE-ERROR", "^additional charge 1 has the quantity 0.5", sub () {
+            step.doRequest({"ID": "s1", "AdditionalCharges": (charge + {"Quantity": 0.5},)});
+        });
+        assertRefused(handler, "CIN7CORE-CURRENCY-ERROR", "EUR and not USD.*nothing was changed", sub () {
+            step.doRequest({"ID": "s1", "Terms": "7 days", "Currency": "USD"});
+        });
+
+        # the error says what was changed
+        code get_error = string sub (hash<auto> request) {
+            try {
+                step.doRequest(request);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err + ": " + ex.desc;
+            }
+            return "";
+        };
+        handler.answers += {"POST sale/order": (400, {"ErrorMessage": "Order is authorised"})};
+        assertEq("CIN7CORE-SALE-INCOMPLETE: Sale SO-1 (ID s1) was updated, but its order was not: Order is authorised",
+            get_error({"ID": "s1", "Terms": "7 days", "Lines": (line,)}));
+        takeRequests(handler, "POST sale/order");
+        assertRegex("^REST-RESPONSE-ERROR", get_error({"ID": "s1", "Lines": (line,)}));
+        takeRequests(handler, "POST sale/order");
+        assertEq("CIN7CORE-CURRENCY-ERROR: the currency of the sale is EUR and not USD, as Cin7 Core takes it from "
+            "the customer; the sale was changed, but its order was not",
+            get_error({"ID": "s1", "Customer": "Widgets", "Currency": "USD", "Lines": (line,)}));
+        assertEq(("GET sale", "PUT sale"), getPaths(takeRequests(handler)));
+    }
+
+    #! Sales are found in the list of sales; a sale is voided, not undone
+    findSalesTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        Cin7CoreDataProvider::Cin7CoreDataProvider steps = getSteps(server, handler);
+        handler.records = {
+            "saleList": (
+                getListedSale("1", {"OrderStatus": "DRAFT", "Updated": "2026-04-01T10:00:00"}),
+                getListedSale("10", {"OrderStatus": "AUTHORISED", "Updated": "2026-04-02T10:00:00"}),
+                getListedSale("2", {"Customer": "Acme Ltd", "Status": "VOIDED", "CustomerReference": "SO-1"}),
+            ),
+        };
+        handler.parts = {"sale/order": {"1": {"SaleID": "1", "SaleOrderNumber": "SO-1"}}};
+        hash<auto> page = {"Page": "1", "Limit": "100"};
+        code get_found = list<auto> sub (*hash<auto> options) {
+            return map $1.ID, search(steps, "sales", options);
+        };
+
+        assertEq(("1", "10", "2"), get_found());
+        assertEq(({"method": "GET", "path": "saleList", "params": page},), takeRequests(handler));
+        hash<auto> record = search(steps, "sales", {"Page": 1, "Limit": 1})[0];
+        assertEq(("1", "SO-1", "Acme"), (record.ID, record.SaleOrderNumber, record.CustomerName));
+        takeRequests(handler);
+        # the service searches in several fields and finds parts of texts, but only exact matches are wanted
+        assertEq(("1",), get_found({"SaleOrderNumber": "SO-1"}));
+        assertEq(page + {"Search": "SO-1"}, takeRequests(handler)[0].params);
+        assertEq(("1", "10"), get_found({"Customer": "Acme"}));
+        assertEq((), get_found({"SaleOrderNumber": "SO-1", "Customer": "Acme Ltd"}));
+        takeRequests(handler);
+        # an empty field of the form is no filter
+        assertEq(("2",), get_found({"SaleOrderNumber": "", "Customer": "Acme Ltd"}));
+        assertEq(page + {"Search": "Acme Ltd"}, takeRequests(handler)[0].params);
+        # the list cannot be filtered by the ID, but by the number of the order
+        assertEq(("1",), get_found({"SaleID": "1"}));
+        assertEq(("GET sale/order", "GET saleList"), getPaths(takeRequests(handler)));
+        # the status is the one of the order, or the one of the sale
+        assertEq(("1",), get_found({"Status": "Draft"}));
+        assertEq(("10",), get_found({"Status": "Authorised"}));
+        assertEq(("2",), get_found({"Status": "Voided"}));
+        assertEq(({"OrderStatus": "DRAFT"}, {"OrderStatus": "AUTHORISED"}, {"Status": "VOIDED"}),
+            (map $1.params - keys page, takeRequests(handler)));
+        # the times are in UTC
+        assertEq(("10", "2"), get_found({"ModifiedSince": 2026-04-02T00:00:00+13:00, "CreatedSince": 2026-03-01Z}));
+        assertEq(page + {"UpdatedSince": "2026-04-01T11:00:00", "CreatedSince": "2026-03-01T00:00:00"},
+            takeRequests(handler)[0].params);
+
+        # the declared fields of a sale are filled
+        hash<auto> line = {"ProductID": "p1", "SKU": "Bread", "Name": "Baked Bread", "Quantity": 2, "Price": 10.5};
+        handler.parts.sale = {
+            "1": {
+                "ID": "1", "Customer": "Acme", "CustomerCurrency": "EUR", "TaxCalculation": "Inclusive",
+                "Status": "ORDERED",
+                "Order": {
+                    "SaleOrderNumber": "SO-1", "Lines": (line,), "TotalBeforeTax": 21, "Tax": 2.1, "Total": 23.1,
+                },
+                "Invoices": ({"TaskID": "t1", "InvoiceNumber": "INV-1", "Status": "PAID", "Lines": (line,)},),
+                "CreditNotes": ({"TaskID": "t2", "CreditNoteNumber": "CR-1", "Status": "DRAFT"},),
+                "Fulfilments": ({
+                    "TaskID": "t3", "FulFilmentStatus": "FULFILLED",
+                    "Ship": {"Lines": ({"Carrier": "DHL", "TrackingNumber": "T-1"},
+                        {"Carrier": "DHL", "TrackingNumber": "T-2"})},
+                },),
+            },
+        };
+        hash<auto> sale = steps.getChildProviderPath("get-sale").doRequest({"ID": "1"});
+        assertEq(("GET sale",), getPaths(takeRequests(handler)));
+        assertEq({
+            "SaleOrderNumber": "SO-1", "CustomerName": "Acme", "Currency": "EUR", "TaxInclusive": True, "Total": 23.1,
+            "TotalBeforeTax": 21, "TaxTotal": 2.1, "Lines": (line,),
+        }, sale{"SaleOrderNumber", "CustomerName", "Currency", "TaxInclusive", "Total", "TotalBeforeTax", "TaxTotal",
+            "Lines"});
+        assertEq(("t1", "1", "INV-1", "t2", "CR-1", "SO-1", "DHL", "T-1, T-2"), (sale.Invoices[0].ID,
+            sale.Invoices[0].SaleID, sale.Invoices[0].InvoiceNumber, sale.CreditNotes[0].ID,
+            sale.CreditNotes[0].CreditNoteNumber, sale.Fulfilments[0].SaleOrderNumber, sale.Fulfilments[0].Carrier,
+            sale.Fulfilments[0].TrackingNumber));
+
+        assertEq({"success": True, "ID": "1"}, steps.getChildProviderPath("delete-sale").doRequest({"ID": "1"}));
+        assertEq(({"method": "DELETE", "path": "sale", "params": {"ID": "1", "Void": "true"}},),
+            takeRequests(handler));
+    }
+
+    #! Invoices, credit notes, fulfilments and payments are searched in one sale, or in a page of sales
+    findSalePartsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        Cin7CoreDataProvider::Cin7CoreDataProvider steps = getSteps(server, handler);
+
+        # for each step: the path of the parts, the values of a sale that has parts, and the answer for the sale
+        hash<string, hash<auto>> searches = {
+            "find-sale-invoice": {
+                "path": "sale/invoice",
+                "listed": {
+                    "CombinedInvoiceStatus": "AUTHORISED", "InvoiceNumber": "INV-1", "SaleInvoicesTotalAmount": 30,
+                    "PaidAmount": 10,
+                },
+                "answer": {"Invoices": (
+                    {"TaskID": "a", "InvoiceNumber": "INV-1", "Status": "AUTHORISED"},
+                    {"TaskID": "b", "InvoiceNumber": "INV-11", "Status": "VOIDED"},
+                )},
+                "id": "ID",
+                "filters": (
+                    {"options": {"Status": "Authorized"}, "found": ("a",)},
+                    {"options": {"Status": "Void"}, "found": ("b",)},
+                    {"options": {"InvoiceNumber": "INV-1"}, "found": ("a",), "search": "INV-1"},
+                ),
+            },
+            "find-sale-credit-note": {
+                "path": "sale/creditnote",
+                "listed": {"CreditNoteStatus": "DRAFT", "CreditNoteNumber": "CR-1"},
+                "answer": {"CreditNotes": (
+                    {"TaskID": "a", "CreditNoteNumber": "CR-1", "Status": "DRAFT"},
+                    {"TaskID": "b", "CreditNoteNumber": "CR-11", "Status": "AUTHORISED"},
+                )},
+                "id": "ID",
+                "filters": (
+                    {"options": {"Status": "Authorized"}, "found": ("b",)},
+                    {"options": {"CreditNoteNumber": "CR-1"}, "found": ("a",), "search": "CR-1"},
+                ),
+            },
+            "find-sale-fulfilment": {
+                "path": "sale/fulfilment",
+                "listed": {"FulFilmentStatus": "PARTIALLY FULFILLED"},
+                "answer": {"Fulfilments": (
+                    {"TaskID": "a", "FulFilmentStatus": "FULFILLED"},
+                    {"TaskID": "b", "FulFilmentStatus": "NOT FULFILLED"},
+                )},
+                "id": "TaskID",
+                "filters": ({"options": {"Status": "FULFILLED"}, "found": ("a",)},),
+            },
+            "sale-payments": {
+                "path": "sale/payment",
+                "listed": {"CombinedPaymentStatus": "PARTIALLY PAID", "PaidAmount": 10},
+                "answer": ({"ID": "a", "SaleID": "s1", "Amount": 4}, {"ID": "b", "SaleID": "s1", "Amount": 6}),
+                "id": "ID",
+                "filters": (),
+            },
+        };
+        foreach hash<auto> i in (searches.pairIterator()) {
+            hash<auto> info = i.value;
+            code get_found = list<auto> sub (*hash<auto> options) {
+                return map $1{info.id}, search(steps, i.key, options);
+            };
+            # 40 sales; every second one has such parts
+            handler.records = {
+                "saleList": (map getListedSale("s" + $1, $1 % 2 ? info.listed : NOTHING), xrange(1, 41)),
+            };
+            handler.parts = {
+                info.path: (map {"s" + $1: info.answer}, xrange(1, 41)),
+                "sale/order": {"s1": {"SaleID": "s1", "SaleOrderNumber": "SO-s1"}},
+            };
+
+            # without the ID of a sale, the default page is 30 sales; a sale without such a part costs no request
+            assertEq(30, get_found().size(), i.key);
+            list<hash<auto>> requests = takeRequests(handler);
+            assertEq({"Page": "1", "Limit": "30"}, requests[0].params, i.key);
+            assertEq((map "s" + $1, xrange(1, 30, 2)), (map $1.params.SaleID, requests[1..]), i.key);
+            assertEq(10, get_found({"Page": 2}).size(), i.key);
+            assertEq({"Page": "2", "Limit": "30"}, takeRequests(handler)[0].params, i.key);
+            assertEq(("a", "b"), get_found({"Limit": 1, "ModifiedSince": 2026-04-01Z}), i.key);
+            assertEq({"UpdatedSince": "2026-04-01T00:00:00", "Page": "1", "Limit": "1"},
+                takeRequests(handler)[0].params, i.key);
+            assertRefused(handler, "CIN7CORE-LIMIT-ERROR", "enter 30 or less", sub () { get_found({"Limit": 31}); });
+
+            # in one sale
+            assertEq(("a", "b"), get_found({"SaleID": "s1"}), i.key);
+            requests = takeRequests(handler);
+            assertEq({"SaleID": "s1"}, requests.last().params, i.key);
+            assertEq(i.key == "sale-payments" ? 1 : 3, requests.size(), i.key);
+            assertEq(("b",), get_found({"SaleID": "s1", "Page": 2, "Limit": 1}), i.key);
+            assertEq((), get_found({"SaleID": "s1", "Page": 3, "Limit": 1}), i.key);
+            takeRequests(handler);
+            assertRefused(handler, "CIN7CORE-FILTER-ERROR", "\"ModifiedSince\" together with a sale ID", sub () {
+                get_found({"SaleID": "s1", "ModifiedSince": 2026-04-01Z});
+            });
+
+            foreach hash<auto> filter in (info.filters) {
+                assertEq(filter.found, get_found(filter.options + {"SaleID": "s1"}), i.key);
+                takeRequests(handler);
+                assertEq(filter.found, get_found(filter.options + {"Limit": 1}), i.key);
+                assertEq(filter.search, takeRequests(handler)[0].params.Search, i.key);
+            }
+        }
+        # the amounts of the only invoice that is not voided are those of the sale
+        handler.records = {"saleList": (getListedSale("s1", searches."find-sale-invoice".listed),)};
+        foreach string name in ("find-sale-invoice", "find-sale-fulfilment") {
+            handler.parts{searches{name}.path} = {"s1": searches{name}.answer};
+        }
+        hash<auto> invoice = search(steps, "find-sale-invoice")[0];
+        assertEq((30, 10, 20.0, "Acme", "s1"), (invoice.Total, invoice.AmountPaid, invoice.Balance, invoice.Customer,
+            invoice.SaleID));
+        takeRequests(handler);
+        # a fulfilment can only be read in its sale
+        assertEq(("b",), (map $1.TaskID, search(steps, "find-sale-fulfilment", {"SaleID": "s1", "TaskID": "b"})));
+        takeRequests(handler);
+        assertRefused(handler, "CIN7CORE-FILTER-ERROR", "\"TaskID\" without a sale ID", sub () {
+            search(steps, "find-sale-fulfilment", {"TaskID": "b"});
+        });
+    }
+
+    #! A payment belongs to an invoice; the values that are not given stay
+    salePaymentStepsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        RecordingAppender log();
+        Cin7CoreDataProvider::Cin7CoreDataProvider steps = getSteps(server, handler, log);
+        object step = steps.getChildProviderPath("add-sale-payment");
+        hash<auto> req = {
+            "SaleID": "s1", "Amount": 12.5, "Account": "090", "DatePaid": 2026-04-01T23:59:00Z, "Reference": "ref",
+        };
+        hash<auto> payment = {
+            "ID": "p1", "SaleID": "s1", "TaskID": "t1", "Type": "Payment", "Reference": "ref", "Amount": 12.5,
+            "DatePaid": "2026-04-01T00:00:00Z", "Account": "090", "CurrencyRate": 1.1,
+            "DateCreated": "2026-04-01T10:00:00Z",
+        };
+        list<auto> invoices = (
+            {"TaskID": "t0", "InvoiceNumber": "INV-0", "Status": "DRAFT", "CurrencyConversionRate": 1},
+            {"TaskID": "t1", "InvoiceNumber": "INV-1", "Status": "AUTHORISED", "CurrencyConversionRate": 1.1},
+        );
+        handler.parts = {"sale/invoice": {"s1": {"SaleID": "s1", "Invoices": invoices}}};
+        handler.answers = {"POST sale/payment": payment, "DELETE sale/payment": {"Success": True}};
+
+        hash<auto> body = {
+            "TaskID": "t1", "Type": "PAYMENT", "Reference": "ref", "Amount": 12.5, "DatePaid": "2026-04-01T00:00:00",
+            "Account": "090", "CurrencyRate": 1.1,
+        };
+        # qore#10172: strings and a number in one request
+        assertEq("p1", step.doRequest(req + {"PaymentMethod": "Cash"}).ID);
+        assertEq(({
+            "method": "GET", "path": "sale/invoice", "params": {"SaleID": "s1"},
+        }, {
+            "method": "POST", "path": "sale/payment", "params": {}, "body": body,
+        }), takeRequests(handler));
+        assertEq(1, log.messages.size());
+        assertRegex("\"PaymentMethod\"", log.messages[0]);
+        # the date is today without another one
+        step.doRequest(req - ("DatePaid", "Reference"));
+        assertEq(body - "Reference" + {"DatePaid": now().format("YYYY-MM-DD") + "T00:00:00"},
+            takeRequests(handler)[1].body);
+
+        # the invoice must be clear
+        assertRefused(handler, "CIN7CORE-INVOICE-ERROR", "no invoice with the number \"INV-7\"", sub () {
+            step.doRequest(req + {"InvoiceNumber": "INV-7"});
+        });
+        handler.parts."sale/invoice".s1.Invoices += invoices[1] + {"TaskID": "t2", "InvoiceNumber": "INV-2"};
+        assertRefused(handler, "CIN7CORE-INVOICE-ERROR", "2 authorised invoices.*INV-1, INV-2", sub () {
+            step.doRequest(req);
+        });
+        step.doRequest(req + {"InvoiceNumber": "INV-2"});
+        assertEq("t2", takeRequests(handler)[1].body.TaskID);
+        handler.parts."sale/invoice".s1.Invoices = (invoices[0],);
+        assertRefused(handler, "CIN7CORE-INVOICE-ERROR", "no authorised invoice", sub () { step.doRequest(req); });
+        assertRefused(handler, "INVALID-REQUEST", "Account", sub () { step.doRequest(req - "Account"); });
+
+        # update
+        step = steps.getChildProviderPath("update-sale-payment");
+        handler.parts."sale/payment" = {"s1": (payment + {"ID": "p0"}, payment)};
+        step.doRequest({"ID": "p1", "SaleID": "s1", "Amount": 13, "DatePaid": 2026-04-02T00:30:00+13:00});
+        assertEq(({
+            "method": "GET", "path": "sale/payment", "params": {"SaleID": "s1"},
+        }, {
+            "method": "PUT", "path": "sale/payment", "params": {}, "body": {
+                "ID": "p1", "Reference": "ref", "Amount": 13, "DatePaid": "2026-04-02T00:00:00", "Account": "090",
+                "CurrencyRate": 1.1,
+            },
+        }), takeRequests(handler));
+        assertRefused(handler, "CIN7CORE-NOT-FOUND", "\"p7\"", sub () {
+            step.doRequest({"ID": "p7", "SaleID": "s1", "Amount": 13});
+        });
+
+        # delete
+        step = steps.getChildProviderPath("delete-sale-payment");
+        assertEq({"success": True, "SaleID": "s1", "PaymentID": "p1"},
+            step.doRequest({"SaleID": "s1", "PaymentID": "p1"}));
+        assertEq(({"method": "DELETE", "path": "sale/payment", "params": {"ID": "p1"}},), takeRequests(handler));
+        handler.answers."DELETE sale/payment" = {"Success": False};
+        try {
+            step.doRequest({"SaleID": "s1", "PaymentID": "p1"});
+            assertTrue(False, "no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CIN7CORE-API-ERROR", ex.err);
+        }
+        takeRequests(handler);
+    }
+
+    #! A pack and a shipment belong to a fulfilment, which is found through the sale
+    fulfilmentStepsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        RecordingAppender log();
+        Cin7CoreDataProvider::Cin7CoreDataProvider steps = getSteps(server, handler, log);
+        hash<auto> packed = {
+            "SKU": "Bread", "Quantity": 2, "BatchSN": "B1", "Location": "Main Warehouse", "Box": "Box 1",
+        };
+        hash<auto> fulfilment = {
+            "TaskID": "t1", "FulfillmentNumber": 1, "FulFilmentStatus": "NOT FULFILLED",
+            "Pack": {"Status": "AUTHORISED", "Lines": (packed, packed + {"Box": "Box 2"}, packed)},
+        };
+        handler.parts = {
+            "sale/fulfilment": {
+                "s1": {"SaleID": "s1", "Fulfilments": (fulfilment + {"TaskID": "t0", "FulFilmentStatus": "VOIDED"},
+                    fulfilment)},
+                "s2": {"SaleID": "s2", "Fulfilments": (fulfilment, fulfilment + {
+                    "TaskID": "t2", "FulfillmentNumber": 2, "Pack": {"Status": "NOT AVAILABLE", "Lines": ()},
+                })},
+                "s3": {"SaleID": "s3", "Fulfilments": ()},
+            },
+        };
+
+        # pack
+        object step = steps.getChildProviderPath("add-sale-pack");
+        # qore#10172: a string and a list of hashes in one request
+        hash<auto> result = step.doRequest({
+            "SaleID": "s1",
+            "Lines": (
+                {"ProductID": "p1", "SKU": "Bread", "Quantity": 2.5, "Batch": "B1", "Bin": "A1", "Box": "Box 1",
+                    "ExpiryDate": 2026-05-01T22:00:00-08:00},
+                {"SKU": "Milk", "Quantity": 1, "Bin": "A2"},
+            ),
+            "Location": "Main Warehouse",
+            "Memo": "fragile",
+            "PickDate": 2026-01-02,
+        });
+        list<hash<auto>> lines = (
+            {"ProductID": "p1", "SKU": "Bread", "Quantity": 2.5, "Box": "Box 1", "BatchSN": "B1",
+                "ExpiryDate": "2026-05-01T00:00:00", "Location": "Main Warehouse"},
+            {"SKU": "Milk", "Quantity": 1, "Location": "Main Warehouse"},
+        );
+        assertEq(({
+            "method": "GET", "path": "sale/fulfilment", "params": {"SaleID": "s1"},
+        }, {
+            "method": "POST", "path": "sale/fulfilment/pack", "params": {}, "body": {
+                "TaskID": "t1", "Status": "DRAFT", "Lines": lines,
+            },
+        }), takeRequests(handler));
+        assertEq(("t1", "s1", "DRAFT", "B1"), (result.TaskID, result.SaleID, result.Status, result.Lines[0].Batch));
+        assertEq(3, log.messages.size());
+        map assertRegex($1, log.messages.join("\n")), ("\"Memo\"", "\"PickDate\"", "\"Bin\"");
+        # with the ID of the fulfilment, there is nothing to look for; lines are optional
+        step.doRequest({"SaleID": "s2", "TaskID": "t2", "Status": "AUTHORISED"});
+        assertEq(({"method": "POST", "path": "sale/fulfilment/pack", "params": {}, "body": {
+            "TaskID": "t2", "Status": "AUTHORISED",
+        }},), takeRequests(handler));
+        # the ID of a location has another field
+        string id = "19aeca31-bd49-4fbe-8abd-37a6169cc2cb";
+        step.doRequest({"SaleID": "s1", "TaskID": "t1", "Location": id, "Lines": ({"SKU": "Milk", "Quantity": 1},)});
+        assertEq(({"SKU": "Milk", "Quantity": 1, "LocationID": id},), takeRequests(handler)[0].body.Lines);
+        # several fulfilments, and none
+        foreach string name in ("add-sale-pack", "get-sale-pack", "add-sale-shipment") {
+            assertRefused(handler, "CIN7CORE-FULFILMENT-ERROR", "t1 \\(number 1\\), t2 \\(number 2\\)", sub () {
+                steps.getChildProviderPath(name).doRequest({"SaleID": "s2"});
+            });
+            assertRefused(handler, "CIN7CORE-FULFILMENT-ERROR", "no fulfilment yet", sub () {
+                steps.getChildProviderPath(name).doRequest({"SaleID": "s3"});
+            });
+        }
+
+        step = steps.getChildProviderPath("get-sale-pack");
+        result = step.doRequest({"SaleID": "s1"});
+        assertEq(("GET sale/fulfilment",), getPaths(takeRequests(handler)));
+        assertEq(("t1", "s1", "AUTHORISED", 3, "B1"), (result.TaskID, result.SaleID, result.Status,
+            result.Lines.size(), result.Lines[0].Batch));
+        assertEq("t2", step.doRequest({"SaleID": "s2", "TaskID": "t2"}).TaskID);
+        takeRequests(handler);
+        assertRefused(handler, "CIN7CORE-FULFILMENT-ERROR", "with the task ID \"t7\"", sub () {
+            step.doRequest({"SaleID": "s2", "TaskID": "t7"});
+        });
+
+        # shipment: each box of the pack has a line
+        step = steps.getChildProviderPath("add-sale-shipment");
+        log.messages = ();
+        result = step.doRequest({
+            "SaleID": "s1", "ShipDate": 2026-04-01T00:30:00+13:00, "Carrier": "DHL", "TrackingNumber": "T-1",
+            "TrackingUrl": "https://example.com/T-1", "ShippingNotes": "ring twice", "RequireBy": 2026-04-05,
+            "Status": "AUTHORISED",
+        });
+        hash<auto> shipped = {
+            "ShipmentDate": "2026-04-01T00:00:00", "Carrier": "DHL", "TrackingNumber": "T-1", "IsShipped": True,
+        };
+        assertEq({
+            "TaskID": "t1", "Status": "AUTHORISED", "RequireBy": "2026-04-05T00:00:00", "ShippingNotes": "ring twice",
+            "Lines": (shipped + {"Box": "Box 1"}, shipped + {"Box": "Box 2"}),
+        }, takeRequests(handler)[1].body);
+        assertEq(("t1", "s1", "AUTHORISED", "DHL", "T-1"), (result.TaskID, result.SaleID, result.Status,
+            result.Carrier, result.TrackingNumber));
+        assertEq(1, log.messages.size());
+        assertRegex("\"TrackingUrl\"", log.messages[0]);
+        # the boxes of the form
+        step.doRequest({"SaleID": "s1", "Lines": ({"Box": "Box 2"},)});
+        assertEq({
+            "TaskID": "t1", "Status": "DRAFT",
+            "Lines": ({"ShipmentDate": now().format("YYYY-MM-DD") + "T00:00:00", "IsShipped": False, "Box": "Box 2"},),
+        }, takeRequests(handler)[1].body);
+        # whole boxes are shipped: a quantity has to be the packed one, and several lines can have a part of it; a line
+        # without a box chooses all boxes that have what it names
+        code get_boxes = string sub (list<hash<auto>> l, *string id) {
+            step.doRequest({"SaleID": id ?? "s1", "Lines": l});
+            list<hash<auto>> requests = takeRequests(handler);
+            assertEq(("GET sale/fulfilment", "POST sale/fulfilment/ship"), getPaths(requests));
+            return (map $1.Box, requests[1].body.Lines).join(", ");
+        };
+        assertEq("Box 1", get_boxes(({"Box": "Box 1", "SKU": "Bread", "Quantity": 4},)));
+        assertEq("Box 1", get_boxes(({"Box": "box 1", "Quantity": 3}, {"Box": "Box 1", "Quantity": 1})));
+        assertEq("Box 2, Box 1", get_boxes(({"Box": "Box 2", "SKU": "Bread", "Batch": "B1", "Quantity": 2},
+            {"Box": "Box 1"})));
+        assertEq("Box 1, Box 2", get_boxes(({"SKU": "Bread", "Quantity": 6},)));
+        assertEq("Box 1, Box 2", get_boxes(()));
+        assertEq("Box 1, Box 2", get_boxes(({"Box": "Box 1", "SKU": "Bread", "Quantity": 4},
+            {"SKU": "Bread", "Quantity": 2})));
+        # a product with its ID in one line and its SKU in another, and two products in one box
+        handler.parts."sale/fulfilment".s4 = {"SaleID": "s4", "Fulfilments": (fulfilment + {
+            "Pack": {"Status": "AUTHORISED", "Lines": (
+                {"ProductID": "p1", "SKU": "Bread", "Name": "Baked Bread", "Quantity": 5, "Box": "Box 1"},
+                {"ProductID": "p2", "SKU": "Milk", "Name": "Milk 1 l", "Quantity": 3, "Box": "Box 1",
+                    "ExpiryDate": "2026-05-01T00:00:00"},
+                {"ProductID": "p2", "SKU": "Milk", "Name": "Milk 1 l", "Quantity": 1, "Box": "Box 2",
+                    "ExpiryDate": "2026-06-01T00:00:00Z"},
+                {"ProductID": "p3", "SKU": "Salt", "Quantity": 1},
+            )},
+        },)};
+        assertEq("Box 1", get_boxes(({"SKU": "Bread", "Quantity": 5},), "s4"));
+        assertEq("Box 1", get_boxes(({"ProductID": "P1", "Quantity": 2}, {"SKU": "Bread", "Quantity": 3}), "s4"));
+        assertEq("Box 1", get_boxes(({"ProductID": "p1", "Quantity": 5, "Box": "Box 1"},
+            {"SKU": "Milk", "Quantity": 3, "Box": "Box 1"}), "s4"));
+        assertEq("Box 1, Box 2", get_boxes(({"SKU": "Milk"},), "s4"));
+        assertEq("Box 1, Box 2", get_boxes(({"Name": "milk 1 l"},), "s4"));
+        assertEq("Box 2", get_boxes(({"Name": "Milk 1 l", "ExpiryDate": 2026-06-01},), "s4"));
+        # the name of a product with an ID or a SKU is not compared
+        assertEq("Box 1", get_boxes(({"SKU": "Bread", "Name": "White bread"},), "s4"));
+        # a product that is packed without a box gets the one of the line, but only if the line names the product
+        assertEq("Box 3", get_boxes(({"SKU": "Salt", "Box": "Box 3"},), "s4"));
+        assertEq("Box 1", get_boxes(({"Box": "box 1", "Quantity": 8},), "s4"));
+        assertRefused(handler, "CIN7CORE-LINE-ERROR", "line 1 names nothing that is packed", sub () {
+            step.doRequest({"SaleID": "s4", "Lines": ({"Box": "Box 9"},)});
+        });
+        foreach *list<hash<auto>> l in ((({"SKU": "Salt"},), NOTHING)) {
+            assertRefused(handler, "CIN7CORE-LINE-ERROR", "a product without a box.*with this product and", sub () {
+                step.doRequest({"SaleID": "s4", "Lines": l});
+            });
+        }
+        foreach hash<auto> i in ({
+            "line 1: the quantity to ship is 1, but 4 is packed in the box \"Box 1\"":
+                {"Box": "Box 1", "SKU": "Bread", "Quantity": 1},
+            "line 1 names nothing that is packed": {"Box": "Box 1", "SKU": "Milk", "Quantity": 2},
+            "^line 1 names nothing that is packed; use": {"Box": "Box 2", "Batch": "B2"},
+            "names nothing that is packed; use the box": {"Box": "Box 3"},
+            "line 1 names nothing that is packed; use the box, the": {"Name": "Milk"},
+            "^line 1 has no box and no product": {},
+            "line 1 has no box and no product; enter": {"Quantity": 6, "Bin": "A1", "SKU": ""},
+            "ship is 2, but 6 is packed, and": {"SKU": "Bread", "Quantity": 2},
+        }.pairIterator()) {
+            assertRefused(handler, "CIN7CORE-LINE-ERROR", i.key, sub () {
+                step.doRequest({"SaleID": "s1", "Lines": (i.value,)});
+            });
+        }
+        assertRefused(handler, "CIN7CORE-LINE-ERROR", "line 2 has no box and no product", sub () {
+            step.doRequest({"SaleID": "s1", "Lines": ({"Box": "Box 1"}, {})});
+        });
+        assertRefused(handler, "CIN7CORE-LINE-ERROR", "nothing is packed yet", sub () {
+            step.doRequest({"SaleID": "s2", "TaskID": "t2", "Carrier": "DHL"});
+        });
+    }
+
+    #! The service gives all attachments of a sale at once
+    attachmentStepsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        Cin7CoreDataProvider::Cin7CoreDataProvider steps = getSteps(server, handler);
+        code get_line = hash<auto> sub (int n) {
+            return {"ID": "a" + n, "FileName": "file" + n + ".txt", "ContentType": "text/plain"};
+        };
+        list<auto> lines = map get_line($1), xrange(3);
+        handler.parts = {"sale/attachment": {"s1": {"SaleID": "s1", "Lines": lines}}};
+
+        assertEq((map $1 + {"SaleID": "s1"}, lines), search(steps, "sale-attachments", {"SaleID": "s1"}));
+        assertEq(({"method": "GET", "path": "sale/attachment", "params": {"SaleID": "s1"}},), takeRequests(handler));
+        assertEq(("a2",), (map $1.ID, search(steps, "sale-attachments", {"SaleID": "s1", "Page": 2, "Limit": 2})));
+        takeRequests(handler);
+
+        object step = steps.getChildProviderPath("add-sale-attachment");
+        hash<auto> req = {"SaleID": "s1", "FileName": "file1.txt", "ContentBase64": "eA=="};
+        foreach auto answer in ({"SaleID": "s1", "Lines": lines}, lines[1] + {"SaleID": "s1"}) {
+            handler.answers = {"POST sale/attachment": answer};
+            assertEq(lines[1] + {"SaleID": "s1"}, step.doRequest(req));
+            assertEq({"SaleID": "s1", "FileName": "file1.txt", "Content": "eA=="}, takeRequests(handler)[0].body);
+        }
+
+        assertEq({"success": True, "SaleID": "s1", "AttachmentID": "a1"},
+            steps.getChildProviderPath("delete-sale-attachment").doRequest({"SaleID": "s1", "AttachmentID": "a1"}));
+        assertEq(({"method": "DELETE", "path": "sale/attachment", "params": {"ID": "a1"}},), takeRequests(handler));
+    }
+
+    #! A stock adjustment has the names of the service in the requests and the names of the module in the results
+    stockAdjustmentStepsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        RecordingAppender log();
+        Cin7CoreDataProvider::Cin7CoreDataProvider steps = getSteps(server, handler, log);
+        hash<auto> old = {
+            "ProductID": "p1", "SKU": "Bread", "ProductName": "Baked Bread", "Quantity": 5, "UnitCost": 2,
+            "LocationID": "l1", "Location": "Main Warehouse", "BatchSN": "B1",
+        };
+        hash<auto> adjustment = {
+            "TaskID": "t1", "EffectiveDate": "2026-04-01T00:00:00Z", "StocktakeNumber": "ST-1", "Status": "DRAFT",
+            "Account": "310", "Reference": "R-1", "Comment": "recount",
+            # the service gives the new quantity of a product that is in stock under another name
+            "ExistingStockLines": (old - "Quantity" + {
+                "QuantityOnHand": 2, "Available": 1, "Adjustment": 5, "ProductLength": 1, "ProductCustomField1": "x",
+            },),
+            "NewStockLines": (old + {"SKU": "Milk", "Quantity": 7, "ReceivedDate": "2026-03-01T00:00:00Z"},),
+            "Transactions": (),
+        };
+        handler.parts = {"stockadjustment": {"t1": adjustment}};
+        handler.answers = {"POST stockadjustment": adjustment, "PUT stockadjustment": adjustment};
+
+        # create
+        object step = steps.getChildProviderPath("create-stock-adjustment");
+        hash<auto> req = {
+            "Location": "Main Warehouse", "Account": "310", "Reason": "recount",
+            "AdjustmentDate": 2026-04-01T23:30:00-08:00,
+            "Lines": (
+                {"SKU": "Bread", "Name": "Baked Bread", "Quantity": 5, "UnitCost": 2, "Batch": "B1", "Bin": "A1"},
+            ),
+        };
+        hash<auto> body = {
+            "EffectiveDate": "2026-04-01T00:00:00", "Status": "DRAFT", "Account": "310", "Comment": "recount",
+            "UpdateOnHand": True,
+            "Lines": ({
+                "SKU": "Bread", "ProductName": "Baked Bread", "Quantity": 5, "UnitCost": 2, "BatchSN": "B1",
+                "Location": "Main Warehouse",
+            },),
+        };
+        hash<auto> result = step.doRequest(req);
+        assertEq(({"method": "POST", "path": "stockadjustment", "params": {}, "body": body},), takeRequests(handler));
+        assertEq({
+            "TaskID": "t1", "AdjustmentNumber": "ST-1", "Status": "DRAFT", "AdjustmentDate": "2026-04-01T00:00:00Z",
+            "Location": "Main Warehouse", "Account": "310", "Reason": "recount", "Reference": "R-1",
+        }, result - "Lines");
+        assertEq((("Bread", "Baked Bread", "B1", 5), ("Milk", "Baked Bread", "B1", 7)),
+            (map ($1.SKU, $1.Name, $1.Batch, $1.Quantity), result.Lines));
+        assertEq(1, log.messages.size());
+        assertRegex("\"Bin\"", log.messages[0]);
+        # a quantity is the new stock and not a difference
+        assertRefused(handler, "CIN7CORE-LINE-ERROR", "\"Bread\" is -2(\\.0)?, .*not a difference", sub () {
+            step.doRequest(req + {"Lines": ({"SKU": "Milk", "Quantity": 0}, {"SKU": "Bread", "Quantity": -2})});
+        });
+        # only this status changes the stock
+        step.doRequest(req + {"Status": "COMPLETED"});
+        assertEq("COMPLETED", takeRequests(handler)[0].body.Status);
+
+        # update: the lines stay without other ones
+        step = steps.getChildProviderPath("update-stock-adjustment");
+        step.doRequest({"TaskID": "t1", "Memo": "second count", "Status": "Completed"});
+        hash<auto> kept = {
+            "TaskID": "t1", "EffectiveDate": "2026-04-01T00:00:00Z", "Status": "COMPLETED", "Account": "310",
+            "Reference": "R-1", "Comment": "second count", "UpdateOnHand": True,
+            "Lines": (old, old + {"SKU": "Milk", "Quantity": 7, "ReceivedDate": "2026-03-01T00:00:00Z"}),
+        };
+        assertEq(({
+            "method": "GET", "path": "stockadjustment", "params": {"TaskID": "t1"},
+        }, {
+            "method": "PUT", "path": "stockadjustment", "params": {}, "body": kept,
+        }), takeRequests(handler));
+        step.doRequest({"TaskID": "t1", "Location": "Second Warehouse"});
+        hash<auto> moved = takeRequests(handler)[1].body.Lines[1];
+        assertEq(("Second Warehouse", False), (moved.Location, moved.hasKey("LocationID")));
+        # qore#10172: a string and a list of hashes in one request
+        step.doRequest({"TaskID": "t1", "Lines": ({"SKU": "sku1", "Quantity": 3.5, "UnitCost": 1},),
+            "AdjustmentDate": 2026-04-02, "Location": ""});
+        assertEq(kept + {
+            "EffectiveDate": "2026-04-02T00:00:00", "Status": "DRAFT", "Comment": "recount",
+            "Lines": ({"SKU": "sku1", "Quantity": 3.5, "UnitCost": 1, "Location": "Main Warehouse"},),
+        }, takeRequests(handler)[1].body);
+        assertRefused(handler, "CIN7CORE-STATUS-ERROR", "Delete stock adjustment", sub () {
+            step.doRequest({"TaskID": "t1", "Status": "Void"});
+        });
+        # an adjustment that was saved with these names can have differences as quantities
+        foreach string status in ("Authorized", "AUTHORISED") {
+            assertRefused(handler, "CIN7CORE-STATUS-ERROR", "new stock quantity", sub () {
+                step.doRequest({"TaskID": "t1", "Status": status, "Lines": ({"SKU": "Bread", "Quantity": 5},)});
+            });
+        }
+        assertRefused(handler, "CIN7CORE-LINE-ERROR", "\"p1\" is -0\\.5, .*Nothing was changed", sub () {
+            step.doRequest({"TaskID": "t1", "Lines": ({"ProductID": "p1", "Quantity": -0.5},)});
+        });
+        # a line that cannot be sent back
+        foreach hash<auto> i in ({"Adjustment": "quantity", "UnitCost": "unit cost"}.pairIterator()) {
+            handler.parts.stockadjustment.t2 = adjustment + {
+                "ExistingStockLines": (adjustment.ExistingStockLines[0] - i.key,),
+            };
+            assertRefused(handler, "CIN7CORE-LINE-ERROR", "\"Bread\" without its " + i.value, sub () {
+                step.doRequest({"TaskID": "t2", "Memo": "x"});
+            });
+        }
+
+        # get, find and delete
+        assertEq(result, steps.getChildProviderPath("get-stock-adjustment").doRequest({"TaskID": "t1"}));
+        takeRequests(handler);
+        handler.records = {
+            "stockadjustmentList": (
+                adjustment - ("ExistingStockLines", "NewStockLines", "Transactions"),
+                {"TaskID": "t3", "StocktakeNumber": "ST-3", "Status": "COMPLETED"},
+                {"TaskID": "t4", "StocktakeNumber": "ST-4", "Status": "VOIDED"},
+            ),
+        };
+        code get_found = list<auto> sub (*hash<auto> options) {
+            return map $1.AdjustmentNumber, search(steps, "stock-adjustments", options);
+        };
+        assertEq(("ST-1", "ST-3", "ST-4"), get_found());
+        assertEq({"Page": "1", "Limit": "100"}, takeRequests(handler)[0].params);
+        assertEq(("ST-1",), get_found({"Status": "Draft"}));
+        assertEq(("ST-3",), get_found({"Status": "Authorized"}));
+        assertEq(("ST-4",), get_found({"Status": "Void"}));
+        takeRequests(handler);
+        assertEq(("ST-1",), get_found({"ID": "t1"}));
+        assertEq(("ST-1",), get_found({"TaskID": "t1", "Status": "Draft"}));
+        assertEq((), get_found({"TaskID": "t1", "Status": "Void"}));
+        assertEq((map "GET stockadjustment", xrange(3)), getPaths(takeRequests(handler)));
+        foreach hash<auto> i in ({"Location": "Main Warehouse", "ModifiedSince": 2026-04-01Z}.pairIterator()) {
+            assertRefused(handler, "CIN7CORE-FILTER-ERROR", "\"" + i.key + "\"", sub () {
+                get_found({i.key: i.value});
+            });
+        }
+        # also if the answer has no content
+        foreach auto answer in ({}, (200, NOTHING)) {
+            handler.answers."DELETE stockadjustment" = answer;
+            assertEq({"success": True, "TaskID": "t1"},
+                steps.getChildProviderPath("delete-stock-adjustment").doRequest({"TaskID": "t1"}));
+            assertEq(({"method": "DELETE", "path": "stockadjustment", "params": {"ID": "t1", "Void": "true"}},),
+                takeRequests(handler));
+        }
+    }
+
+    #! Assemblies are finished goods in the service; a filter that it does not have ends the step
+    assemblyAndAvailabilityTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        Cin7CoreDataProvider::Cin7CoreDataProvider steps = getSteps(server, handler);
+        hash<auto> assembly = {
+            "TaskID": "t1", "AssemblyNumber": "FG-1", "Status": "COMPLETED", "ProductID": "p1", "ProductCode": "Bread",
+            "ProductName": "Baked Bread", "Quantity": 2, "Location": "Main Warehouse", "Date": "2026-04-01T00:00:00",
+            "UnitCost": 3, "Notes": "warm",
+        };
+        handler.records = {
+            "finishedGoodsList": (assembly, assembly + {"TaskID": "t2", "AssemblyNumber": "FG-11", "Status": "DRAFT",
+                "Location": "Second Warehouse", "Notes": "after Main Warehouse"}),
+            "ref/productavailability": ({"ID": "p1", "SKU": "Bread", "Available": 5},),
+        };
+        handler.parts = {
+            "finishedGoods": {
+                "t1": assembly - "Date" + {
+                    "CompletionDate": "2026-04-01T00:00:00",
+                    "OrderLines": ({
+                        "ProductID": "p2", "ProductCode": "Flour", "Name": "Rye Flour", "Quantity": 1,
+                        "WastageQuantity": 0.1,
+                    },),
+                },
+            },
+        };
+        code get_found = list<auto> sub (*hash<auto> options) {
+            return search(steps, "find-assembly", options);
+        };
+        hash<auto> found = get_found({"AssemblyNumber": "FG-1"})[0];
+        assertEq({
+            "TaskID": "t1", "AssemblyNumber": "FG-1", "Status": "COMPLETED", "Location": "Main Warehouse",
+            "AssemblyDate": "2026-04-01T00:00:00",
+            "FinishedGood": {"ProductID": "p1", "SKU": "Bread", "Name": "Baked Bread", "Quantity": 2, "UnitCost": 3},
+            "Components": (), "Quantity": 2, "Memo": "warm",
+        }, found);
+        assertEq({"Page": "1", "Limit": "100", "Search": "FG-1"}, takeRequests(handler)[0].params);
+        assertEq(("t1",), (map $1.TaskID, get_found({"Location": "Main Warehouse"})));
+        assertEq(("t1",), (map $1.TaskID, get_found({"Status": "Completed"})));
+        assertEq(("t2",), (map $1.TaskID, get_found({"Status": "Draft"})));
+        assertEq(("t1", "t2"), (map $1.TaskID, get_found()));
+        takeRequests(handler);
+        # a single one has its components
+        assertEq((found + {"Components": ({
+            "ProductID": "p2", "SKU": "Flour", "Name": "Rye Flour", "Quantity": 1, "Wastage": 0.1,
+        },)},), get_found({"TaskID": "t1"}));
+        assertEq(("GET finishedGoods",), getPaths(takeRequests(handler)));
+        assertRefused(handler, "CIN7CORE-FILTER-ERROR", "\"ModifiedSince\"", sub () {
+            get_found({"ModifiedSince": 2026-04-01Z});
+        });
+
+        # availability
+        get_found = list<auto> sub (*hash<auto> options) {
+            return search(steps, "find-product-availability", options);
+        };
+        assertEq(({"ID": "p1", "SKU": "Bread", "Available": 5},), get_found({"SKU": "Bread", "Name": "Bak",
+            "Category": "Food", "ID": "p1", "Limit": 5}));
+        assertEq({"Page": "1", "Limit": "5", "ID": "p1", "Sku": "Bread", "Name": "Bak", "Category": "Food"},
+            takeRequests(handler)[0].params);
+        assertRefused(handler, "CIN7CORE-FILTER-ERROR", "\"Brand\", \"ModifiedSince\"", sub () {
+            get_found({"Brand": "Acme", "ModifiedSince": 2026-04-01Z});
+        });
+    }
+
+    #! The choice lists have the values that the service takes, and the forms mark what is required
+    choiceListsAndFormsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        DocumentedCin7CoreHandler handler();
+        Cin7CoreDataProvider::Cin7CoreDataProvider steps = getSteps(server, handler);
+        handler.records = {
+            "saleList": (getListedSale("s1"),),
+            "ref/location": ({"ID": "l1", "Name": "Main Warehouse", "IsDefault": True},),
+        };
+        assertEq((("s1", "SO-s1"),), (map ($1.value, $1.display_name), steps.getReferenceData("sales")));
+        # a sale takes the name of a location, not its ID
+        assertEq((("Main Warehouse", "Main Warehouse"),),
+            (map ($1.value, $1.display_name), steps.getReferenceData("locations")));
+        assertEq(("GET saleList", "GET ref/location"), getPaths(takeRequests(handler)));
+
+        foreach string action in ("create-sale", "update-sale") {
+            hash<auto> options = DataProviderActionCatalog::getAppActionEx("Cin7Core", action).options;
+            hash<string, AbstractDataField> fields = options.Lines.type.getElementType().getFields();
+            assertEq(("ProductID", "SKU", "Name", "Quantity", "Price", "Tax"),
+                (select keys fields, fields{$1}.isMandatory()), action);
+        }
+        hash<auto> options = DataProviderActionCatalog::getAppActionEx("Cin7Core", "create-sale").options;
+        assertEq(("Customer", "Location"), (select keys options, options{$1}.required));
+        foreach string action in ("add-sale-pack", "add-sale-shipment", "create-stock-adjustment") {
+            assertEq("DRAFT", DataProviderActionCatalog::getAppActionEx("Cin7Core", action).options.Status
+                .default_value, action);
+        }
+
+        # the names of the values that the service writes in capital letters
+        hash<auto> names = {
+            "DRAFT": "Draft", "AUTHORISED": "Authorised", "PARTIALLY AUTHORISED": "Partially authorised",
+            "COMPLETED": "Completed", "NOT FULFILLED": "Not fulfilled", "PARTIALLY FULFILLED": "Partially fulfilled",
+            "FULFILLED": "Fulfilled", "VOIDED": "Voided",
+        };
+        foreach hash<auto> i in ((
+            {"action": "add-sale-pack", "values": ("DRAFT", "AUTHORISED")},
+            {"action": "add-sale-shipment", "values": ("DRAFT", "PARTIALLY AUTHORISED", "AUTHORISED")},
+            {"action": "create-stock-adjustment", "values": ("DRAFT", "COMPLETED")},
+            {"action": "update-stock-adjustment", "values": ("DRAFT", "COMPLETED")},
+            {"action": "find-sale-fulfilment", "values": ("NOT FULFILLED", "PARTIALLY FULFILLED", "FULFILLED",
+                "VOIDED")},
+        )) {
+            hash<auto> info = DataProviderActionCatalog::getAppActionEx("Cin7Core", i.action);
+            # the options of a search are those of its data provider
+            hash<auto> status = (info.options ?? info.data_provider_info.search_options).Status;
+            assertEq((map ($1, names{$1}), i.values), (map ($1.value, $1.display_name), status.allowed_values),
+                i.action);
+        }
+        options = DataProviderActionCatalog::getAppActionEx("Cin7Core", "update-sale").options;
+        assertEq(("Draft", "Authorised"), (map $1.value, options.Status.allowed_values));
+        assertEq(("Inclusive", "Exclusive"), (map $1.value, options.TaxCalculation.allowed_values));
+        # other spellings are still accepted
+        assertTrue(options.Status.allowed_values_creatable && options.TaxCalculation.allowed_values_creatable);
     }
 
     #! Connection tests - verify connection scheme registration

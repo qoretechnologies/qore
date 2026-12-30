@@ -26,7 +26,7 @@
 public namespace Cin7CoreDataProvider {
 
 #! Cin7Core sale invoices collection data provider
-public class Cin7CoreFindSaleInvoiceDataProvider inherits Cin7CoreDataProviderBase {
+public class Cin7CoreFindSaleInvoiceDataProvider inherits Cin7CoreSalePartsDataProviderBase {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -45,13 +45,7 @@ public class Cin7CoreFindSaleInvoiceDataProvider inherits Cin7CoreDataProviderBa
 
         #! Search options
         const SearchOptions = {
-            "SaleID": <DataProviderOptionInfo>{
-                "display_name": "Sale ID",
-                "short_desc": "Filter by sale ID",
-                "type": AbstractDataProviderType::get(StringOrNothingType),
-                "desc": "Return invoices for a specific sale",
-                "preselected": True,
-            },
+            "SaleID": SaleIdOption,
             "InvoiceNumber": <DataProviderOptionInfo>{
                 "display_name": "Invoice number",
                 "short_desc": "Filter by invoice number",
@@ -70,24 +64,9 @@ public class Cin7CoreFindSaleInvoiceDataProvider inherits Cin7CoreDataProviderBa
                     <AllowedValueInfo>{"value": "Void", "desc": "Voided invoice"},
                 ),
             },
-            "ModifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified since",
-                "short_desc": "Filter by modification date",
-                "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return invoices modified after this date/time",
-            },
-            "Page": <DataProviderOptionInfo>{
-                "display_name": "Page",
-                "short_desc": "Page number",
-                "type": AbstractDataProviderType::get(IntOrNothingType),
-                "desc": "Page number for pagination (starting at 1)",
-            },
-            "Limit": <DataProviderOptionInfo>{
-                "display_name": "Limit",
-                "short_desc": "Results per page",
-                "type": AbstractDataProviderType::get(IntOrNothingType),
-                "desc": "Number of results per page (default 100, max 1000)",
-            },
+            "ModifiedSince": ModifiedSinceOption,
+            "Page": PageOption,
+            "Limit": LimitOption,
         };
     }
 
@@ -97,15 +76,15 @@ public class Cin7CoreFindSaleInvoiceDataProvider inherits Cin7CoreDataProviderBa
     }
 
     #! Creates the object with a REST client
-    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreDataProviderBase(rest) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreSalePartsDataProviderBase(rest) {
     }
 
     #! Creates the object with a connection
-    constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn) : Cin7CoreDataProviderBase(conn) {
+    constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn) : Cin7CoreSalePartsDataProviderBase(conn) {
     }
 
     #! Creates the object with options
-    constructor(*hash<auto> options) : Cin7CoreDataProviderBase(options) {
+    constructor(*hash<auto> options) : Cin7CoreSalePartsDataProviderBase(options) {
     }
 
     #! Returns the provider name
@@ -123,42 +102,33 @@ public class Cin7CoreFindSaleInvoiceDataProvider inherits Cin7CoreDataProviderBa
         return recordType.getFields();
     }
 
-    #! Searches for sale invoices
-    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
-            *hash<auto> search_options) {
-        hash<auto> params;
+    #! Returns @ref True if a sale of the list has invoices
+    private bool hasParts(hash<auto> sale) {
+        return inlist(sale.CombinedInvoiceStatus, ("DRAFT", "AUTHORISED", "PAID", "VOIDED"))
+            || sale.InvoiceNumber.val();
+    }
 
-        # Build query parameters from search options
-        if (search_options.SaleID) {
-            params.SaleID = search_options.SaleID;
-        }
-        if (search_options.InvoiceNumber) {
-            params.InvoiceNumber = search_options.InvoiceNumber;
-        }
-        if (search_options.Status) {
-            params.Status = search_options.Status;
-        }
-        if (search_options.ModifiedSince) {
-            params.ModifiedSince = search_options.ModifiedSince;
-        }
-        if (search_options.Page) {
-            params.Page = search_options.Page;
-        } else {
-            params.Page = 1;
-        }
-        if (search_options.Limit) {
-            params.Limit = search_options.Limit;
-        } else {
-            params.Limit = DefaultPageSize;
-        }
+    #! Reads the invoices of a sale
+    private list<hash<auto>> getParts(hash<auto> sale) {
+        return getSaleInvoices(sale);
+    }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
+    #! Returns the invoices that the search asks for
+    private *list<hash<auto>> filterParts(list<hash<auto>> parts, *hash<auto> search_options) {
+        if (search_options.InvoiceNumber.val()) {
+            parts = select parts, $1.InvoiceNumber == search_options.InvoiceNumber;
+        }
+        if (search_options.Status.val()) {
+            string status = getStatus(search_options.Status);
+            # a paid invoice is an authorised one
+            parts = select parts, $1.Status == status || (status == "AUTHORISED" && $1.Status == "PAID");
+        }
+        return parts;
+    }
 
-        hash<auto> response = doGet("/SaleInvoice", params);
-        list<hash<auto>> records = response.InvoiceList ?? ();
-
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
-            recordType.getFields());
+    #! Returns the number of the invoice to look for in the list of sales, if the search has one
+    private *string getSearchNumber(*hash<auto> search_options) {
+        return search_options.InvoiceNumber;
     }
 
     #! Returns static provider info

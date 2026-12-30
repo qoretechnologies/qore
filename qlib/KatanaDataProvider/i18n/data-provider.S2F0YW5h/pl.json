@@ -12,8 +12,8 @@
           "message": "Integracja z Katana – produkcja i gospodarka magazynowa w chmurze (MRP)"
         },
         "app.S2F0YW5h.desc": {
-          "source": "Katana is a cloud-based manufacturing and inventory management (MRP) platform. This integration provides full CRUD operations for products, materials, variants, manufacturing orders, sales orders, purchase orders, customers, suppliers, locations, stock adjustments, tax rates, and webhooks, plus inventory visibility, batch stock tracking, and native webhook and polling event triggers.",
-          "message": "Katana to oparta na chmurze platforma do zarządzania produkcją i zapasami (MRP). Ta integracja zapewnia pełne operacje CRUD dla produktów, materiałów, wariantów, zleceń produkcyjnych, zamówień sprzedaży, zamówień zakupu, klientów, dostawców, lokalizacji, korekt magazynowych, stawek podatkowych i webhooków, a także wgląd w stan zapasów, śledzenie partii zapasów oraz natywne wyzwalacze zdarzeń oparte na webhookach i odpytywaniu."
+          "source": "Katana is a cloud-based manufacturing and inventory management (MRP) platform. This integration provides full CRUD operations for products, materials, variants, manufacturing orders, sales orders, purchase orders, customers, suppliers, locations, stock adjustments, tax rates, and webhooks, plus inventory visibility, batch stock tracking, and event triggers, which ask Katana for changes every 120 seconds by default.",
+          "message": "Katana to oparta na chmurze platforma do zarządzania produkcją i zapasami (MRP). Ta integracja zapewnia pełne operacje CRUD dla produktów, materiałów, wariantów, zleceń produkcyjnych, zamówień sprzedaży, zamówień zakupu, klientów, dostawców, lokalizacji, korekt magazynowych, stawek podatkowych i webhooków, a także wgląd w stan zapasów, śledzenie partii zapasów oraz wyzwalacze zdarzeń, które domyślnie co 120 sekund odpytują system Katana o zmiany."
         },
         "app.S2F0YW5h.action.bWFrZS1hcGktY2FsbA.display_name": {
           "source": "Make an API call",
@@ -492,48 +492,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -1356,48 +1356,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -2092,48 +2092,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -2676,48 +2676,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -3384,48 +3384,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -4312,48 +4312,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -4784,48 +4784,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -5312,48 +5312,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -5940,48 +5940,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -6464,48 +6464,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -7148,48 +7148,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -7632,48 +7632,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8088,48 +8088,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8240,48 +8240,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8468,48 +8468,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -8892,48 +8892,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -9016,48 +9016,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -9176,48 +9176,48 @@
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records created on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później"
+          "source": "Only return records created on/after this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records created on or after this UTC timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`)",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
+          "source": "Only return records created on or after this timestamp (ISO 8601, e.g. `2026-04-09T16:58:14Z`); a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub później (ISO 8601, np. `2026-04-09T16:58:14Z`); czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
           "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records created on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on/before this timestamp",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records created on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records created on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.display_name": {
           "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
-          "source": "Only return records updated on/after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on/after this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.desc": {
-          "source": "Only return records updated on or after this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
+          "source": "Only return records updated on or after this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub później; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
           "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
-          "source": "Only return records updated on/before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on/before this timestamp",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.desc": {
-          "source": "Only return records updated on or before this UTC timestamp",
-          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
+          "source": "Only return records updated on or before this timestamp; a time without a time zone is in the server's time zone",
+          "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu lub wcześniej; czas bez strefy czasowej jest podany w strefie czasowej serwera"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
           "source": "Include deleted",
@@ -9876,8 +9876,8 @@
           "message": "Uruchom, gdy zostanie utworzone zamówienie sprzedaży"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.desc": {
-          "source": "Fires when a new sales order is created in Katana (native webhook)",
-          "message": "Uruchamiane po utworzeniu nowego zamówienia sprzedaży w Katana (natywny webhook)"
+          "source": "Fires when a new sales order is created in Katana (via polling)",
+          "message": "Uruchamiane po utworzeniu nowego zamówienia sprzedaży w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -9912,8 +9912,8 @@
           "message": "Wyzwala, gdy zamówienie sprzedaży zostanie zaktualizowane"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.desc": {
-          "source": "Fires when a sales order is updated in Katana (native webhook)",
-          "message": "Uruchamia się po zaktualizowaniu zamówienia sprzedaży w Katana (natywny webhook)"
+          "source": "Fires when a sales order is updated in Katana (via polling)",
+          "message": "Uruchamia się po zaktualizowaniu zamówienia sprzedaży w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -9948,8 +9948,8 @@
           "message": "Wyzwala, gdy zamówienie sprzedaży zostanie usunięte"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.desc": {
-          "source": "Fires when a sales order is deleted in Katana (native webhook)",
-          "message": "Uruchamia się po usunięciu zamówienia sprzedaży w Katana (natywny webhook)"
+          "source": "Fires when a sales order is deleted in Katana (via polling)",
+          "message": "Uruchamia się po usunięciu zamówienia sprzedaży w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -9984,8 +9984,8 @@
           "message": "Wyzwala, gdy zamówienie sprzedaży zostanie spakowane"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.desc": {
-          "source": "Fires when a sales order is packed in Katana (native webhook)",
-          "message": "Uruchamia się po spakowaniu zamówienia sprzedaży w Katana (natywny webhook)"
+          "source": "Fires when a sales order is packed in Katana (via polling)",
+          "message": "Uruchamia się po spakowaniu zamówienia sprzedaży w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItcGFja2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10020,8 +10020,8 @@
           "message": "Wyzwala, gdy zamówienie sprzedaży zostanie dostarczone"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.desc": {
-          "source": "Fires when a sales order is delivered in Katana (native webhook)",
-          "message": "Uruchamia się po dostarczeniu zamówienia sprzedaży w Katana (natywny webhook)"
+          "source": "Fires when a sales order is delivered in Katana (via polling)",
+          "message": "Uruchamia się po dostarczeniu zamówienia sprzedaży w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.c2FsZXMtb3JkZXItZGVsaXZlcmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10056,8 +10056,8 @@
           "message": "Wyzwala, gdy zamówienie zakupu zostanie utworzone"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.desc": {
-          "source": "Fires when a new purchase order is created in Katana (native webhook)",
-          "message": "Uruchamia się po utworzeniu nowego zamówienia zakupu w Katana (natywny webhook)"
+          "source": "Fires when a new purchase order is created in Katana (via polling)",
+          "message": "Uruchamia się po utworzeniu nowego zamówienia zakupu w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10092,8 +10092,8 @@
           "message": "Wyzwala, gdy zamówienie zakupu zostanie zaktualizowane"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.desc": {
-          "source": "Fires when a purchase order is updated in Katana (native webhook)",
-          "message": "Uruchamia się po zaktualizowaniu zamówienia zakupu w Katana (natywny webhook)"
+          "source": "Fires when a purchase order is updated in Katana (via polling)",
+          "message": "Uruchamia się po zaktualizowaniu zamówienia zakupu w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10128,8 +10128,8 @@
           "message": "Wyzwala, gdy zamówienie zakupu zostanie usunięte"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.desc": {
-          "source": "Fires when a purchase order is deleted in Katana (native webhook)",
-          "message": "Uruchamia się po usunięciu zamówienia zakupu w Katana (natywny webhook)"
+          "source": "Fires when a purchase order is deleted in Katana (via polling)",
+          "message": "Uruchamia się po usunięciu zamówienia zakupu w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10164,8 +10164,8 @@
           "message": "Wyzwala, gdy zamówienie zakupu zostanie częściowo odebrane"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.desc": {
-          "source": "Fires when a purchase order is partially received in Katana (native webhook)",
-          "message": "Uruchamia się po częściowym odebraniu zamówienia zakupu w Katana (natywny webhook)"
+          "source": "Fires when a purchase order is partially received in Katana (via polling)",
+          "message": "Uruchamia się po częściowym odebraniu zamówienia zakupu w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcGFydGlhbGx5LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10200,8 +10200,8 @@
           "message": "Wyzwala, gdy zamówienie zakupu zostanie odebrane"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.desc": {
-          "source": "Fires when a purchase order is fully received in Katana (native webhook)",
-          "message": "Uruchamia się po całkowitym odebraniu zamówienia zakupu w Katana (natywny webhook)"
+          "source": "Fires when a purchase order is fully received in Katana (via polling)",
+          "message": "Uruchamia się po całkowitym odebraniu zamówienia zakupu w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcmVjZWl2ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10236,8 +10236,8 @@
           "message": "Wyzwala, gdy pozycja zamówienia zakupu zostanie utworzona"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.desc": {
-          "source": "Fires when a purchase order row is created in Katana (native webhook)",
-          "message": "Uruchamia się po utworzeniu pozycji zamówienia zakupu w Katana (natywny webhook)"
+          "source": "Fires when a purchase order row is created in Katana (via polling)",
+          "message": "Uruchamia się po utworzeniu pozycji zamówienia zakupu w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10272,8 +10272,8 @@
           "message": "Wyzwala, gdy pozycja zamówienia zakupu zostanie zaktualizowana"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.desc": {
-          "source": "Fires when a purchase order row is updated in Katana (native webhook)",
-          "message": "Uruchamia się po zaktualizowaniu pozycji zamówienia zakupu w Katana (natywny webhook)"
+          "source": "Fires when a purchase order row is updated in Katana (via polling)",
+          "message": "Uruchamia się po zaktualizowaniu pozycji zamówienia zakupu w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10308,8 +10308,8 @@
           "message": "Wyzwala, gdy pozycja zamówienia zakupu zostanie usunięta"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.desc": {
-          "source": "Fires when a purchase order row is deleted in Katana (native webhook)",
-          "message": "Uruchamia się po usunięciu pozycji zamówienia zakupu w Katana (natywny webhook)"
+          "source": "Fires when a purchase order row is deleted in Katana (via polling)",
+          "message": "Uruchamia się po usunięciu pozycji zamówienia zakupu w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LWRlbGV0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10344,8 +10344,8 @@
           "message": "Wyzwala, gdy pozycja zamówienia zakupu zostanie odebrana"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.desc": {
-          "source": "Fires when a purchase order row is received in Katana (native webhook)",
-          "message": "Uruchamia się po odebraniu pozycji zamówienia zakupu w Katana (natywny webhook)"
+          "source": "Fires when a purchase order row is received in Katana (via polling)",
+          "message": "Uruchamia się po odebraniu pozycji zamówienia zakupu w Katana (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.cHVyY2hhc2Utb3JkZXItcm93LXJlY2VpdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10596,8 +10596,8 @@
           "message": "Wyzwala, gdy zostaną utworzone nowe zamówienia sprzedaży (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.desc": {
-          "source": "Fires when a new sales order is detected in Katana (via polling); complements the `sales-order-created` webhook event",
-          "message": "Uruchamia się po wykryciu nowego zamówienia sprzedaży w Katana (za pomocą odpytywania); uzupełnia zdarzenie webhooka `sales-order-created`"
+          "source": "Fires when a new sales order is detected in Katana (via polling); complements the `sales-order-created` event",
+          "message": "Uruchamia się po wykryciu nowego zamówienia sprzedaży w Katana (za pomocą odpytywania); uzupełnia zdarzenie `sales-order-created`"
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXNhbGVzLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10632,8 +10632,8 @@
           "message": "Uruchamiaj po zaktualizowaniu zamówień sprzedaży (przez sondowanie)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.desc": {
-          "source": "Fires when a sales order is updated in Katana (via polling); complements the `sales-order-updated` webhook event",
-          "message": "Uruchamia się po zaktualizowaniu zamówienia sprzedaży w systemie Katana (przez sondowanie); stanowi uzupełnienie zdarzenia webhooka `sales-order-updated`"
+          "source": "Fires when a sales order is updated in Katana (via polling); complements the `sales-order-updated` event",
+          "message": "Uruchamia się po zaktualizowaniu zamówienia sprzedaży w systemie Katana (przez sondowanie); stanowi uzupełnienie zdarzenia `sales-order-updated`"
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1zYWxlcy1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10668,8 +10668,8 @@
           "message": "Wyzwala, gdy zostaną utworzone nowe zamówienia zakupu (za pomocą odpytywania)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.desc": {
-          "source": "Fires when a new purchase order is detected in Katana (via polling); complements the `purchase-order-created` webhook event",
-          "message": "Uruchamia się po wykryciu nowego zamówienia zakupu w Katana (za pomocą odpytywania); uzupełnia zdarzenie webhooka `purchase-order-created`"
+          "source": "Fires when a new purchase order is detected in Katana (via polling); complements the `purchase-order-created` event",
+          "message": "Uruchamia się po wykryciu nowego zamówienia zakupu w Katana (za pomocą odpytywania); uzupełnia zdarzenie `purchase-order-created`"
         },
         "app.S2F0YW5h.action.d2F0Y2gtbmV3LXB1cmNoYXNlLW9yZGVycw.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -10704,8 +10704,8 @@
           "message": "Uruchamiaj po zaktualizowaniu zamówień zakupu (przez sondowanie)"
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.desc": {
-          "source": "Fires when a purchase order is updated in Katana (via polling); complements the `purchase-order-updated` webhook event",
-          "message": "Uruchamia się po zaktualizowaniu zamówienia zakupu w systemie Katana (przez sondowanie); stanowi uzupełnienie zdarzenia webhooka `purchase-order-updated`"
+          "source": "Fires when a purchase order is updated in Katana (via polling); complements the `purchase-order-updated` event",
+          "message": "Uruchamia się po zaktualizowaniu zamówienia zakupu w systemie Katana (przez sondowanie); stanowi uzupełnienie zdarzenia `purchase-order-updated`"
         },
         "app.S2F0YW5h.action.d2F0Y2gtdXBkYXRlZC1wdXJjaGFzZS1vcmRlcnM.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

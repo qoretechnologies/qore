@@ -577,6 +577,9 @@
     - extending a list to an index at or above the maximum list size (\c PTRDIFF_MAX / \c sizeof(QoreValue)) no
       longer overflows the allocation size calculation and now raises \c MEMORY-ALLOCATION-ERROR without modifying
       the list in all execution modes (<a href="https://github.com/qoretechnologies/qore/issues/9538">issue 9538</a>)
+    - a string that is converted to @ref softbinary_type "softbinary" as a return value raises
+      \c MEMORY-ALLOCATION-ERROR if memory is missing (@ref exception_memory "allocation failures";
+      <a href="https://github.com/qoretechnologies/qore/issues/10028">issue 10028</a>)
     - @ref Qore::sort() "sort()" and @ref Qore::sort_descending() "sort_descending()" now use a stable merge sort
       with O(n log n) comparisons for any input; the quicksort used for lists of up to 1000 elements took about
       500,000 comparisons for a sorted, reverse-sorted or all-equal list of 1000; equal elements now keep their order
@@ -668,6 +671,9 @@
       splice or extract), through a @ref weak_assignment_operator "weak reference" to the list or hash, no longer lets
       an object that is still referenced be collected
       (<a href="https://github.com/qoretechnologies/qore/issues/7373">issue 7373</a>)
+    - reading a hash or a list that a @ref weak_assignment_operator "weak reference" designates, also in a loop, while
+      another thread changes it through the weak reference is safe; it could crash the process
+      (<a href="https://github.com/qoretechnologies/qore/issues/9670">issue 9670</a>)
     - <tt>-=</tt> on a variable that holds a @ref weak_assignment_operator "weak reference" to an object removes the
       members from the object and keeps the weak reference, instead of replacing it with an integer
       (<a href="https://github.com/qoretechnologies/qore/issues/7368">issue 7368</a>)
@@ -1177,8 +1183,13 @@
       process of @ref Qore::fork() "fork()", and its destructor returns at once; both could hang (see
       @ref threadpool_fork "Child Processes")
     - fixed child processes of @ref Qore::fork() "fork()" hanging when other threads ran in the parent; binary modules
-      register fork handlers for their own locks with \c qore_register_fork_handler(), and can make a child end with
-      \c _exit() with \c qore_fork_child_exit_quickly()
+      register fork handlers for their own locks with \c qore_register_fork_handler()
+    - a child process of @ref Qore::fork() "fork()" that deleted a lock which another thread of its parent held at the
+      time of the fork got a \c LOCK-ERROR exception, although this thread does not exist in the child
+    - a child process of @ref Qore::fork() "fork()" that took a @ref Qore::Thread::Mutex "Mutex",
+      @ref Qore::Thread::RWLock "RWLock" or @ref Qore::Thread::Gate "Gate" that another thread of its parent held waited
+      for ever, and wake-ups there could be lost to waiting threads of the parent; taking such a lock now raises
+      \c LOCK-ERROR at once (see @ref Qore::fork() "fork()")
     - waits on named pipes on macOS did not see the end of the pipe, and waited for their whole timeout
     - the ends of a pipe from @ref Qore::File::getPipe() "File::getPipe()" were never closed
     - reads and writes of a @ref Qore::File "File" or the standard output on a nonblocking descriptor failed, returned
@@ -2291,6 +2302,9 @@
 
     @section bug_fixes_3_0_data_providers Data Providers, Connections and File Locations
 
+    - REST data providers no longer repeat a POST or PATCH after a lost response when the server could
+      already have made the change. Repeating the request could create a second record or charge
+      (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
     - a data provider search with the option \c limit set to 0 returns no records with every provider; providers that
       take 0 as no limit returned all records (see @ref dataproviderintro "DataProvider" 3.65;
       <a href="https://github.com/qoretechnologies/qore/issues/10203">issue 10203</a>)
@@ -2523,6 +2537,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/4998">issue 4998</a>)
       - fixed @ref Qore::Reflection::Class::getStaticVariants() "Class::getStaticVariants()" and
         @ref Qore::Reflection::AbstractClass::getVariants() "AbstractClass::getVariants()" omitting static methods
+    - @ref RestSchemaValidator::AbstractRestSchemaObject::getDataType() "getDataType()" now preserves the fields
+      and constraints of Swagger map values declared with \c additionalProperties, so data providers can reject
+      input values that violate those constraints
     - @ref restschemavalidatorintro "RestSchemaValidator", @ref openapi3intro "OpenApi3", and
       @ref swaggerintro "Swagger" modules
       - fixed validating a value holding @ref NULL "NULL" raising \c RUNTIME-OVERLOAD-ERROR

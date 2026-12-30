@@ -52,6 +52,13 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
         #! The number of IDs dropped when the set is pruned: the ones that were not found for the longest time
         const DeliveredIdPruneCount = 5000;
 
+        #! How long before the start of the last list the next one starts
+        /** A change is found also if the clock of this server is up to this time ahead of the one of the service
+
+            @since UnleashedDataProvider 1.6
+        */
+        const ListOverlap = 1m;
+
         #! Constructor options for watch providers
         const WatchProviderConstructorOptions = WatchConstructorOptions;
 
@@ -95,6 +102,9 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
             a known record is reported, also of one that it did not find
         */
         bool learn_changes = False;
+
+        #! The start of the last poll that read the whole list
+        *date last_poll_start;
     }
 
     #! Creates the object with a REST client
@@ -223,16 +233,18 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
         @param delivered the IDs delivered and their changes
         @param learning True if the changes of the IDs are not all known yet (see @ref learn_changes); they are not
         stored then, so that a restart does not end the learning
+        @param found the number of records in the list if it was read completely; no ID is dropped otherwise
     */
-    private commitCheckpoint(date poll_start, hash<string, string> delivered, bool learning) {
+    private commitCheckpoint(date poll_start, hash<string, string> delivered, bool learning, *int found) {
         if (!poll_start.absolute()) {
             throw "WATCH-CHECKPOINT-ERROR", "cannot persist a relative date/time value as a watch cursor";
         }
-        # Bound the delivered set: drop the 5000 IDs that were not found for the longest time, which are the ones least
-        # likely to reappear in a future poll window; %Qore hashes keep insertion order, and pollOnce() moves each ID
-        # that it finds to the end
-        if (delivered.size() > MaxDeliveredIds) {
-            delivered -= (keys delivered)[0..(DeliveredIdPruneCount - 1)];
+        # Bound the delivered set: drop up to 5000 IDs that were not found for the longest time, which are the ones
+        # least likely to reappear in a future poll window; %Qore hashes keep insertion order, and pollOnce() moves
+        # each ID that it finds to the end.  The IDs of the list just read are kept, however many they are: the next
+        # list can have the same records
+        if (exists found && delivered.size() > max(MaxDeliveredIds, found)) {
+            delivered -= (keys delivered)[0..(min(DeliveredIdPruneCount, delivered.size() - found) - 1)];
         }
         persistCheckpoint({
             "version": 1,
@@ -252,50 +264,109 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
     */
     private pollOnce() {
         date poll_start = now_us();
-        list<hash<auto>> records = pollOnceImpl();
+        int page_number = 1;
+        hash<auto> page = getPage(page_number);
 
-        if (!has_position && !isAtStartDate()) {
-            # without a start date, the trigger starts from now, but the service takes a day and not a time: what was
-            # changed earlier today, or before the first poll that succeeds, is not reported
-            hash<string, string> learned = {};
-            map learned{getRecordId($1) ?* getRecordDigest($1)} = NotReported + getRecordChange($1), records;
-            commitCheckpoint(poll_start, learned, False);
-            return;
-        }
-
+        # without a start date, the trigger starts from now, but the service takes a day and not a time: what was
+        # changed earlier today, or before the first poll that succeeds, is not reported
+        bool first = !has_position && !isAtStartDate();
+        # the change that an ID of an earlier version was delivered with is not known: it is learned when the record is
+        # found by the first poll, or by the first one after an earlier start date has taken the provider back
         hash<string, string> delivered = seen_ids;
         date boundary = since;
         bool learning = learn_changes;
+        bool learn = learning || (isAtStartDate() && !exists last_poll_start);
+        int count = 0;
+        *int found;
         # also when the sweep ends early: the records delivered so far are not delivered again, and the boundary stays
-        # where it is, so that the remaining records are swept again
-        on_exit commitCheckpoint(boundary, delivered, learning);
-        foreach hash<auto> record in (records) {
-            if (isStopping()) {
-                return;
-            }
-            # a record without an ID is recognized by its contents
-            string id = getRecordId(record) ?* getRecordDigest(record);
-            string change = getRecordChange(record);
-            *string last = delivered{id};
-            # the change that an ID of an earlier version was delivered with is not known: it is learned when the record
-            # is found by the first poll, or after an earlier start date has taken the provider back
-            if (!exists last || (last && last != change && last != NotReported + change)
-                    || (last === "" && !learning && !isAtStartDate())) {
-                if (isBeforeStart(record)) {
-                    change = NotReported + change;
-                } else {
-                    notifyObservers(getEventName(), record);
-                }
-            } else if (last) {
-                change = last;
-            }
-            # moved to the end: the first IDs are the ones that commitCheckpoint() drops
-            remove delivered{id};
-            delivered{id} = change;
+        # where it is, so that the remaining records are swept again; the first poll has no position before its end
+        on_exit if (!first || exists found) {
+            commitCheckpoint(boundary, delivered, learning, found);
         }
-        # a start date that is still to come remains the boundary
-        boundary = isAtStartDate() ? max(since, poll_start) : poll_start;
+        while (True) {
+            foreach hash<auto> record in (page.records) {
+                if (isStopping()) {
+                    return;
+                }
+                # a record without an ID is recognized by its contents
+                string id = getRecordId(record) ?* getRecordDigest(record);
+                string change = getRecordChange(record);
+                *string last = delivered{id};
+                if (first) {
+                    change = NotReported + change;
+                } else if (!exists last || (last ? last != change && last != NotReported + change : !learn)) {
+                    if (isBeforeStart(record)) {
+                        change = NotReported + change;
+                    } else {
+                        notifyObservers(getEventName(), record);
+                    }
+                } else if (last) {
+                    change = last;
+                }
+                # moved to the end: the first IDs are the ones that commitCheckpoint() drops
+                remove delivered{id};
+                delivered{id} = change;
+            }
+            count += page.records.size();
+            if (page.last) {
+                break;
+            }
+            page = getPage(++page_number);
+        }
+        found = count;
         learning = False;
+        # the records can move between the pages while a list with more than one page is read, and one of them can be
+        # missed: the next poll reads the same time once more
+        boundary = getNextListTime(page_number == 1 ? poll_start : (last_poll_start ?? since));
+        # a start date that is still to come remains the boundary
+        if (isAtStartDate()) {
+            boundary = max(since, boundary);
+        }
+        last_poll_start = poll_start;
+    }
+
+    #! Returns the time from which the next list is read
+    /** This is @ref ListOverlap before the start of the last list: the clock of this server can be ahead of the one of
+        the service, and a change that is made after the list was read can then have a time from before its start.  What
+        was found already is known and is not reported again.
+
+        It is not before the time from which the last list was read, as the changes from before the start of the trigger
+        are not known.
+
+        @param list_start the time when the last list was started
+
+        @since UnleashedDataProvider 1.6
+    */
+    private date getNextListTime(date list_start) {
+        # after the clock was set back, the last list can have been read from a time that is still to come
+        return max(min(since, list_start), list_start - ListOverlap);
+    }
+
+    #! Reads a page of the list of the provider
+    /** @param page the number of the page
+
+        @return a hash with the following keys:
+        - \c records: the records of the page
+        - \c last: @ref True if it is the last page
+
+        @since UnleashedDataProvider 1.6
+    */
+    private hash<auto> getPage(int page) {
+        # the number of the page is a part of the path
+        auto response = doGet(getListPath() + (page > 1 ? "/" + page : ""), {
+            # the day in UTC
+            "modifiedSince": formatDate(gmtime(since)),
+            "pageSize": MaxPageSize,
+        });
+        list<hash<auto>> records;
+        if (response.typeCode() == NT_HASH && response.Items.typeCode() == NT_LIST) {
+            records = response.Items;
+        }
+        return {
+            "records": records,
+            "last": !records || (exists response.Pagination.NumberOfPages
+                ? page >= response.Pagination.NumberOfPages : records.size() < MaxPageSize),
+        };
     }
 
     #! Returns @ref True if the last change of the record was before the start date from which the provider reads now
@@ -323,8 +394,10 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
         @debug(log(LoggerLevel::ERROR, "pollLoop error: %s", log_get_masked_exception_summary(ex)));
     }
 
-    #! Poll once and return any new records - override in subclasses
-    abstract list<hash<auto>> pollOnceImpl();
+    #! Returns the path of the list that the provider reads - override in subclasses
+    /** @since UnleashedDataProvider 1.6
+    */
+    abstract private string getListPath();
 
     #! Get the unique ID from a record - override in subclasses
     abstract string getRecordId(hash<auto> record);
@@ -365,9 +438,9 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
     private auto getExampleEventDataImpl(string event_id) {
         # Try to get real data from the API first
         try {
-            list<hash<auto>> records = pollOnceImpl();
-            if (records.size() > 0) {
-                return records[0];
+            *hash<auto> record = getPage(1).records[0];
+            if (record) {
+                return record;
             }
         } catch () {
             # Fall through to fake data

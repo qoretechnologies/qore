@@ -285,7 +285,7 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
                 }
                 return rest.restDoRequest(method, full_path, body, rest.getApiHeaders(full_path));
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(method, ex, \retries)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex, full_path), ex.arg;
@@ -332,9 +332,10 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
     }
 
     #! Returns True if the error indicates that the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retry(string method, hash<ExceptionInfo> ex, reference<int> retries) {
         # nothing is retried while retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())
-        if (DataProviderRetryUtil::retriesSuppressed()) {
+        if (DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {

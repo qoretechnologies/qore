@@ -1,0 +1,523 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires DataProvider
+%requires RestClient
+%requires RestClientDataProvider
+%requires ../../TestInterpreter.qm
+
+%exec-class CatalogStoppedRegistrationTest
+
+#! A thread that is stopped while the catalog registers the make-api-call action of an application
+/** The catalog adds the action to each application with a REST connection.  An error of that step does not break the
+    registration of the application, but an error that stops the thread (it is cancelled, for example) reaches the
+    caller, and the next registration of the same application registers the action.
+*/
+class CatalogStoppedRegistrationTest inherits QUnit::Test {
+    private {
+        #! the names of the applications that the builder was called for
+        list<string> built;
+
+        #! what the builder does for an application
+        hash<string, code> on_build;
+
+        #! what the lookup of the connection scheme does
+        *code on_lookup;
+
+        int lookups = 0;
+
+        const Mac = AbstractDataProvider::GenericApiCallActionName;
+
+        const Deadline = 60s;
+
+        #! the names of the errors of a stop; the name alone stops nothing
+        const StopErrors = ("PROGRAM-INTERRUPTED", "THREAD-CANCELLED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT",
+            "SANDBOX-ERROR", "STACK-LIMIT-EXCEEDED");
+
+        const OtherErrors = ("INVALID-FUNCTION-ACCESS", "SHARED-INIT-CYCLE", "SANDBOX-REGISTRATION-BUSY");
+    }
+
+    constructor() : Test("CatalogStoppedRegistrationTest", "1.0", \ARGV) {
+        addTestCase("a stop in the builder reaches the caller, the next registration adds the action", \builderTest());
+        addTestCase("a stop in the first scheme lookup: the application is not registered", \firstLookupTest());
+        addTestCase("a stop in the second scheme lookup", \secondLookupTest());
+        addTestCase("the thread is stopped twice", \stoppedTwiceTest());
+        addTestCase("a cancelled thread", \cancelledThreadTest());
+        addTestCase("a thread that ends in the builder", \endedThreadTest());
+        addTestCase("a failure of the builder is retained and not repeated", \failureTest());
+        addTestCase("an error of one thread only does not reach the caller, but is repeated", \otherErrorTest());
+        addTestCase("an error that only has the name of a stop", \stopNameTest());
+        addTestCase("a scheme lookup error that only has the name of a stop", \lookupNameTest());
+        addTestCase("an error with the name of a stop in a deferred registration", \deferredNameTest());
+        addTestCase("an opt-out after the stop", \optOutTest());
+        addTestCase("another definition after the stop", \otherDefinitionTest());
+        addTestCase("the application is removed after the stop", \removedTest());
+        addTestCase("a stop while a new builder processes the waiting applications", \backlogTest());
+        addTestCase("a thread that ends while a new builder processes the waiting applications", \endedBacklogTest());
+        addTestCase("a stop between the publication of the application and the registration of its action",
+            \listenerTest());
+        addTestCase("a stop while the module with the builder is loaded", \moduleLoadTest());
+        addTestCase("a stop after the publication of an application, before the module with the builder is loaded",
+            \moduleListenerTest());
+        addTestCase("an error with the name of a stop in the initialization of the module with the builder",
+            \moduleErrorTest(), ("THREAD-CANCELLED",));
+        addTestCase("another error of the thread in the initialization of the module with the builder",
+            \moduleErrorTest(), ("SHARED-INIT-CYCLE",));
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the module with the builder is loaded, so that no application of the test loads it
+        assertTrue(DataProviderActionCatalog::hasGenericApiCallActionBuilder());
+        DataProviderActionCatalog::clearSchemeLookupCallback();
+        DataProviderActionCatalog::setSchemeLookupCallback(\lookup());
+    }
+
+    setUp() {
+        built = ();
+        on_build = {};
+        remove on_lookup;
+        lookups = 0;
+        DataProviderActionCatalog::clearGenericApiCallActionBuilder();
+        DataProviderActionCatalog::setGenericApiCallActionBuilder(\build());
+    }
+
+    globalTearDown() {
+        DataProviderActionCatalog::clearGenericApiCallActionBuilder();
+        DataProviderActionCatalog::clearSchemeLookupCallback();
+    }
+
+    *hash<auto> lookup(string scheme) {
+        ++lookups;
+        if (on_lookup) {
+            on_lookup();
+        }
+        if (scheme == "invented-rest") {
+            return {"cls": Class::forName("RestClient::RestConnection")};
+        }
+    }
+
+    hash<DataProviderActionInfo> build(hash<DataProviderAppInfo> app) {
+        built += app.name;
+        if (*code c = on_build{app.name}) {
+            c();
+        }
+        return <DataProviderActionInfo>{
+            "app": app.name,
+            "action": Mac,
+            "display_name": "Make an API Call",
+            "short_desc": "Make an API call",
+            "desc": "Make an API call",
+            "action_code": DPAT_API,
+            "path": "/call",
+        };
+    }
+
+    private static code raise(string err) {
+        return sub () { throw err, "invented"; };
+    }
+
+    #! Returns code that stops its thread: the thread is cancelled, and the next cancellation point raises the error
+    private static code stop() {
+        return sub () {
+            int tid = gettid();
+            Queue done();
+            background sub () { done.push(cancel_thread(tid, "test")); }();
+            done.get(Deadline);
+            Mutex m();
+            m.lock();
+            m.unlock();
+        };
+    }
+
+    private static hash<DataProviderAppInfo> getApp(string name) {
+        return <DataProviderAppInfo>{
+            "name": name,
+            "display_name": name,
+            "short_desc": "an invented application",
+            "desc": "an invented application",
+            "groups": (AppGroup::DataTransformation,),
+            "scheme": "invented-rest",
+            "logo": "<svg/>",
+            "logo_file_name": "invented.svg",
+            "logo_mime_type": "image/svg+xml",
+            "dynamic": True,
+        };
+    }
+
+    private static bool hasAction(string name) {
+        return exists DataProviderActionCatalog::getAppAction(name, Mac);
+    }
+
+    private static int failures(string name) {
+        return (select DataProviderActionCatalog::getInitializationFailures(), $1.app == name).size();
+    }
+
+    #! Removes an application of the test
+    private static drop(string name) {
+        if (DataProviderActionCatalog::getApp(name)) {
+            DataProviderActionCatalog::deregisterDynamicApp(name);
+        }
+    }
+
+    #! The application is in the catalog without the action; the next registration adds it, and one more does nothing
+    private checkRepeated(string name, string label) {
+        assertTrue(exists DataProviderActionCatalog::getApp(name), label + ": the application is registered");
+        assertFalse(hasAction(name), label + ": without the action");
+        assertEq(0, failures(name), label + ": no failure is retained");
+        remove on_build{name};
+        remove on_lookup;
+        int calls = built.size();
+        DataProviderActionCatalog::registerApp(getApp(name));
+        assertTrue(hasAction(name), label + ": the next registration adds the action");
+        assertEq(calls + 1, built.size(), label + ": the builder is called once more");
+        DataProviderActionCatalog::registerApp(getApp(name));
+        assertEq(calls + 1, built.size(), label + ": one more registration does not call it");
+    }
+
+    #! Registers an application in a thread that is stopped
+    private assertStopped(string name, *string label) {
+        assertEq("THREAD-CANCELLED", registerInThread(name).get(Deadline), label ?? name);
+    }
+
+    builderTest() {
+        string name = "StoppedBuilder";
+        on_exit drop(name);
+        on_build{name} = stop();
+        assertStopped(name);
+        checkRepeated(name, "stopped");
+    }
+
+    firstLookupTest() {
+        string name = "StoppedFirstLookup";
+        on_exit drop(name);
+        on_lookup = stop();
+        assertStopped(name);
+        assertFalse(exists DataProviderActionCatalog::getApp(name));
+        remove on_lookup;
+        DataProviderActionCatalog::registerApp(getApp(name));
+        assertTrue(hasAction(name));
+        assertEq((name,), built);
+    }
+
+    secondLookupTest() {
+        string name = "StoppedSecondLookup";
+        on_exit drop(name);
+        code c = stop();
+        on_lookup = sub () {
+            if (lookups == 2) {
+                c();
+            }
+        };
+        assertStopped(name);
+        assertEq(2, lookups);
+        checkRepeated(name, "second lookup");
+    }
+
+    stoppedTwiceTest() {
+        string name = "StoppedTwice";
+        on_exit drop(name);
+        on_build{name} = stop();
+        assertStopped(name, "first");
+        assertStopped(name, "second");
+        checkRepeated(name, "stopped twice");
+    }
+
+    #! Registers an application in a thread; returns the queue with the thread's result
+    private static Queue registerInThread(string name) {
+        Queue result();
+        background sub () {
+            string res = "ended";
+            on_exit result.push(res);
+            try {
+                DataProviderActionCatalog::registerApp(getApp(name));
+                res = "registered";
+            } catch (hash<ExceptionInfo> ex) {
+                res = ex.err;
+            }
+        }();
+        return result;
+    }
+
+    cancelledThreadTest() {
+        string name = "StoppedCancelled";
+        on_exit drop(name);
+        Queue tids();
+        # nothing is ever put on this queue: the builder waits until its thread is cancelled
+        Queue never();
+        on_build{name} = sub () {
+            tids.push(gettid());
+            never.get();
+        };
+        Queue result = registerInThread(name);
+        assertTrue(cancel_thread(tids.get(Deadline), "test"));
+        assertEq("THREAD-CANCELLED", result.get(Deadline));
+        checkRepeated(name, "cancelled");
+    }
+
+    endedThreadTest() {
+        string name = "StoppedEnded";
+        on_exit drop(name);
+        on_build{name} = sub () {
+            thread_exit;
+        };
+        assertEq("ended", registerInThread(name).get(Deadline));
+        checkRepeated(name, "ended");
+    }
+
+    failureTest() {
+        string name = "FailedBuilder";
+        on_exit drop(name);
+        on_build{name} = raise("INVENTED-ERROR");
+        DataProviderActionCatalog::registerApp(getApp(name));
+        assertTrue(exists DataProviderActionCatalog::getApp(name));
+        assertFalse(hasAction(name));
+        assertEq(1, failures(name));
+        DataProviderActionCatalog::registerApp(getApp(name));
+        assertEq((name,), built, "the builder is not called again");
+        assertFalse(hasAction(name));
+    }
+
+    otherErrorTest() {
+        checkErrors("OtherError", OtherErrors);
+    }
+
+    #! A call into another sandboxed Program can raise such an error, and the thread goes on
+    stopNameTest() {
+        checkErrors("StopName", StopErrors);
+    }
+
+    #! The application is registered; its scheme is not known to be of a REST connection
+    lookupNameTest() {
+        string name = "StopNameLookup";
+        on_exit drop(name);
+        on_lookup = raise("SANDBOX-TIMEOUT");
+        DataProviderActionCatalog::registerApp(getApp(name));
+        assertTrue(exists DataProviderActionCatalog::getApp(name));
+        assertFalse(hasAction(name));
+        assertEq((), built);
+    }
+
+    #! The registrations that follow in the initialization of the application are made
+    deferredNameTest() {
+        string name = "StopNameDeferred";
+        on_exit drop(name);
+        on_build{name} = raise("SANDBOX-TIMEOUT");
+        DataProviderActionCatalog::registerPendingApp(name, sub () {
+            DataProviderActionCatalog::registerApp(getApp(name));
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": name,
+                "action": "later",
+                "display_name": "Later",
+                "short_desc": "a later action",
+                "desc": "a later action",
+                "action_code": DPAT_API,
+                "path": "/later",
+            });
+        });
+        assertTrue(exists DataProviderActionCatalog::getAppAction(name, "later"), "the later action is registered");
+        assertTrue(exists DataProviderActionCatalog::getApp(name));
+        assertFalse(hasAction(name));
+        assertEq((), (map $1.kind, DataProviderActionCatalog::getInitializationFailures((name,)), $1.kind == "app"),
+            "the application has no failure");
+    }
+
+    private checkErrors(string prefix, list<string> errors) {
+        foreach string err in (errors) {
+            string name = prefix + $#;
+            on_exit drop(name);
+            on_build{name} = raise(err);
+            DataProviderActionCatalog::registerApp(getApp(name));
+            assertFalse(hasAction(name), err);
+            remove on_build{name};
+            DataProviderActionCatalog::registerApp(getApp(name));
+            assertTrue(hasAction(name), err + ": the next registration adds the action");
+            assertEq(0, failures(name), err + ": and its failure is not retained any more");
+        }
+    }
+
+    optOutTest() {
+        string name = "StoppedOptOut";
+        on_exit drop(name);
+        on_build{name} = stop();
+        assertStopped(name);
+        remove on_build{name};
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(
+            getApp(name) + {"disable_generic_api_call": True}));
+        assertFalse(hasAction(name), "opt-out");
+        DataProviderActionCatalog::registerApp(getApp(name));
+        assertFalse(hasAction(name), "the opt-out stays");
+        assertEq((name,), built);
+    }
+
+    otherDefinitionTest() {
+        string name = "StoppedOther";
+        on_exit drop(name);
+        on_build{name} = stop();
+        assertStopped(name);
+        remove on_build{name};
+        assertThrows("APP-ERROR", \DataProviderActionCatalog::registerApp(),
+            cast<hash<DataProviderAppInfo>>(getApp(name) + {"desc": "another invented application"}));
+        assertEq((name,), built, "the builder is not called for another definition");
+        checkRepeated(name, "other definition");
+    }
+
+    removedTest() {
+        string name = "StoppedRemoved";
+        on_exit drop(name);
+        on_build{name} = stop();
+        assertStopped(name);
+        drop(name);
+        remove on_build{name};
+        DataProviderActionCatalog::registerApp(getApp(name));
+        assertTrue(hasAction(name));
+        assertEq((name, name), built, "the new application gets its action in the ordinary way");
+    }
+
+    backlogTest() {
+        list<string> names = ("StoppedBacklog1", "StoppedBacklog2", "StoppedBacklog3");
+        on_exit map drop($1), names;
+        DataProviderActionCatalog::clearGenericApiCallActionBuilder();
+        map DataProviderActionCatalog::registerApp(getApp($1)), names;
+        assertEq((), built);
+        on_build{names[1]} = stop();
+        on_build{names[2]} = stop();
+        Queue result();
+        background sub () {
+            string res = "ended";
+            on_exit result.push(res);
+            try {
+                res = sprintf("%y", DataProviderActionCatalog::setGenericApiCallActionBuilder(\build()));
+            } catch (hash<ExceptionInfo> ex) {
+                res = ex.err;
+            }
+        }();
+        # while a module is initialized, the stop is held back (see moduleLoadTest()); this thread gets it at the next
+        # cancellation point
+        assertEq("THREAD-CANCELLED", result.get(Deadline));
+        assertTrue(DataProviderActionCatalog::hasGenericApiCallActionBuilder());
+        assertEq((True, False, False), (map hasAction($1), names));
+        assertEq(names[0..1], built);
+        remove on_build{names[1]};
+        checkRepeatedAction(names[1]);
+        assertStopped(names[2]);
+        assertFalse(hasAction(names[2]));
+        remove on_build{names[2]};
+        checkRepeatedAction(names[2]);
+        # nothing is left to do
+        map DataProviderActionCatalog::registerApp(getApp($1)), names;
+        assertEq(names[0..1] + (names[1], names[2], names[2]), built);
+    }
+
+    endedBacklogTest() {
+        list<string> names = ("EndedBacklog1", "EndedBacklog2");
+        on_exit map drop($1), names;
+        DataProviderActionCatalog::clearGenericApiCallActionBuilder();
+        map DataProviderActionCatalog::registerApp(getApp($1)), names;
+        on_build{names[0]} = sub () {
+            thread_exit;
+        };
+        Queue q();
+        background sub () {
+            on_exit q.push(True);
+            DataProviderActionCatalog::setGenericApiCallActionBuilder(\build());
+        }();
+        q.get(Deadline);
+        assertTrue(DataProviderActionCatalog::hasGenericApiCallActionBuilder());
+        assertEq((False, False), (map hasAction($1), names));
+        remove on_build{names[0]};
+        map checkRepeatedAction($1), names;
+        assertEq((names[0], names[0], names[1]), built);
+    }
+
+    private checkRepeatedAction(string name) {
+        DataProviderActionCatalog::registerApp(getApp(name));
+        assertTrue(hasAction(name), name);
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! Runs a script in a process of its own, as a module is loaded only once; returns the lines of its output
+    private static list<string> runChild(string name, string args = "", string env = "") {
+        *string mode = TestInterpreter::exec_mode(get_script_path());
+        int rc;
+        string output = backquote(sprintf("%s %s %s --enable-debug %s %s 2>&1", env,
+            shellQuote(TestInterpreter::qore_interpreter()), exists mode ? "--exec-mode=" + shellQuote(mode) : "",
+            shellQuote(get_script_dir() + "/CatalogStoppedRegistration/" + name), args), \rc);
+        if (rc) {
+            throw "CHILD-ERROR", sprintf("%s: rc %d: %s", name, rc, output);
+        }
+        return map trim($1), output.split("\n"), $1.val();
+    }
+
+    #! A catalog change listener runs on the registering thread when the catalog lock is released
+    listenerTest() {
+        string name = "StoppedListener";
+        on_exit drop(name);
+        StoppingListener listener(name, stop());
+        int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        assertStopped(name);
+        assertEq(1, listener.stopped, "the listener stopped the thread");
+        assertEq((), built, "the registration of the action had not begun");
+        checkRepeated(name, "listener");
+    }
+
+    moduleListenerTest() {
+        assertEq(("before: False", "first: THREAD-CANCELLED", "app: True action: False builder: False",
+            "second: registered", "app: True action: True builder: True", "other: True"),
+            runChild("ModuleLoadChild.q", "listener"));
+    }
+
+    #! A stop is held back while the module is initialized; the caller gets it afterwards
+    moduleLoadTest() {
+        assertEq(("before: False", "first: THREAD-CANCELLED", "app: True action: True builder: True",
+            "second: registered", "app: True action: True builder: True", "other: True"),
+            runChild("ModuleLoadChild.q"));
+    }
+
+    #! A module whose initialization failed is not loaded again; the next registration tries it and says so
+    moduleErrorTest(string err) {
+        string state = "app: True action: False builder: False";
+        list<string> lines = runChild("ModuleErrorChild.q", "", "CATALOG_TEST_ERROR=" + err);
+        list<string> warnings = select lines, $1.find("could not be loaded") >= 0;
+        assertEq(("first: registered", state, "second: registered", state),
+            (select lines, $1.find("could not be loaded") < 0));
+        assertEq(2, warnings.size(), "each registration reports the module");
+        assertTrue(warnings.last().find("LOAD-MODULE-ERROR") > 0, warnings.last());
+    }
+}
+
+#! Runs code when an application appears in the catalog
+class StoppingListener inherits DataProviderCatalogChangeListener {
+    public {
+        int stopped = 0;
+    }
+
+    private {
+        string app;
+        code run;
+    }
+
+    constructor(string app, code run) {
+        self.app = app;
+        self.run = run;
+    }
+
+    catalogChanged(int revision) {
+        if (!stopped && DataProviderActionCatalog::getApp(app)) {
+            ++stopped;
+            run();
+        }
+    }
+}

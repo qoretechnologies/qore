@@ -85,6 +85,26 @@ public class KeapTasksDataProvider inherits KeapDataProviderBase {
             },
         };
 
+        #! How the list is asked for and read
+        /** @since KeapDataProvider 1.7
+        */
+        const ListInfo = <KeapListInfo>{
+            "name": "tasks",
+            "id_option": "task_id",
+            "filters": {
+                "contact_id": <KeapFilterInfo>{"name": "contact_id", "fields": ("contact_id",)},
+                "completed": <KeapFilterInfo>{"name": "is_completed", "fields": ("completed",)},
+                "user_id": <KeapFilterInfo>{"name": "user_id", "fields": ("assigned_to_user_id",)},
+            },
+            "orders": {
+                "creation_date": "create_time",
+                "date_created": "create_time",
+                "modification_date": "update_time",
+                "last_updated": "update_time",
+                "due_date": "due_time",
+            },
+        };
+
         #! Child provider map
         const ChildMap = {
             "create": Class::forName("KeapCreateTaskDataProvider"),
@@ -129,35 +149,7 @@ public class KeapTasksDataProvider inherits KeapDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        if (exists search_options.limit && search_options.limit == 0) {
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
-        }
-        # If task_id provided, get single record
-        if (search_options.task_id) {
-            hash<auto> result = doGet("tasks/" + search_options.task_id);
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
-                where_cond, search_options);
-        }
-
-        # Build query params
-        hash<auto> params;
-        if (search_options.contact_id) {
-            params.contact_id = search_options.contact_id;
-        }
-        if (exists search_options.completed) {
-            params.completed = search_options.completed;
-        }
-        if (search_options.user_id) {
-            params.user_id = search_options.user_id;
-        }
-        if (search_options.order_by) {
-            params.order_by = search_options.order_by;
-        }
-
-        list<hash<auto>> all_records = fetchAllPages("tasks", "tasks", params,
-            AbstractDataProvider::getFetchLimit(where_cond, search_options), NOTHING, where_cond, search_options);
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
-            search_options);
+        return searchList(ListInfo, ListInfo.name, where_cond, search_options);
     }
 
     #! Returns static provider info

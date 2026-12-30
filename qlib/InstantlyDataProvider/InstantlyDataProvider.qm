@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.71
+%requires(reexport) DataProvider >= 3.74
 %requires Logger >= 1.7
 %requires(reexport) InstantlyRestClient
 %requires json
@@ -38,7 +38,7 @@
 module InstantlyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.8";
     desc = "User module providing a data provider API for Instantly email outreach and sales automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1986,6 +1986,9 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a reply is received to a campaign email.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyReplyReceivedEventDataProvider::ProviderInfo,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InstantlyEventsDataProvider::ChildMap{EVENT_REPLY_RECEIVED},
+                InstantlyEventsDataProvider::ConnectionOptions),
         };
 
         # Email Bounced Event
@@ -2000,6 +2003,9 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a campaign email bounces.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyEmailBouncedEventDataProvider::ProviderInfo,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InstantlyEventsDataProvider::ChildMap{EVENT_EMAIL_BOUNCED},
+                InstantlyEventsDataProvider::ConnectionOptions),
         };
 
         # Lead Interested Event
@@ -2014,6 +2020,9 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a lead's interest status changes to interested.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyLeadInterestedEventDataProvider::ProviderInfo,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InstantlyEventsDataProvider::ChildMap{EVENT_LEAD_INTERESTED},
+                InstantlyEventsDataProvider::ConnectionOptions),
         };
 
         # Campaign Completed Event
@@ -2028,6 +2037,9 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a campaign finishes sending all its emails.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyCampaignCompletedEventDataProvider::ProviderInfo,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                InstantlyEventsDataProvider::ChildMap{EVENT_CAMPAIGN_COMPLETED},
+                InstantlyEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -2095,6 +2107,13 @@ printf("Created lead: %s\n", result.id);
     @endcode
 
     @section instantlydataproviderrelnotes Release Notes
+
+    @subsection instantlydataproviderv1_8 InstantlyDataProvider v1.8
+    - the event actions have the option for the campaign to watch, and its value reaches the event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+
+    @subsection instantlydataproviderv1_7 InstantlyDataProvider v1.7
+    - a webhook that Instantly does not have any more is no error when a trigger stops
 
     @subsection instantlydataproviderv1_6 InstantlyDataProvider v1.6
     - a trigger that is stopped or deleted during its start deletes its webhook at Instantly, a delivery that comes

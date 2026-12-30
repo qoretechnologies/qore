@@ -34,6 +34,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/VLock.h"
 #include "qore/RWLock.h"
 
 #include <cassert>
@@ -46,13 +47,38 @@ RWLock::~RWLock() {
     assert(cmap.empty());
 }
 
+bool qore_rwlock_intern_ops::dropVanishedWaitersImpl(RWLock* b) {
+    if (!qore_smart_lock_ops(b).dropVanishedWaiters()) [[likely]] {
+        return false;
+    }
+    b->readRequests = 0;
+    return true;
+}
+
+int qore_rwlock_intern_ops::getWaiting(bool readers) const {
+    AutoLocker al(&b->asl_lock);
+    if (qore_smart_lock_ops(b).hasVanishedWaiters()) {
+        return 0;
+    }
+    return readers ? b->readRequests : b->waiting;
+}
+
+const VLock* qore_rwlock_intern_ops::getVanishedNamesake(int mtid) const {
+    if (mtid) [[likely]] {
+        return nullptr;
+    }
+    vlock_map_t::const_iterator i = b->vmap.find(mtid);
+    return i != b->vmap.end() && i->second->isVanished() ? i->second : nullptr;
+}
+
 int RWLock::numReaders() {
     return num_readers;
 }
 
 int RWLock::externWaitImpl(int mtid, QoreCondition *cond, ExceptionSink *xsink, int64 timeout_ms) {
     // make sure this TID owns the lock
-    if (mtid == tid) { // in write lock
+    if (mtid == tid && !qore_smart_lock_ops(this).heldByVanishedNamesake(mtid)) { // in write lock
+        qore_rwlock_intern_ops(this).dropVanishedWaiters();
         // insert into cond map
         cond_map_t::iterator i = cmap.find(cond);
         if (i == cmap.end()) {
@@ -133,7 +159,7 @@ int RWLock::externWaitImpl(int mtid, QoreCondition *cond, ExceptionSink *xsink, 
     }
 
     tid_map_t::iterator i = tmap.find(mtid);
-    if (i == tmap.end()) {
+    if (i == tmap.end() || qore_rwlock_intern_ops(this).getVanishedNamesake(mtid)) {
         xsink->raiseException("LOCK-ERROR", "TID %d trying to wait on %s object while not holding either the read " \
             "or write lock", mtid, getName());
         return -1;
@@ -141,6 +167,7 @@ int RWLock::externWaitImpl(int mtid, QoreCondition *cond, ExceptionSink *xsink, 
     // issue #2817: handle the case when the read lock is held recursively
     int read_count = i->second;
 
+    qore_rwlock_intern_ops(this).dropVanishedWaiters();
     // in read lock
     // insert into cond map
     cond_map_t::iterator ci = cmap.find(cond);
@@ -220,12 +247,12 @@ int RWLock::externWaitImpl(int mtid, QoreCondition *cond, ExceptionSink *xsink, 
 
 int RWLock::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_ms) {
     // check for errors
-    if (tid == mtid) {
+    if (tid == mtid && !qore_smart_lock_ops(this).heldByVanishedNamesake(mtid)) {
         xsink->raiseException("LOCK-ERROR", "TID %d tried to grab the write lock twice", tid);
         return -1;
     }
     // check if this thread holds a read lock - upgrading from read to write lock would deadlock
-    if (tmap.find(mtid) != tmap.end()) {
+    if (tmap.find(mtid) != tmap.end() && !qore_rwlock_intern_ops(this).getVanishedNamesake(mtid)) {
         xsink->raiseException("LOCK-ERROR", "TID %d tried to acquire the write lock while holding the read lock; "
             "read-to-write lock upgrades are not supported and would result in a deadlock", mtid);
         return -1;
@@ -237,6 +264,7 @@ int RWLock::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_m
         if (deadline.active() && !(wait_ms = deadline.remainingMs())) {
             return -1;
         }
+        qore_rwlock_intern_ops(this).dropVanishedWaiters();
         ++waiting;
         int rc;
         // if the write lock is grabbed, send vl (only one thread owns the lock)
@@ -256,6 +284,9 @@ int RWLock::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_m
 }
 
 void RWLock::signalAllImpl() {
+    if ((waiting || readRequests) && qore_rwlock_intern_ops(this).dropVanishedWaiters()) {
+        return;
+    }
     if (waiting)
         asl_cond.broadcast();
     if (readRequests)
@@ -263,6 +294,9 @@ void RWLock::signalAllImpl() {
 }
 
 void RWLock::signalImpl() {
+    if ((waiting || readRequests) && qore_rwlock_intern_ops(this).dropVanishedWaiters()) {
+        return;
+    }
     if (prefer_writers) {
         if (waiting)
             asl_cond.signal();
@@ -277,6 +311,7 @@ void RWLock::signalImpl() {
 }
 
 void RWLock::destructorImpl(ExceptionSink *xsink) {
+    qore_rwlock_intern_ops(this).dropVanishedWaiters();
     cond_map_t::iterator i = cmap.begin(), e = cmap.end();
     if (i != e) {
         xsink->raiseException("RWLOCK-ERROR", "%s object deleted in TID %d while one or more Condition variables " \
@@ -319,8 +354,9 @@ int qore_rwlock_intern_ops::cleanup_read_lock_internImpl(RWLock* b, tid_map_t::i
 int RWLock::releaseImpl() {
     if (num_readers) {
         // signal writers if any are waiting
-        if (!--num_readers && waiting)
+        if (!--num_readers && waiting && !qore_rwlock_intern_ops(this).dropVanishedWaiters()) {
             asl_cond.signal();
+        }
 
         int mtid = q_gettid();
         // remove reader for this thread
@@ -359,8 +395,9 @@ int RWLock::cleanupImpl() {
         // subtract number of times this thread held the read lock from num_readers
         num_readers -= ti->second;
         // wake up threads waiting on write lock, if any
-        if (!num_readers && waiting)
+        if (!num_readers && waiting && !qore_rwlock_intern_ops(this).dropVanishedWaiters()) {
             asl_cond.signal();
+        }
 
         // erase thread map entry
         tmap.erase(ti);
@@ -389,7 +426,7 @@ int RWLock::releaseImpl(ExceptionSink *xsink) {
             getName());
         return -1;
     }
-    if (tid != mtid) {
+    if (tid != mtid || qore_smart_lock_ops(this).heldByVanishedNamesake(mtid)) {
         // use getName() here so it can be safely inherited
         xsink->raiseException("LOCK-ERROR", "%s::writeUnlock() called by TID %d while the write lock is held by " \
             "TID %d", getName(), mtid, tid);
@@ -432,7 +469,7 @@ int RWLock::readLock(ExceptionSink *xsink, int64 timeout_ms) {
     VLock *nvl = getVLock();
     SafeLocker sl(&asl_lock);
 
-    if (tid == mtid) {
+    if (tid == mtid && !qore_smart_lock_ops(this).heldByVanishedNamesake(mtid)) {
         xsink->raiseException("LOCK-ERROR", "TID %d called %s::readLock() while holding the write lock", mtid,
             getName());
         return -1;
@@ -451,6 +488,7 @@ int qore_rwlock_intern_ops::grab_read_lock_internImpl(RWLock* b, int mtid, VLock
             if (deadline.active() && !(wait_ms = deadline.remainingMs())) {
                 return -1;
             }
+            dropVanishedWaitersImpl(b);
             ++b->readRequests;
             int rc;
             rc = nvl->waitOn((AbstractSmartLock *)b, &b->read, b->vl, xsink, wait_ms);
@@ -475,6 +513,11 @@ int qore_rwlock_intern_ops::grab_read_lock_internImpl(RWLock* b, int mtid, VLock
         return -1;
     }
 
+    // this thread would count itself with the holds of the other thread, and release them
+    if (const VLock* holder = qore_rwlock_intern_ops(b).getVanishedNamesake(mtid)) [[unlikely]] {
+        return nvl->raiseVanished(b, holder, xsink);
+    }
+
     // read lock must be open
     qore_rwlock_intern_ops(b).mark_read_lock_intern(mtid, nvl);
 
@@ -483,8 +526,9 @@ int qore_rwlock_intern_ops::grab_read_lock_internImpl(RWLock* b, int mtid, VLock
 
 void qore_rwlock_intern_ops::release_read_lock_internImpl(RWLock* b, tid_map_t::iterator i) {
     // signal writers if any are waiting
-    if (!--b->num_readers && b->waiting)
+    if (!--b->num_readers && b->waiting && !dropVanishedWaitersImpl(b)) {
         b->asl_cond.signal();
+    }
 
     // if this thread has released it's last read lock, then remove the thread resource
     if (!qore_rwlock_intern_ops(b).cleanup_read_lock_intern(i))
@@ -494,7 +538,7 @@ void qore_rwlock_intern_ops::release_read_lock_internImpl(RWLock* b, tid_map_t::
 int RWLock::readUnlock(ExceptionSink* xsink) {
     int mtid = q_gettid();
     AutoLocker al(&asl_lock);
-    if (tid == mtid) {
+    if (tid == mtid && !qore_smart_lock_ops(this).heldByVanishedNamesake(mtid)) {
         xsink->raiseException("LOCK-ERROR", "TID %d called %s::readUnlock() while holding the write lock", mtid,
             getName());
         return -1;
@@ -506,7 +550,7 @@ int RWLock::readUnlock(ExceptionSink* xsink) {
     }
 
     tid_map_t::iterator i = tmap.find(mtid);
-    if (i == tmap.end()) {
+    if (i == tmap.end() || qore_rwlock_intern_ops(this).getVanishedNamesake(mtid)) {
         xsink->raiseException("LOCK-ERROR", "TID %d called %s::readUnlock() while not holding the read lock", mtid,
             getName());
         return -1;
@@ -518,8 +562,9 @@ int RWLock::readUnlock(ExceptionSink* xsink) {
 
 int RWLock::tryReadLock() {
     AutoLocker al(&asl_lock);
-    if (tid != Lock_Unlocked)
+    if (tid != Lock_Unlocked || qore_rwlock_intern_ops(this).getVanishedNamesake(q_gettid())) {
         return -1;
+    }
 
     qore_rwlock_intern_ops(this).mark_read_lock_intern(q_gettid(), getVLock());
 

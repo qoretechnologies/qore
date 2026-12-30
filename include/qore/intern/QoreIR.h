@@ -1218,6 +1218,10 @@ enum class QoreIROpcode : uint16_t {
     //! interpreter keeps it (qore#6638, qore#8702)
     ReleasePlainLocalRead = 443,
     //! Take an argument's own reference, copying a list or hash designated by a weak reference.
+    /** With a second operand, the source again: the capture of the list that an indexed loop walks (qore#9670).  The
+        statement keeps the source until the loop has ended, so that native code takes no reference to a source that
+        something holds for the whole loop, and gives the source itself unless a weak reference designates it.
+    */
     CopyCallArg = 444,
     //! Release the owned source of CopyCallArg. With a second operand (the argument), keep the original call
     //! temporary in the statement scope when the argument took a copy.

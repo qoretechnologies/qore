@@ -114,6 +114,22 @@ class CiTestJobsTest(unittest.TestCase):
         self.assertIn('    KUBERNETES_MEMORY_REQUEST: "16Gi"', build)
         self.assertIn('    KUBERNETES_MEMORY_LIMIT: "24Gi"', build)
 
+    def test_tsan_job_runs_six_tests_at_a_time(self):
+        _, blocks = ci_blocks()
+        self.assertIn('    QORE_CI_MAX_TEST_JOBS: "6"', blocks["test-tsan-ubuntu-amd64"])
+        self.assertFalse([line for line in blocks["test-tsan-ubuntu-amd64"] if "KUBERNETES_MEMORY" in line])
+        script = (REPORT.parent / "test-tsan.sh").read_text()
+        # the two tests whose qcc needs the most memory never run beside each other
+        for name in ("ir/AOTStaticModuleMetadata.qtest", "qore/threads/frame-check-qcc-o3.qtest"):
+            text = (ROOT / "examples/test" / name).read_text()
+            self.assertRegex(text, r"(?m)^# test-parallel: serial - ")
+        self.assertIn('QORE_TEST_JOBS="${QORE_TEST_JOBS:-$(qore_ci_test_jobs)}"', script)
+        # the peak of the memory is printed after the tests, also when one of them failed
+        self.assertLess(script.index("./run_tests.sh ${TSAN_TESTS}"),
+                        script.index('qore_ci_resource_report "after the tests"'))
+        self.assertLess(script.index('qore_ci_resource_report "after the tests"'),
+                        script.index("qore_ci_suites_summary || TEST_RC=1"))
+
     def test_parallel_linux_jobs_fit_the_runner_budget(self):
         text, blocks = ci_blocks()
         # A job-only variable cannot identify a pipeline when GitLab expands resource groups.

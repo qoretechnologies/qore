@@ -41,6 +41,9 @@ public class FreshBooksEventsDataProvider inherits FreshBooksDataProviderBase {
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions;
 
+        #! The options of the connection are not fields of an event action
+        const ConnectionOptions = keys FreshBooksDataProviderBase::BaseConstructorOptions;
+
         #! Child provider map for triggers
         const ChildMap = {
             "invoice-created": Class::forName("FreshBooksNewInvoiceWatchDataProvider"),
@@ -74,7 +77,7 @@ public class FreshBooksEventsDataProvider inherits FreshBooksDataProviderBase {
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (cls) {
-            return cls.newObject(rest);
+            return DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions);
         }
     }
 

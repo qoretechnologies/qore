@@ -1,0 +1,219 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class IteratorStoreSharedValuesTest
+
+#! Tests stores into a container that look for an iterator in a value which holds the same list or hash many times
+/** An operation that stores a value first looks for iterators in it that a list type would read (see
+    iterator-store-locks.qtest).  A list or hash that is in the value any number of times is looked at once for each
+    type that it is stored with, so that the look takes a time of the size of the value.
+*/
+class IteratorStoreSharedValuesTest inherits QUnit::Test {
+    private {
+        #! the levels of the values that hold the same value twice in each level: far too many to look at each one
+        const Levels = 24;
+
+        #! the levels of the values that hold an iterator: more occurrences than are only counted
+        const IteratorLevels = 12;
+
+        #! the most CPU time of an operation in milliseconds, which is many times what it needs
+        const MaxMs = 1500;
+
+        #! the operations: the code that stores the value v into l, and the element that holds v or its first element
+        const Operations = {
+            "+=": "l += v;",
+            "splice": "splice l, 0, 1, v;",
+            "extract": "extract l, 0, 1, v;",
+            "push": "push l, v[0];",
+            "unshift": "unshift l, v[0];",
+            "assignment": "l = v;",
+        };
+
+        #! the functions that make the values
+        const ValueCode = "
+# each level holds the value of the level below twice
+auto sub twice(auto v, int levels) {
+    for (int i = 0; i < levels; ++i) {
+        list<auto!> l = ();
+        push l, v;
+        push l, v;
+        v = l;
+    }
+    return v;
+}
+
+# the same value at a different depth in each level
+auto sub depths(auto v, int levels) {
+    auto bottom = v;
+    for (int i = 0; i < levels; ++i) {
+        hash<auto!> h = {};
+        list<auto!> kids = ();
+        push kids, v;
+        push kids, bottom;
+        push kids, v;
+        h.kids = kids;
+        v = h;
+    }
+    return v;
+}
+
+# the first value at the bottom of all levels
+auto sub bottom(auto v) {
+    while (v.typeCode() == NT_LIST && v[0].typeCode() == NT_LIST) {
+        v = v[0];
+    }
+    return v;
+}
+";
+    }
+
+    constructor() : QUnit::Test("IteratorStoreSharedValuesTest", "1.0", \ARGV) {
+        addTestCase("a list that is in a value many times", \listTest());
+        addTestCase("a long list that is in a value many times", \longListTest());
+        addTestCase("an iterator in a list that is in a value many times", \iteratorTest());
+        addTestCase("a hash of a hashdecl that refers to itself", \hashdeclTest());
+        addTestCase("the same hash with two types", \twoTypesTest());
+        addTestCase("a value that the type refuses", \refusedTest());
+        set_return_value(main());
+    }
+
+    #! the type of a value with the given number of levels
+    private static string listType(int levels, string bottom = "int") {
+        return strmul("list<", levels) + bottom + strmul(">", levels);
+    }
+
+    #! runs the code, with a CPU time limit in milliseconds if there is one, and checks its CPU time
+    private auto run(string what, string source, *int limit) {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        # far more than the operations need: a test that fails does not take the memory of the host
+        sm.setMemoryLimit(1000000000);
+        p.parse(ValueCode + source, "shared values");
+        p.callFunction("init");
+        if (limit) {
+            sm.setCPUTimeLimit(limit);
+        }
+        int start = get_thread_cpu_time_ns();
+        auto rv;
+        try {
+            rv = p.callFunction("store");
+        } catch (hash<ExceptionInfo> ex) {
+            if (!limit) {
+                rethrow;
+            }
+            rv = ex.err;
+        }
+        float ms = (get_thread_cpu_time_ns() - start) / 1000000.0;
+        assertLt(MaxMs.toFloat(), ms, what + ": CPU time in ms");
+        return rv;
+    }
+
+    #! checks that the operation on a large value ends at the limit of a sandbox
+    /** The conversion makes a value for each occurrence, and stops at the limit; the look before it does not ask for
+        the limit, so it has to be short.
+    */
+    private stopped(string what, string source) {
+        assertEq("SANDBOX-TIMEOUT", run(what + ", large", source, 20), what + ", large");
+    }
+
+    listTest() {
+        foreach hash<auto> i in (Operations.pairIterator()) {
+            # the first value is a float, so that the type of the value is not that of the list
+            string init = "our %s l;\nour auto v;\nsub init() { l = (); v = twice((1.0, 2), %d); }\n"
+                "auto sub store() { %s return (l.size(), bottom(l)); }\n";
+            assertEq(({"push": 1, "unshift": 1}{i.key} ?? 2, (1, 2)),
+                run(i.key, sprintf(init, listType(9, "softint"), 8, i.value)), i.key);
+            stopped(i.key, sprintf(init, listType(Levels + 1, "softint"), Levels, i.value));
+        }
+    }
+
+    longListTest() {
+        # five levels: the look at the first levels only is no smaller than their product
+        foreach hash<auto> i in (Operations.pairIterator()) {
+            string init = "our %s l;\nour auto v;\n"
+                "sub init() {\n    l = ();\n    v = (1.0, 2);\n    for (int i = 0; i < 5; ++i) {\n"
+                "        list<auto!> x = ();\n"
+                "        for (int j = 0; j < %d; ++j) { push x, v; }\n        v = x;\n    }\n}\n"
+                "auto sub store() { %s return (l.size(), bottom(l)); }\n";
+            assertEq(({"push": 1, "unshift": 1}{i.key} ?? 4, (1, 2)),
+                run(i.key, sprintf(init, listType(6, "softint"), 4, i.value)), i.key);
+            stopped(i.key, sprintf(init, listType(6, "softint"), 300, i.value));
+        }
+    }
+
+    iteratorTest() {
+        foreach hash<auto> i in (Operations.pairIterator()) {
+            foreach string place in (("the first", "the last")) {
+                # the other list of the lowest level holds no iterator
+                string low = place == "the first" ? "(new ListIterator((5, 6)), (7,))"
+                    : "((7,), new ListIterator((5, 6)))";
+                string source = sprintf("our %s l;\nour auto v;\nsub init() { l = (); v = twice(%s, %d); }\n"
+                    "auto sub store() {\n    %s\n    auto x = l;\n"
+                    "    for (int i = 0; i < %d; ++i) { x = x[1] ?? x[0]; }\n    return x;\n}\n",
+                    listType(IteratorLevels + 2), low, IteratorLevels, i.value, IteratorLevels);
+                assertEq(place == "the first" ? ((5, 6), (7,)) : ((7,), (5, 6)), run(i.key, source),
+                    i.key + ", " + place);
+            }
+        }
+    }
+
+    hashdeclTest() {
+        const string Decl = "hashdecl Node { *list<int> l; *list<hash<Node>> kids; }\n";
+        foreach hash<auto> i in ({
+            "+= of a member": "n += v;",
+            "assignment": "n.kids = v.kids;",
+        }.pairIterator()) {
+            # no iterator, many levels
+            string source = Decl + "our hash<Node> n;\nour auto v;\n"
+                "auto sub low() {\n    hash<Node> x = n.kids[0];\n    while (x.kids) { x = x.kids[0]; }\n"
+                "    return x.l;\n}\n";
+            string init = "sub init() { n = <Node>{}; v = depths({'l': %s}, %d); }\n"
+                "auto sub store() { %s return low(); }\n";
+            assertEq((1, 2), run(i.key, source + sprintf(init, "(1, 2)", 8, i.value)), i.key);
+            stopped(i.key, source + sprintf(init, "(1, 2)", Levels, i.value));
+            # with an iterator, which is in the value at each depth
+            assertEq((5, 6), run(i.key, source + sprintf(init, "new ListIterator((5, 6))", 8, i.value)),
+                i.key + " with an iterator");
+        }
+    }
+
+    twoTypesTest() {
+        # the hash is found first with the type that keeps its iterator, and then with the one that reads it
+        foreach list<string> order in ((("keeps", "reads"), ("reads", "keeps"))) {
+            string source = sprintf("hashdecl Keeps { *list<int> l; auto k; }\n"
+                "hashdecl Reads { *list<int> l; *list<int> k; }\n"
+                "hashdecl Both { *%s many; *list<hash<Keeps>> keeps; *list<hash<Reads>> reads; }\n"
+                "our hash<Both> b;\nour auto v;\n"
+                "sub init() {\n    b = <Both>{};\n    hash<auto!> x = {};\n    x.k = new ListIterator((5, 6));\n"
+                "    hash<auto!> h = {};\n    list<auto!> l = ();\n    push l, x;\n    h.many = twice((1, 2), 10);\n"
+                "    h.%s = l;\n    h.%s = l;\n"
+                "    v = h;\n}\n"
+                "auto sub store() { b += v; return (b.keeps[0].k.className(), b.reads[0].k); }\n", listType(11),
+                order[0], order[1]);
+            assertEq(("ListIterator", (5, 6)), run("two types", source), order.join(", "));
+        }
+    }
+
+    refusedTest() {
+        foreach hash<auto> i in (Operations.pairIterator()) {
+            # the value that is refused is the last one
+            string source = sprintf("our %s l;\nour auto v;\n"
+                "sub init() { l = (); v = twice(((1, 2), (3, 'x')), %d); push l, twice((7, 8), %d); }\n"
+                "auto sub store() {\n    string err = 'stored';\n"
+                "    try { %s } catch (hash<ExceptionInfo> ex) { err = ex.err; }\n"
+                "    return (err, l.size(), bottom(l));\n}\n", listType(IteratorLevels + 2), IteratorLevels,
+                IteratorLevels, i.value);
+            assertEq(("RUNTIME-TYPE-ERROR", 1, (7, 8)), run(i.key, source), i.key);
+        }
+    }
+}

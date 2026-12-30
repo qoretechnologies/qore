@@ -75,7 +75,7 @@ public class Cin7CoreSalesDataProvider inherits Cin7CoreDataProviderBase {
                 "display_name": "Customer",
                 "short_desc": "Filter by customer",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
-                "desc": "Filter by customer name",
+                "desc": "Filter by the complete name of the customer",
             },
             "ModifiedSince": <DataProviderOptionInfo>{
                 "display_name": "Modified since",
@@ -139,43 +139,8 @@ public class Cin7CoreSalesDataProvider inherits Cin7CoreDataProviderBase {
     #! Searches for sales
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        hash<auto> params;
-
-        # Build query parameters from search options
-        if (search_options.SaleID) {
-            params.SaleID = search_options.SaleID;
-        }
-        if (search_options.SaleOrderNumber) {
-            params.SaleOrderNumber = search_options.SaleOrderNumber;
-        }
-        if (search_options.Status) {
-            params.Status = search_options.Status;
-        }
-        if (search_options.Customer) {
-            params.Customer = search_options.Customer;
-        }
-        if (search_options.ModifiedSince) {
-            params.ModifiedSince = search_options.ModifiedSince;
-        }
-        if (search_options.CreatedSince) {
-            params.CreatedSince = search_options.CreatedSince;
-        }
-        if (search_options.Page) {
-            params.Page = search_options.Page;
-        } else {
-            params.Page = 1;
-        }
-        if (search_options.Limit) {
-            params.Limit = search_options.Limit;
-        } else {
-            params.Limit = DefaultPageSize;
-        }
-
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
-
-        hash<auto> response = doGet("/SaleList", params);
-        list<hash<auto>> records = response.SaleList ?? ();
-
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: search_options=%y", http_mask_value(search_options)));
+        list<hash<auto>> records = (map getSaleFromList($1), getListedSales(search_options)) ?? ();
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());
     }

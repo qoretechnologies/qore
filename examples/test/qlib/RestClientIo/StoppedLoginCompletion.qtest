@@ -1,0 +1,918 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation during loopback HTTP requests
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# What a stopped login of a REST client leaves to be done is done by the next request (qore#10057): the options that the
+# subclasses find, the URL of the store, a logout, and the order of the reports
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires BigCommerceRestClient
+%requires EmpathicBuildingDataProvider
+%requires FreshsalesRestClient
+%requires GoHighLevelRestClient
+%requires SalesforceRestClient
+%requires XeroRestClient
+%requires json
+
+%exec-class StoppedLoginCompletionTest
+
+#! Gives a new token for each token request
+class LoginServer inherits AbstractHttpRequestHandler {
+    public {
+        #! called with the number of the token request before it is answered
+        *code<nothing(int)> on_token;
+        #! The token that the API accepts
+        string valid = "none";
+        #! False: the answers have no refresh token
+        bool rotate = True;
+        #! More values for the answers to token requests
+        hash<auto> extra = {};
+        #! The refresh tokens of the token requests
+        list<string> refresh_tokens = ();
+        #! The paths and tokens of the API requests
+        list<string> requests = ();
+        #! The bodies of the requests to revoke a token
+        list<string> revoked = ();
+    }
+
+    private {
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> json = {"Content-Type": MimeTypeJson};
+        if (cx.url.path =~ /token$/) {
+            hash<auto> answer = {};
+            int n;
+            {
+                AutoLock al(m);
+                refresh_tokens += parse_uri_query("?" + body.toString()).params.refresh_token ?? "none";
+                n = refresh_tokens.size();
+                valid = "token-" + n;
+                answer += {"access_token": valid, "token_type": "bearer", "expires_in": 3600};
+                if (rotate) {
+                    answer.refresh_token = "refresh-" + n;
+                }
+                answer += extra;
+            }
+            if (on_token) {
+                on_token(n);
+            }
+            return makeResponse(200, make_json(answer), json);
+        }
+        AutoLock al(m);
+        if (cx.url.path =~ /revoke$/) {
+            revoked += body.toString();
+            return makeResponse(200, make_json({"ok": True}), json);
+        }
+        if (cx.url.path =~ /services\/data$/) {
+            return makeResponse(200, make_json(({"version": "60.0", "label": "v", "url": "/services/data/v60.0"},)),
+                json);
+        }
+        string token = hdr."x-auth-token" ?? regex_subst(hdr.authorization ?? "-", "^(Token token=|[^ ]+ )", "");
+        requests += cx.url.path + " " + token;
+        return token == valid
+            ? makeResponse(200, make_json({"ok": True}), json)
+            : makeResponse(401, make_json({"error": "invalid_token"}), json);
+    }
+}
+
+#! Stops where a test wants it
+class HookClient inherits RestClient::RestClient {
+    public {
+        *code<nothing()> on_setup;
+        *code<nothing()> after_setup;
+        *code<nothing()> after_login;
+        *code<nothing()> on_complete;
+        *code<nothing()> on_header;
+        int completed = 0;
+    }
+
+    private {
+        #! Set with the first answer that has it, and reported only then
+        *string account;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        if (*code c = remove on_setup) {
+            c();
+        }
+        RestClient::setOAuth2LoginInfo(h);
+        if (*code c = remove after_setup) {
+            c();
+        }
+    }
+
+    private hash<auto> loginIntern(*reference<hash<auto>> info) {
+        hash<auto> rv = RestClient::loginIntern(\info);
+        if (*code c = remove after_login) {
+            c();
+        }
+        return rv;
+    }
+
+    private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h, *bool refresh) {
+        *hash<auto> rv = RestClient::getUpdateOptionsAfterLogin(h, refresh);
+        if (h.account && !account) {
+            account = h.account;
+            rv.account = account;
+        }
+        return rv;
+    }
+
+    addDefaultHeaders(hash<auto> h) {
+        if (h.Authorization && (*code c = remove on_header)) {
+            c();
+        }
+        RestClient::addDefaultHeaders(h);
+    }
+
+    #! Logs in without a look at the login that the client has
+    newLogin() {
+        loginIntern();
+    }
+
+    private completeLogin() {
+        if (*code c = remove on_complete) {
+            c();
+        }
+        ++completed;
+    }
+
+    date getExpiry() {
+        return oauth2_token_expiry;
+    }
+}
+
+#! As HookClient
+class HookClientIo inherits RestClientIo::RestClientIo {
+    public {
+        *code<nothing()> on_setup;
+        *code<nothing()> after_setup;
+    }
+
+    private {
+        #! Set with the first answer that has it, and reported only then
+        *string account;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts + {"skip_login": True}) {
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        if (*code c = remove on_setup) {
+            c();
+        }
+        RestClientIo::setOAuth2LoginInfo(h);
+        if (*code c = remove after_setup) {
+            c();
+        }
+    }
+
+    date getExpiry() {
+        return oauth2_token_expiry;
+    }
+
+    private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
+        *hash<auto> rv = RestClientIo::getUpdateOptionsAfterLogin(h);
+        if (h.account && !account) {
+            account = h.account;
+            rv.account = account;
+        }
+        return rv;
+    }
+
+    #! Allows a renewal in the first minute of the token
+    ageToken() {
+        token_timestamp = now_us() - 2m;
+    }
+}
+
+class StoreClient inherits BigCommerceRestClient::BigCommerceRestClient {
+    public {
+        *code<nothing()> on_setup;
+    }
+
+    constructor(hash<auto> opts) : BigCommerceRestClient(opts, True) {
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        if (*code c = remove on_setup) {
+            c();
+        }
+        BigCommerceRestClient::setOAuth2LoginInfo(h);
+    }
+}
+
+class ForceClient inherits SalesforceRestClient::SalesforceRestClient {
+    public {
+        *code<nothing()> on_setup;
+    }
+
+    constructor(hash<auto> opts) : SalesforceRestClient(opts, True) {
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        if (*code c = remove on_setup) {
+            c();
+        }
+        SalesforceRestClient::setOAuth2LoginInfo(h);
+    }
+}
+
+#! Finds the organisation without a request to Xero
+class TenantClient inherits XeroRestClient::XeroRestClient {
+    public {
+        *code<nothing()> on_setup;
+    }
+
+    constructor(hash<auto> opts) : XeroRestClient(opts, True) {
+    }
+
+    private *hash<auto> discoverTenant(string token) {
+        return {"tenant_id": "tenant"};
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        if (*code c = remove on_setup) {
+            c();
+        }
+        XeroRestClient::setOAuth2LoginInfo(h);
+    }
+}
+
+#! As TenantClient
+class TenantClientIo inherits XeroRestClient::XeroRestClientIo {
+    public {
+        *code<nothing()> on_setup;
+    }
+
+    constructor(hash<auto> opts) : XeroRestClientIo(opts + {"skip_login": True}) {
+    }
+
+    private *hash<auto> discoverTenant(string token) {
+        return {"tenant_id": "tenant"};
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        if (*code c = remove on_setup) {
+            c();
+        }
+        XeroRestClientIo::setOAuth2LoginInfo(h);
+    }
+}
+
+class StoppedLoginCompletionTest inherits QUnit::Test {
+    private {
+        const FirstLogin = {
+            "token": NOTHING,
+            "oauth2_refresh_token": NOTHING,
+            "oauth2_grant_type": "client_credentials",
+        };
+
+        #! How an answer is dropped with which an option was found
+        const list<string> DroppedAnswers = (
+            "a token of other code while the login is processed",
+            "a token of other code while the login is processed and stopped",
+            "a token of other code after the stop",
+            "an error of the setup",
+        );
+
+        #! Class -> the option that is found with a login, and its value
+        const FoundOptions = {
+            "GoHighLevelRestClient": ("location_id", "loc"),
+            "GoHighLevelRestClientIo": ("location_id", "loc"),
+            "TenantClient": ("tenant_id", "tenant"),
+            "TenantClientIo": ("tenant_id", "tenant"),
+        };
+    }
+
+    constructor() : QUnit::Test("StoppedLoginCompletion", "1.0") {
+        foreach string cls in (keys FoundOptions) {
+            addTestCase(cls + ": an option that is found once is reported", \foundOptionTest(), cls);
+        }
+        foreach string cls in ("HookClient", "HookClientIo") {
+            addTestCase(cls + ": a token set after the stop is not reported with older options", \newerTokenTest(),
+                cls);
+            foreach string hook in ("on_setup", "after_setup") {
+                foreach bool stop in (True, False) {
+                    string when = sprintf("%s in %s%s", cls, hook, stop ? " of a stopped login" : "");
+                    addTestCase(when + ": a token of other code", \tokenMeanwhileTest(), (cls, hook, stop, False));
+                    addTestCase(when + ": a token of other code without a refresh token", \tokenMeanwhileTest(),
+                        (cls, hook, stop, True));
+                }
+            }
+            addTestCase(cls + ": the lifetime of a token counts from its answer", \lifetimeTest(), cls);
+            foreach string how in (DroppedAnswers) {
+                addTestCase(sprintf("%s: an option that is found once, and %s", cls, how), \droppedAnswerTest(),
+                    (cls, how));
+            }
+            addTestCase(cls + ": a token of other code while a login waits for the callback", \waitingReportTest(),
+                (cls, False));
+            addTestCase(cls + ": a token of other code without a refresh token while a login waits for the callback",
+                \waitingReportTest(), (cls, True));
+        }
+        foreach string cls in ("RestClient", "RestClientIo", "BigCommerceRestClient", "BigCommerceRestClientIo",
+            "FreshsalesRestClient", "FreshsalesRestClientIo") {
+            addTestCase(cls + ": a token of other code while the server has the token request",
+                \tokenDuringRequestTest(), cls);
+        }
+        foreach string cls in (keys FoundOptions) {
+            addTestCase(cls + ": an option that is found once is reported with the next login",
+                \foundOptionNewLoginTest(), cls);
+        }
+        addTestCase("the header and the expiry belong to the token", \headerTest());
+        addTestCase("the end of a login that no request started", \unfinishedLoginTest(), False);
+        addTestCase("the end of a login that a token of other code replaced", \unfinishedLoginTest(), True);
+        addTestCase("the end of a login is repeated if it is stopped", \completionTest());
+        addTestCase("a login that is requested later replaces an answer that was kept", \newerLoginTest());
+        addTestCase("BigCommerce: the store of a login that is completed later", \storeTest());
+        addTestCase("Salesforce: a logout after a stopped renewal", \logoutTest(), False);
+        addTestCase("Salesforce: a logout after a stopped first login", \logoutTest(), True);
+        addTestCase("Salesforce: a logout during a renewal", \concurrentLogoutTest(), False);
+        addTestCase("Salesforce: a logout during a renewal that is stopped", \concurrentLogoutTest(), True);
+        foreach string cls in ("RestClient", "RestClientIo", "EmpathicBuildingRestClient",
+            "EmpathicBuildingRestClientIo") {
+            addTestCase(cls + ": the callback can wait for a request that waits for the renewal", \waiterTest(), cls);
+        }
+        set_return_value(main());
+    }
+
+    foundOptionTest(string cls) {
+        LoginServer server();
+        server.extra = {"locationId": "loc"};
+        run(server, sub (string url) {
+            Queue reports();
+            # the organisation is searched for with the first login
+            bool first = cls =~ /^Tenant/;
+            object client = getClient(cls, url, reports, first ? FirstLogin : NOTHING);
+            assertEq("THREAD-CANCELLED", first ? stopAt(client, "on_setup") : stopRequest(client, server));
+            assertEq({"ok": True}, request(client));
+            hash<auto> reported = mergeReports(reports);
+            (string key, string value) = FoundOptions{cls};
+            assertEq(value, reported{key});
+            assertEq("refresh-1", reported.oauth2_refresh_token);
+        });
+        assertEq(1, server.refresh_tokens.size(), "one token request");
+    }
+
+    foundOptionNewLoginTest(string cls) {
+        LoginServer server();
+        server.extra = {"locationId": "loc"};
+        run(server, sub (string url) {
+            Queue reports();
+            bool first = cls =~ /^Tenant/;
+            object client = getClient(cls, url, reports, first ? FirstLogin : NOTHING);
+            assertEq("THREAD-CANCELLED", first ? stopAt(client, "on_setup") : stopRequest(client, server));
+            client.getNewToken();
+            hash<auto> reported = mergeReports(reports);
+            (string key, string value) = FoundOptions{cls};
+            assertEq(value, reported{key});
+            assertEq("token-2", reported.token);
+            assertEq("refresh-2", reported.oauth2_refresh_token);
+            assertEq({"ok": True}, request(client));
+        });
+        assertEq(2, server.refresh_tokens.size());
+    }
+
+    newerTokenTest(string cls) {
+        LoginServer server();
+        run(server, sub (string url) {
+            Queue reports();
+            object client = getClient(cls, url, reports);
+            assertEq("THREAD-CANCELLED", stopAt(client, "on_setup"));
+            mergeReports(reports);
+            client.setToken("Bearer", "own", "refresh-own", now_us() + 1h);
+            server.rotate = False;
+            if (client instanceof HookClientIo) {
+                client.ageToken();
+            }
+            assertEq("token-2", client.getNewToken().access_token);
+            hash<auto> reported = mergeReports(reports);
+            assertEq("token-2", reported.token);
+            assertEq("refresh-own", reported.oauth2_refresh_token ?? "refresh-own", "not the older one");
+        });
+        assertEq(("refresh-0", "refresh-own"), server.refresh_tokens);
+    }
+
+    #! The token that was set last by other code is used, and only what is used is reported
+    tokenMeanwhileTest(string cls, string hook, bool stop, bool only_token) {
+        LoginServer server();
+        run(server, sub (string url) {
+            Queue reports();
+            object client = getClient(cls, url, reports);
+            code<nothing()> set_token = sub () {
+                client.setToken("Bearer", "own", only_token ? NOTHING : "refresh-own", now_us() + 1h);
+                server.valid = "own";
+            };
+            if (stop) {
+                assertEq("THREAD-CANCELLED", stopAt(client, hook, set_token));
+            } else {
+                client{hook} = sub () {
+                    Counter done(1);
+                    background sub () {
+                        on_exit done.dec();
+                        set_token();
+                    }();
+                    done.waitForZero();
+                };
+                assertEq({"ok": True}, request(client));
+            }
+            assertEq("own", client.getToken());
+            assertEq(only_token ? {"oauth2_refresh_token": "refresh-1"} : {}, mergeReports(reports),
+                "the server can have invalidated the refresh token that the client had");
+            assertEq({"ok": True}, request(client), "the older login does not replace the token");
+            assertEq("own", server.requests.last().split(" ")[1]);
+            assertEq(1, server.refresh_tokens.size());
+
+            if (client instanceof HookClientIo) {
+                client.ageToken();
+            }
+            try {
+                client.getNewToken();
+            } catch (hash<ExceptionInfo> ex) {
+                # the server does not know the refresh token of the other code
+            }
+            assertEq(only_token ? "refresh-1" : "refresh-own", server.refresh_tokens.last(),
+                "the refresh token that was given later is used");
+        });
+    }
+
+    #! What the client found with an answer that it drops is reported with the next login
+    droppedAnswerTest(string cls, string how) {
+        LoginServer server();
+        server.extra = {"account": "acc"};
+        run(server, sub (string url) {
+            Queue reports();
+            object client = getClient(cls, url, reports);
+            code<nothing()> set_token = sub () {
+                client.setToken("Bearer", "own", "refresh-own", now_us() + 1h);
+                server.valid = "own";
+            };
+            switch (how) {
+                case DroppedAnswers[0]:
+                    client.on_setup = sub () {
+                        Counter done(1);
+                        background sub () {
+                            on_exit done.dec();
+                            set_token();
+                        }();
+                        done.waitForZero();
+                    };
+                    assertEq({"ok": True}, request(client));
+                    break;
+                case DroppedAnswers[1]:
+                    assertEq("THREAD-CANCELLED", stopAt(client, "on_setup", set_token));
+                    break;
+                case DroppedAnswers[2]:
+                    assertEq("THREAD-CANCELLED", stopAt(client, "on_setup"));
+                    set_token();
+                    break;
+                default:
+                    client.on_setup = sub () { throw "SETUP-ERROR", "no setup"; };
+                    try {
+                        request(client);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # RestClientIo returns the refused answer
+                        assertRegex("SETUP-ERROR|REST-RESPONSE-ERROR|HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                    }
+            }
+            if (client instanceof HookClientIo) {
+                client.ageToken();
+            }
+            assertEq("token-2", client.getNewToken().access_token);
+            hash<auto> reported = mergeReports(reports);
+            assertEq("acc", reported.account);
+            assertEq("token-2", reported.token);
+            assertEq("refresh-2", reported.oauth2_refresh_token);
+            # once
+            if (client instanceof HookClientIo) {
+                client.ageToken();
+            }
+            client.getNewToken();
+            reported = mergeReports(reports);
+            assertEq("token-3", reported.token);
+            assertFalse(reported.hasKey("account"));
+        });
+    }
+
+    #! A login whose report waits for the callback of another one is not reported if other code sets a token meanwhile
+    waitingReportTest(string cls, bool only_token) {
+        LoginServer server();
+        run(server, sub (string url) {
+            Counter entered(1);
+            Counter release(1);
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+            }
+            Queue reports();
+            object client = getClient(cls, url, NOTHING, {"update_options": sub (hash<auto> opts) {
+                if (entered.getCount()) {
+                    entered.dec();
+                    release.waitForZero();
+                }
+                reports.push(opts);
+            }});
+            Queue renewal();
+            start(client, renewal, sub () { client.getNewToken(); });
+            assertEq(0, entered.waitForZero(60s));
+            if (client instanceof HookClientIo) {
+                client.ageToken();
+            }
+            assertEq("token-2", client.getNewToken().access_token);
+            client.setToken("Bearer", "own", only_token ? NOTHING : "refresh-own", now_us() + 1h);
+            release.dec();
+            assertEq("ended", renewal.get(60s));
+            assertEq("token-1", reports.get(1s).token);
+            hash<auto> reported = mergeReports(reports);
+            assertEq(NOTHING, reported.token);
+            assertEq(NOTHING, reported.oauth2_token_expiry);
+            assertEq(only_token ? "refresh-2" : NOTHING, reported.oauth2_refresh_token);
+            assertEq("own", client.getToken());
+        });
+    }
+
+    #! Another thread sets a token before the client has set the header for its own
+    headerTest() {
+        LoginServer server();
+        run(server, sub (string url) {
+            HookClient client = getClient("HookClient", url, new Queue());
+            date expiry = now_us() + 5h;
+            client.on_header = sub () {
+                Counter done(1);
+                background sub () {
+                    on_exit done.dec();
+                    client.setToken("Bearer", "own", "refresh-own", expiry);
+                }();
+                done.waitForZero();
+            };
+            client.getNewToken();
+            server.valid = "own";
+            assertEq("own", client.getToken());
+            assertEq("Bearer own", client.getDefaultHeaders().Authorization);
+            assertEq(expiry, client.getExpiry());
+            assertEq({"ok": True}, request(client));
+        });
+        assertEq(1, server.refresh_tokens.size());
+    }
+
+    tokenDuringRequestTest(string cls) {
+        LoginServer server();
+        run(server, sub (string url) {
+            Queue reports();
+            object client = getClient(cls, url, reports);
+            server.on_token = sub (int n) {
+                client.setToken("Bearer", "own", "refresh-own", now_us() + 1h);
+                server.valid = "own";
+            };
+            if (cls == "BigCommerceRestClient") {
+                # this client repeats a refused request with the token in its header for the first attempt
+                client.getNewToken();
+            }
+            assertEq({"ok": True}, request(client));
+            assertEq({}, mergeReports(reports));
+            assertEq("own", client.getToken());
+        });
+        assertEq("own", server.requests.last().split(" ")[1]);
+        assertEq(("refresh-0",), server.refresh_tokens);
+    }
+
+    unfinishedLoginTest(bool replaced) {
+        LoginServer server();
+        run(server, sub (string url) {
+            HookClient client = getClient("HookClient", url, new Queue(), FirstLogin);
+            if (replaced) {
+                assertEq("THREAD-CANCELLED", stopAt(client, "after_login", sub () {
+                    client.setToken("Bearer", "own", NOTHING, now_us() + 1h);
+                    server.valid = "own";
+                }));
+            } else {
+                assertEq("THREAD-CANCELLED", stopAt(client, "after_login", NOTHING, sub () {
+                    client.getNewToken();
+                }));
+            }
+            assertEq(0, client.completed);
+            assertEq({"ok": True}, request(client));
+            assertEq(replaced ? 0 : 1, client.completed);
+        });
+        assertEq(1, server.refresh_tokens.size());
+    }
+
+    lifetimeTest(string cls) {
+        LoginServer server();
+        run(server, sub (string url) {
+            Queue reports();
+            object client = getClient(cls, url, reports);
+            assertEq("THREAD-CANCELLED", stopAt(client, "on_setup"));
+            date stopped = now_us();
+            usleep(1500ms);
+            assertEq({"ok": True}, request(client));
+            assertLe(stopped + 1h + 1s, client.getExpiry());
+        });
+    }
+
+    completionTest() {
+        LoginServer server();
+        run(server, sub (string url) {
+            Queue reports();
+            HookClient client = getClient("HookClient", url, reports);
+            assertEq("THREAD-CANCELLED", stopAt(client, "on_setup"));
+            assertEq("THREAD-CANCELLED", stopAt(client, "on_complete"));
+            assertEq(0, client.completed);
+            assertEq({"ok": True}, request(client));
+            assertEq(1, client.completed);
+            assertEq({"ok": True}, request(client));
+            assertEq(1, client.completed, "once");
+        });
+        assertEq(("refresh-0",), server.refresh_tokens);
+    }
+
+    newerLoginTest() {
+        LoginServer server();
+        run(server, sub (string url) {
+            HookClient client = getClient("HookClient", url, new Queue(), FirstLogin);
+            assertEq("THREAD-CANCELLED", stopAt(client, "on_setup"));
+            client.newLogin();
+            assertEq({"ok": True}, request(client));
+        });
+        assertEq(2, server.refresh_tokens.size());
+        assertEq("api token-2", server.requests.last());
+    }
+
+    storeTest() {
+        LoginServer server();
+        server.extra = {"context": "stores/abc"};
+        run(server, sub (string url) {
+            StoreClient client = getClient("StoreClient", url, new Queue(), FirstLogin);
+            assertEq("THREAD-CANCELLED", stopAt(client, "on_setup"));
+            assertEq({"ok": True}, request(client));
+            assertEq(url + "/stores/abc", client.getURL());
+        });
+        assertEq(1, server.refresh_tokens.size());
+        assertEq(("stores/abc/api token-1",), server.requests);
+    }
+
+    logoutTest(bool first) {
+        LoginServer server();
+        run(server, sub (string url) {
+            server.extra = {"instance_url": url, "id": url + "/id"};
+            hash<auto> opts = {};
+            opts += {
+                "instance_url": url,
+                "id_service_url": url + "/id",
+                "oauth2_logout_url": url + "/revoke",
+                "api": "auto",
+            };
+            if (first) {
+                opts += FirstLogin;
+            }
+            ForceClient client = getClient("ForceClient", url, new Queue(), opts);
+            assertEq("THREAD-CANCELLED", first ? stopAt(client, "on_setup") : stopRequest(client, server));
+            int requests = server.requests.size();
+            client.logout();
+            assertTrue(server.revoked.size() > 0);
+            assertTrue((select server.revoked, $1 =~ /token-1/).size() == 1, "the token of the answer is revoked");
+            # the login of the answer is not used by a later request
+            server.on_token = NOTHING;
+            try {
+                request(client);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("OAUTH2-ERROR", ex.err);
+            }
+            assertEq((), (select server.requests, $# >= requests && $1 =~ /token-1$/));
+        });
+    }
+
+    concurrentLogoutTest(bool stop) {
+        LoginServer server();
+        Counter held(1);
+        Counter release(1);
+        server.on_token = sub (int n) {
+            held.dec();
+            release.waitForZero();
+        };
+        run(server, sub (string url) {
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+            }
+            server.extra = {"instance_url": url, "id": url + "/id"};
+            hash<auto> opts = {};
+            opts += {
+                "instance_url": url,
+                "id_service_url": url + "/id",
+                "oauth2_logout_url": url + "/revoke",
+                "api": "auto",
+            };
+            ForceClient client = getClient("ForceClient", url, new Queue(), opts);
+            Queue renewal();
+            int tid = start(client, renewal, sub () { client.getNewToken(); });
+            assertEq(0, held.waitForZero(60s));
+            Queue logout();
+            start(client, logout, sub () { logOut(client); });
+            waitForWaiter(tid, "logOut");
+            if (stop) {
+                cancel_thread(tid);
+            }
+            release.dec();
+            assertEq(stop ? "THREAD-CANCELLED" : "ended", renewal.get(60s));
+            assertEq("ended", logout.get(60s));
+            assertEq(1, (select server.revoked, $1 =~ /token-1/).size(), "the new token is revoked");
+            assertNothing(client.getToken());
+        });
+    }
+
+    #! Named, so that the thread is found by its call stack
+    private static logOut(ForceClient client) {
+        client.logout();
+    }
+
+    waiterTest(string cls) {
+        LoginServer server();
+        Counter held(1);
+        Counter release(1);
+        server.on_token = sub (int n) {
+            held.dec();
+            release.waitForZero();
+        };
+        run(server, sub (string url) {
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+            }
+            Queue other();
+            Queue seen();
+            # the callback refers only to the queues
+            object client = getClient(cls, url, NOTHING, {"update_options": sub (hash<auto> opts) {
+                try {
+                    seen.push(other.get(30s));
+                } catch (hash<ExceptionInfo> ex) {
+                    seen.push(ex.err);
+                }
+            }});
+            Queue results();
+            int tid = start(client, results);
+            assertEq(0, held.waitForZero(60s));
+            start(client, other);
+            waitForWaiter(tid);
+            release.dec();
+            assertEq({"ok": True}, results.get(60s));
+            assertEq({"ok": True}, seen.get(1s), "the callback has got the result before the renewing request ends");
+        });
+        assertEq(1, server.refresh_tokens.size());
+    }
+
+    #! Waits until a thread other than the given one waits for the renewal
+    /** The thread gives no other sign that it waits; the result does not depend on how long that takes
+    */
+    private waitForWaiter(int renewing, string caller = "request") {
+        date end = now_us() + 60s;
+        while (now_us() < end) {
+            hash<auto> stacks = get_all_thread_call_stacks();
+            remove stacks{gettid().toString()};
+            remove stacks{renewing.toString()};
+            foreach hash<auto> i in (stacks.pairIterator()) {
+                string calls = foldl $1 + "|" + $2, (map $1.function, i.value);
+                if (calls.find("StoppedLoginCompletionTest::" + caller) >= 0
+                    && calls =~ /(Condition::wait|Gate::enter|AutoLock::constructor|Mutex::lock)/
+                    && calls =~ /(enterTokenRequestGate|renewLogin|refreshTokenForRequest)/) {
+                    return;
+                }
+            }
+            usleep(2ms);
+        }
+        throw "TEST-TIMEOUT", "no thread waits for the renewal";
+    }
+
+    #! Stops a request while the server has its token request; returns the error of the request
+    private static auto stopRequest(object client, LoginServer server) {
+        Counter held(1);
+        Counter release(1);
+        server.on_token = sub (int n) {
+            if (n == 1) {
+                held.dec();
+                release.waitForZero();
+            }
+        };
+        Queue results();
+        int tid = start(client, results);
+        int rc = held.waitForZero(60s);
+        cancel_thread(tid);
+        release.dec();
+        return rc ? "the server did not get a token request" : results.get(60s);
+    }
+
+    #! Stops a request in a hook of the client; returns the error of the request
+    private static auto stopAt(object client, string hook, *code<nothing()> before_stop, *code<nothing()> action) {
+        Counter entered(1);
+        Counter never(1);
+        client{hook} = sub () {
+            entered.dec();
+            never.waitForZero();
+        };
+        Queue results();
+        int tid = start(client, results, action);
+        int rc = entered.waitForZero(60s);
+        if (before_stop) {
+            before_stop();
+        }
+        cancel_thread(tid);
+        return rc ? "the hook was not called" : results.get(60s);
+    }
+
+    #! Makes a request, or runs the given action, in a thread; returns its TID
+    private static int start(object client, Queue results, *code<nothing()> action) {
+        return background sub () {
+            try {
+                if (action) {
+                    action();
+                    results.push("ended");
+                } else {
+                    results.push(request(client));
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+            clear_thread_cancel();
+        }();
+    }
+
+    private static auto request(object client) {
+        return client instanceof RestClientIo ? client.restGet("api").body : client.get("api").body;
+    }
+
+    #! Returns what is stored after the reports, which it takes out of the queue
+    private static hash<auto> mergeReports(Queue reports) {
+        hash<auto> rv = {};
+        while (!reports.empty()) {
+            rv += reports.get();
+        }
+        return rv;
+    }
+
+    private static object getClient(string cls, string url, *Queue reports, *hash<auto> opts) {
+        hash<auto> h = {};
+        h += {
+            "url": url,
+            "token": "given",
+        };
+        if (reports) {
+            h.update_options = sub (hash<auto> new_opts) { reports.push(new_opts); };
+        }
+        if (cls =~ /^Emp/) {
+            h.refresh_token = "refresh-0";
+            return cls =~ /Io$/
+                ? new EmpathicBuildingRestClientIo(h + opts)
+                : new EmpathicBuildingRestClient(h + opts, True);
+        }
+        h += {
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_auth_url": url + "/auth",
+            "oauth2_redirect_url": url + "/redirect",
+            "oauth2_token_url": url + "/token",
+            "oauth2_refresh_token": "refresh-0",
+        } + opts;
+        switch (cls) {
+            case "BigCommerceRestClient": return new BigCommerceRestClient(h, True);
+            case "BigCommerceRestClientIo": return new BigCommerceRestClientIo(h + {"skip_login": True});
+            case "FreshsalesRestClient": return new FreshsalesRestClient(h, True);
+            case "FreshsalesRestClientIo": return new FreshsalesRestClientIo(h + {"skip_login": True});
+            case "HookClient": return new HookClient(h);
+            case "HookClientIo": return new HookClientIo(h);
+            case "StoreClient": return new StoreClient(h);
+            case "TenantClient": return new TenantClient(h);
+            case "TenantClientIo": return new TenantClientIo(h);
+            case "GoHighLevelRestClient": return new GoHighLevelRestClient(h, True);
+            case "GoHighLevelRestClientIo": return new GoHighLevelRestClientIo(h + {"skip_login": True});
+            case "ForceClient": return new ForceClient(h);
+            case "RestClientIo": return new RestClientIo(h + {"skip_login": True});
+        }
+        return new RestClient(h, True);
+    }
+
+    private run(LoginServer handler, code c) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("api", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        c(sprintf("http://127.0.0.1:%d", port));
+    }
+}

@@ -208,12 +208,14 @@ public class LoggerMaskingTest inherits QUnit::Test {
         PseudoMethodBox box();
         # the object alone and in a hash and a list, as the exception argument of an event has it
         foreach auto v in (box, {"box": box}, ("a", box), {"name": "password", "value": box},
-                {"query_log_mask": box, "box": box}) {
+                {"query_log_mask": box, "box": box}, {"ex": box},
+                {"ex": {"err": "ERR", "desc": "source", "callstack": (), "arg": box, "next": box}}) {
             string label = sprintf("%y", v);
             log_get_masked_excerpt(v);
             log_get_value_summary(v);
             log_mask_value(v);
             log_get_masked_exception_string({"err": box, "desc": "failed", "arg": v});
+            log_get_masked_exception_string({"err": "ERR", "desc": "failed", "arg": v, "next": v});
             log_get_masked_exception_desc({"err": "ERR", "desc": v});
             assertEq((), box.ran, label);
         }

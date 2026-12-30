@@ -105,6 +105,24 @@ public class KeapOpportunityDataType inherits HashDataType {
                 "short_desc": "Notes for the next action",
                 "desc": "Notes describing the next action to be taken on this opportunity",
             },
+            "created_time": {
+                "type": DateOrNothingType,
+                "display_name": "Created time",
+                "short_desc": "When the opportunity was created",
+                "desc": "The timestamp when the opportunity was created",
+            },
+            "last_updated_time": {
+                "type": DateOrNothingType,
+                "display_name": "Last updated time",
+                "short_desc": "When the opportunity was last updated",
+                "desc": "The timestamp when the opportunity was last updated",
+            },
+            "next_action_time": {
+                "type": DateOrNothingType,
+                "display_name": "Next action time",
+                "short_desc": "Date of the next action",
+                "desc": "The date when the next action should be taken on this opportunity",
+            },
         };
     }
 

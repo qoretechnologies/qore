@@ -868,6 +868,17 @@ private:
         QoreIRValue* store_result = nullptr);
     LocalVar* getLocalVarFromValue(const QoreValue& expr) const;
     const QoreTypeInfo* getGuaranteedTypeForValue(const QoreValue* expr, const QoreTypeInfo* fallback) const;
+    //! Returns the list that an indexed loop over \a list walks, which takes the place of \a list in the statement
+    /** The loop walks the contents that the list has when it starts: a list that weak references designate is copied
+        (see qore_weak_loop_list()); any other is walked as it is.  The statement keeps the source until the loop has
+        ended, so native code takes a reference only if it needs one (see QoreIROpcode::CopyCallArg).  The operator
+        releases the list with ReleaseOwnedTemp when its loop ends, before its source: a holder until the end of the
+        statement would keep the objects of the list, and make a change of the source copy it
+
+        @param list the source of the loop
+        @param loc the location of the loop's operator
+    */
+    QoreIRValue captureLoopList(QoreIRValue list, const QoreProgramLocation* loc);
     bool lowerCallArgs(const QoreParseListNode* parse_args, const QoreListNode* args,
         std::vector<QoreIRValue>& lowered, std::string& error);
     bool callArgumentMayPassReference(const QoreValue& arg) const;

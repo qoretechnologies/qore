@@ -116,7 +116,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             },
             "HL7v2": {
                 "read": "file",
-                "read-data": "options",
                 "schema": "options",
                 "schema-summary": "options",
             },
@@ -185,12 +184,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "task-status-update": {
                     "fault": "A2A-TRIGGER-ERROR",
                     "reason": "the trigger cannot receive events yet and says so",
-                },
-            },
-            "ConstantContact": {
-                "update-custom-field": {
-                    "fault": "requires type",
-                    "reason": "the form does not have the type that the request requires (qore#10353)",
                 },
             },
         };

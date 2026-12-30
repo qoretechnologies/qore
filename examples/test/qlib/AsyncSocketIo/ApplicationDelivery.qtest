@@ -134,6 +134,7 @@ sub call(code c) {
         addTestCase("code of two applications together", \mixedTest());
         addTestCase("code that may not control threads", \restrictedTest());
         addTestCase("a child process", \forkTest());
+        addTestCase("a child process of a parent whose thread holds the lock", \forkLockTest());
         addTestCase("the end of the process", \endTest());
         addTestCase("deliveries that follow each other at the end of the process", \endChainTest());
         addTestCase("a cancelled thread at the end of the process", \endCancelledTest());
@@ -704,4 +705,117 @@ thread_local *Held data;"), "threads that are released");
         d.submit(sub () { begun.push("parent again"); }, sub () {});
         assertEq("parent again", begun.get(HangGuard));
     }
+
+    #! The thread that holds the lock does not exist in the child, nor in a child of the child
+    forkLockTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build (dbgWithLock())");
+        }
+%ifdef QoreDebug
+        ApplicationDelivery d();
+        # the threads and the registry are in use
+        d.submit(sub () { begun.push("parent"); }, sub () {});
+        assertEq("parent", begun.get(HangGuard));
+
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        Queue pids();
+        # processes that wait for the lock are ended here
+        on_exit while (*int pid = pids.empty() ? NOTHING : pids.get()) {
+            try {
+                kill(pid, SIGKILL);
+            } catch (hash<ExceptionInfo> ex) {
+                # it has ended
+            }
+        }
+        pids.push(forkWithLock(sub () {
+            reportDeliveries(port, d, "child");
+            delete d;
+            # its own lock is held now
+            ApplicationDelivery d1();
+            forkWithLock(sub () { reportDeliveries(port, d1, "grandchild"); });
+        }));
+        foreach string name in (("child", "grandchild")) {
+            *Socket s = listener.accept(HangGuard * 3);
+            assertTrue(exists s, "the " + name + " reports");
+            *list<*string> l = TestSocketRecv::recv_until_close(s, HangGuard) =~ x/^(\d+) (.*)$/;
+            assertEq(name + " 8 old", l[1]);
+            pids.push(l[0].toInt());
+        }
+        d.submit(sub () { begun.push("parent again"); }, sub () {});
+        assertEq("parent again", begun.get(HangGuard));
+%endif
+    }
+
+%ifdef QoreDebug
+    #! Creates a process, in which the given code runs, while another thread holds the lock; returns its process ID
+    private int forkWithLock(code<nothing()> c) {
+        Counter locked(1);
+        Counter go(1);
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            ApplicationDelivery::dbgWithLock(sub () {
+                locked.dec();
+                go.waitForZero();
+            });
+        }();
+        int pid;
+        {
+            on_exit {
+                go.dec();
+                if (pid) {
+                    ended.waitForZero();
+                }
+            }
+            assertEq(0, locked.waitForZero(HangGuard), "the lock is held");
+            pid = fork();
+        }
+        if (!pid) {
+            c();
+            exit(0);
+        }
+        return pid;
+    }
+
+    #! Uses the deliveries in a new process and sends the result: with a client of the parent and with new ones
+    private reportDeliveries(int port, ApplicationDelivery old, string name) {
+        list<string> l = (getpid().toString(), name);
+        try {
+            # threads that need the lock of the process first at the same time
+            int threads = 8;
+            Counter start(1);
+            Counter opened(threads);
+            Queue result();
+            map background sub () {
+                start.waitForZero();
+                ApplicationDelivery d();
+                opened.dec();
+                opened.waitForZero();
+                d.submit(sub () { result.push(True); }, sub () {});
+            }(), xrange(0, threads);
+            start.dec();
+            int count = 0;
+            while (count < threads) {
+                result.get(HangGuard);
+                ++count;
+            }
+            l += count.toString();
+            old.submit(sub () { begun.push("old"); }, sub () {});
+            l += begun.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            l += ex.err;
+        }
+        Socket s();
+        s.connect("127.0.0.1:" + port);
+        s.send(l.join(" "));
+        s.close();
+    }
+%endif
 }

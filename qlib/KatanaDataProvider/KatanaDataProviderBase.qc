@@ -52,27 +52,31 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
             },
             "created_at_min": <DataProviderOptionInfo>{
                 "display_name": "Created at (min)",
-                "short_desc": "Only return records created on/after this UTC timestamp",
+                "short_desc": "Only return records created on/after this timestamp",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only return records created on or after this UTC timestamp (ISO 8601)",
+                "desc": "Only return records created on or after this timestamp (ISO 8601); "
+                    "a time without a time zone is in the server's time zone",
             },
             "created_at_max": <DataProviderOptionInfo>{
                 "display_name": "Created at (max)",
-                "short_desc": "Only return records created on/before this UTC timestamp",
+                "short_desc": "Only return records created on/before this timestamp",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only return records created on or before this UTC timestamp",
+                "desc": "Only return records created on or before this timestamp; "
+                    "a time without a time zone is in the server's time zone",
             },
             "updated_at_min": <DataProviderOptionInfo>{
                 "display_name": "Updated at (min)",
-                "short_desc": "Only return records updated on/after this UTC timestamp",
+                "short_desc": "Only return records updated on/after this timestamp",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only return records updated on or after this UTC timestamp",
+                "desc": "Only return records updated on or after this timestamp; "
+                    "a time without a time zone is in the server's time zone",
             },
             "updated_at_max": <DataProviderOptionInfo>{
                 "display_name": "Updated at (max)",
-                "short_desc": "Only return records updated on/before this UTC timestamp",
+                "short_desc": "Only return records updated on/before this timestamp",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only return records updated on or before this UTC timestamp",
+                "desc": "Only return records updated on or before this timestamp; "
+                    "a time without a time zone is in the server's time zone",
             },
             "include_deleted": <DataProviderOptionInfo>{
                 "display_name": "Include deleted",
@@ -229,7 +233,7 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
                 }
                 return response.body;
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -275,7 +279,10 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
     }
 
     #! Checks if a request should be retried
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries) {
+        if (!RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
+            return False;
+        }
         if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
             return False;
         }

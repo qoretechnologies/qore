@@ -26,12 +26,22 @@ class EchoErrorHandler inherits HttpServer::AbstractHttpRequestHandler {
                 "Location": "http://user:url-secret@example.com/",
                 "X-Echo": hdr.authorization,
             },
-            "body": make_json(hdr.path =~ /ok/ ? {"a": 1} : {
+            "body": make_json(hdr.path =~ /ok/ ? {"a": 1} : hdr.path =~ /plain/ ? {"text": hdr.authorization} : {
                 "err": "ORDER-ERROR",
                 "desc": "refused: " + hdr.authorization,
                 "arg": {"text": hdr.authorization, "password": "abc", "auth_state": "none"},
             }),
         };
+    }
+}
+
+#! a client whose credentials cannot be read for the masking of a diagnostic
+class NoCredentialsClient inherits DataStreamClient::DataStreamClient {
+    constructor(hash<auto> opts) : DataStreamClient::DataStreamClient(opts, True) {
+    }
+
+    private *hash<auto> getEchoRequestHeaders(*hash<auto> hdr) {
+        throw "TEST-HEADERS-ERROR", "not available";
     }
 }
 
@@ -74,6 +84,7 @@ class DataStreamClientErrorMaskingTest inherits QUnit::Test {
         addTestCase("DataStreamClientIo: asynchronous requests", \asyncTest());
         addTestCase("an error of the caller's callback", \callbackTest());
         addTestCase("the start of an interactive stream", \interactiveTest());
+        addTestCase("an error whose argument cannot be masked", \notMaskedTest());
         set_return_value(main());
     }
 
@@ -164,6 +175,21 @@ class DataStreamClientErrorMaskingTest inherits QUnit::Test {
             checkStreams(protocol, dc);
             checkRaw(protocol, dc);
         }
+    }
+
+    #! the error keeps its code, and nothing that was not masked is given out
+    notMaskedTest() {
+        NoCredentialsClient dc(opts + {"protocol": "datastream"});
+        hash<ExceptionInfo> ex;
+        try {
+            dc.get("/plain");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("DATASTREAM-CLIENT-RECEIVE-ERROR", ex.err);
+        assertNothing(ex.arg);
+        assertFalse(sprintf("%y", ex).find(Token) >= 0, "token");
+        assertFalse(sprintf("%y", ex).find("url-secret") >= 0, "URL in a header");
     }
 
     asyncTest() {

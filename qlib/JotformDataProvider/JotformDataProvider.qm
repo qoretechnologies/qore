@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.72
+%requires(reexport) DataProvider >= 3.74
 %requires Logger >= 1.12
 %requires(reexport) JotformRestClient
 # masks the request and response data in debug output
@@ -40,7 +40,7 @@
 module JotformDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for JotForm form and submission management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -435,6 +435,12 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
     @endcode
 
     @section jotformdataproviderrelnotes Release Notes
+
+    @subsection jotformdataproviderv1_9 JotformDataProvider v1.9
+    - a trigger for a payment that is stopped while it reads the details of the payment raises the error
+      that stopped it
+    - known limit: if the thread is cancelled while a trigger deletes its webhook, the webhooks of the form are not
+      compared, so that the log does not name another webhook that JotForm deleted as well
 
     @subsection jotformdataproviderv1_8 JotformDataProvider v1.8
     - with a server that has a queue for deliveries, JotForm gets its answer before the submission is read; it is read

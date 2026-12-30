@@ -1766,7 +1766,8 @@ void SocketQuicClientPollOperation::abort(ExceptionSink* xsink) {
         // submitted by the application is dropped: the cache entry is gone,
         // Phase 1 cannot dispatch a Phase 2 send, and the CONNECTION_CLOSE
         // emitted below discards the still-buffered stream data.
-        if (quic_session) {
+        // A session inherited from the parent process is the parent's, which sends this data itself (qore#10143)
+        if (quic_session && !quic_session->isInherited()) {
             ngtcp2_tstamp next_expiry = 0;
             (void)sendPendingPackets(next_expiry, xsink);
             if (*xsink) {
@@ -3792,7 +3793,8 @@ SocketQuicSendResponsePollOperation::SocketQuicSendResponsePollOperation(
                 body_ = tmp.release();
             }
         } else if (body_type == NT_STRING) {
-            // note: safe; body is a node: qpp or materializeDataBodyNode() makes a node of an inline short string
+            // note: safe; body is a node: qpp or qore_socket_get_data_body_node() makes a node of an inline short
+            // string
             const QoreStringNode* str = static_cast<const QoreStringNode*>(body);
             if (str->size()) {
                 SimpleRefHolder<BinaryNode> tmp(new BinaryNode);

@@ -1,0 +1,236 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check reads the output of children that run in each execution mode
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ExecModeHarness
+%requires TestInterpreter
+
+%exec-class ExceptionReportLimitsTest
+
+#! INVARIANT: the text of the report of an unhandled error has a limit, and still names the error and its place
+/** The values are small and used in many places; see exception-report-limits/ReportLimitsChild.q
+*/
+class ExceptionReportLimitsTest inherits QUnit::Test {
+    private {
+        const CutNote = "...<truncated>";
+        #! the limit of the text of all values of a report
+        const ValueLimit = 1024 * 1024;
+        #! the most bytes besides the values and their escaped line breaks: the lines of the error and its place
+        const OtherText = 200000;
+
+        string child = get_script_dir() + "/exception-report-limits/ReportLimitsChild.q";
+    }
+
+    constructor() : Test("ExceptionReportLimitsTest", "1.0", \ARGV) {
+        addTestCase("a small value", \smallTest());
+        addTestCase("a value that is used in many places", \sharedTest());
+        addTestCase("a chain of errors", \chainTest());
+        addTestCase("a description that is a list", \descriptionTest());
+        addTestCase("a long text", \textTest());
+        addTestCase("a long key", \keyTest());
+        addTestCase("a long name", \nameTest());
+        addTestCase("the encoding of a name", \nameEncodingTest());
+        addTestCase("a string that is not valid", \invalidTest());
+        addTestCase("a deep value before a long one", \deepLongTest());
+        addTestCase("a long text in another encoding", \encodingTest());
+        addTestCase("a deep value", \deepTest());
+        addTestCase("a long call stack", \stackTest());
+        addTestCase("a limit of the sandbox that is due", \dueLimitTest());
+        set_return_value(main());
+    }
+
+    #! calls the closure with the report of each kind of code in each execution mode
+    private check(string what, code<nothing(string, string, bool)> f, softlist<string> kinds = ("sandboxed", "host"),
+            string opts = "") {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string kind in (kinds) {
+                hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --exec-mode=%s %s '%s' %s %s",
+                    TestInterpreter::qore_interpreter(), mode, opts, child, kind, what));
+                ExecModeHarness::check_loader_warnings(r);
+                string label = sprintf("%s %s %s", what, kind, mode);
+                bool sandboxed = kind == "sandboxed";
+                # the first line has the place, and the call stack is there
+                assertRegex("^" + (sandboxed ? "\\[caller Program [0-9]+\\] " : "")
+                    + "unhandled QORE User exception thrown in TID [0-9]+ at .*reporter:[0-9]+",
+                    r.stderr.substr(0, 300), label);
+                assertTrue(r.stderr.find("call stack:") > 0, label);
+                # the start of the thread is the last entry: one of those that a long call stack leaves out
+                assertEq(what != "stack" || !sandboxed, r.stderr.find("*thread start*") > 0, label);
+                f(r.stderr, label, sandboxed);
+            }
+        }
+    }
+
+    smallTest() {
+        check("small", nothing sub (string err, string label, bool sandboxed) {
+            string text = sprintf("%N", {"l": (1, "two"), "again": (1, "two")});
+            if (sandboxed) {
+                text = replace(text, "\n", "\\n");
+            }
+            assertTrue(err.find("LIMIT-ERR: the text, arg: " + text + "\n") > 0, label + ": " + err);
+            assertEq(-1, err.find(CutNote), label);
+        });
+    }
+
+    sharedTest() {
+        check("shared", nothing sub (string err, string label, bool sandboxed) {
+            assertTrue(err.find("LIMIT-ERR: the text, arg: list: (3000 elements)") > 0, label);
+            assertEq(1, count(err, CutNote), label);
+            # the value is written up to the limit, and no further
+            assertGt(ValueLimit, err.size(), label);
+            assertLt(ValueLimit + OtherText, err.size(), label);
+        });
+    }
+
+    chainTest() {
+        check("chain", nothing sub (string err, string label, bool sandboxed) {
+            assertTrue(err.find("LIMIT-ERR: the text, arg: list: (3000 elements)") > 0, label);
+            assertTrue(err.find("NEXT-ERR: the next text, arg: list: (3000 elements)") > 0, label);
+            assertEq(2, count(err, CutNote), label);
+            # both errors share one limit
+            assertLt(ValueLimit + OtherText, err.size(), label);
+        });
+    }
+
+    descriptionTest() {
+        check("desc", nothing sub (string err, string label, bool sandboxed) {
+            assertTrue(err.find("LIMIT-ERR") > 0, label);
+            assertTrue(err.find("list: (3000 elements)") > 0, label);
+            assertEq(1, count(err, CutNote), label);
+            assertLt(ValueLimit + OtherText, err.size(), label);
+        });
+    }
+
+    #! only the report of sandboxed code cuts a text; a character is not cut in two, wherever the limit is in it
+    textTest() {
+        foreach string what in ("text", "text1", "text2") {
+            check(what, \checkText());
+        }
+    }
+
+    #! only the report of sandboxed code cuts a name
+    nameTest() {
+        check("name", nothing sub (string err, string label, bool sandboxed) {
+            assertEq(sandboxed ? 1 : 0, count(err, strmul("n", 4096) + CutNote), label);
+            assertEq(sandboxed ? 0 : 1, count(err, strmul("n", 5000)), label);
+        });
+    }
+
+    #! a name is written as text also if the default encoding is not UTF-8
+    nameEncodingTest() {
+        map check("name-utf8", nothing sub (string err, string label, bool sandboxed) {
+            assertTrue(err.find("\u00e9-reporter:") > 0, label);
+        }, "sandboxed", $1), ("", "--charset=ISO-8859-1");
+    }
+
+    #! a string that is not valid does not take the text of the value away; the report of other code has its bytes as
+    #! they are, which cannot be read as text here
+    invalidTest() {
+        check("invalid", nothing sub (string err, string label, bool sandboxed) {
+            assertTrue(err.find(strmul("a", 1000000)) > 0, label);
+            assertEq(1, count(err, CutNote), label);
+        }, "sandboxed");
+    }
+
+    #! the note for a list that is too deep does not take the place of the one for a cut
+    deepLongTest() {
+        check("deep-long", nothing sub (string err, string label, bool sandboxed) {
+            assertEq(-1, err.find("inner"), label);
+            assertTrue(err.find(strmul("a", 900000)) > 0, label);
+            assertEq(1, count(err, CutNote), label);
+        });
+    }
+
+    private nothing checkText(string err, string label, bool sandboxed) {
+        int size = 700000 * "a\u00e9".size();
+        if (sandboxed) {
+            assertEq(1, count(err, CutNote), label);
+            assertRegex("(a\u00e9|a)\\.\\.\\.<truncated>\n", err.substr(err.find(CutNote) - 10, 30), label);
+            assertEq(-1, err.find("\\x"), label);
+            assertLt(ValueLimit + OtherText, err.size(), label);
+        } else {
+            assertEq(-1, err.find(CutNote), label);
+            assertGt(size, err.size(), label);
+        }
+    }
+
+    #! a hash key counts as a text
+    keyTest() {
+        check("key", nothing sub (string err, string label, bool sandboxed) {
+            assertTrue(err.find("LIMIT-ERR: the text, arg: hash: (2 members)") > 0, label);
+            assertEq(1, count(err, CutNote), label);
+            assertEq(-1, err.find("after"), label);
+            assertLt(ValueLimit + OtherText, err.size(), label);
+            assertGt(ValueLimit, err.size(), label);
+        });
+    }
+
+    #! a text in another encoding is not cut inside of a character either
+    encodingTest() {
+        check("utf16", nothing sub (string err, string label, bool sandboxed) {
+            assertTrue(err.find("LIMIT-ERR") > 0, label);
+            if (sandboxed) {
+                assertEq(1, count(err, CutNote), label);
+                assertEq(-1, err.find("\\x"), label);
+                assertRegex("a\\.\\.\\.<truncated>\n", err.substr(err.find(CutNote) - 10, 30), label);
+            }
+        });
+    }
+
+    deepTest() {
+        check("deep", nothing sub (string err, string label, bool sandboxed) {
+            assertTrue(err.find("LIMIT-ERR: the text, arg: list: (1 element)") > 0, label);
+            assertEq(250, count(err, "(1 element)"), label);
+            assertEq(-1, err.find("inner"), label);
+        });
+    }
+
+    #! only the report of sandboxed code leaves out entries of the call stack
+    stackTest() {
+        check("stack", nothing sub (string err, string label, bool sandboxed) {
+            assertTrue(err.find("LIMIT-ERR: the text") > 0, label);
+            # recurse() 1101 times, fail() and the start of the thread
+            int entries = count(err, ": recurse() (reporter:") + count(err, ":  in recurse() at reporter:");
+            if (sandboxed) {
+                assertEq(1000, entries, label);
+                assertTrue(err.find("*** 103 call stack entries omitted\n") > 0, label);
+            } else {
+                assertEq(1101, entries, label);
+                assertEq(-1, err.find("omitted"), label);
+            }
+        });
+    }
+
+    #! the report is that of the error, whole up to its limit, also when a limit of the sandbox is due
+    dueLimitTest() {
+        foreach hash<auto> i in ({"interrupt": "PROGRAM-INTERRUPTED", "time": "SANDBOX-TIMEOUT",
+            "memory": "SANDBOX-MEMORY-LIMIT"}.pairIterator()) {
+            check(i.key, nothing sub (string err, string label, bool sandboxed) {
+                assertTrue(err.find("LIMIT-ERR: the text, arg: list: (3000 elements)") > 0, label);
+                assertEq(1, count(err, CutNote), label);
+                assertGt(ValueLimit, err.size(), label);
+                assertLt(ValueLimit + OtherText, err.size(), label);
+            });
+            # the premise: sandboxed code that works on is stopped by the limit
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b '%s' sandboxed %s 1",
+                TestInterpreter::qore_interpreter(), child, i.key));
+            assertRegex("\\] " + i.value, r.stderr.substr(0, 1000), i.key);
+        }
+    }
+
+    #! returns how often the text is in the string
+    private static int count(string str, string text) {
+        int rv = 0;
+        for (int i = str.find(text); i >= 0; i = str.find(text, i + text.size())) {
+            ++rv;
+        }
+        return rv;
+    }
+}

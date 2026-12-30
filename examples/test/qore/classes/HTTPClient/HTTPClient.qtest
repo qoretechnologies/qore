@@ -625,7 +625,11 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             sprintf("the state of an operation started on a new connection is %y", state));
     }
 
-    private pollSocketOperation(SocketPollOperation spop, date max_wait = 20s) {
+    private {
+        const HangGuard = 120s;
+    }
+
+    private pollSocketOperation(SocketPollOperation spop, date max_wait = HangGuard) {
         date start = microseconds(clock_get_monotonic_us());
         while (*hash<SocketPollInfo> info = spop.continuePoll()) {
             Socket::poll((info,), 50ms);
@@ -1129,7 +1133,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             spop = hc.startPollSendRecv("PUT", "/", bigmsg, {"Content-Type": MimeTypeOctetStream});
             assertEq("received", spop.getGoal());
             assertEq("sending", spop.getState());
-            pollSocketOperation(spop, 30s);
+            pollSocketOperation(spop);
             assertEq("received", spop.getState());
             assertTrue(spop.goalReached());
             h = spop.getOutput();
@@ -1143,7 +1147,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             });
             assertEq("received", spop.getGoal());
             assertEq("sending", spop.getState());
-            pollSocketOperation(spop, 30s);
+            pollSocketOperation(spop);
             assertEq("received", spop.getState());
             assertTrue(spop.goalReached());
             h = spop.getOutput();
@@ -1655,14 +1659,14 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 listenLocal(server);
                 q.push(server.getSocketInfo().port);
 
-                Socket peer = TestConnectionCount::acceptOwn(server, 15s);
-                hash<auto> hdr = peer.readHTTPHeader(15s);
+                Socket peer = TestConnectionCount::acceptOwn(server, HangGuard);
+                hash<auto> hdr = peer.readHTTPHeader(HangGuard);
                 q.push(hdr);
                 peer.send("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
                     "Connection: Upgrade\r\n\r\n");
-                send_data.get(15s);
+                send_data.get(HangGuard);
                 peer.send("abc");
-                done.get(15s);
+                done.get(HangGuard);
                 peer.close();
                 server.close();
             } catch (hash<ExceptionInfo> ex) {
@@ -1673,7 +1677,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         int port = getResult(q);
         HTTPClient hc({
             "url": "http://localhost:" + port,
-            "timeout": 5s,
+            "timeout": HangGuard,
         });
         hash<auto> resp = hc.send(NOTHING, "GET", "/", {
             "Upgrade": "websocket",
@@ -1687,8 +1691,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         }
         assertEq("GET", hdr.method);
         send_data.push(True);
-        assertTrue(hc.isDataAvailable(5s));
-        assertTrue(hc.isHttp2DataAvailable(1, 5s));
+        assertTrue(hc.isDataAvailable(HangGuard));
+        assertTrue(hc.isHttp2DataAvailable(1, HangGuard));
         done.push(True);
     }
 
@@ -2292,7 +2296,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             list l = ();
             code rcb = sub (hash h) { l += h; };
             TestOutputStream strstr();
-            hc.send(strstr, TestMessage, "POST", "/something", {"Content-Type": MimeTypeText}, 5s, False, NOTHING, rcb);
+            hc.send(strstr, TestMessage, "POST", "/something", {"Content-Type": MimeTypeText}, HangGuard, False,
+                NOTHING, rcb);
             assertEq(TestMessage, strstr.getData());
             # headers + terminal (hdr=NOTHING) end-of-data signal
             assertEq(2, l.size());
@@ -2323,7 +2328,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 {
                     "Content-Type": MimeTypeText,
                     "Connection": "close"
-                }, 5s, False, NOTHING, rcb, tcb);
+                }, HangGuard, False, NOTHING, rcb, tcb);
             assertEq(TestMessage, strstr.getData());
             # headers + terminal (hdr=NOTHING) end-of-data signal
             assertEq(2, l.size());

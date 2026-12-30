@@ -72,42 +72,89 @@ public class Cin7CoreCreateSaleDataProvider inherits Cin7CoreDataProviderBase {
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @assert(req.Customer.val(), "Customer is required");
+        @assert(req.Location.val(), "Location is required");
 
-        hash<auto> body = {};
+        logNotTaken(req, "RequiredBy");
+        # the service takes the lines in a second request, so they are checked before the first one
+        *list<hash<auto>> lines = req.Lines ? getOrderLines(req.Lines, req.TaxRule) : NOTHING;
 
-        # Required fields
-        body.Customer = req.Customer;
+        *hash<auto> sale = req.ExternalID.val() ? findSale(req.ExternalID, exists lines) : NOTHING;
+        if (!sale) {
+            hash<auto> body = getWithValues(req{"Customer", "Contact", "Phone", "Email", "BillingAddress",
+                "ShippingAddress", "Location", "TaxRule", "TaxInclusive", "Terms", "Carrier"});
+            if (exists req.SaleOrderDate) body.SaleOrderDate = Cin7CoreDataProviderBase::formatDate(req.SaleOrderDate);
+            if (exists req.ShipBy) body.ShipBy = Cin7CoreDataProviderBase::formatDate(req.ShipBy);
+            if (req.ExternalID.val()) body.ExternalID = req.ExternalID;
+            # an order takes no lines before its quote is authorised or skipped
+            if (lines) body.SkipQuote = True;
 
-        # Optional fields
-        if (exists req.CustomerID) body.CustomerID = req.CustomerID;
-        if (exists req.SaleOrderNumber) body.SaleOrderNumber = req.SaleOrderNumber;
-        if (exists req.SaleOrderDate) body.SaleOrderDate = Cin7CoreDataProviderBase::formatDate(req.SaleOrderDate);
-        if (exists req.ShipBy) body.ShipBy = Cin7CoreDataProviderBase::formatDate(req.ShipBy);
-        if (exists req.RequiredBy) body.RequiredBy = Cin7CoreDataProviderBase::formatDate(req.RequiredBy);
-        if (exists req.Location) body.Location = req.Location;
-        if (exists req.Status) body.Status = req.Status;
-        if (exists req.Currency) body.Currency = req.Currency;
-        if (exists req.CurrencyRate) body.CurrencyRate = req.CurrencyRate;
-        if (exists req.TaxRule) body.TaxRule = req.TaxRule;
-        if (exists req.TaxCalculation) body.TaxCalculation = req.TaxCalculation;
-        if (exists req.Terms) body.Terms = req.Terms;
-        if (exists req.PriceTier) body.PriceTier = req.PriceTier;
-        if (exists req.ShippingAddress) body.ShippingAddress = req.ShippingAddress;
-        if (exists req.BillingAddress) body.BillingAddress = req.BillingAddress;
-        if (exists req.ShippingNotes) body.ShippingNotes = req.ShippingNotes;
-        if (exists req.CustomerReference) body.CustomerReference = req.CustomerReference;
-        if (exists req.Comments) body.Comments = req.Comments;
-        if (exists req.InternalComments) body.InternalComments = req.InternalComments;
-        if (exists req.Carrier) body.Carrier = req.Carrier;
-        if (exists req.SalesRepresentative) body.SalesRepresentative = req.SalesRepresentative;
-        if (exists req.Lines) body.Lines = req.Lines;
-        if (exists req.AdditionalCharges) body.AdditionalCharges = req.AdditionalCharges;
-        if (exists req.SkipQuote) body.SkipQuote = req.SkipQuote;
+            @debug(log(LoggerLevel::DEBUG, "doRequestImpl: creating sale for customer %y", body.Customer));
+            sale = doPost("/sale", body);
+            @debug(log(LoggerLevel::DEBUG, "doRequestImpl: created sale %y", sale.ID));
+        }
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: creating sale for customer %y", body.Customer));
-        hash<auto> response = doPost("/Sale", body);
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: created sale %y", response.ID));
-        return response;
+        string advice = !lines
+            ? ""
+            : (req.ExternalID.val()
+                ? "; start the step again and it goes on with this sale"
+                : "; add the products with \"Update sale\" and this ID. Starting this step again makes a second sale");
+        if (req.Currency.val() && sale.CustomerCurrency.val() && req.Currency.upr() != sale.CustomerCurrency.upr()) {
+            throw "CIN7CORE-SALE-INCOMPLETE", sprintf("Sale %s was created%s: its currency is %s and not %s, as "
+                "Cin7 Core takes it from the customer%s", getSaleLabel(sale),
+                lines ? ", but has no products yet" : "", sale.CustomerCurrency, req.Currency,
+                # with the same currency, the step would end here again
+                lines && req.ExternalID.val()
+                    ? sprintf("; enter the currency %s and start the step again, or void the sale with \"Delete sale\"",
+                        sale.CustomerCurrency)
+                    : advice);
+        }
+        if (!lines) {
+            return getSale(sale);
+        }
+        hash<auto> order;
+        try {
+            order = doPost("/sale/order", {
+                "SaleID": sale.ID,
+                "CombineAdditionalCharges": False,
+                "Memo": "",
+                "Status": "DRAFT",
+                "Lines": lines,
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow "CIN7CORE-SALE-INCOMPLETE", sprintf("Sale %s was created, but %s: %s%s", getSaleLabel(sale),
+                isRefused(ex)
+                    ? "has no products yet"
+                    : "it is not known if it has its products, as the answer to the request for them is missing",
+                getReason(ex), advice), ex.arg;
+        }
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: added %d lines to sale %y", lines.size(), sale.ID));
+        return getSale(sale, order);
+    }
+
+    #! Returns the sale with the given external ID if it still needs its products
+    /** @param external_id the ID that the user gave to the sale
+        @param has_lines if there are products for the sale
+
+        @throw CIN7CORE-SALE-EXISTS there is such a sale already, and there is nothing to add to it
+        @throw CIN7CORE-ORDER-ERROR there is such a sale without products, but the service does not take them
+    */
+    private *hash<auto> findSale(string external_id, bool has_lines) {
+        # it is not documented if the service compares the whole ID, so the largest page is read and compared here
+        *list<auto> found = doGet("/saleList", {"Page": 1, "Limit": MaxPageSize, "ExternalID": external_id}).SaleList;
+        found = select found, $1.ExternalID == external_id && $1.Status != "VOIDED";
+        if (!found) {
+            return;
+        }
+        *hash<auto> sale;
+        if (has_lines && found.size() == 1) {
+            sale = doGet("/sale", {"ID": found[0].SaleID});
+            if (!sale.Order.Lines) {
+                checkEmptyOrder(sale);
+                return sale;
+            }
+        }
+        throw "CIN7CORE-SALE-EXISTS", sprintf("there is already a sale with the external ID %y: %s; no other one was "
+            "created", external_id, (map sprintf("%s (ID %s)", $1.OrderNumber, $1.SaleID), found).join(", "));
     }
 
     #! Returns the request type
