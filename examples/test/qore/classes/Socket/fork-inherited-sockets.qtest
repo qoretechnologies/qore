@@ -33,8 +33,8 @@ class ConnectionHandler inherits AbstractHttpRequestHandler {
 
 class ForkInheritedSocketsTest inherits QUnit::Test {
     public {
-        #! only a guard against a hang
-        const Deadline = 30s;
+        #! only a guard against a hang: the first request to an HTTP server can take 12 s under valgrind
+        const Deadline = 120s;
 
         #! the ways to give up a socket
         const Closes = ("close", "delete");
@@ -73,10 +73,11 @@ class ForkInheritedSocketsTest inherits QUnit::Test {
 
     #! Runs the code in a child process, which then waits until the returned socket is closed
     /** @param child returns the report of the child
+        @param held the I/O thread is held (see holdNextWait()): it goes on once the child process has been made
 
         @return the connection to the child, and its report
     */
-    private hash<auto> runChild(code<string()> child) {
+    private hash<auto> runChild(code<string()> child, bool held = False) {
         if (!Option::HAVE_FORK) {
             testSkip("fork() is not available");
         }
@@ -98,6 +99,11 @@ class ForkInheritedSocketsTest inherits QUnit::Test {
             }
             exit(0);
         }
+        if (held) {
+            # before any other I/O, which can need the I/O thread
+            # debug-builtin-guard: only the cases that call checkDebug() set held; it skips without library debugging
+            assertTrue(call_function("dbg_async_io_pause_wait_registration"), "the I/O thread was held");
+        }
         assertGt(0, pid, "fork() succeeded");
         Socket s = control.accept(Deadline);
         string report = "";
@@ -105,6 +111,29 @@ class ForkInheritedSocketsTest inherits QUnit::Test {
             report += s.recv(1, Deadline);
         }
         return {"sock": s, "report": trim(report)};
+    }
+
+    #! Holds the I/O thread at the next wait of a blocking socket call, after the first step of the call
+    /** A child process that closes a socket waits forever if a thread of the parent held the lock of the socket when
+        the process was copied, as for each step of a call (see "What is not covered" in design/fork-handlers.md).  The
+        I/O thread holds no such lock here, so that the cases with a call that is in progress don't depend on the time
+        of the fork.
+
+        @param method the method of Socket that the call is made with
+    */
+    private holdNextWait(string method) {
+        call_function("dbg_async_io_pause_wait_registration", method);
+    }
+
+    #! Waits until the I/O thread is held
+    private waitHeld(string label) {
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", Deadline), label + ": the call waits");
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_pause_wait_registration() is only registered in a library-debug build");
+        }
     }
 
     private string getAddress(string kind) {
@@ -208,16 +237,20 @@ class ForkInheritedSocketsTest inherits QUnit::Test {
     }
 
     waitingListenerTest() {
+        checkDebug();
+        # the I/O thread goes on also if the case fails
+        on_exit call_function("dbg_async_io_pause_wait_registration");
         foreach string kind in (Kinds) {
             string address;
             Socket listener = getListener(kind, \address);
             Queue q();
+            Counter go(1);
             # one connection is accepted before fork(), so that the thread runs
             background sub () {
                 try {
-                    for (int i = 0; i < 2; ++i) {
-                        q.push(listener.accept(Deadline));
-                    }
+                    q.push(listener.accept(Deadline));
+                    go.waitForZero();
+                    q.push(listener.accept(Deadline));
                 } catch (hash<ExceptionInfo> ex) {
                     q.push(ex);
                 }
@@ -225,10 +258,13 @@ class ForkInheritedSocketsTest inherits QUnit::Test {
             Socket first();
             first.connect(address, Deadline);
             assertTrue(q.get(Deadline) instanceof Socket, kind);
+            holdNextWait("accept");
+            go.dec();
+            waitHeld(kind);
             hash<auto> child = runChild(string sub () {
                 listener.close();
                 return "closed";
-            });
+            }, True);
             assertEq("closed", child.report, kind);
             Socket second();
             second.connect(address, Deadline);
@@ -273,26 +309,33 @@ class ForkInheritedSocketsTest inherits QUnit::Test {
     }
 
     waitingConnectionTest() {
+        checkDebug();
+        # the I/O thread goes on also if the case fails
+        on_exit call_function("dbg_async_io_pause_wait_registration");
         foreach string kind in (Kinds) {
             hash<string, Socket> conn = getConnection(kind, False);
             Queue q();
             Socket server = conn.server;
+            Counter go(1);
             background sub () {
                 try {
-                    for (int i = 0; i < 2; ++i) {
-                        q.push(server.recv(4, Deadline));
-                    }
+                    q.push(server.recv(4, Deadline));
+                    go.waitForZero();
+                    q.push(server.recv(4, Deadline));
                 } catch (hash<ExceptionInfo> ex) {
                     q.push(ex.err);
                 }
             }();
             conn.client.send("1234");
             assertEq("1234", q.get(Deadline), kind);
+            holdNextWait("recv");
+            go.dec();
+            waitHeld(kind);
             hash<auto> child = runChild(string sub () {
                 server.close();
                 conn.client.close();
                 return "closed";
-            });
+            }, True);
             assertEq("closed", child.report, kind);
             conn.client.send("5678");
             assertEq("5678", q.get(Deadline), kind + ": the thread still reads");
