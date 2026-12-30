@@ -854,6 +854,14 @@ const pcre2_code* QoreRegexBase::getLimitedCode(std::atomic<pcre2_code*>& code) 
     return rv;
 }
 
+//! Returns true if the start of the last attempt that a callout got is a start offset for another match
+/** Not with \\K, which sets the start of the match: a callout that comes after it, as in a pattern that calls itself,
+    gets that one from JIT code
+*/
+static bool qore_regex_can_restart(const std::string& pattern) {
+    return qore_regex_can_start_anywhere(pattern) && pattern.find("\\K") == std::string::npos;
+}
+
 int QoreRegexBase::matchLimited(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE start, uint32_t options,
         pcre2_match_data* md, QorePcre2SubjectScan* scan, ExceptionSink* xsink) const {
     assert(p && xsink);
@@ -895,7 +903,7 @@ int QoreRegexBase::matchLimited(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SI
                 && rc != PCRE2_ERROR_HEAPLIMIT) {
                 return rc;
             }
-            if (data.start > start) {
+            if (data.start > start && qore_regex_can_restart(source)) {
                 // there is no match before the attempt that reached the limit; the first call has checked the whole
                 // subject, and an empty match is excluded at its start offset only
                 start = data.start;

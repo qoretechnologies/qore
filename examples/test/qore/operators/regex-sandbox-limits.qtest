@@ -109,6 +109,7 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
         addTestCase("a match over a large text stops soon after the limit", \largeTextTest());
         addTestCase("a call after a stopped one matches as before", \afterTest());
         addTestCase("a pattern that is too large for the check gives up", \largeTest());
+        addTestCase("a start of the match that the pattern sets is not the start of an attempt", \matchStartTest());
         addTestCase("host code called by a sandbox stops as well", \hostTest());
         addTestCase("the check of a poll pipeline stops at the limit", \pipelineTest());
         addTestCase("the code for the checks is kept with a cached pattern, up to the size limit of the cache",
@@ -191,6 +192,29 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
                 assertRegex("^SANDBOX-TIMEOUT: ", call(sandbox, func, i.value[0], text), i.key + ": " + func);
             }
         }
+    }
+
+    #! \\K sets the start of the match, and a pattern that calls itself begins again after it
+    matchStartTest() {
+        Program host = getProgram();
+        Program sandbox = getProgram(LongMs);
+        # the attempt at the first "a" calls the pattern for the second one, needs more steps than the first try has,
+        # and finds the "c" then
+        list<string> different = ();
+        foreach int size in ((12, 14)) {
+            foreach string pattern in (("a\\K(?:(?R)|(?:x+)+y|x+c)", "(?C1)a\\K(?:(?R)|(?:x+)+y|x+c)")) {
+                foreach int before in ((1, 300)) {
+                    string text = strmul("z", before) + "aa" + strmul("x", size) + "c" + strmul("z", 300);
+                    auto expected = call(host, "all", pattern, text, 0);
+                    assertEq(NT_HASH, expected.typeCode(), pattern);
+                    assertTrue(expected.match, pattern);
+                    if (expected !== call(sandbox, "all", pattern, text, 0)) {
+                        different += sprintf("%y with %d after %d", pattern, size, before);
+                    }
+                }
+            }
+        }
+        assertEq((), different);
     }
 
     #! Each attempt reads the rest of the text in a few steps, so the time between two checks must not grow with it
