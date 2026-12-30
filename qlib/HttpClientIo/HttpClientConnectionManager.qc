@@ -3690,7 +3690,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         bool answered = False;
         on_error {
             if (answered && !isIdempotentMethod(method)) {
-                rethrow $1.err, $1.desc, afterSubmission($1.arg);
+                rethrow $1.err, $1.desc, afterSubmission($1.err, $1.arg);
             }
         }
         while (True) {
@@ -4460,7 +4460,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         bool previous_submission = False;
         on_error {
             if (previous_submission && !isIdempotentMethod(method)) {
-                rethrow $1.err, $1.desc, afterSubmission($1.arg);
+                rethrow $1.err, $1.desc, afterSubmission($1.err, $1.arg);
             }
         }
         while (True) {
@@ -11054,12 +11054,22 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Records that a previous attempt or a previous hop already submitted the request (qore#10441)
-    /** @param arg the exception argument of the later attempt
-        @return a copy with the submission evidence, preserving non-hash arguments under \c original_arg
+    /** Only override evidence that could make a later failure look like a refused or unsent request.
+        Leave application exceptions, including typed response arguments, as the caller received them.
+
+        @param err the error code of the later attempt
+        @param arg the exception argument of the later attempt
+        @return the original argument or a copy with the submission evidence, preserving non-hash
+        arguments under \c original_arg
 
         @since %HttpClientIo NEXT
     */
-    static hash<auto> afterSubmission(auto arg) {
+    static auto afterSubmission(string err, auto arg) {
+        if (!inlist(err, ("SOCKET-CONNECT-ERROR", "HTTPCLIENT-CONNECT-ERROR", "HTTP-CLIENT-CONNECT-ERROR"))
+                && !isRefusedRequestErrorStatic(err)
+                && !(arg.typeCode() == NT_HASH && arg.hasKey("request_sent") && arg.request_sent === False)) {
+            return arg;
+        }
         hash<auto!> rv = arg.typeCode() == NT_HASH ? {} + arg : {};
         if (arg.typeCode() != NT_HASH) {
             rv.original_arg = arg;

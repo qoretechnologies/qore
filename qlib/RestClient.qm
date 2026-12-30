@@ -12985,7 +12985,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 }
                 # HTTPClient records a redirect even if connecting to its target fails (qore#10441).
                 if (info.redirects && inlist(toupper(m), ("POST", "PATCH"))) {
-                    ex.arg = HttpClientIo::HttpClientConnectionManager::afterSubmission(ex.arg);
+                    ex.arg = HttpClientIo::HttpClientConnectionManager::afterSubmission(ex.err, ex.arg);
+                    if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH
+                            && ex.arg.hasKey("status_code") && ex.arg.status_code == 429) {
+                        ex.arg = {} + ex.arg + {"request_sent": True};
+                    }
                 }
                 # the argument of an exception that is not an HTTP error response (a signRequest() override's error, for
                 # example) can be a hashdecl instance or an object without a body: read a hash copy (qore#9047)

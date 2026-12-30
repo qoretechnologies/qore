@@ -1412,7 +1412,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 return True;
             }
             hash<auto!> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
-            if (arg.request_sent === True) {
+            if (arg.request_sent === True || arg.redirects) {
                 return False;
             }
             if (arg.hasKey("status_code")) {
@@ -5129,7 +5129,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             on_error {
                 if (raw_resp.redirects && inlist(toupper(method), ("POST", "PATCH"))) {
-                    rethrow $1.err, $1.desc, HttpClientIo::HttpClientConnectionManager::afterSubmission($1.arg);
+                    rethrow $1.err, $1.desc, HttpClientIo::HttpClientConnectionManager::afterSubmission($1.err, $1.arg);
                 }
             }
 
