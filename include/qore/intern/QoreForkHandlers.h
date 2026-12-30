@@ -237,6 +237,8 @@ enum QoreForkLockRank : int {
     QFLR_ALLOC_TRACKING = 1950,
 };
 
+// defined when libqore is built with ThreadSanitizer: GCC defines __SANITIZE_THREAD__, clang 21 has only the feature
+// test, so code that depends on ThreadSanitizer tests this macro
 #if defined(__SANITIZE_THREAD__)
 #define QORE_FORK_TSAN 1
 #elif defined(__has_feature)
