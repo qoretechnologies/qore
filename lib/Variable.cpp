@@ -1515,20 +1515,31 @@ static void qore_convert_hash_operand(const typed_hash_decl_private* hd, const c
         }
         return;
     }
-    QoreValue n = value.release();
+    // the holder keeps the value: it is released also if the conversion throws std::bad_alloc
     if (c.lexical) {
-        QoreTypeInfo::acceptInputKey(c.type, key, n, xsink, c.policy);
+        QoreTypeInfo::acceptInputKey(c.type, key, *value, xsink, c.policy);
     } else {
-        QoreTypeInfo::acceptInputKey(c.type, key, n, xsink);
+        QoreTypeInfo::acceptInputKey(c.type, key, *value, xsink);
     }
-    value = n;
+}
+
+//! returns true if the exception of a conversion, if any, says nothing about the value that was converted
+/** The thread was cancelled, reached a limit or got no memory; the operation ends with this exception
+*/
+static bool qore_conversion_ended_by_thread(ExceptionSink& xsink) {
+    return xsink && (xsink.isThreadExit() || qore_thread_error_code(xsink)
+        || qore_list_private::isAllocationError(&xsink));
 }
 
 //! returns true if the operation itself refuses a value for the member \a key of a hash with no code run
-/** Such a value is left as it is: += of a hash stores the other members also when one is refused
+/** Such a value is left as it is: += of a hash stores the other members also when one is refused.  The conversion of
+    the value raised the exception in \a xsink; one that says nothing about the value is no refusal
 */
 static bool qore_hash_operand_refused(const typed_hash_decl_private* hd, const char* key, const QoreValue& value,
         const QoreStoreConversion& c, ExceptionSink* xsink) {
+    if (qore_conversion_ended_by_thread(*xsink)) {
+        return false;
+    }
     QoreConversionProbe code_probe(true);
     ExceptionSink check_xsink;
     // what the check leaves is released with the exceptions of the store, not those of the check
@@ -1559,84 +1570,90 @@ QORE_INTERN_COLD int QoreBindRetry::convertOperand() {
         QoreConversionProbe code_probe(false);
         QoreReferenceBindProbe bind_probe(st.bound, QoreReferenceBindProbe::BindNow());
         QoreWeakCopyHolders copy_holders(st.designated_copies);
-        switch (c.kind) {
-            case QoreStoreConversion::Kind::Assign: {
-                QoreValue n = st.operand.refSelf();
-                try {
-                    QoreTypeInfo::acceptDeferredAssignment(c.type, c.desc.c_str(), n, c.type_source, c.native,
-                        c.lexical ? &c.policy : nullptr, xsink);
-                } catch (std::bad_alloc&) {
-                    qore_raise_allocation_failure(xsink, "the conversion of a value for an assignment");
+        try {
+            switch (c.kind) {
+                case QoreStoreConversion::Kind::Assign: {
+                    QoreValue n = st.operand.refSelf();
+                    try {
+                        QoreTypeInfo::acceptDeferredAssignment(c.type, c.desc.c_str(), n, c.type_source, c.native,
+                            c.lexical ? &c.policy : nullptr, xsink);
+                    } catch (std::bad_alloc&) {
+                        qore_raise_allocation_failure(xsink, "the conversion of a value for an assignment");
+                    }
+                    if (*xsink && c.context) {
+                        typed_hash_decl_private::get(*c.context)->appendAssignmentContext(xsink);
+                    }
+                    restore(n);
+                    v = n;
+                    break;
                 }
-                if (*xsink && c.context) {
-                    typed_hash_decl_private::get(*c.context)->appendAssignmentContext(xsink);
-                }
-                restore(n);
-                v = n;
-                break;
-            }
 
-            case QoreStoreConversion::Kind::Element:
-            case QoreStoreConversion::Kind::ListMerge: {
-                ReferenceHolder<QoreListNode> l(new QoreListNode(c.type), xsink);
-                if (c.kind == QoreStoreConversion::Kind::ListMerge && st.operand.getType() == NT_LIST) {
-                    ConstListIterator i(st.operand.get<const QoreListNode>());
+                case QoreStoreConversion::Kind::Element:
+                case QoreStoreConversion::Kind::ListMerge: {
+                    ReferenceHolder<QoreListNode> l(new QoreListNode(c.type), xsink);
+                    if (c.kind == QoreStoreConversion::Kind::ListMerge && st.operand.getType() == NT_LIST) {
+                        ConstListIterator i(st.operand.get<const QoreListNode>());
+                        while (i.next()) {
+                            if (i.index() && !(i.index() % 100)
+                                    && qore_check_cancel(xsink, "list element conversion")) {
+                                break;
+                            }
+                            if (qore_convert_list_operand(**l, i.getReferencedValue(), c, xsink)) {
+                                break;
+                            }
+                        }
+                    } else {
+                        qore_convert_list_operand(**l, st.operand.refSelf(), c, xsink);
+                    }
+                    if (!*xsink) {
+                        QoreValue n = *l;
+                        restore(n);
+                        // a value added in place of a list is given as a list: the converted value can be a list itself
+                        v = c.kind == QoreStoreConversion::Kind::Element ? l->getReferencedEntry(0)
+                            : QoreValue(l.release());
+                    }
+                    break;
+                }
+
+                case QoreStoreConversion::Kind::HashMerge:
+                case QoreStoreConversion::Kind::HashDeclMerge: {
+                    const typed_hash_decl_private* hd = c.kind == QoreStoreConversion::Kind::HashDeclMerge
+                        ? typed_hash_decl_private::get(*QoreTypeInfo::getUniqueReturnHashDecl(c.type)) : nullptr;
+                    // the values of a hash of a hashdecl have no common type
+                    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hd ? autoTypeInfo : c.type), xsink);
+                    ConstHashIterator i(st.operand.get<const QoreHashNode>());
+                    size_t count = 0;
                     while (i.next()) {
-                        if (i.index() && !(i.index() % 100) && qore_check_cancel(xsink, "list element conversion")) {
+                        if (!(++count % 100) && qore_check_cancel(xsink, "hash value conversion")) {
                             break;
                         }
-                        if (qore_convert_list_operand(**l, i.getReferencedValue(), c, xsink)) {
-                            break;
+                        ValueHolder e(i.getReferenced(), xsink);
+                        qore_convert_hash_operand(hd, i.getKey(), e, c, xsink);
+                        if (*xsink) {
+                            if (!qore_hash_operand_refused(hd, i.getKey(), i.get(), c, xsink)) {
+                                break;
+                            }
+                            // the operation raises the error of this value itself, and stores the others
+                            xsink->clear();
+                            e = i.getReferenced();
+                            // the values have no common type then
+                            qore_hash_private::get(**h)->complexTypeInfo = autoHashTypeInfo;
                         }
+                        [[maybe_unused]] QoreValue old = qore_hash_private::get(**h)->swapKeyValue(i.getKey(),
+                            e.release(), nullptr);
+                        assert(old.isNothing());
                     }
-                } else {
-                    qore_convert_list_operand(**l, st.operand.refSelf(), c, xsink);
+                    if (!*xsink) {
+                        QoreValue n = *h;
+                        restore(n);
+                        v = h.release();
+                    }
+                    break;
                 }
-                if (!*xsink) {
-                    QoreValue n = *l;
-                    restore(n);
-                    // a value added in place of a list is given as a list: the converted value can be a list itself
-                    v = c.kind == QoreStoreConversion::Kind::Element ? l->getReferencedEntry(0)
-                        : QoreValue(l.release());
-                }
-                break;
             }
-
-            case QoreStoreConversion::Kind::HashMerge:
-            case QoreStoreConversion::Kind::HashDeclMerge: {
-                const typed_hash_decl_private* hd = c.kind == QoreStoreConversion::Kind::HashDeclMerge
-                    ? typed_hash_decl_private::get(*QoreTypeInfo::getUniqueReturnHashDecl(c.type)) : nullptr;
-                // the values of a hash of a hashdecl have no common type
-                ReferenceHolder<QoreHashNode> h(new QoreHashNode(hd ? autoTypeInfo : c.type), xsink);
-                ConstHashIterator i(st.operand.get<const QoreHashNode>());
-                size_t count = 0;
-                while (i.next()) {
-                    if (!(++count % 100) && qore_check_cancel(xsink, "hash value conversion")) {
-                        break;
-                    }
-                    ValueHolder e(i.getReferenced(), xsink);
-                    qore_convert_hash_operand(hd, i.getKey(), e, c, xsink);
-                    if (*xsink) {
-                        if (!qore_hash_operand_refused(hd, i.getKey(), i.get(), c, xsink)) {
-                            break;
-                        }
-                        // the operation raises the error of this value itself, and stores the others
-                        xsink->clear();
-                        e = i.getReferenced();
-                        // the values have no common type then
-                        qore_hash_private::get(**h)->complexTypeInfo = autoHashTypeInfo;
-                    }
-                    [[maybe_unused]] QoreValue old = qore_hash_private::get(**h)->swapKeyValue(i.getKey(), e.release(),
-                        nullptr);
-                    assert(old.isNothing());
-                }
-                if (!*xsink) {
-                    QoreValue n = *h;
-                    restore(n);
-                    v = h.release();
-                }
-                break;
-            }
+        } catch (std::bad_alloc&) {
+            // the caller stores nothing with an exception raised; what was converted is released by its holder
+            qore_raise_allocation_failure(xsink, "the conversion of a value for an assignment");
         }
         bind_probe.uninstall();
         st.iterator_read = st.iterator_read || code_probe.iteratorRead();
@@ -9535,7 +9552,9 @@ int qore_container_store_probe(LValueHelper& lvh, QoreValue& operand, bool merge
         // it releases what it has made up to that value
         LValueHelper::CheckReleaseScope releases(may_run_code ? &lvh : nullptr);
         // the values are checked as the operation checks them, each on a reference of its own, which is released after
-        // the locks of the helper; the exceptions of this check are dropped: the operation raises them itself
+        // the locks of the helper; the exceptions of this check are dropped: the operation raises them itself, but for
+        // one of the thread: it can be gone when the operation is made, which would find another reason to refuse the
+        // value then, such as code that the conversion cannot run with the lock held
         ExceptionSink check_xsink;
         if (is_list) {
             auto check = [&](const QoreValue& value) {
@@ -9580,7 +9599,7 @@ int qore_container_store_probe(LValueHelper& lvh, QoreValue& operand, bool merge
             if (h) {
                 ConstHashIterator i(h);
                 // the operation goes on after a value that it refuses
-                while (!needs_code() && i.next()) {
+                while (!needs_code() && !qore_conversion_ended_by_thread(check_xsink) && i.next()) {
                     check_xsink.clear();
                     const QoreTypeInfo* member_type;
                     if (hd) {
@@ -9604,6 +9623,12 @@ int qore_container_store_probe(LValueHelper& lvh, QoreValue& operand, bool merge
                     lvh.saveTemp(holder.release());
                 }
             }
+        }
+        if (!needs_code() && qore_conversion_ended_by_thread(check_xsink)) [[unlikely]] {
+            lvh.vl.xsink->assimilate(check_xsink);
+            code_probe.reset();
+            probe.reset();
+            return -1;
         }
         check_xsink.clear();
     }
