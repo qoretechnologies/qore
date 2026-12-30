@@ -279,7 +279,7 @@ class DocumentedCin7CoreHandler inherits AbstractHttpRequestHandler {
         if (TestConnectionCount::foreignTcpRequest(cx)) {
             return <HttpResponseInfo>{"code": 404};
         }
-        hash<auto> url = parse_url("http://localhost/" + hdr.path);
+        hash<auto> url = parse_url("http://127.0.0.1/" + hdr.path);
         string path = replace(url.path, "/ExternalApi/v2/", "");
         (string file, *string query) = path.split("?");
         hash<auto> params = {};

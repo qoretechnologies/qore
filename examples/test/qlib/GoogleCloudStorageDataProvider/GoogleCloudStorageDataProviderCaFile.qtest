@@ -7,6 +7,8 @@
 %requires QUnit
 %requires FsUtil
 %requires HttpServer
+# GcpAuth finds Google credentials by itself: LiveProviderTest.qm keeps those of the machine out
+%requires ../../LiveProviderTest.qm
 %requires GcpAuth
 %requires GoogleCloudStorageRestClient
 %requires GoogleCloudStorageDataProvider
